@@ -7,10 +7,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 // Hostname for Moonshot's coding endpoint.
 const codingHost = "api.kimi.com"
+
+// coding declares the coding host as a Messages address wherever /coding appears in the address.
+var coding = provider.Endpoint{Hosts: []string{codingHost}, Match: codingPath, Mode: provider.ModeAnthropicMessages}
+
+// codingPath reports whether address names the coding path, lowercasing like Python's str.lower so a dotted capital I never matches i.
+func codingPath(address string) bool {
+	lowered := strings.ToLower(strings.ReplaceAll(jsonx.PyStrip(address), "\u0130", "i\u0307"))
+	return strings.Contains(strings.TrimRight(lowered, "/"), "/coding")
+}
 
 // shape configures thinking mode parameters, requesting keep="all" when enabled unless previously refused by the model.
 func shape(call *provider.Call) (map[string]any, map[string]any) {

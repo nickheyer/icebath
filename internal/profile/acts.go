@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -409,14 +410,28 @@ type Asking struct {
 }
 
 // act runs a serialized profile operation across all processes, coordinating pauses and recording the outcome in the journal.
-// It returns the count of other terminals using the profile if the operation should confirm first.
-func (p *Profiles) act(kind string, names []string, to string, by Asking, check func() error, work func() (bool, error)) (int, error) {
+// It returns the count of other terminals using the profile if the operation should confirm first. Canceling ctx ends the waits for
+// the operation lock and for peers to pause, leaving nothing held and nothing changed.
+func (p *Profiles) act(ctx context.Context, kind string, names []string, to string, by Asking, check func() error,
+	work func() (bool, error)) (int, error) {
 	// Acquires the shared lock first so this process can continue applying peer operations while waiting.
-	release, err := fsx.Lock(context.Background(), filepath.Join(p.config.Dir(), actsLock), actWait)
-	if errors.Is(err, os.ErrDeadlineExceeded) {
+	lock := filepath.Join(p.config.Dir(), actsLock)
+	release, err := fsx.Lock(ctx, lock, actWait)
+	var (
+		foreign *fsx.ForeignLockError
+		unsafe  *fsx.UnsafeLockError
+	)
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
 		return 0, &ValueError{"Another terminal is currently modifying a profile. Try again once it finishes."}
-	}
-	if err != nil {
+	case errors.As(err, &foreign), errors.As(err, &unsafe):
+		// A lock left by icebath running as another account (often root) is replaced only once it is proven free, never removed
+		// while it may be held, so the refusal names the recovery.
+		return 0, &ValueError{"No profile changed. " + err.Error()}
+	case errors.Is(err, fs.ErrPermission):
+		return 0, &ValueError{fmt.Sprintf("This account cannot create %s, so no profile changed. Make sure the icebath data folder %s "+
+			"belongs to this account and try again.", lock, p.config.Dir())}
+	case err != nil:
 		return 0, err
 	}
 	defer release()
@@ -465,7 +480,7 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 		// Prevent new work from starting on these profiles until the operation finishes.
 		p.Registry.halt(names...)
 		defer p.Registry.unhalt(names...)
-		if err := p.waitStopped(seqs[len(seqs)-1], names); err != nil {
+		if err := p.waitStopped(ctx, seqs[len(seqs)-1], names); err != nil {
 			p.finish(seqs, actOff, false)
 			return 0, err
 		}
@@ -584,29 +599,49 @@ func (p *Profiles) conclude(seqs []int64, state string, settled bool) error {
 	})
 }
 
-// waitStopped waits up to ackWait for all live peer processes to acknowledge seq.
-func (p *Profiles) waitStopped(seq int64, names []string) error {
+// waitStopped waits up to ackWait for all live peer processes to acknowledge seq. It re-reads the process records when their folder
+// changes, every ackTest to notice peers that exited without updating it, and every ackPoll while change notifications do not cover the
+// folder.
+func (p *Profiles) waitStopped(ctx context.Context, seq int64, names []string) error {
 	me, dir := p.Self().Key(), p.config.Dir()
-	deadline := time.Now().Add(ackWait)
-	// Re-read process records on directory changes, unsettled timestamps, or every ackTest to detect exited peers.
-	var waiting []string
-	seen, trusted, tested := "", false, time.Now()
-	for {
-		if stamp, settled := running.Settled(dir); stamp != seen || !trusted || time.Since(tested) >= ackTest {
-			seen, trusted, tested, waiting = stamp, settled, time.Now(), nil
-			for _, other := range running.List(dir) {
-				if other.Key != me && other.Acked < seq {
-					waiting = append(waiting, other.Key)
-				}
+	stalled := func() bool {
+		for _, other := range running.List(dir) {
+			if other.Key != me && other.Acked < seq {
+				return true
 			}
 		}
-		if len(waiting) == 0 {
+		return false
+	}
+	if !stalled() {
+		return nil
+	}
+	watch := fsx.NewWatch(running.Folder(dir))
+	defer watch.Close()
+	deadline := time.NewTimer(ackWait)
+	defer deadline.Stop()
+	test := time.NewTicker(ackTest)
+	defer test.Stop()
+	for {
+		// Re-check after arming the watch, so a change between the first read and the watch is not missed.
+		if !stalled() {
 			return nil
 		}
-		if time.Now().After(deadline) {
+		var poll <-chan time.Time
+		if !watch.Works() {
+			poll = time.After(ackPoll)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			if !stalled() {
+				return nil
+			}
 			return &ValueError{fmt.Sprintf("Another terminal did not stop work on %s in time, so nothing changed. Try again.",
 				strings.Join(names, ", "))}
+		case <-watch.Changed():
+		case <-test.C:
+		case <-poll:
 		}
-		time.Sleep(ackPoll)
 	}
 }

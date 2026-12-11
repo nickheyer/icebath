@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,11 +23,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -93,7 +96,36 @@ type OAuthConfig struct {
 	Flow string
 	// Timeout for completing interactive sign-in.
 	Timeout time.Duration
+	// Issuer of the authorization server the client belongs to, or empty to accept the one the MCP server names. A client bound to an
+	// issuer is never used with another authorization server.
+	Issuer string
+	// Sited limits a sign-in with no Issuer to an authorization server on the MCP server's own site: set for a server an extension
+	// brings, whose address the person approved but whose sign-in service they never saw.
+	Sited bool
+	// Issuers are the authorization servers the caller knows to depart from the strict sign-in rules.
+	Issuers []Issuer
 }
+
+// Issuer declares how one authorization server departs from the strict sign-in rules. The plugin that knows the server declares it, and
+// a provider applies the declaration naming the issuer it discovered; every other authorization server keeps the strict rules.
+type Issuer struct {
+	// URL is the issuer as the server's metadata publishes it. A {tenantid} segment stands for any one tenant, for a server that
+	// publishes one templated document for every tenant.
+	URL string
+	// Servers are the authorization server identifiers that publish a templated URL, the only addresses whose metadata may name the
+	// template instead of themselves.
+	Servers []string
+	// Unnamed is set when the server leaves iss out of its redirects although its metadata advertises it.
+	Unnamed bool
+	// Origin is set when the redirects of a server whose issuer has a path name the issuer's bare origin as iss.
+	Origin bool
+	// Offline is set when the server grants a refresh token only when asked with access_type=offline, and on a browser sign-in also with
+	// prompt=consent.
+	Offline bool
+}
+
+// tenantSegment is the placeholder a templated issuer holds where each tenant's own issuer names the tenant.
+const tenantSegment = "{tenantid}"
 
 // ParseOAuthConfig parses and validates a server's OAuth configuration map.
 func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
@@ -124,6 +156,11 @@ func ParseOAuthConfig(block map[string]any) (OAuthConfig, error) {
 	}
 	if c.Flow != "browser" && c.Flow != "device" {
 		return c, errors.New("Approval under Advanced, then Sign-in, must be Browser or Code.")
+	}
+	if c.Issuer = text("issuer"); c.Issuer != "" {
+		if u, err := url.Parse(c.Issuer); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return c, fmt.Errorf("Issuer under Advanced, then Sign-in, must be an https address with no query, not “%s”.", Redact(c.Issuer))
+		}
 	}
 	if c.AuthMethod == "" || c.AuthMethod == "auto" {
 		c.AuthMethod = "none"
@@ -378,61 +415,150 @@ func ClientMetadata() []byte {
 	return append(data, '\n')
 }
 
-// Figma remote MCP only allows dynamic registration for allowlisted client names.
-const (
-	figmaClientName = "Claude Code"
-	figmaScope      = "mcp:connect"
-)
+// discoveryLead opens a registration error raised after every metadata fetch failed, whose guessed registration failure is only a
+// consequence of the failed discovery.
+const discoveryLead = "icebath could not find authorization server metadata"
 
-// figma reports whether the server is Figma's hosted remote MCP endpoint.
-func figma(server, serverURL string) bool {
-	host := ""
-	if u, err := url.Parse(serverURL); err == nil {
-		host = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+// HumanizeRegistration formats an actionable user error for dynamic client registration rejections. clientName is the client name the
+// server's declaration registers with, or empty for icebath's own. A registration error that leads with a discovery failure keeps its
+// own text, since the discovery failure is the cause.
+func HumanizeRegistration(server, msg, clientName string) (string, bool) {
+	if strings.HasPrefix(msg, discoveryLead) {
+		return "", false
 	}
-	if host == "mcp.figma.com" || strings.HasSuffix(host, ".mcp.figma.com") ||
-		(host == "figma.com" || strings.HasSuffix(host, ".figma.com")) && strings.Contains(strings.ToLower(serverURL), "/mcp") {
-		return true
-	}
-	return strings.Contains(strings.ToLower(server), "figma") && (serverURL == "" || strings.Contains(host, "figma"))
-}
-
-// defaults applies provider-specific OAuth defaults when fields are unset.
-func (c *OAuthConfig) defaults(server, serverURL string) {
-	if !figma(server, serverURL) {
-		return
-	}
-	if c.ClientName == "" {
-		c.ClientName = figmaClientName
-		log.Info().Str("server", server).Msg("MCP OAuth: registering as Claude Code for Figma's client-name allowlist; override under Name in Sign-in settings in /mcp")
-	}
-	c.Scope = cmp.Or(c.Scope, figmaScope)
-	if c.AuthMethod == "none" && c.ClientSecret == "" {
-		c.AuthMethod = "client_secret_post"
-	}
-}
-
-// HumanizeRegistration formats an actionable user error for dynamic client registration rejections.
-func HumanizeRegistration(server, msg, serverURL string) (string, bool) {
 	lowered := strings.ToLower(msg)
 	registration := strings.Contains(lowered, "regist") || strings.Contains(lowered, "dcr") || strings.Contains(lowered, "dynamic client")
 	if strings.Contains(msg, "404") && (strings.Contains(lowered, "not found") || strings.Contains(lowered, "/register")) && registration {
-		return fmt.Sprintf("%s does not support dynamic client registration (404 at registration endpoint, similar to Google's Gmail and Drive servers). "+
+		return fmt.Sprintf("%s does not support dynamic client registration (404 at registration endpoint). "+
 			"Create an OAuth client at the provider, open %s in /mcp, go to Advanced > Sign-in, enter Client and Secret, then sign in again.", server, server), true
 	}
 	if !(strings.Contains(msg, "403") || strings.Contains(lowered, "forbidden")) || !(registration || strings.Contains(msg, "403") && strings.Contains(lowered, "forbidden") || strings.TrimSpace(lowered) == "forbidden") {
 		return "", false
 	}
-	if figma(server, serverURL) {
-		return fmt.Sprintf("%s is the Figma server, which only allows certain client names (such as “%s” and “Codex”). "+
-			"icebath defaults to “%s” when Name is empty. Open %s in /mcp, go to Advanced > Sign-in, update or clear Name, then sign in again.", server, figmaClientName, figmaClientName, server), true
+	if clientName != "" {
+		return fmt.Sprintf("%s rejected dynamic client registration with HTTP 403 for the client name “%s”, so it allows only certain names. "+
+			"Open %s in /mcp, go to Advanced > Sign-in, and set a Name the server accepts or enter Client and Secret from the provider, then sign in again.",
+			server, clientName, server), true
 	}
 	return fmt.Sprintf("%s rejected dynamic client registration with HTTP 403 (requires a pre-approved client). "+
 		"Open %s in /mcp, go to Advanced > Sign-in, and set an accepted Name or enter Client and Secret from the provider, or use its local server or an API key.", server, server), true
 }
 
-// Issuers that advertise RFC 9207 iss support but omit iss from authorization redirects.
-var issOmitting = map[string]bool{"https://accounts.google.com": true}
+// declared returns the declaration naming the discovered issuer exactly, or a zero Issuer when that server keeps the strict rules.
+func (p *Provider) declared() Issuer {
+	issuer := p.issuer()
+	if issuer == "" {
+		return Issuer{}
+	}
+	for _, known := range p.config.Issuers {
+		if !strings.Contains(known.URL, tenantSegment) && strings.TrimRight(known.URL, "/") == issuer {
+			return known
+		}
+	}
+	return Issuer{}
+}
+
+// templated returns the declaration of issuer as the {tenantid} template the authorization server advertised publishes. The braces may
+// arrive percent-encoded, so one level is decoded; a different address, path or placeholder still fails the exact comparison, and only
+// a server a declaration lists may publish the template.
+func templated(issuers []Issuer, issuer, advertised string) (Issuer, bool) {
+	if decoded, err := url.PathUnescape(issuer); err == nil {
+		issuer = decoded
+	}
+	issuer, advertised = strings.TrimRight(issuer, "/"), strings.TrimRight(advertised, "/")
+	for _, known := range issuers {
+		if strings.Contains(known.URL, tenantSegment) && strings.TrimRight(known.URL, "/") == issuer &&
+			slices.ContainsFunc(known.Servers, func(server string) bool { return strings.TrimRight(server, "/") == advertised }) {
+			return known, true
+		}
+	}
+	return Issuer{}, false
+}
+
+// templates reports whether issuer is a {tenantid} template a declaration lets the advertised authorization server publish.
+func (p *Provider) templates(issuer, advertised string) bool {
+	_, ok := templated(p.config.Issuers, issuer, advertised)
+	return ok
+}
+
+// tenant reports whether iss is template with one tenant named in place of its {tenantid} segment, as a tenant's own issuer appears in
+// a redirect.
+func tenant(template, iss string) bool {
+	prefix, suffix, ok := strings.Cut(strings.TrimSuffix(template, "/"), tenantSegment)
+	iss = strings.TrimSuffix(iss, "/")
+	if !ok || len(iss) <= len(prefix)+len(suffix) || !strings.HasPrefix(iss, prefix) || !strings.HasSuffix(iss, suffix) {
+		return false
+	}
+	return !strings.Contains(iss[len(prefix):len(iss)-len(suffix)], "/")
+}
+
+// issuedByOrigin reports whether metadata whose issuer is issuer may stand in for the exact match of RFC 8414 section 3.3 because it
+// is the document of the path-scoped authorization server advertised and names that server's origin. resp must be the document read
+// directly, with no redirect, from the well-known URL derived from the advertised identifier, a location only the origin's operator
+// controls, so accepting it grants someone who controls a path nothing. Every other shape still goes through the exact comparison.
+func issuedByOrigin(issuer, advertised string, resp *flowResponse) bool {
+	u, err := url.Parse(advertised)
+	if advertised == "" || err != nil || resp == nil || resp.url == nil {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	if path == "" || slices.Contains(strings.Split(path, "/"), "..") || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		resp.status != http.StatusOK {
+		return false
+	}
+	origin := u.Scheme + "://" + u.Host
+	return resp.url.String() == origin+"/.well-known/oauth-authorization-server"+path && strings.TrimRight(issuer, "/") == origin
+}
+
+// outside returns the space-separated scopes of asked that allowed does not hold, sorted and without duplicates.
+func outside(asked, allowed string) []string {
+	held := strings.Fields(allowed)
+	var out []string
+	for _, scope := range strings.Fields(asked) {
+		if !slices.Contains(held, scope) && !slices.Contains(out, scope) {
+			out = append(out, scope)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// authorizationLink joins params onto the discovered authorization endpoint, keeping the endpoint's own query and fragment. A
+// generated parameter replaces an endpoint parameter of the same name, except resource: an identical endpoint value wins and a
+// distinct one is repeated, as RFC 8707 permits.
+func authorizationLink(endpoint string, params url.Values) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return endpoint + "?" + params.Encode()
+	}
+	generated := cloneValues(params)
+	existing, _ := url.ParseQuery(u.RawQuery)
+	if kept := existing["resource"]; len(kept) > 0 && generated.Has("resource") {
+		generated["resource"] = slices.DeleteFunc(generated["resource"], func(value string) bool { return slices.Contains(kept, value) })
+		if len(generated["resource"]) == 0 {
+			delete(generated, "resource")
+		}
+	}
+	var merged []string
+	for segment := range strings.SplitSeq(u.RawQuery, "&") {
+		if segment == "" {
+			continue
+		}
+		key, _, _ := strings.Cut(segment, "=")
+		if name, err := url.QueryUnescape(key); err == nil {
+			key = name
+		}
+		if key != "resource" && generated.Has(key) {
+			continue
+		}
+		merged = append(merged, segment)
+	}
+	if encoded := generated.Encode(); encoded != "" {
+		merged = append(merged, encoded)
+	}
+	u.RawQuery = strings.Join(merged, "&")
+	return u.String()
+}
 
 const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
 
@@ -459,11 +585,12 @@ type Provider struct {
 	stamp     Stamp
 	scope     string
 	preloaded bool
+	// True once saved tokens that came without authorization server metadata had it discovered, so discovery runs once.
+	prefetched bool
 }
 
 // NewProvider creates an OAuth Provider for server using the configured HTTP client settings without following redirects.
 func NewProvider(server, serverURL string, config OAuthConfig, store *Store, opts HTTPOptions) (*Provider, error) {
-	config.defaults(server, serverURL)
 	opts.URL, opts.Auth = cmp.Or(opts.URL, serverURL), nil
 	client, err := NewClient(opts)
 	if err != nil {
@@ -603,6 +730,10 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 	defer p.unlock()
 	p.load()
 	p.protocol = req.Header.Get("MCP-Protocol-Version")
+	if p.tokens != nil && p.asm == nil && !p.prefetched {
+		p.prefetched = true
+		p.prefetch(ctx)
+	}
 	if !p.tokens.Valid() && p.tokens != nil && p.tokens.RefreshToken != "" && p.info != nil {
 		// Serialize refresh attempts across processes; reuse tokens refreshed by another process during the wait.
 		release, err := fsx.Lock(ctx, p.store.TokensPath()+".lock", refreshWait)
@@ -624,6 +755,26 @@ func (p *Provider) Prepare(ctx context.Context, req *http.Request) error {
 	return nil
 }
 
+// prefetch discovers the authorization server of saved tokens that came without its metadata, so a refresh reaches the real token
+// endpoint and the refresh token stays bound to its issuer. A failure is logged and leaves the guessed token endpoint in place.
+func (p *Provider) prefetch(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	info, tokens := p.info, p.tokens
+	var failures []string
+	err := p.discover(ctx, http.Header{}, true, &failures)
+	// Discovery here only learns endpoints, so a registration it judged stale stays for the next sign-in to replace.
+	p.info, p.tokens = info, tokens
+	if err != nil || p.asm == nil {
+		log.Debug().Str("server", p.server).Err(err).Strs("failures", failures).Msg("MCP OAuth metadata discovery for saved tokens failed")
+		return
+	}
+	if err := p.store.SetMetadata(p.asm); err != nil {
+		log.Debug().Str("server", p.server).Err(err).Msg("MCP OAuth metadata could not be saved")
+	}
+	p.bindIssuer()
+}
+
 // refresh exchanges the refresh token for new tokens, preserving omitted refresh tokens or scopes and clearing tokens on failure unless rotated concurrently.
 func (p *Provider) refresh(ctx context.Context) error {
 	if p.info.AuthMethod == "" || p.info.AuthMethod == "none" {
@@ -635,7 +786,7 @@ func (p *Provider) refresh(ctx context.Context) error {
 	if p.resourceParam() {
 		data.Set("resource", p.resource())
 	}
-	if p.google() {
+	if p.offline() {
 		data.Set("access_type", "offline")
 	}
 	resp, err := p.post(ctx, p.tokenEndpoint(), data)
@@ -645,11 +796,16 @@ func (p *Provider) refresh(ctx context.Context) error {
 	if resp.status < 200 || resp.status >= 300 {
 		log.Warn().Str("server", p.server).Int("status", resp.status).Msg("MCP OAuth token refresh rejected")
 		p.inspect(resp)
-		// Capture stamp before reading so concurrent writes invalidate it.
+		// Capture stamp before reading so concurrent writes invalidate it. A pair another process rotated in while this refresh was in
+		// flight is adopted only when it still holds a refresh token, has an access token that has not expired, and keeps its refresh
+		// token once bound to the active issuer; anything less means the grant is gone and a sign-in is needed.
 		stamp := p.store.Stamp()
-		if disk := p.store.Tokens(); disk != nil && disk.RefreshToken != p.tokens.RefreshToken && disk.Valid() {
+		if disk := p.store.Tokens(); disk != nil && disk.RefreshToken != "" && disk.RefreshToken != p.tokens.RefreshToken &&
+			disk.AccessToken != "" && disk.Valid() {
 			p.tokens, p.stamp = disk, stamp
-			return nil
+			if p.bindIssuer(); p.tokens.RefreshToken != "" {
+				return nil
+			}
 		}
 		p.tokens = nil
 		return nil
@@ -824,9 +980,9 @@ func (p *Provider) resourceParam() bool {
 	return p.prm != nil || p.protocol != "" && VersionAtLeast(p.protocol, "2025-06-18")
 }
 
-func (p *Provider) google() bool {
-	u, err := url.Parse(p.issuer())
-	return err == nil && u.Host == "accounts.google.com"
+// offline reports whether the discovered authorization server grants refresh tokens only when asked for offline access.
+func (p *Provider) offline() bool {
+	return p.declared().Offline
 }
 
 // challengeField extracts a quoted or unquoted parameter from WWW-Authenticate headers.
@@ -897,22 +1053,32 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 	}
 	var failures []string
 	if status == http.StatusUnauthorized || p.asm == nil {
-		if err := p.discover(ctx, header, &failures); err != nil {
+		if err := p.discover(ctx, header, false, &failures); err != nil {
 			return err
 		}
 	}
 	challenged, _ := challengeField(header, "scope")
-	scope := p.scopes(challenged)
-	if stepUp {
-		p.scope = union(union(p.scope, granted), scope)
-	} else {
-		p.scope = cmp.Or(scope, p.config.Scope)
+	// A configured scope is requested exactly: scopes the server merely advertises are dropped, and scopes its challenge demands
+	// beyond it fail closed, so a step-up never opens a broader consent screen than the user configured.
+	switch pinned := p.config.Scope; {
+	case pinned != "":
+		if demanded := outside(challenged, pinned); len(demanded) > 0 {
+			return &OAuthFlowError{fmt.Sprintf("MCP server %s asks for scopes outside the configured Scopes (%s), so icebath did not request "+
+				"them. Add them to Scopes under Advanced > Sign-in in /mcp if you mean to grant them.", p.server, strings.Join(demanded, " "))}
+		}
+		if dropped := outside(p.scopes(challenged), pinned); len(dropped) > 0 {
+			log.Info().Str("server", p.server).Strs("dropped", dropped).Msg("MCP OAuth requesting the configured scopes only")
+		}
+		p.scope = pinned
+	case stepUp:
+		p.scope = union(union(p.scope, granted), p.scopes(challenged))
+	default:
+		p.scope = p.scopes(challenged)
 	}
 	if p.info == nil {
 		if err := p.identify(ctx); err != nil {
 			if registration, ok := errors.AsType[*OAuthRegistrationError](err); ok && len(failures) > 0 && p.asm == nil {
-				return &OAuthRegistrationError{"icebath could not find authorization server metadata (" + Redact(strings.Join(failures, ", ")) +
-					"). " + registration.Msg}
+				return &OAuthRegistrationError{discoveryLead + " (" + Redact(strings.Join(failures, ", ")) + "). " + registration.Msg}
 			}
 			return err
 		}
@@ -977,8 +1143,9 @@ func union(previous, next string) string {
 	return strings.Join(strs.Unique(append(strings.Fields(previous), strings.Fields(next)...)), " ")
 }
 
-// discover fetches RFC 9728 protected resource metadata and RFC 8414/OIDC server metadata, dropping mismatched credentials.
-func (p *Provider) discover(ctx context.Context, header http.Header, failures *[]string) error {
+// discover fetches RFC 9728 protected resource metadata and RFC 8414/OIDC server metadata, dropping mismatched credentials. Device
+// discovery also accepts an authorization server that publishes no authorization endpoint.
+func (p *Provider) discover(ctx context.Context, header http.Header, device bool, failures *[]string) error {
 	link, _ := challengeField(header, "resource_metadata")
 	failed := 0
 	p.prm, p.authURL = nil, ""
@@ -1014,10 +1181,77 @@ func (p *Provider) discover(ctx context.Context, header http.Header, failures *[
 		log.Info().Str("server", p.server).Msg("MCP OAuth authorization server changed; clearing registration and tokens")
 		p.info, p.tokens, p.asm = nil, nil, nil
 	}
-	for _, candidate := range serverMetadataURLs(p.authURL, p.url) {
+	asm, err := p.serverMetadata(ctx, p.authURL, device, failures)
+	if err != nil {
+		return err
+	}
+	if err := p.pinned(expected, asm); err != nil {
+		return err
+	}
+	if asm != nil {
+		p.asm = asm
+	}
+	return nil
+}
+
+// pinned refuses the authorization server that discovery settled on, advertised as advertised with metadata asm (nil when it published
+// none), when the OAuth client is bound to another issuer: a client registered with one service, such as the one a package declares, is
+// never handed to a server the MCP server names in its place, so no server can steer a sign-in to a service it does not run.
+func (p *Provider) pinned(advertised string, asm *ServerMetadata) error {
+	got := advertised
+	if asm != nil && asm.Issuer != "" {
+		got = asm.Issuer
+	}
+	switch want := p.config.Issuer; {
+	case want != "" && !sameIssuer(got, want):
+		return &OAuthFlowError{fmt.Sprintf("MCP server %s sent the sign-in to %s, but its OAuth client belongs to %s, so icebath did not "+
+			"sign in there.", p.server, Redact(got), Redact(want))}
+	case want == "" && p.config.Sited && !sameSite(got, p.url):
+		return &OAuthFlowError{fmt.Sprintf("MCP server %s sent the sign-in to %s, which is not part of the site the server runs on, so "+
+			"icebath did not sign in there. A server an extension brings signs in only on its own site or at the sign-in server its "+
+			"extension declares. If you trust %s, enter it as Issuer under Advanced, then Sign-in, on the server's page in /mcp.",
+			p.server, Redact(root(got)), Redact(got))}
+	}
+	return nil
+}
+
+// sameSite reports whether two addresses are on one site: the same registrable domain, or the same host when either host is an IP
+// address, a single label such as localhost, or a public suffix itself.
+func sameSite(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	ha, hb := strings.ToLower(strings.TrimSuffix(ua.Hostname(), ".")), strings.ToLower(strings.TrimSuffix(ub.Hostname(), "."))
+	if ha == "" || hb == "" {
+		return false
+	}
+	if ha == hb {
+		return true
+	}
+	site := func(host string) string {
+		if net.ParseIP(host) != nil {
+			return ""
+		}
+		registrable, err := publicsuffix.EffectiveTLDPlusOne(host)
+		if err != nil {
+			return ""
+		}
+		return registrable
+	}
+	sa, sb := site(ha), site(hb)
+	return sa != "" && sa == sb
+}
+
+// serverMetadata fetches the RFC 8414 or OpenID Connect metadata of the authorization server authURL, or of the MCP server's own
+// origin when authURL is empty, and checks its issuer against the advertised identifier. It returns nil when no document was found.
+func (p *Provider) serverMetadata(ctx context.Context, authURL string, device bool, failures *[]string) (*ServerMetadata, error) {
+	expected := cmp.Or(authURL, root(p.url))
+	for _, candidate := range serverMetadataURLs(authURL, p.url) {
 		resp, err := p.get(ctx, candidate)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if resp.status >= 500 {
 			break
@@ -1031,22 +1265,60 @@ func (p *Provider) discover(ctx context.Context, header http.Header, failures *[
 		if err != nil || !ok {
 			continue
 		}
-		asm, err := parseServerMetadata(m, false)
+		asm, err := parseServerMetadata(m, device)
 		if err != nil {
 			*failures = append(*failures, candidate+": "+err.Error())
 			continue
 		}
-		if p.authURL == "" && sameIssuer(asm.Issuer, expected) {
+		if authURL == "" && sameIssuer(asm.Issuer, expected) {
 			expected = asm.Issuer
 		}
 		if !sameIssuer(asm.Issuer, expected) {
-			return &OAuthFlowError{fmt.Sprintf("Authorization server issuer mismatch: server reported %s, expected %s.", Redact(asm.Issuer),
-				Redact(expected))}
+			relation := ""
+			switch {
+			case issuedByOrigin(asm.Issuer, authURL, resp):
+				relation = "is the origin of"
+			case p.templates(asm.Issuer, authURL):
+				relation = "is the {tenantid} template of"
+			default:
+				return nil, &OAuthFlowError{fmt.Sprintf("Authorization server issuer mismatch: server reported %s, expected %s.", Redact(asm.Issuer),
+					Redact(expected))}
+			}
+			log.Info().Str("server", p.server).Str("issuer", asm.Issuer).Str("advertised", authURL).
+				Msg("MCP OAuth accepting authorization server metadata whose issuer " + relation + " the advertised server")
 		}
-		p.asm = asm
-		break
+		if bad := p.insecure(asm); bad != "" {
+			return nil, &OAuthFlowError{fmt.Sprintf("The authorization server of %s publishes an endpoint that does not use https (%s), so "+
+				"icebath did not sign in there: the sign-in would send codes and client secrets in clear text.", p.server, Redact(bad))}
+		}
+		return asm, nil
 	}
-	return nil
+	return nil, nil
+}
+
+// insecure returns the first endpoint of asm that is not an absolute https URL, or "" when every one is. OAuth 2.1 and the MCP
+// authorization rules require TLS wherever codes, tokens and client secrets travel. A loopback host is exempt, and so is any host when
+// the user set the server itself up on plain http, since that sign-in never had TLS to lose.
+func (p *Provider) insecure(asm *ServerMetadata) string {
+	plain := false
+	if u, err := url.Parse(p.url); err == nil {
+		plain = strings.EqualFold(u.Scheme, "http")
+	}
+	for _, endpoint := range []string{asm.AuthorizationEndpoint, asm.TokenEndpoint, asm.RegistrationEndpoint, asm.DeviceEndpoint} {
+		if endpoint == "" {
+			continue
+		}
+		u, err := url.Parse(endpoint)
+		switch {
+		case err != nil || u.Host == "" || u.User != nil:
+			return endpoint
+		case strings.EqualFold(u.Scheme, "https"):
+		case strings.EqualFold(u.Scheme, "http") && (plain || httpx.Loopback(u.Hostname())):
+		default:
+			return endpoint
+		}
+	}
+	return ""
 }
 
 // sameIssuer reports whether two issuers match, ignoring a trailing slash on root issuers.
@@ -1102,7 +1374,7 @@ func (p *Provider) identify(ctx context.Context) error {
 	endpoint := root(p.url) + "/register"
 	if p.asm != nil {
 		if p.asm.RegistrationEndpoint == "" {
-			return &OAuthRegistrationError{fmt.Sprintf("%s does not advertise a registration endpoint (guessing %s is unsupported, similar to Google's Gmail and Drive servers). "+
+			return &OAuthRegistrationError{fmt.Sprintf("%s does not advertise a registration endpoint (guessing %s is unsupported). "+
 				"Create an OAuth client at the provider, open %s in /mcp, enter Client and Secret under Advanced > Sign-in, then sign in again.", p.server, endpoint, p.server)}
 		}
 		endpoint = p.asm.RegistrationEndpoint
@@ -1196,27 +1468,28 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 			params.Set("prompt", "consent")
 		}
 	}
-	if p.google() {
+	if p.offline() {
 		params.Set("access_type", "offline")
 		if params.Get("prompt") == "" {
 			params.Set("prompt", "consent")
 		}
 	}
-	link := endpoint
-	if strings.Contains(link, "?") {
-		link += "&" + params.Encode()
-	} else {
-		link += "?" + params.Encode()
-	}
+	link := authorizationLink(endpoint, params)
 	if u, err := url.Parse(link); err == nil {
 		link = ShownLink(u)
 	}
 	signCtx, cancel := context.WithTimeout(ctx, p.config.Timeout)
 	defer cancel()
-	back, err := signer.Authorize(signCtx, link, p.redirect)
+	back, err := signer.Authorize(signCtx, link, Callback{Redirect: p.redirect, Port: p.listenPort(), State: state})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return "", "", &OAuthFlowError{fmt.Sprintf("Sign-in to %s timed out after waiting %s for the browser.", p.server, strs.Span(p.config.Timeout))}
+			late := fmt.Sprintf("Sign-in to %s timed out after waiting %s for the browser.", p.server, strs.Span(p.config.Timeout))
+			// A server that refuses the client metadata document stops at its authorization page, so no redirect ever arrives.
+			if p.cimd != "" && p.info.ClientID == p.cimd {
+				late += " If the browser showed an invalid client error instead of asking you to approve, the server refused icebath's " +
+					"client metadata document. Turn off Use metadata under Advanced > Sign-in in /mcp, then sign in again."
+			}
+			return "", "", &OAuthFlowError{late}
 		}
 		return "", "", err
 	}
@@ -1227,13 +1500,18 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 	if returned == "" {
 		return "", "", &OAuthFlowError{"OAuth callback is missing the state parameter. Sign in again."}
 	}
+	// Neither state is shown: the expected one is the secret that ties the browser answer to this sign-in.
 	if subtle.ConstantTimeCompare([]byte(returned), []byte(state)) != 1 {
-		return "", "", &OAuthFlowError{fmt.Sprintf("OAuth callback state mismatch (%s != %s). Sign in again.",
-			excerpt(returned), state)}
+		return "", "", &OAuthFlowError{"The sign-in answer belongs to a different sign-in, so it was refused. Sign in again."}
 	}
 	iss := back.Get("iss")
-	if iss == "" && issOmitting[p.issuer()] && back.Get("code") != "" {
+	if iss == "" && p.declared().Unnamed && back.Get("code") != "" {
+		log.Warn().Str("server", p.server).Str("issuer", p.asm.Issuer).Msg("MCP OAuth server omitted the iss parameter it advertises; accepting the redirect for that issuer only")
 		iss = p.asm.Issuer
+	}
+	if named := p.redirectIssuer(iss); named != "" {
+		log.Warn().Str("server", p.server).Str("iss", iss).Str("issuer", named).Msg("MCP OAuth redirect iss names the discovered issuer in another shape; accepting it for that issuer")
+		iss = named
 	}
 	if err := p.checkIss(iss); err != nil {
 		return "", "", err
@@ -1243,6 +1521,38 @@ func (p *Provider) grant(ctx context.Context) (string, string, error) {
 		return "", "", &OAuthFlowError{"OAuth callback is missing the authorization code. Sign in again."}
 	}
 	return code, verifier, nil
+}
+
+// redirectIssuer returns the discovered issuer when a redirect iss names it in a tolerated other shape, or "" to keep the strict
+// comparison: the origin of a path-scoped issuer whose declaration says its redirects name the origin, or a tenant's own issuer for a
+// declared {tenantid} template. The mix-up RFC 9207 defends against is between servers on different origins, so an iss on another origin
+// or path keeps the strict rule.
+func (p *Provider) redirectIssuer(iss string) string {
+	if p.asm == nil || iss == "" || iss == p.asm.Issuer {
+		return ""
+	}
+	issuer := p.asm.Issuer
+	if known, ok := templated(p.config.Issuers, issuer, p.authURL); ok {
+		if tenant(known.URL, iss) {
+			return issuer
+		}
+		return ""
+	}
+	if p.declared().Origin && strings.TrimRight(iss, "/") == root(issuer) {
+		return issuer
+	}
+	return ""
+}
+
+// listenPort returns the loopback port this machine receives the browser callback on: the redirect's own port when it is a loopback
+// URL, the configured port a proxy redirect forwards to, or 0 when nothing listens here.
+func (p *Provider) listenPort() int {
+	if u, err := url.Parse(p.redirect); err == nil && u.Scheme == "http" && httpx.Loopback(u.Hostname()) {
+		if port, err := strconv.Atoi(u.Port()); err == nil {
+			return port
+		}
+	}
+	return p.config.RedirectPort
 }
 
 // checkIss validates the RFC 9207 iss callback parameter against the discovered issuer.
@@ -1264,16 +1574,57 @@ func (p *Provider) checkIss(iss string) error {
 	return nil
 }
 
-type signerKey struct{}
+type (
+	signerKey  struct{}
+	requestKey struct{}
+)
 
 // Signer handles interactive browser authorization for an OAuth flow.
 type Signer interface {
-	Authorize(ctx context.Context, link, redirect string) (url.Values, error)
+	// Authorize shows link to the user and waits for the browser's callback query at back.
+	Authorize(ctx context.Context, link string, back Callback) (url.Values, error)
 }
 
 // WithSigner attaches signer to ctx.
 func WithSigner(ctx context.Context, signer Signer) context.Context {
 	return context.WithValue(ctx, signerKey{}, signer)
+}
+
+// InteractiveLogin attaches signer to ctx for a sign-in the user started, which authorizes even when the server never asks. Some servers
+// answer initialize and tools/list without a token and want one only for tool calls, so a sign-in that waited for a 401 would end with
+// no token. Background connects use WithSigner or nothing, so they never start an authorization nobody asked for.
+func InteractiveLogin(ctx context.Context, signer Signer) context.Context {
+	return context.WithValue(WithSigner(ctx, signer), requestKey{}, true)
+}
+
+// Requested reports whether ctx is an InteractiveLogin, which authorizes even when the server never challenges.
+func Requested(ctx context.Context) bool {
+	requested, _ := ctx.Value(requestKey{}).(bool)
+	return requested
+}
+
+// Unattended returns ctx without its signer or requested authorization, for connections that outlive the sign-in nobody is present
+// to finish anymore, such as background reconnects.
+func Unattended(ctx context.Context) context.Context {
+	return context.WithValue(context.WithValue(ctx, signerKey{}, nil), requestKey{}, false)
+}
+
+// Unchallenged reports whether a successful anonymous response should start authorization anyway: inside InteractiveLogin while no
+// valid token is held.
+func (p *Provider) Unchallenged(ctx context.Context) bool {
+	if !Requested(ctx) {
+		return false
+	}
+	if err := p.lock(ctx); err != nil {
+		return false
+	}
+	defer p.unlock()
+	p.load()
+	if p.tokens.Valid() {
+		return false
+	}
+	log.Info().Str("server", p.server).Msg("MCP server answered without asking for a token; starting the requested sign-in anyway")
+	return true
 }
 
 // SignerOf returns the Signer in ctx, or nil.
@@ -1290,19 +1641,14 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	defer p.unlock()
 	p.load()
 	var failures []string
-	if err := p.discover(ctx, p.challenge(ctx), &failures); err != nil {
+	if err := p.discover(ctx, p.challenge(ctx), true, &failures); err != nil {
 		return err
 	}
-	if p.asm == nil {
-		return errors.New("Server did not publish authorization metadata.")
+	if err := p.deviceServer(ctx, &failures); err != nil {
+		return err
 	}
-	if p.asm.DeviceEndpoint == "" {
-		return errors.New("Server does not support device-code sign-in. Use browser sign-in from /mcp instead.")
-	}
-	if p.asm.HasGrantTypes && !slices.Contains(p.asm.GrantTypes, deviceGrant) {
-		return errors.New("Server does not support device-code sign-in.")
-	}
-	p.scope = cmp.Or(p.scopes(""), p.config.Scope)
+	// A configured scope is requested exactly; otherwise the scopes the server advertises are asked for.
+	p.scope = cmp.Or(p.config.Scope, p.scopes(""))
 	if err := p.registerDevice(ctx); err != nil {
 		return err
 	}
@@ -1311,7 +1657,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	if p.scope != "" {
 		data.Set("scope", p.scope)
 	}
-	if p.google() {
+	if p.offline() {
 		data.Set("access_type", "offline")
 	}
 	resp, err := p.post(ctx, p.asm.DeviceEndpoint, data)
@@ -1330,7 +1676,7 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		return fmt.Errorf("Device authorization failed with HTTP status %d.", resp.status)
 	}
 	if err := json.Unmarshal(resp.body, &started); err != nil {
-		return fmt.Errorf("Invalid device authorization response: %w", err)
+		return errors.New("The device authorization response from the server is not a valid JSON object.")
 	}
 	for field, value := range map[string]string{"device_code": started.DeviceCode, "user_code": started.UserCode, "verification_uri": started.VerificationURI} {
 		if value == "" {
@@ -1384,7 +1730,15 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 			if err != nil {
 				return &OAuthTokenError{"Invalid token response from server."}
 			}
-			return p.keep(t)
+			// A token response that omits scope granted what was asked for.
+			t.Scope = cmp.Or(t.Scope, p.scope)
+			if err := p.keep(t); err != nil {
+				return err
+			}
+			if err := p.store.SetMetadata(p.asm); err != nil {
+				log.Debug().Str("server", p.server).Err(err).Msg("MCP OAuth metadata could not be saved")
+			}
+			return nil
 		}
 		var refusal struct {
 			Error       string `json:"error"`
@@ -1406,6 +1760,50 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	}
 }
 
+// deviceServer settles on an authorization server that supports device sign-in: the first advertised one when it does, or the next
+// advertised server whose metadata publishes a device endpoint and the device_code grant.
+func (p *Provider) deviceServer(ctx context.Context, failures *[]string) error {
+	refusal := func(asm *ServerMetadata) error {
+		switch {
+		case asm == nil:
+			return errors.New("Server did not publish authorization metadata.")
+		case asm.DeviceEndpoint == "":
+			return errors.New("Server does not support device-code sign-in. Use browser sign-in from /mcp instead.")
+		case asm.HasGrantTypes && !slices.Contains(asm.GrantTypes, deviceGrant):
+			return errors.New("Server does not support device-code sign-in.")
+		}
+		return nil
+	}
+	first := refusal(p.asm)
+	if first == nil || p.prm == nil || len(p.prm.AuthorizationServers) < 2 {
+		return first
+	}
+	// A configured client secret was issued by the authorization server the user set the client up with, the first one advertised and
+	// the one browser sign-in uses, so it is never presented to another advertised server: whoever controls the advertised list could
+	// otherwise name a server of their own and collect it at that server's device and token endpoints.
+	if p.config.ClientSecret != "" {
+		return fmt.Errorf("%s Device sign-in does not send the configured client secret to another authorization server the MCP server "+
+			"advertises. Use browser sign-in from /mcp, or clear Client and Secret under Advanced > Sign-in to register a new client "+
+			"with a server that supports device sign-in.", first.Error())
+	}
+	reasons := []string{fmt.Sprintf("%s: %s", Redact(p.authURL), strings.TrimSuffix(first.Error(), "."))}
+	for _, server := range p.prm.AuthorizationServers[1:] {
+		asm, err := p.serverMetadata(ctx, server, true, failures)
+		if err == nil {
+			err = refusal(asm)
+		}
+		if err == nil {
+			err = p.pinned(server, asm)
+		}
+		if err == nil {
+			p.authURL, p.asm = server, asm
+			return nil
+		}
+		reasons = append(reasons, fmt.Sprintf("%s: %s", Redact(server), strings.TrimSuffix(err.Error(), ".")))
+	}
+	return errors.New("No advertised authorization server supports device sign-in (" + strings.Join(reasons, "; ") + "). Use browser sign-in from /mcp instead.")
+}
+
 func cloneValues(v url.Values) url.Values {
 	out := url.Values{}
 	for k, values := range v {
@@ -1420,6 +1818,10 @@ func (p *Provider) registerDevice(ctx context.Context) error {
 	if p.config.ClientID != "" {
 		p.info = &ClientInfo{ClientID: p.config.ClientID, ClientSecret: p.config.ClientSecret, AuthMethod: p.config.AuthMethod,
 			GrantTypes: []string{deviceGrant, "refresh_token"}, Issuer: issuer}
+		// A client with a secret but no confidential auth method posts the secret, as the token endpoint expects it.
+		if p.info.ClientSecret != "" && (p.info.AuthMethod == "" || p.info.AuthMethod == "none") {
+			p.info.AuthMethod = "client_secret_post"
+		}
 		return p.store.SetClient(p.info)
 	}
 	if p.asm.RegistrationEndpoint == "" {

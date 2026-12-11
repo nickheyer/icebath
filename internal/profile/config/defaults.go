@@ -13,6 +13,8 @@ func Register(cfg *config.Config, profiles func() []config.Option) {
 		Settings: []config.Setting{
 			{Key: Start, Title: "Default profile", About: "Default profile for new terminals.", Default: "default", Options: profiles,
 				Custom: true},
+			{Key: Isolated, Title: "Isolated server", About: "A server started on a named profile lists only that profile.", Default: false,
+				Help: "Clients see only that profile, though they can still open others by name. Separate accounts keep profiles apart."},
 		},
 	}})
 }

@@ -17,16 +17,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Unknown returns an error if computer_use.backend specifies an unsupported provider, or nil when using the built-in driver.
-func Unknown(cfg *config.Config) error {
-	name := strings.TrimSpace(cfg.GetString(cuconfig.Backend))
-	if name == "" || name == cuconfig.Cua {
-		return nil
-	}
-	return fmt.Errorf("Computer use driver %q is not supported. Select cua-driver as the computer use driver.",
-		name)
-}
-
 // Probe represents a single check from cua-driver doctor.
 type Probe struct {
 	Label   string `json:"label"`
@@ -53,11 +43,6 @@ type Status struct {
 // Status collects driver installation, version, doctor probes, and macOS privacy permissions.
 func (d *Driver) Status(ctx context.Context, cfg *config.Config, given string) (*Status, error) {
 	st := &Status{Platform: runtime.GOOS, PlatformSupported: Supported(), CanGrant: darwin, Checks: []Probe{}}
-	if err := Unknown(cfg); err != nil {
-		text := err.Error()
-		st.PlatformSupported, st.CanGrant, st.Error = true, false, &text
-		return st, nil
-	}
 	binary, err := d.Command(cfg, given)
 	if err != nil {
 		return nil, err
@@ -85,6 +70,25 @@ func (d *Driver) Status(ctx context.Context, cfg *config.Config, given string) (
 		st.Ready = &ok
 	}
 	return st, nil
+}
+
+// Elsewhere describes readiness when another driver is selected, where cua-driver probes and macOS grants do not apply. A nil problem
+// means the driver was found and ready reports whether it can run.
+func Elsewhere(name, title string, ready bool, problem error) *Status {
+	st := &Status{Platform: runtime.GOOS, PlatformSupported: true, Checks: []Probe{}}
+	if problem != nil {
+		text := problem.Error()
+		st.Error = &text
+		return st
+	}
+	version := title + " (driver " + name + ")"
+	st.Installed, st.Version, st.Ready = true, &version, &ready
+	return st
+}
+
+// StatusJSON formats st as indented JSON with sorted keys.
+func StatusJSON(st *Status) (string, error) {
+	return sortedJSON(st)
 }
 
 // doctorProbes runs cua-driver doctor --json and returns its ok flag, probes, and whether output was valid.
@@ -159,20 +163,8 @@ func staleGrantHint(missing ...string) string {
 		strings.Join(resets, " && ") + ", then use Grant in /computer."
 }
 
-// unknownProvider reports an unsupported backend error via say and returns exit code 2, true if handled.
-func unknownProvider(cfg *config.Config, say Say) (int, bool) {
-	if err := Unknown(cfg); err != nil {
-		say(err.Error(), Bad)
-		return 2, true
-	}
-	return 0, false
-}
-
 // StatusCommand prints driver installation, contract status, and Linux daemon socket state.
 func (d *Driver) StatusCommand(ctx context.Context, cfg *config.Config, say Say) (int, error) {
-	if code, ended := unknownProvider(cfg, say); ended {
-		return code, nil
-	}
 	binary, err := d.Command(cfg, "")
 	if err != nil {
 		return 0, err
@@ -284,11 +276,6 @@ func system(goos string) string {
 
 // PermissionsCommand writes JSON permission status to out or prints a human-readable checklist.
 func (d *Driver) PermissionsCommand(ctx context.Context, cfg *config.Config, say Say, out io.Writer, asJSON bool) (int, error) {
-	if !asJSON {
-		if code, ended := unknownProvider(cfg, say); ended {
-			return code, nil
-		}
-	}
 	st, err := d.Status(ctx, cfg, "")
 	if err != nil {
 		return 0, err
@@ -384,9 +371,6 @@ func sortedJSON(v any) (string, error) {
 
 // GrantCommand prompts macOS for Accessibility and Screen Recording permissions for CuaDriver.
 func (d *Driver) GrantCommand(ctx context.Context, cfg *config.Config, say Say, out, errOut io.Writer) (int, error) {
-	if code, ended := unknownProvider(cfg, say); ended {
-		return code, nil
-	}
 	if !darwin {
 		say("Only macOS requires explicit OS permissions for computer use.", Plain)
 		return 64, nil

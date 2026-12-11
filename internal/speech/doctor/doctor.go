@@ -100,9 +100,13 @@ func (c checks) wake(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	case engine.Supported != nil && !engine.Supported(c.speech):
 		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " has no build for this computer, so wake word detection is unavailable",
 			Key: "unsupported", Fix: "Pick another wake word engine in /wake."}}, nil
-	case engine.Key && strings.TrimSpace(cfg.Getenv(speechconfig.AccessKeyEnv)) == "":
+	case engine.KeyEnv != "" && strings.TrimSpace(cfg.Getenv(engine.KeyEnv)) == "":
+		fix := "Set " + engine.KeyEnv + " in /wake."
+		if engine.KeyLink != "" {
+			fix += " Get an access key at " + engine.KeyLink + "."
+		}
 		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " is missing an access key, so wake word detection is unavailable", Key: "key",
-			Fix: "Set " + speechconfig.AccessKeyEnv + " in /wake. Picovoice offers a free key at https://console.picovoice.ai."}}, nil
+			Fix: fix}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: engine.Title + " is ready for wake word detection"}}, nil
 }

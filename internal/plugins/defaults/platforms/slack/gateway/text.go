@@ -45,8 +45,9 @@ func truthy(value any) bool {
 	return held
 }
 
-// said builds incoming message text from its primary mrkdwn, non-duplicate rich blocks, pruned Block Kit JSON, and previews.
-func said(m posted, self string) string {
+// said builds incoming message text from its primary mrkdwn, non-duplicate rich blocks, pruned Block Kit JSON, previews, and the
+// forwarded or linked messages it shares. own lists every bot user ID this app posts as.
+func said(m posted, self string, own []string) string {
 	text := m.Text
 	if extra := strings.TrimSpace(fresh(m.Blocks, text, self)); extra != "" {
 		text = strings.TrimSpace(strings.TrimSpace(text) + "\n" + extra)
@@ -54,11 +55,11 @@ func said(m posted, self string) string {
 	if payload := payloadOf(m.Blocks, besideBudget); payload != "" {
 		text = strings.TrimSpace(strings.TrimSpace(text) + "\n\n" + payload)
 	}
-	return previewed(text, m.Attachments)
+	return withShared(previewed(text, m.Attachments), m.Attachments, own)
 }
 
-// recounted formats a historical message with block text, previews, block URLs, file markers, and reactions.
-func recounted(m posted, self string) string {
+// recounted formats a historical message with block text, previews, shared messages, block URLs, file markers, and reactions.
+func recounted(m posted, self string, own []string) string {
 	text := strings.TrimSpace(m.Text)
 	if self != "" {
 		text = strings.TrimSpace(strings.ReplaceAll(text, "<@"+self+">", ""))
@@ -83,7 +84,7 @@ func recounted(m posted, self string) string {
 			}
 		}
 	}
-	if previews := strings.TrimSpace(attachmentText(m.Attachments)); previews != "" && unseen(previews, text) {
+	if previews := strings.TrimSpace(attachmentText(m.Attachments, own, text)); previews != "" && unseen(previews, text) {
 		extras = append(extras, previews)
 	}
 	if len(m.Blocks) > 0 {
@@ -349,12 +350,13 @@ func cellText(cell any) string {
 	return strings.TrimSpace(strings.Join(words, " "))
 }
 
-// attachmentText extracts text from link previews and forwarded attachments, excluding Slack message unfurls.
-func attachmentText(attachments []any) string {
-	var lines []string
+// attachmentText extracts text from forwarded and linked messages first, under the same budget and deduplication against seen as
+// incoming messages, then from link previews and alert attachments. Other message unfurls echo the bot's own posts and are skipped.
+func attachmentText(attachments []any, own []string, seen string) string {
+	lines := sharedSections(attachments, own, seen)
 	for _, raw := range attachments {
 		attachment := object(raw)
-		if attachment == nil || truthy(attachment["is_msg_unfurl"]) {
+		if attachment == nil || truthy(attachment["is_msg_unfurl"]) || forward(attachment) {
 			continue
 		}
 		var found []string
@@ -384,13 +386,14 @@ func attachmentText(attachments []any) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// previewed appends non-message link previews and forwarded attachments to text within besideBudget.
+// previewed appends link previews and alert attachments to text within besideBudget. Message unfurls and forwards are left to
+// withShared.
 func previewed(text string, attachments []any) string {
 	budget := besideBudget
 	var sections []string
 	for _, raw := range attachments {
 		attachment := object(raw)
-		if attachment == nil || truthy(attachment["is_msg_unfurl"]) {
+		if attachment == nil || truthy(attachment["is_msg_unfurl"]) || forward(attachment) {
 			continue
 		}
 		title, address := str(attachment["title"]), str(attachment["title_link"])

@@ -33,6 +33,14 @@ func Register(registry *speech.Registry) {
 		Language:   func(job *speech.Job) string { return job.Text(config.Language, "") },
 		Limit:      limit,
 		Transcribe: transcribe,
+		Direct: func(ctx context.Context, job *speech.Job) speech.Route {
+			if key(job) == "" {
+				return speech.Relay("Groq needs an API key.")
+			}
+			ask := transcriber
+			ask.Fits = openaiservice.Speaking(job.Text(config.Language, ""))
+			return openaiservice.Hearing(ctx, job, catalog(job), ask)
+		},
 		Choices: []speech.Choices{speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 			if key(job) == "" {
 				return nil, speech.Misconfigured("Groq needs an API key to list its models. Set " + config.KeyEnv + " in your keys file.")

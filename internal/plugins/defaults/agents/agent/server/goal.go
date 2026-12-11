@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,7 +51,7 @@ type goalJudges struct{}
 
 func (goalJudges) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: agentconfig.GoalJudgeTask, Title: "Goal checks", About: "Model that checks after each reply whether a /goal target is complete",
-		Order: 65, Timeout: 60, Settings: []config.Setting{
+		Order: 65, Timeout: 30, Settings: []config.Setting{
 			{Key: agentconfig.GoalJudgeMaxTokens, Title: "Longest answer", About: "Maximum tokens the model may write for one check.", Default: judgeMaxTokens,
 				Counts: "tokens", Least: config.Num(1), Advanced: true},
 		}}}
@@ -116,6 +117,8 @@ type goalGate struct {
 	Attempts   int    `json:"attempts"`
 	ExitCode   *int   `json:"last_exit_code,omitempty"`
 	Tail       string `json:"last_output_tail,omitempty"`
+	// Frozen maps each frozen path, relative to the session folder, to the digest taken when the gate was added (frozen.go).
+	Frozen map[string]string `json:"frozen,omitempty"`
 }
 
 // goalState persists a session's goal progress, wait state, contract, and quality gates.
@@ -277,6 +280,8 @@ func (a *Agent) swapGoal(ctx context.Context, r *run, read, g *goalState) error 
 		g.read = g.Updated
 	}
 	a.changed(r)
+	// The control snapshot is read outside the goal lock, after this write is visible.
+	a.aside(func() { a.controlled(r) })
 	return nil
 }
 
@@ -334,7 +339,8 @@ func goalProto(session *sessionsv1.Session, g *goalState) *agentv1.Goal {
 		out.Updated = timestamppb.New(g.Updated)
 	}
 	for _, gate := range g.Gates {
-		shown := &agentv1.GoalGate{Command: gate.Command, Attempts: int32(gate.Attempts), MaxRetries: int32(gate.MaxRetries)}
+		shown := &agentv1.GoalGate{Command: gate.Command, Attempts: int32(gate.Attempts), MaxRetries: int32(gate.MaxRetries),
+			Frozen: slices.Sorted(maps.Keys(gate.Frozen))}
 		if gate.ExitCode != nil {
 			shown.ExitCode = new(int32(*gate.ExitCode))
 		}
@@ -672,20 +678,41 @@ func gateLines(g *goalState) string {
 		case gate.ExitCode != nil:
 			status = fmt.Sprintf(", failing (exit code %d, attempt %d of %d)", *gate.ExitCode, gate.Attempts, gate.MaxRetries)
 		}
+		if len(gate.Frozen) > 0 {
+			status = " (frozen: " + strings.Join(slices.Sorted(maps.Keys(gate.Frozen)), ", ") + ")" + status
+		}
 		lines = append(lines, fmt.Sprintf("%d. `%s`%s", i+1, gate.Command, status))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// addGate appends a quality gate command to the session's goal.
-func (a *Agent) addGate(ctx context.Context, r *run, command string) (string, error) {
+// addGate appends a quality gate command to the session's goal. Every path in freeze is hashed now, where the gate runs, and a later
+// change to any of them fails the gate (frozen.go).
+func (a *Agent) addGate(ctx context.Context, r *run, command string, freeze []string) (string, error) {
 	if command = strings.TrimSpace(command); command == "" {
 		return "", errors.New("Enter a command that must pass, such as go test ./...")
 	}
+	if err := gateAdmits(ctx); err != nil {
+		return "", err
+	}
+	var frozen map[string]string
+	if len(freeze) > 0 {
+		paths, err := frozenNames(freeze)
+		if err != nil {
+			return "", err
+		}
+		if frozen, err = a.frozenDigests(ctx, r, paths, true); err != nil {
+			return "", err
+		}
+	}
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
-		g.Gates = append(g.Gates, goalGate{Command: command, Timeout: int(gateTimeout / time.Second), MaxRetries: gateRetries})
-		return fmt.Sprintf("Quality gate added: `%s`. It must pass before the goal completes (%d attempts max, %s timeout per run).", command,
-			gateRetries, strs.Span(gateTimeout)), goalNext{}, nil
+		g.Gates = append(g.Gates, goalGate{Command: command, Timeout: int(gateTimeout / time.Second), MaxRetries: gateRetries, Frozen: frozen})
+		said := fmt.Sprintf("Quality gate added: `%s`. It must pass before the goal completes (%d attempts max, %s timeout per run).", command,
+			gateRetries, strs.Span(gateTimeout))
+		if len(frozen) > 0 {
+			said += " Frozen: " + strings.Join(slices.Sorted(maps.Keys(frozen)), ", ") + ". Any change to them fails the gate."
+		}
+		return said, goalNext{}, nil
 	})
 	return note, err
 }
@@ -742,6 +769,9 @@ func (a *Agent) removeSubgoal(ctx context.Context, r *run, n int) (string, error
 func (a *Agent) clearSubgoals(ctx context.Context, r *run) (string, error) {
 	note, _, err := a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		n := len(g.Subgoals)
+		if n == 0 {
+			return "The goal has no subgoals to clear.", goalNext{}, nil
+		}
 		g.Subgoals = nil
 		return "Removed " + strs.Count(n, "subgoal") + ".", goalNext{}, nil
 	})
@@ -797,13 +827,14 @@ func (a *Agent) Gates(ctx context.Context, id string) (string, error) {
 	return a.readGoal(ctx, id, func(_ *run, g *goalState) string { return gateLines(g) })
 }
 
-// Subgoals returns the numbered list of subgoals for the session's goal.
+// Subgoals returns the status of the session's goal followed by the numbered list of its subgoals.
 func (a *Agent) Subgoals(ctx context.Context, id string) (string, error) {
-	return a.readGoal(ctx, id, func(_ *run, g *goalState) string {
-		if len(g.Subgoals) == 0 {
-			return "The goal has no subgoals. Add a subgoal with /subgoal followed by a criterion."
+	return a.readGoal(ctx, id, func(r *run, g *goalState) string {
+		lines := "The goal has no subgoals. Add a subgoal with /goal add followed by a criterion."
+		if len(g.Subgoals) > 0 {
+			lines = subgoalLines(g.Subgoals, "")
 		}
-		return subgoalLines(g.Subgoals, "")
+		return a.goalStatus(r, g) + "\n\n" + lines
 	})
 }
 
@@ -842,8 +873,8 @@ func (a *Agent) ClearSubgoals(ctx context.Context, id string) (string, *agentv1.
 	return a.onPart(ctx, id, func(r *run) (string, error) { return a.clearSubgoals(ctx, r) })
 }
 
-func (a *Agent) AddGate(ctx context.Context, id, command string) (string, *agentv1.Goal, error) {
-	return a.onPart(ctx, id, func(r *run) (string, error) { return a.addGate(ctx, r, command) })
+func (a *Agent) AddGate(ctx context.Context, id, command string, freeze []string) (string, *agentv1.Goal, error) {
+	return a.onPart(ctx, id, func(r *run) (string, error) { return a.addGate(ctx, r, command, freeze) })
 }
 
 func (a *Agent) RemoveGate(ctx context.Context, id string, n int) (string, *agentv1.Goal, error) {
@@ -954,7 +985,7 @@ func (s *service) AddGate(ctx context.Context, request *agentv1.AddGateRequest) 
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	said, goal, err := s.agent.AddGate(ctx, request.GetSessionId(), request.GetCommand())
+	said, goal, err := s.agent.AddGate(ctx, request.GetSessionId(), request.GetCommand(), request.GetFreeze())
 	if err != nil {
 		return nil, refusal(err)
 	}

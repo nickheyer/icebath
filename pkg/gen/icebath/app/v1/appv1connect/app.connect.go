@@ -26,6 +26,16 @@ const (
 const (
 	// AppServiceSkinsProcedure is the procedure name of the AppService's Skins RPC.
 	AppServiceSkinsProcedure = "/icebath.app.v1.AppService/Skins"
+	// AppServiceWatchSkinsProcedure is the procedure name of the AppService's WatchSkins RPC.
+	AppServiceWatchSkinsProcedure = "/icebath.app.v1.AppService/WatchSkins"
+	// AppServiceStylesProcedure is the procedure name of the AppService's Styles RPC.
+	AppServiceStylesProcedure = "/icebath.app.v1.AppService/Styles"
+	// AppServiceWearProcedure is the procedure name of the AppService's Wear RPC.
+	AppServiceWearProcedure = "/icebath.app.v1.AppService/Wear"
+	// AppServicePaintProcedure is the procedure name of the AppService's Paint RPC.
+	AppServicePaintProcedure = "/icebath.app.v1.AppService/Paint"
+	// AppServiceTipsProcedure is the procedure name of the AppService's Tips RPC.
+	AppServiceTipsProcedure = "/icebath.app.v1.AppService/Tips"
 )
 
 var (
@@ -36,12 +46,61 @@ var (
 			Procedure:  AppServiceSkinsProcedure,
 		}
 	})
+	appServiceWatchSkinsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_app_v1_app_proto.Services().ByName("AppService").Methods().ByName("WatchSkins"),
+			Procedure:  AppServiceWatchSkinsProcedure,
+		}
+	})
+	appServiceStylesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_app_v1_app_proto.Services().ByName("AppService").Methods().ByName("Styles"),
+			Procedure:  AppServiceStylesProcedure,
+		}
+	})
+	appServiceWearSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_app_v1_app_proto.Services().ByName("AppService").Methods().ByName("Wear"),
+			Procedure:  AppServiceWearProcedure,
+		}
+	})
+	appServicePaintSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_app_v1_app_proto.Services().ByName("AppService").Methods().ByName("Paint"),
+			Procedure:  AppServicePaintProcedure,
+		}
+	})
+	appServiceTipsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_app_v1_app_proto.Services().ByName("AppService").Methods().ByName("Tips"),
+			Procedure:  AppServiceTipsProcedure,
+		}
+	})
 )
 
 // AppServiceClient is a client for the icebath.app.v1.AppService service.
 type AppServiceClient interface {
 	// Returns custom color themes from the profile's skins directory.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
+	// Streams the profile's skin files once at the start and again each time a skin file is added, changed or removed, so every
+	// window repaints when one window or an editor changes a style.
+	WatchSkins(context.Context, *v1.WatchSkinsRequest) (AppServiceWatchSkinsClientStream, error)
+	// Lists every style the profile can wear: the built-in styles, the profile's own style files and the styles bundled by enabled
+	// extensions, marking the active one.
+	Styles(context.Context, *v1.StylesRequest) (*v1.StylesResponse, error)
+	// Makes a style the profile's active style after checking that the profile can wear it.
+	Wear(context.Context, *v1.WearRequest) (*v1.WearResponse, error)
+	// Sets one color of a style. A profile style file is edited in place and keeps everything else it holds; a built-in or
+	// extension style is first copied into an editable profile style named "<style>-custom", which becomes the active style.
+	Paint(context.Context, *v1.PaintRequest) (*v1.PaintResponse, error)
+	// Returns the startup tips and the example prompts of an empty message box in the caller's language, optionally only the tips that
+	// hold outside the terminal window.
+	Tips(context.Context, *v1.TipsRequest) (*v1.TipsResponse, error)
 }
 
 // NewAppServiceClient constructs a client for the icebath.app.v1.AppService service. Multiple
@@ -50,10 +109,44 @@ func NewAppServiceClient(client *connect.Client) AppServiceClient {
 	return &appServiceClient{client: client}
 }
 
+// AppServiceWatchSkinsClientStream is the client stream for the AppService's WatchSkins RPC.
+type AppServiceWatchSkinsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s AppServiceWatchSkinsClientStream) Receive() (*v1.SkinsResponse, error) {
+	var res v1.SkinsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s AppServiceWatchSkinsClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // AppServiceHandler is an implementation of the icebath.app.v1.AppService service.
 type AppServiceHandler interface {
 	// Returns custom color themes from the profile's skins directory.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
+	// Streams the profile's skin files once at the start and again each time a skin file is added, changed or removed, so every
+	// window repaints when one window or an editor changes a style.
+	WatchSkins(context.Context, *v1.WatchSkinsRequest, AppServiceWatchSkinsServerStream) error
+	// Lists every style the profile can wear: the built-in styles, the profile's own style files and the styles bundled by enabled
+	// extensions, marking the active one.
+	Styles(context.Context, *v1.StylesRequest) (*v1.StylesResponse, error)
+	// Makes a style the profile's active style after checking that the profile can wear it.
+	Wear(context.Context, *v1.WearRequest) (*v1.WearResponse, error)
+	// Sets one color of a style. A profile style file is edited in place and keeps everything else it holds; a built-in or
+	// extension style is first copied into an editable profile style named "<style>-custom", which becomes the active style.
+	Paint(context.Context, *v1.PaintRequest) (*v1.PaintResponse, error)
+	// Returns the startup tips and the example prompts of an empty message box in the caller's language, optionally only the tips that
+	// hold outside the terminal window.
+	Tips(context.Context, *v1.TipsRequest) (*v1.TipsResponse, error)
 }
 
 // RegisterAppServiceHandler registers svc as the icebath.app.v1.AppService implementation on
@@ -62,7 +155,27 @@ func RegisterAppServiceHandler(server *connect.Server, svc AppServiceHandler) {
 	adapter := appServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: appServiceSkinsSpec(), Handler: adapter.skins},
+		connect.Method{Spec: appServiceWatchSkinsSpec(), Handler: adapter.watchSkins},
+		connect.Method{Spec: appServiceStylesSpec(), Handler: adapter.styles},
+		connect.Method{Spec: appServiceWearSpec(), Handler: adapter.wear},
+		connect.Method{Spec: appServicePaintSpec(), Handler: adapter.paint},
+		connect.Method{Spec: appServiceTipsSpec(), Handler: adapter.tips},
 	)
+}
+
+// AppServiceWatchSkinsServerStream is the server stream for the AppService's WatchSkins RPC.
+type AppServiceWatchSkinsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s AppServiceWatchSkinsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s AppServiceWatchSkinsServerStream) Send(res *v1.SkinsResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedAppServiceHandler returns CodeUnimplemented from all methods.
@@ -70,6 +183,26 @@ type UnimplementedAppServiceHandler struct{}
 
 func (UnimplementedAppServiceHandler) Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.app.v1.AppService.Skins is not implemented")
+}
+
+func (UnimplementedAppServiceHandler) WatchSkins(context.Context, *v1.WatchSkinsRequest, AppServiceWatchSkinsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.app.v1.AppService.WatchSkins is not implemented")
+}
+
+func (UnimplementedAppServiceHandler) Styles(context.Context, *v1.StylesRequest) (*v1.StylesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.app.v1.AppService.Styles is not implemented")
+}
+
+func (UnimplementedAppServiceHandler) Wear(context.Context, *v1.WearRequest) (*v1.WearResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.app.v1.AppService.Wear is not implemented")
+}
+
+func (UnimplementedAppServiceHandler) Paint(context.Context, *v1.PaintRequest) (*v1.PaintResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.app.v1.AppService.Paint is not implemented")
+}
+
+func (UnimplementedAppServiceHandler) Tips(context.Context, *v1.TipsRequest) (*v1.TipsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.app.v1.AppService.Tips is not implemented")
 }
 
 type appServiceClient struct {
@@ -84,6 +217,46 @@ func (c *appServiceClient) Skins(ctx context.Context, req *v1.SkinsRequest) (*v1
 	return &res, nil
 }
 
+func (c *appServiceClient) WatchSkins(ctx context.Context, req *v1.WatchSkinsRequest) (AppServiceWatchSkinsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, appServiceWatchSkinsSpec(), req)
+	if err != nil {
+		return AppServiceWatchSkinsClientStream{}, err
+	}
+	return AppServiceWatchSkinsClientStream{stream: stream}, nil
+}
+
+func (c *appServiceClient) Styles(ctx context.Context, req *v1.StylesRequest) (*v1.StylesResponse, error) {
+	var res v1.StylesResponse
+	if err := c.client.CallUnary(ctx, appServiceStylesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *appServiceClient) Wear(ctx context.Context, req *v1.WearRequest) (*v1.WearResponse, error) {
+	var res v1.WearResponse
+	if err := c.client.CallUnary(ctx, appServiceWearSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *appServiceClient) Paint(ctx context.Context, req *v1.PaintRequest) (*v1.PaintResponse, error) {
+	var res v1.PaintResponse
+	if err := c.client.CallUnary(ctx, appServicePaintSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *appServiceClient) Tips(ctx context.Context, req *v1.TipsRequest) (*v1.TipsResponse, error) {
+	var res v1.TipsResponse
+	if err := c.client.CallUnary(ctx, appServiceTipsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type appServiceHandler struct{ svc AppServiceHandler }
 
 func (h appServiceHandler) skins(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -92,6 +265,62 @@ func (h appServiceHandler) skins(ctx context.Context, _ connect.Spec, stream con
 		return err
 	}
 	res, err := h.svc.Skins(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h appServiceHandler) watchSkins(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchSkinsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchSkins(ctx, &req, AppServiceWatchSkinsServerStream{stream: stream})
+}
+
+func (h appServiceHandler) styles(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StylesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Styles(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h appServiceHandler) wear(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WearRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Wear(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h appServiceHandler) paint(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PaintRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Paint(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h appServiceHandler) tips(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TipsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Tips(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -51,8 +51,9 @@ const (
 	videos = "Videos"
 )
 
-func Register(registry *tools.Registry, services *generation.Generation, t *terminal.Terminal) {
-	registry.Register(&registrant{services: services, terminal: t, journal: &tools.Journal{Name: "image_tools"}, guard: registry})
+// Register adds the generation tools; journal is shared with the GenerateService so client requests land in the same debug log.
+func Register(registry *tools.Registry, services *generation.Generation, t *terminal.Terminal, journal *tools.Journal) {
+	registry.Register(&registrant{services: services, terminal: t, journal: journal, guard: registry})
 }
 
 func (r *registrant) Tools() []tools.Def {
@@ -62,6 +63,8 @@ func (r *registrant) Tools() []tools.Def {
 			Subject: "prompt",
 			Schema:  imageSchema(),
 			Dynamic: r.imageSchema,
+			// Source images, the upscale pass and creative controls are advertised only for services that take them.
+			Accepts: slices.Concat([]string{"image_url", "reference_image_urls", "upscale"}, generation.Controls),
 			Handler: r.image,
 			Check:   func(env *tools.Env) bool { return r.ready(env.Config, generation.Image) },
 			Lacks:   func(*tools.Env) string { return "Requires a configured image service." },
@@ -92,8 +95,10 @@ func (r *registrant) Tools() []tools.Def {
 		{
 			Name: Video, Toolset: "video_gen", Title: "Video", About: "Generate a video from a description or image", Group: videos,
 			Icon: tools.IconWrite, Subject: "prompt",
-			Schema:    videoSchema(),
-			Dynamic:   r.videoSchema,
+			Schema:  videoSchema(),
+			Dynamic: r.videoSchema,
+			// Edit and extend arguments are refused by the handler with guidance; the rest are advertised only for services that take them.
+			Accepts:   []string{"operation", "video_url", "image_url", "reference_image_urls", "negative_prompt", "audio", "seed", "upscale"},
 			Handler:   r.video,
 			Check:     r.videoOffered,
 			Lacks:     func(*tools.Env) string { return "Requires a configured video service." },
@@ -107,8 +112,7 @@ func (r *registrant) Tools() []tools.Def {
 
 // ready reports whether the active service for kind is configured.
 func (r *registrant) ready(cfg *config.Config, kind generation.Kind) bool {
-	service, err := r.services.Active(cfg, kind)
-	return err == nil && service.Set(cfg)
+	return r.services.Ready(cfg, kind)
 }
 
 // videoOffered reports whether video generation is enabled and its active service is configured.
@@ -239,44 +243,21 @@ func (r *registrant) image(ctx context.Context, call *tools.Call) string {
 	if on, ok := args["upscale"].(bool); ok {
 		request.Upscale = &on
 	}
-	service, err := r.services.Active(cfg, generation.Image)
-	if err != nil {
-		kind := "no_provider_configured"
-		var unregistered *generation.Unregistered
-		if errors.As(err, &unregistered) {
-			kind = "provider_not_registered"
-		}
-		return failure(generation.Image, err.Error(), kind, generation.Chosen(cfg, generation.Image))
-	}
-	request.Model = service.Model(cfg, generation.Image)
-	takes := service.Images.Takes(cfg)
-	for _, name := range generation.Controls {
-		if value, ok := args[name]; ok && slices.Contains(takes.Controls, name) {
-			if request.Controls == nil {
-				request.Controls = map[string]any{}
-			}
-			request.Controls[name] = value
-		}
-	}
-	// Validate service-specific arguments against the declared schema.
-	given := map[string]any{}
-	for name := range takes.Properties() {
-		if value, ok := args[name]; ok {
-			given[name] = value
-		}
-	}
-	if request.Arguments, err = takes.Checked(service.Title, given); err != nil {
-		return failure(generation.Image, err.Error(), "invalid_request", service.Name)
-	}
 	started := time.Now()
-	result := service.Images.Generate(ctx, r.job(call), request)
-	if result.Provider == "" {
-		result.Provider = service.Name
-	}
+	drawn := r.services.Draw(ctx, r.job(call), request, args)
+	result, request := drawn.Result, drawn.Request
 	envelope := result.Envelope(generation.Image)
+	generated := 0
+	if result.OK {
+		generated = 1
+	}
+	call.Note("generation_time", time.Since(started).Seconds())
+	call.Note("success", result.OK)
+	call.Note("images_generated", generated)
 	if result.OK {
 		kept := cmp.Or(result.Copy, result.Media)
 		r.shown(call, envelope, "image", kept)
+		r.made(call, kept)
 		call.Display = tools.ThumbnailFile(kept)
 		log.Info().Msgf("Generated image via %s (%s) in %.1fs", result.Provider, result.Model, time.Since(started).Seconds())
 	} else {
@@ -353,6 +334,7 @@ func (r *registrant) upscale(ctx context.Context, call *tools.Call) string {
 	if result.OK {
 		kept := cmp.Or(result.Copy, result.Media)
 		r.shown(call, envelope, "image", kept)
+		r.made(call, kept)
 		call.Display = tools.ThumbnailFile(kept)
 		log.Info().Msgf("Upscaled image %dx via %s in %.1fs", factor, result.Provider, time.Since(started).Seconds())
 	} else {
@@ -370,6 +352,14 @@ func (r *registrant) shown(call *tools.Call, envelope map[string]any, field, med
 	}
 	if visible := call.Env.Visible(media); visible != "" && visible != media {
 		envelope["host_"+field], envelope["agent_visible_"+field] = media, visible
+	}
+}
+
+// made records media, a generated file kept on this computer, as made for the person, so a chat sends it when the reply does not. A
+// result that is only an address elsewhere is no file to send.
+func (r *registrant) made(call *tools.Call, media string) {
+	if filepath.IsAbs(media) {
+		call.Made = append(call.Made, media)
 	}
 }
 
@@ -436,6 +426,7 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 	envelope := result.Envelope(generation.Video)
 	if result.OK {
 		r.shown(call, envelope, "video", result.Media)
+		r.made(call, result.Media)
 	} else {
 		log.Warn().Msgf("video_gen provider '%s' failed: %s", service.Name, result.Error)
 	}

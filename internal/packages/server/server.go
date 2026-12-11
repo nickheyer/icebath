@@ -45,6 +45,8 @@ type stream struct {
 	send     func(*packagesv1.Event) error
 	terminal *packagesv1.Terminal
 	err      error
+	// Value the job produced, sent in the final Done event.
+	result string
 }
 
 func (r *stream) Line(text string, tone packages.Tone) {
@@ -65,7 +67,7 @@ func (r *stream) Terminal() (bool, int) {
 
 // finish sends the final Done event, translating known errors into user-facing messages.
 func (s *service) finish(r *stream, ok bool, err error) error {
-	done := &packagesv1.Done{Ok: ok}
+	done := &packagesv1.Done{Ok: ok, Result: r.result}
 	if err != nil {
 		message, known := s.packages.Failed(err)
 		if !known {
@@ -113,7 +115,7 @@ func (s *service) List(ctx context.Context, request *packagesv1.ListRequest) (*p
 	for _, p := range programs {
 		out.Programs = append(out.Programs, &packagesv1.Program{Name: p.Name, Title: p.Title, About: p.About, Feature: p.Feature, State: states[p.Standing],
 			Unsupported: p.Unsupported, Python: p.Python, Version: p.Version, Pinned: p.Pinned, Build: p.Build, Optional: p.Optional, Default: p.Default,
-			Removed: p.Removed, NeededBy: p.NeededBy, Used: p.Used, Shared: p.Shared, Updated: p.Updated})
+			Removed: p.Removed, NeededBy: p.NeededBy, Used: p.Used, Shared: p.Shared, Updated: p.Updated, Provided: p.Provided})
 	}
 	return out, nil
 }
@@ -131,7 +133,8 @@ func (s *service) refusal(err error) error {
 
 func (s *service) Install(ctx context.Context, request *packagesv1.InstallRequest, out packagesv1connect.PackageServiceInstallServerStream) error {
 	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
-		return s.packages.Install(ctx, cfg, packages.InstallArgs{Names: request.GetNames()}, r)
+		return s.packages.Install(ctx, cfg, packages.InstallArgs{Names: request.GetNames(), Without: request.GetWithout(), Target: request.GetTarget(),
+			Trust: request.GetTrust()}, r)
 	})
 }
 
@@ -156,7 +159,7 @@ func (s *service) Updates(ctx context.Context, request *packagesv1.UpdatesReques
 	if err != nil {
 		return nil, s.refusal(err)
 	}
-	out := &packagesv1.UpdatesResponse{Sets: plan.Sets, Environments: plan.Environments, Node: plan.Node}
+	out := &packagesv1.UpdatesResponse{Sets: plan.Sets, Environments: plan.Environments, Node: plan.Node, Held: plan.Held}
 	for _, newer := range plan.Packages {
 		out.Programs = append(out.Programs, &packagesv1.Newer{Name: newer.Name, Pinned: newer.Pinned, Newest: newer.Newest, Rebuilt: newer.Rebuilt,
 			Failure: newer.Failure})
@@ -228,6 +231,87 @@ func (s *service) History(ctx context.Context, request *packagesv1.HistoryReques
 			run.Steps = append(run.Steps, &packagesv1.Step{Name: step.Name, Ok: step.OK, Detail: step.Detail, Log: step.Log, At: timestamppb.New(step.At)})
 		}
 		out.Runs = append(out.Runs, run)
+	}
+	return out, nil
+}
+
+// verdicts maps internal verification verdicts to protobuf enum values.
+var verdicts = map[packages.Verdict]packagesv1.Verdict{
+	packages.VerifiedOK:          packagesv1.Verdict_VERDICT_OK,
+	packages.VerifiedAbsent:      packagesv1.Verdict_VERDICT_ABSENT,
+	packages.VerifiedOutdated:    packagesv1.Verdict_VERDICT_OUTDATED,
+	packages.VerifiedBroken:      packagesv1.Verdict_VERDICT_BROKEN,
+	packages.VerifiedTampered:    packagesv1.Verdict_VERDICT_TAMPERED,
+	packages.VerifiedUnreadable:  packagesv1.Verdict_VERDICT_UNREADABLE,
+	packages.VerifiedUnsupported: packagesv1.Verdict_VERDICT_UNSUPPORTED,
+	packages.VerifiedProvided:    packagesv1.Verdict_VERDICT_PROVIDED,
+	packages.VerifiedStaged:      packagesv1.Verdict_VERDICT_STAGED,
+}
+
+// Verify checks installed programs against the lockfile and their recorded digests, and checks or repairs the shared uv cache.
+func (s *service) Verify(ctx context.Context, request *packagesv1.VerifyRequest) (*packagesv1.VerifyResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	found, err := s.packages.Verify(ctx, cfg, request.GetRepair())
+	if err != nil {
+		return nil, s.refusal(err)
+	}
+	out := &packagesv1.VerifyResponse{Cache: found.Cache, Corrupt: found.Corrupt, Repaired: found.Repaired, CacheError: found.CacheError, Ok: found.OK}
+	for _, p := range found.Programs {
+		out.Programs = append(out.Programs, &packagesv1.Verified{Name: p.Name, Verdict: verdicts[p.Verdict], Version: p.Version, Detail: p.Detail,
+			Optional: p.Optional})
+	}
+	return out, nil
+}
+
+// Environment prepares or reuses a named isolated Python environment and returns its interpreter in the final event.
+func (s *service) Environment(ctx context.Context, request *packagesv1.EnvironmentRequest, out packagesv1connect.PackageServiceEnvironmentServerStream) error {
+	if strings.TrimSpace(request.GetName()) == "" {
+		return connect.NewError(connect.CodeInvalidArgument, "Give the environment a name.")
+	}
+	if request.GetProject() == "" && len(request.GetSets()) == 0 && len(request.GetRequirements()) == 0 {
+		return connect.NewError(connect.CodeInvalidArgument, "Give the Python sets, requirements, or locked project the environment installs.")
+	}
+	return s.run(ctx, request.GetProfile(), request.GetTerminal(), out.Send, func(cfg *config.Config, r *stream) (bool, error) {
+		python, err := s.packages.Environment(ctx, cfg, packages.EnvironmentOptions{Name: request.GetName(), Sets: request.GetSets(),
+			Requirements: request.GetRequirements(), Project: request.GetProject(), Extras: request.GetExtras(), Groups: request.GetGroups(), Explicit: true,
+			Report: r})
+		if err != nil {
+			return false, err
+		}
+		r.result = python
+		r.Line("Python environment "+request.GetName()+" is ready at "+python+".", packages.ToneGood)
+		return true, nil
+	})
+}
+
+// founds maps internal resolution outcomes to protobuf enum values.
+var founds = map[packages.Found]packagesv1.Found{
+	packages.FoundMissing:  packagesv1.Found_FOUND_MISSING,
+	packages.FoundExplicit: packagesv1.Found_FOUND_EXPLICIT,
+	packages.FoundPath:     packagesv1.Found_FOUND_PATH,
+	packages.FoundStore:    packagesv1.Found_FOUND_STORE,
+	packages.FoundKnownDir: packagesv1.Found_FOUND_KNOWN_DIR,
+}
+
+// Resolve reports where a command resolves for the profile and every place checked.
+func (s *service) Resolve(ctx context.Context, request *packagesv1.ResolveRequest) (*packagesv1.ResolveResponse, error) {
+	if strings.TrimSpace(request.GetCommand()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Give a command to resolve.")
+	}
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	found, err := s.packages.Resolve(cfg, request.GetCommand(), request.GetProgram())
+	if err != nil {
+		return nil, s.refusal(err)
+	}
+	out := &packagesv1.ResolveResponse{Found: founds[found.Found], Path: found.Path()}
+	for _, c := range found.Candidates {
+		out.Candidates = append(out.Candidates, &packagesv1.Candidate{Value: c.Value, Source: c.Source, Present: c.Present, Excluded: c.Excluded})
 	}
 	return out, nil
 }

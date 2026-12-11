@@ -32,6 +32,7 @@ func (s served) Routes() []api.Route {
 	return []api.Route{
 		{Name: "bots_list", Method: http.MethodGet, Path: "/api/bots", Handle: s.answer(s.rolling)},
 		{Name: "bots_messages", Method: http.MethodGet, Path: "/api/bots/messages", Handle: s.answer(s.listing)},
+		{Name: "bots_deliveries", Method: http.MethodGet, Path: "/api/bots/deliveries", Handle: s.answer(s.delivering)},
 		{Name: "bots_message", Method: http.MethodGet, Path: "/api/bots/messages/{id}", Handle: s.answer(s.reading)},
 		{Name: "bots_stop", Method: http.MethodPost, Path: "/api/bots/messages/{id}/stop", Handle: s.answer(s.stopping)},
 		{Name: "bots_send", Method: http.MethodPost, Path: "/api/bots/{bot}/messages", Handle: s.answer(s.sending)},
@@ -43,7 +44,7 @@ func (s served) Routes() []api.Route {
 // HTTP status codes mapped from relay refusal codes.
 var statuses = map[string]int{relay.CodeNoBot: http.StatusNotFound, relay.CodeNotFound: http.StatusNotFound,
 	relay.CodeTaken: http.StatusConflict, relay.CodeInvalid: http.StatusBadRequest, relay.CodeRefused: http.StatusConflict,
-	relay.CodeClosed: http.StatusServiceUnavailable, relay.CodeBusy: http.StatusServiceUnavailable}
+	relay.CodeClosed: http.StatusServiceUnavailable, relay.CodeBusy: http.StatusServiceUnavailable, relay.CodeDenied: http.StatusForbidden}
 
 // answer wraps a handler with profile scoping and JSON formatting for relay refusals.
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
@@ -116,11 +117,41 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 	if err != nil {
 		return err
 	}
+	states := s.verbs.States(r.Context(), found...)
 	receipts := make([]mail.Receipt, len(found))
 	for i, d := range found {
 		receipts[i] = d.Receipt()
+		receipts[i].State = states[d.ID]
 	}
 	api.Write(w, http.StatusOK, map[string]any{"messages": receipts})
+	return nil
+}
+
+// delivering returns the unsettled messages a bot sent to its local teammates and what each teammate is doing with them.
+func (s served) delivering(w http.ResponseWriter, r *http.Request, from server.From) error {
+	bot, rows, err := s.verbs.Deliveries(r.Context(), from, strings.TrimSpace(r.URL.Query().Get("bot")))
+	if err != nil {
+		return err
+	}
+	type row struct {
+		ID           string  `json:"delivery_id"`
+		Target       string  `json:"target"`
+		TargetHandle string  `json:"target_handle"`
+		State        string  `json:"state"`
+		Since        float64 `json:"since"`
+		Preview      string  `json:"preview"`
+		WaitingOn    string  `json:"waiting_on,omitempty"`
+		Reason       string  `json:"reason,omitempty"`
+		Error        string  `json:"error,omitempty"`
+	}
+	out := make([]row, len(rows))
+	for i, waiting := range rows {
+		d := waiting.Delivery
+		out[i] = row{ID: d.ID, Target: d.Target, TargetHandle: mail.HandleOf(d.Target), State: waiting.State,
+			Since: float64(d.Updated.UnixMilli()) / 1000, Preview: waiting.Preview, WaitingOn: waiting.WaitingOn, Reason: waiting.Reason,
+			Error: waiting.Error}
+	}
+	api.Write(w, http.StatusOK, map[string]any{"sender": bot.Profile, "deliveries": out})
 	return nil
 }
 
@@ -134,7 +165,7 @@ func (s served) reading(w http.ResponseWriter, r *http.Request, from server.From
 	if err != nil {
 		return err
 	}
-	api.Write(w, http.StatusOK, found.Receipt())
+	api.Write(w, http.StatusOK, s.verbs.Receipt(r.Context(), found))
 	return nil
 }
 
@@ -152,7 +183,7 @@ func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.Fro
 	if err != nil {
 		return err
 	}
-	api.Write(w, http.StatusOK, stopped.Receipt())
+	api.Write(w, http.StatusOK, s.verbs.Receipt(r.Context(), stopped))
 	return nil
 }
 
@@ -179,7 +210,7 @@ func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From
 	if replayed {
 		status = http.StatusOK
 	}
-	api.Write(w, status, d.Receipt())
+	api.Write(w, status, s.verbs.Receipt(r.Context(), d))
 	return nil
 }
 
@@ -196,7 +227,7 @@ func (s served) settling(w http.ResponseWriter, r *http.Request, from server.Fro
 	if err != nil {
 		return err
 	}
-	api.Write(w, http.StatusOK, d.Receipt())
+	api.Write(w, http.StatusOK, s.verbs.Receipt(r.Context(), d))
 	return nil
 }
 
@@ -208,7 +239,7 @@ func (s served) commanding(w http.ResponseWriter, r *http.Request, from server.F
 	if err := api.Decode(w, r, &body); err != nil {
 		return err
 	}
-	said, ok, err := s.verbs.Run(r.Context(), server.From{Profile: from.Profile}, body.Words)
+	said, ok, err := s.verbs.Run(r.Context(), from, body.Words)
 	if err != nil {
 		said, ok = err.Error(), false
 	}

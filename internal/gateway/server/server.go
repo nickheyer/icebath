@@ -24,6 +24,7 @@ type host interface {
 	Platform(cfg *config.Config, name string) (gateway.Platform, bool)
 	Keep()
 	PlacesOf(ctx context.Context, profile string, platform gateway.Platform) []gateway.Place
+	ServesSessionsOnly() bool
 }
 
 type service struct {
@@ -78,7 +79,7 @@ func (s *service) List(ctx context.Context, request *gatewayv1.ListRequest) (*ga
 			if remedy := status.Remedy; remedy != nil {
 				app.Remedy = &gatewayv1.Remedy{Key: remedy.Key, State: remedy.State, Ask: remedy.Ask}
 			}
-			app.Account = strs.Filled(status.Identity.Name, status.Identity.ID)
+			app.Account, app.Webhook = strs.Filled(status.Identity.Name, status.Identity.ID), status.Webhook
 			if !status.Since.IsZero() {
 				app.Since = timestamppb.New(status.Since)
 			}
@@ -86,6 +87,7 @@ func (s *service) List(ctx context.Context, request *gatewayv1.ListRequest) (*ga
 				app.Next = timestamppb.New(status.Next)
 			}
 		}
+		s.pauseOf(cfg.Profile(), status, app)
 		response.Apps = append(response.Apps, app)
 	}
 	return response, nil
@@ -132,8 +134,10 @@ func (s *service) Chats(ctx context.Context, request *gatewayv1.ChatsRequest) (*
 	// Query chats only for the requested platform.
 	response := &gatewayv1.ChatsResponse{}
 	for _, place := range s.gateway.PlacesOf(ctx, cfg.Profile(), platform) {
-		response.Chats = append(response.Chats, &gatewayv1.Chat{Address: strings.TrimPrefix(place.Target, platform.Name+":"),
-			Title: place.Chat.Title, Kind: place.Chat.Kind, Home: place.Home})
+		chat := &gatewayv1.Chat{Address: strings.TrimPrefix(place.Target, platform.Name+":"),
+			Title: place.Chat.Title, Kind: place.Chat.Kind, Home: place.Home}
+		s.muteOf(cfg.Profile(), platform.Name, chat, place.Chat)
+		response.Chats = append(response.Chats, chat)
 	}
 	return response, nil
 }

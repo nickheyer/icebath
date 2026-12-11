@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -45,7 +46,7 @@ func (g *Gateway) started(ctx context.Context) {
 		}
 		names := []string{}
 		for _, platform := range g.Platforms(cfg) {
-			if Wanted(cfg, platform) {
+			if g.wanted(cfg, platform) {
 				names = append(names, platform.Name)
 			}
 		}
@@ -107,25 +108,34 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	if reaction.Removed {
 		return
 	}
-	// Send a brief ephemeral notice to the reacting user.
+	// Send a brief ephemeral notice to the reacting user, never to another bot, since in a room of bots it would become the next
+	// bot's input.
+	told := func(text string) {
+		if !message.From.Bot {
+			g.notice(ctx, link, r, text, message.From, true)
+		}
+	}
 	switch {
 	case id != "":
-		if refusal := g.settled(ctx, link, r, agent, session, message.From, id, choice); refusal != "" {
-			g.notice(ctx, link, r, refusal, message.From, true)
+		quiet := silenced(r, message.From, id)
+		if refusal := g.settled(ctx, link, r, agent, session, message.From, id, choice); refusal != "" && !quiet {
+			told(refusal)
 		}
 	case prompt && len(emojis) > 0:
-		g.notice(ctx, link, r, "Invalid reaction. React with "+strs.Or(emojis)+", or type an answer.",
-			message.From, true)
+		told("Invalid reaction. React with " + strs.Or(emojis) + ", or type an answer.")
 	case prompt:
-		g.notice(ctx, link, r, "Invalid reaction. Type an answer instead.", message.From, true)
+		told("Invalid reaction. Type an answer instead.")
 	case question && keyed && place < len(asking.Questions[at].Choices) && !asking.Questions[at].Multi:
+		if refusal := g.questionRefusal(link, r, message.From); refusal != "" {
+			told(refusal)
+			return
+		}
 		asked := asking.Questions[at]
 		if err := g.answered(ctx, link, r, agent, session, asking, asked, []string{asked.Choices[place]}); err != nil {
-			g.notice(ctx, link, r, strs.Full(err.Error()), message.From, true)
+			told(strs.Full(err.Error()))
 		}
 	case question:
-		g.notice(ctx, link, r, "Invalid reaction. React with an option keycap, or type its number.",
-			message.From, true)
+		told("Invalid reaction. React with an option keycap, or type its number.")
 	}
 }
 
@@ -188,7 +198,7 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 			// Omit directory-scoped project commands from the global menu; users can still type them directly.
 			if !slices.Contains(command.Off, link.Platform.Name) && len(command.Folders) == 0 {
 				add(Command{Name: command.Name, Aliases: command.Aliases, Usage: l.Copy("slash:"+command.Name+":usage", command.Usage),
-					Help: l.Copy("slash:"+command.Name+":help", command.Help), Steers: command.Steers})
+					Help: l.Copy("slash:"+command.Name+":help", command.Help), Steers: command.Steers, Skill: command.Skill})
 			}
 		}
 	}
@@ -198,6 +208,16 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 		add(command)
 	}
 	return out
+}
+
+// Menu returns the commands the gateway offers on the chat app named platform for cfg's profile, localized in the profile language,
+// exactly as it publishes them to command menus, or nil when no chat app has that name.
+func (g *Gateway) Menu(ctx context.Context, cfg *config.Config, platform string) []Command {
+	found, ok := g.Platform(cfg, platform)
+	if !ok {
+		return nil
+	}
+	return g.menu(&Link{Config: cfg, Platform: found}, g.language(ctx, cfg, "", Person{}))
 }
 
 // publish updates the platform command menu when the serialized command list changes.
@@ -223,6 +243,8 @@ func (g *Gateway) publish(ctx context.Context, link *Link) {
 		stamp.WriteString(command.Help)
 		stamp.WriteString("\x00")
 		stamp.WriteString(strconv.FormatBool(command.Steers))
+		stamp.WriteString("\x00")
+		stamp.WriteString(strconv.FormatBool(command.Skill))
 		stamp.WriteString("\x00")
 	}
 	link.mu.Lock()

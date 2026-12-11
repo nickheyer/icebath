@@ -1,0 +1,449 @@
+package tools
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The long-lived server patterns match a server name anywhere, so a command that only mentions one (`grep -rn uvicorn .`,
+// `ls node_modules/vite`, `npm install nodemon`) would be refused too. A command segment is excused when the word it executes is known to
+// treat its arguments as data, or when it is a bounded form of a server command. Everything else keeps the anywhere match: an unknown
+// wrapper (`direnv exec . uvicorn`) is still refused, so the closed set is the excuse list, never a launcher list. An excuse can only turn
+// a refusal into a run; nothing here refuses a command the patterns do not match.
+
+var (
+	// Separators between the segments of one command.
+	segmentSplit = regexp.MustCompile(`[;&|\n]+`)
+	// File descriptor redirects (`2>&1`, `&>log`), which are no separators.
+	fdRedirect = regexp.MustCompile(`\d*[<>]&(?:\d+|-)?|&>>?`)
+	// A redirect to /dev/null, which writes no file the next segment could run.
+	nullRedirect = regexp.MustCompile(`\d*>>?\s*/dev/null`)
+	// The end of a flag glued to a redirect or a closer (`-f>out.txt`, `--follow)`).
+	flagEnd = regexp.MustCompile(`[>)}]`)
+	// An environment assignment before a command.
+	envAssignment = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+	// A duration argument, as sleep and timeout take one.
+	durationWord = regexp.MustCompile(`^\d+(?:\.\d+)?[smhd]?$`)
+	// A Python interpreter's name.
+	pythonName = regexp.MustCompile(`^(?:python[\d.]*|py)$`)
+)
+
+// maxExcusable is the segment count past which nothing is excused, which bounds the cost of a pathological command.
+const maxExcusable = 2000
+
+// wordSet builds a lookup set from space-separated words.
+func wordSet(words string) map[string]bool {
+	set := map[string]bool{}
+	for _, word := range strings.Fields(words) {
+		set[word] = true
+	}
+	return set
+}
+
+var (
+	logFollowers           = wordSet("tail docker docker-compose podman nerdctl kubectl oc journalctl")
+	packagePlainOptions    = wordSet("-q --quiet -y --yes -g --global -v --verbose --no-cache --no-cache-dir --no-input --disable-pip-version-check")
+	gitPlainGlobals        = wordSet("--no-pager -P -p --paginate --bare --no-replace-objects --literal-pathspecs")
+	transparentPrefixes    = wordSet("time then do else elif if while until ! env")
+	sudoFlags              = wordSet("-E -H -n -k -S -b")
+	composeValueFlags      = wordSet("-f --file -p --project-name --project-directory --profile --env-file")
+	dockerReports          = wordSet("ps port config images version ls inspect")
+	packageTools           = wordSet("npm pnpm yarn bun pip pip3 uv poetry pdm pipx brew apt apt-get apk dnf conda cargo gem")
+	viteLaunchers          = wordSet("npx bunx pnpx npm pnpm yarn bun exec dlx x")
+	packageDataSubcommands = wordSet("install i add update up upgrade remove rm uninstall ls list view info show why outdated audit ci pkg search " +
+		"freeze download sync lock")
+	dataCommands = wordSet("echo printf cat ls ll dir type grep egrep fgrep rg ag ack head wc stat du df file which whereis whence rm " +
+		"rmdir mkdir cp mv ln touch chmod chown cd pushd test [ sed awk sort uniq cut tr jq yq tree basename dirname realpath readlink diff " +
+		"cmp tar zip unzip fd find tail tee locate pgrep ps lsof curl wget git export unset column nl base64 xxd od fold paste tac rev comm " +
+		"md5sum sha256sum shasum true false done fi esac")
+	// Directories whose programs keep their plain name: `./echo` is a local script, `/usr/bin/echo` is echo.
+	systemBins = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/local/bin/", "/opt/homebrew/bin/"}
+)
+
+// hasFlag reports whether args carry one of the short letters (alone or in a cluster such as `-fn` or `-100f`) or one of the long
+// options, bare or with a value (`--follow=name`).
+func hasFlag(args []string, short string, long ...string) bool {
+	for _, arg := range args {
+		switch {
+		case strings.HasPrefix(arg, "--"):
+			name, _, _ := strings.Cut(arg, "=")
+			if slices.Contains(long, name) {
+				return true
+			}
+		case strings.HasPrefix(arg, "-") && short != "" && strings.ContainsAny(arg, short):
+			return true
+		}
+	}
+	return false
+}
+
+// gitRunsCommand reports git forms that execute a command named in their arguments. Options before the subcommand are git's own
+// (`-c alias.x=!cmd`); after it they belong to the subcommand (`switch -c name`).
+func gitRunsCommand(args []string) bool {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		switch {
+		case args[i] == "-C":
+			i += 2
+		case gitPlainGlobals[args[i]]:
+			i++
+		default:
+			// `-c alias.x=!cmd`, or an option this walk cannot place.
+			return true
+		}
+	}
+	subcommand, rest := "", []string(nil)
+	if i < len(args) {
+		subcommand, rest = args[i], args[i+1:]
+	}
+	switch subcommand {
+	case "bisect", "difftool", "mergetool", "filter-branch":
+		return true
+	case "submodule":
+		return slices.Contains(rest, "foreach")
+	case "rebase":
+		return hasFlag(rest, "x") || slices.ContainsFunc(rest, func(a string) bool { return strings.HasPrefix(a, "--exec") })
+	case "grep":
+		return slices.ContainsFunc(rest, func(a string) bool {
+			return strings.HasPrefix(a, "-O") || strings.HasPrefix(a, "--open-files-in-pager")
+		})
+	}
+	return false
+}
+
+// dataExceptions lists data commands that stop being data when an argument makes them run a command or never exit.
+var dataExceptions = map[string]func(args []string) bool{
+	"find": func(args []string) bool {
+		return slices.ContainsFunc(args, func(a string) bool { return a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" })
+	},
+	// `--f...` can only abbreviate `--follow` among tail's long options.
+	"tail": func(args []string) bool {
+		return hasFlag(args, "fF") || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--f") })
+	},
+	"git":  gitRunsCommand,
+	"fd":   func(args []string) bool { return hasFlag(args, "xX", "--exec", "--exec-batch") },
+	"rg":   func(args []string) bool { return hasFlag(args, "", "--pre", "--hostname-bin") },
+	"ag":   func(args []string) bool { return hasFlag(args, "", "--pager") },
+	"sort": func(args []string) bool { return hasFlag(args, "", "--compress-program") },
+	"tar": func(args []string) bool {
+		return slices.Contains(args, "-I") || hasFlag(args, "", "--to-command", "--checkpoint-action", "--use-compress-program")
+	},
+}
+
+// baseName returns the part of a path after its last slash.
+func baseName(word string) string {
+	return word[strings.LastIndexByte(word, '/')+1:]
+}
+
+// commandWord returns the word a segment executes and its arguments, past environment assignments and the few prefixes that pass a
+// command through unchanged. A prefix carrying an option this does not know is returned as the word itself, which is no data command and
+// keeps the anywhere match.
+func commandWord(tokens []string) (string, []string) {
+	for i := 0; i < len(tokens); {
+		word := strings.ToLower(strings.TrimLeft(tokens[i], "({"))
+		if slices.ContainsFunc(systemBins, func(dir string) bool { return strings.HasPrefix(word, dir) }) && !strings.Contains(word, "..") {
+			word = baseName(word)
+		}
+		switch {
+		case word == "":
+			// A spaced group opener: `( grep vite x )`.
+			i++
+		case word == "sudo":
+			i++
+			for i < len(tokens) && strings.HasPrefix(tokens[i], "-") {
+				switch {
+				case tokens[i] == "-u" || tokens[i] == "-g":
+					i += 2
+				case sudoFlags[tokens[i]]:
+					i++
+				default:
+					return word, nil
+				}
+			}
+		case word == "timeout" && i+1 < len(tokens) && durationWord.MatchString(tokens[i+1]):
+			i += 2
+		case transparentPrefixes[word] || envAssignment.MatchString(tokens[i]):
+			i++
+		default:
+			return word, tokens[i+1:]
+		}
+	}
+	return "", nil
+}
+
+// viteOneShot reports `vite build` or `vite optimize` with vite itself as the command (`nodemon --exec vite build` is not) and no watch
+// flag, since a watched build never exits.
+func viteOneShot(words []string) bool {
+	for i := 0; i+1 < len(words); i++ {
+		if words[i][strings.LastIndexAny(words[i], `/\`)+1:] != "vite" || words[i+1] != "build" && words[i+1] != "optimize" {
+			continue
+		}
+		for _, w := range words[:i] {
+			if !viteLaunchers[w] && !strings.HasPrefix(w, "-") && !envAssignment.MatchString(w) {
+				return false
+			}
+		}
+		return !hasFlag(words, "w", "--watch")
+	}
+	return false
+}
+
+// boundedServer reports a server command that exits by itself: a one-shot build or a configuration check.
+func boundedServer(word string, args, tokens []string) bool {
+	if baseName(word) == "gunicorn" {
+		return slices.Contains(args, "--check-config")
+	}
+	lower := make([]string, len(tokens))
+	for i, token := range tokens {
+		lower[i] = strings.ToLower(token)
+	}
+	return viteOneShot(lower)
+}
+
+// skipOptions returns the index of the first argument past leading options, a value flag of compose taking its value too.
+func skipOptions(args []string) int {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if composeValueFlags[args[i]] {
+			i += 2
+		} else {
+			i++
+		}
+	}
+	return i
+}
+
+// detachedComposeUp reports `docker compose [options] up -d`, which returns once the containers started.
+func detachedComposeUp(word string, args []string) bool {
+	if word != "docker" || len(args) == 0 || args[0] != "compose" {
+		return false
+	}
+	// What follows a bare `--` belongs to another program, so a `-d` there does not count.
+	own := args[1:]
+	if at := slices.Index(args, "--"); at >= 1 {
+		own = args[1:at]
+	}
+	i := skipOptions(own)
+	if i >= len(own) || own[i] != "up" {
+		return false
+	}
+	return slices.ContainsFunc(own[i:], func(a string) bool { return a == "-d" || a == "--detach" })
+}
+
+// dataCommand reports whether word only reads, writes or lists what its arguments name.
+func dataCommand(word string, args []string) bool {
+	switch {
+	case word == "command":
+		return len(args) > 0 && (args[0] == "-v" || args[0] == "-V")
+	case word == "uv" && len(args) > 0 && args[0] == "pip",
+		pythonName.MatchString(baseName(word)) && len(args) > 1 && args[0] == "-m" && args[1] == "pip":
+		args = args[slices.Index(args, "pip")+1:]
+	case !packageTools[word]:
+		runs := dataExceptions[word]
+		return dataCommands[word] && (runs == nil || !runs(args))
+	}
+	// Only options known to take no value may precede the subcommand: after any other, a "subcommand" may be that option's value
+	// (`npm --prefix install run dev`).
+	i := 0
+	for i < len(args) && packagePlainOptions[args[i]] {
+		i++
+	}
+	return i < len(args) && packageDataSubcommands[args[i]]
+}
+
+// followsLogs reports a log follower anywhere in a segment, behind any wrapper (`command tail -f app.log`, `docker compose logs -f`). It
+// names no server, so it is found by its own shape.
+func followsLogs(tokens []string) bool {
+	seen := map[string]bool{}
+	for i, token := range tokens {
+		name := strings.ToLower(baseName(strings.TrimLeft(token, "({")))
+		if !logFollowers[name] || seen[name] {
+			continue
+		}
+		// A name's first occurrence has every later one's arguments after it.
+		seen[name] = true
+		rest := make([]string, 0, len(tokens)-i-1)
+		for _, arg := range tokens[i+1:] {
+			rest = append(rest, flagEnd.Split(arg, 2)[0])
+		}
+		switch {
+		case name == "tail":
+			if dataExceptions["tail"](rest) {
+				return true
+			}
+		case name == "journalctl":
+			if hasFlag(rest, "f", "--follow") {
+				return true
+			}
+		default:
+			// Before `logs`, `-f` is compose's file option.
+			if at := slices.Index(rest, "logs"); at >= 0 && hasFlag(rest[at+1:], "f", "--follow") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// returnsPromptly reports commands that are no data commands but end by themselves: a timed sleep, a docker report.
+func returnsPromptly(word string, args []string) bool {
+	switch word {
+	case "sleep":
+		return len(args) > 0 && !slices.ContainsFunc(args, func(a string) bool { return !durationWord.MatchString(a) })
+	case "docker":
+		own := args
+		if len(args) > 0 && args[0] == "compose" {
+			own = args[1:]
+		}
+		i := skipOptions(own)
+		return i < len(own) && dockerReports[own[i]]
+	}
+	return false
+}
+
+// parsedSegment is a segment whose executed word could be placed.
+type parsedSegment struct {
+	word   string
+	args   []string
+	tokens []string
+}
+
+// parseSegment parses a segment that may be excused, or returns nil when it keeps the anywhere match: a substitution runs its contents
+// whatever the outer command is (`echo $(npm run dev)`), and an unbalanced `)` before the end is a case arm (`dev ) npm run dev ;;`) whose
+// first word is a pattern. A closing `)` or `}` at the very end only ends a subshell or group.
+func parseSegment(segment string) *parsedSegment {
+	body := strings.TrimRight(segment, ")} \t\r")
+	if slices.ContainsFunc(substitutions, func(marker string) bool { return strings.Contains(segment, marker) }) ||
+		strings.Count(body, ")") > strings.Count(body, "(") {
+		return nil
+	}
+	tokens := strings.Fields(body)
+	word, args := commandWord(tokens)
+	return &parsedSegment{word: word, args: args, tokens: tokens}
+}
+
+// namesServer reports whether text names a long-lived server or watcher anywhere.
+func namesServer(text string) bool {
+	return slices.ContainsFunc(longLived, func(pattern *regexp.Regexp) bool { return pattern.MatchString(text) })
+}
+
+// serverSegments holds the segments of one command and what surrounds each, each table built in one pass so a long command costs linear
+// time.
+type serverSegments struct {
+	texts      []string
+	separators []string
+	parsed     []*parsedSegment
+	data       []bool
+	// Per segment: its output reaches something that is no data command and may run it (`echo npm run dev | tee x | sh`).
+	toRunner []bool
+	// Per segment: it, or a tee it is piped into, writes its text to a file.
+	writes []bool
+	// Per segment: every later segment is empty, a data command, or returns promptly.
+	harmless []bool
+}
+
+// blankRedirect replaces a file descriptor redirect: `2>&1` writes nothing, while `&>file` and `>&file` still write a file.
+func blankRedirect(text string) string {
+	if strings.HasPrefix(text, "&>") || strings.HasSuffix(text, "&") {
+		return " > "
+	}
+	return " "
+}
+
+// withoutNullRedirects blanks redirects to /dev/null that end at a word end, a `)` or a `}`.
+func withoutNullRedirects(text string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range nullRedirect.FindAllStringIndex(text, -1) {
+		if end := loc[1]; end < len(text) && !strings.ContainsRune(" \t\n\r\v\f)}", rune(text[end])) {
+			continue
+		}
+		b.WriteString(text[last:loc[0]])
+		b.WriteByte(' ')
+		last = loc[1]
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// splitSegments splits an unquoted command into its segments and the separators between them.
+func splitSegments(unquoted string) *serverSegments {
+	command := fdRedirect.ReplaceAllStringFunc(unquoted, blankRedirect)
+	s := &serverSegments{}
+	last := 0
+	for _, loc := range segmentSplit.FindAllStringIndex(command, -1) {
+		s.texts = append(s.texts, command[last:loc[0]])
+		s.separators = append(s.separators, command[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	s.texts = append(s.texts, command[last:])
+	return s
+}
+
+// piped reports whether segment index pipes its output into the next one.
+func (s *serverSegments) piped(index int) bool {
+	return index < len(s.separators) && strings.Contains(s.separators[index], "|") && !strings.Contains(s.separators[index], "||")
+}
+
+// build fills the per-segment tables, from the last segment back.
+func (s *serverSegments) build() {
+	n := len(s.texts)
+	s.parsed, s.data = make([]*parsedSegment, n), make([]bool, n)
+	for i, text := range s.texts {
+		s.parsed[i] = parseSegment(text)
+		s.data[i] = s.parsed[i] != nil && dataCommand(s.parsed[i].word, s.parsed[i].args)
+	}
+	s.toRunner, s.writes, s.harmless = make([]bool, n), make([]bool, n), make([]bool, n)
+	for i, text := range s.texts {
+		s.writes[i] = strings.Contains(withoutNullRedirects(text), ">") || s.parsed[i] != nil && s.parsed[i].word == "tee"
+	}
+	s.harmless[n-1] = true
+	for i := n - 2; i >= 0; i-- {
+		s.toRunner[i] = s.piped(i) && (!s.data[i+1] || s.toRunner[i+1])
+		s.writes[i] = s.writes[i] || s.piped(i) && s.writes[i+1]
+		next := s.parsed[i+1]
+		s.harmless[i] = s.harmless[i+1] && (strings.TrimSpace(s.texts[i+1]) == "" || s.data[i+1] || next != nil && returnsPromptly(next.word, next.args))
+	}
+}
+
+// excused reports whether segment index, which names a server, is excused from the long-lived refusal.
+func (s *serverSegments) excused(index int) bool {
+	seg := s.parsed[index]
+	switch {
+	case seg == nil:
+		return false
+	case boundedServer(seg.word, seg.args, seg.tokens):
+		return true
+	case detachedComposeUp(seg.word, seg.args):
+		// It returns at once, which helps only if nothing after it holds the call open (`up -d && docker compose logs -f`).
+		return s.harmless[index]
+	case !s.data[index] || s.toRunner[index]:
+		return false
+	}
+	// Text written to a file can be run by what follows (`echo npm run dev > x.sh; sh x.sh`).
+	return !s.writes[index] || s.harmless[index]
+}
+
+// startsServer reports whether an unquoted foreground command appears to start a long-lived server or watcher.
+func startsServer(unquoted string) bool {
+	// The whole-string check comes first: nearly every command names no server at all.
+	if !namesServer(unquoted) {
+		return false
+	}
+	s := splitSegments(unquoted)
+	if len(s.texts) > maxExcusable {
+		return true
+	}
+	// An excused mention must not carry a log follower through with it, whichever comes first.
+	if slices.ContainsFunc(s.texts, func(text string) bool { return followsLogs(strings.Fields(text)) }) {
+		return true
+	}
+	s.build()
+	for i, text := range s.texts {
+		if namesServer(text) && !s.excused(i) {
+			return true
+		}
+	}
+	return false
+}

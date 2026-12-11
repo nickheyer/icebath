@@ -283,12 +283,12 @@ func modelFacts(detail *providerv1.Model) []render.Fact {
 		{Label: "Reasoning", Value: reasoning}, {Label: "Note", Value: detail.GetNote()}}
 }
 
-// glance formats the first usage window with a percentage bar for summary views.
-func glance(reading *providerv1.AccountUsage) string {
+// glance formats the first usage window with a percentage bar, colored by how full it is, for summary views.
+func glance(reading *providerv1.AccountUsage, t theme.Theme) string {
 	for _, window := range reading.GetWindows() {
 		if window.Used != nil {
 			used := min(max(window.GetUsed(), 0), 100) / 100
-			return window.GetLabel() + " " + provider.Bar(used, usageBar) + " " + provider.PercentUsed(used) + " used"
+			return window.GetLabel() + " " + render.Gauges(provider.Bar(used, usageBar), t) + " " + provider.PercentUsed(used) + " used"
 		}
 	}
 	return ""
@@ -355,7 +355,7 @@ func (p *providers) usage(name string) tea.Cmd {
 				bar, share := "", ""
 				if window.Used != nil {
 					used := min(max(window.GetUsed(), 0), 100) / 100
-					bar, share = provider.Bar(used, usageBar), provider.PercentUsed(used)+" used"
+					bar, share = render.Gauges(provider.Bar(used, usageBar), t), provider.PercentUsed(used)+" used"
 				}
 				when := window.GetDetail()
 				if resets := window.GetResets(); resets != nil {

@@ -27,11 +27,13 @@ type voiceRow struct {
 var partAbout = map[string]string{
 	speechconfig.STT:  "Service used for speech recognition.",
 	speechconfig.TTS:  "Voice that reads replies aloud.",
+	speechconfig.Live: "A voice model that talks and passes work to the agent, in apps that offer live voice.",
 	speechconfig.Wake: "Say a phrase to start talking, hands-free.",
 }
 
 // partTitle maps each Voice subsection to its display title.
-var partTitle = map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Wake: "Wake word"}
+var partTitle = map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Live: "Live voice",
+	speechconfig.Wake: "Wake word"}
 
 // open builds the root Voice page and navigates to target after settings load.
 func (p *page) open(target string) tea.Cmd {
@@ -221,6 +223,11 @@ func (p *page) partState(part string) string {
 	case speechconfig.TTS:
 		s := p.voice.GetSpeaking()
 		return s.GetTitle() + " · " + p.stateWords(s.GetState(), s.GetHindrance() != nil)
+	case speechconfig.Live:
+		if p.voice.GetMode().GetChatMode() == speechconfig.LiveChat {
+			return "On · " + p.options.Setting(speechconfig.LiveService).GetShown()
+		}
+		return "Off"
 	}
 	switch w := p.voice.GetWake(); {
 	case !w.GetEnabled():
@@ -250,6 +257,8 @@ func (p *page) openPart(part string) tea.Cmd {
 		return p.servicesPage(recognizers)
 	case speechconfig.TTS:
 		return p.servicesPage(voices)
+	case speechconfig.Live:
+		return p.livePage()
 	}
 	return p.wakePage()
 }
@@ -261,6 +270,8 @@ func (p *page) reach(target string) tea.Cmd {
 		return p.openPart(speechconfig.STT)
 	case AtSpeech:
 		return p.openPart(speechconfig.TTS)
+	case AtLive:
+		return p.openPart(speechconfig.Live)
 	case AtWake:
 		return p.openPart(speechconfig.Wake)
 	case AtWakeOn:

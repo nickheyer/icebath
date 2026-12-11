@@ -8,18 +8,21 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type checks struct {
-	driver *cua.Driver
+	driver  *cua.Driver
+	catalog *drivers.Catalog
 }
 
-func Register(registry *doctor.Registry, driver *cua.Driver) {
-	registry.Register(checks{driver: driver})
+func Register(registry *doctor.Registry, driver *cua.Driver, catalog *drivers.Catalog) {
+	registry.Register(checks{driver: driver, catalog: catalog})
 }
 
 // Checks registers the computer use driver health check if enabled.
@@ -31,8 +34,21 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 		Run: c.health}}
 }
 
-// health runs driver health checks and maps failed items to doctor findings.
+// health runs driver health checks and maps failed items to doctor findings. An extension driver is checked for whether it can run,
+// since cua-driver checks do not apply to it.
 func (c checks) health(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	if drivers.Selected(cfg) != cuconfig.Cua {
+		d, err := c.catalog.Active(cfg)
+		switch {
+		case err != nil:
+			return []doctor.Finding{{Status: doctor.Warn, Text: "Computer use can't run", Detail: strs.Opening(err.Error()), Key: "driver",
+				Fix: strs.Full(err.Error())}}, nil
+		case d.Available(ctx, cfg):
+			return []doctor.Finding{{Status: doctor.Good, Text: "The " + d.Title + " driver from the " + d.From + " extension can run"}}, nil
+		}
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The " + d.Title + " driver cannot run", Key: "driver",
+			Fix: "Check the " + d.From + " extension in /extensions, or choose another Driver in computer use settings."}}, nil
+	}
 	report, _, err := c.driver.Health(ctx, cfg, nil, nil)
 	if unhealthy, ok := errors.AsType[*cua.Unhealthy](err); ok {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Computer use can't run", Detail: strs.Opening(unhealthy.Text), Key: "unhealthy",

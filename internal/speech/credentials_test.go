@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // profiled registers a voice available only for the "work" profile.
@@ -31,7 +30,7 @@ func TestTheKeysOfSpeechAreEachListedOnce(t *testing.T) {
 		Waking:      []Engine{{Name: "open", Open: true}},
 	})
 	r.Register(profiled{})
-	// Voice keys precede recognizer keys, shared keys appear once, and the Picovoice key is omitted without a keyed wake engine.
+	// Voice keys precede recognizer keys, shared keys appear once, and no wake key is listed without a keyed wake engine.
 	if got, want := r.CredentialEnv(base.In("home")), []string{"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_HEARING_KEY"}; !slices.Equal(got, want) {
 		t.Errorf("CredentialEnv(home) = %q, want %q", got, want)
 	}
@@ -40,13 +39,13 @@ func TestTheKeysOfSpeechAreEachListedOnce(t *testing.T) {
 		// Shadowed voice keys are ignored when an earlier voice claims the same name.
 		Speakers:    []Voice{{Name: "cloud", Setup: Setup{Keys: []string{"SAMPLE_SHADOWED_KEY"}}}},
 		Recognizing: []Recognizer{{Name: "other", Setup: Setup{Keys: []string{"SAMPLE_VOICE_KEY"}}}},
-		Waking:      []Engine{{Name: "keyed", Key: true}, {Name: "also-keyed", Key: true}},
+		Waking:      []Engine{{Name: "keyed", KeyEnv: "SAMPLE_WAKE_KEY"}, {Name: "also-keyed", KeyEnv: "SAMPLE_WAKE_KEY"}},
 	})
 	r.Register(nested)
-	// Profile-specific voices add their keys, and keyed wake engines append the Picovoice key once.
+	// Profile-specific voices add their keys, and keyed wake engines append their shared wake key once.
 	for profile, want := range map[string][]string{
-		"home": {"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_HEARING_KEY", speechconfig.AccessKeyEnv},
-		"work": {"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_WORK_KEY", "SAMPLE_HEARING_KEY", speechconfig.AccessKeyEnv},
+		"home": {"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_HEARING_KEY", "SAMPLE_WAKE_KEY"},
+		"work": {"SAMPLE_VOICE_KEY", "SAMPLE_SHARED_KEY", "SAMPLE_WORK_KEY", "SAMPLE_HEARING_KEY", "SAMPLE_WAKE_KEY"},
 	} {
 		if got := r.CredentialEnv(base.In(profile)); !slices.Equal(got, want) {
 			t.Errorf("CredentialEnv(%s) = %q, want %q", profile, got, want)

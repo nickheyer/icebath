@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	loopsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/loops/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/loops/v1/loopsv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -23,9 +25,10 @@ type service struct {
 	loops  *Loops
 }
 
-// Register creates the Loops manager, registers its Connect service, and returns it.
-func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner) *Loops {
-	loops := New(cfg, host)
+// Register creates the Loops manager, registers its Connect service, and returns it. Stores is told about every change to a
+// session's loop or heartbeat.
+func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner, stores *sessions.Registry) *Loops {
+	loops := New(cfg, host, stores)
 	registry.Register(&service{config: cfg, loops: loops})
 	return loops
 }
@@ -62,22 +65,54 @@ func (s *service) List(ctx context.Context, request *loopsv1.ListRequest) (*loop
 	}
 	response := &loopsv1.ListResponse{}
 	for _, entry := range entries {
-		out := &loopsv1.Loop{Session: entry.Session, Title: entry.Title, Kind: entry.Kind}
-		if loop := entry.Loop; loop != nil {
-			out.Prompt, out.State, out.Cadence, out.Runs, out.Until = loop.Prompt, loop.Status, loop.cadence(), int32(loop.Fired), loop.Until
-			out.Times, out.Last, out.Reason, out.Running = int32(max(loop.Times, loop.MaxTicks)), stamp(loop.Last), loop.Reason, loop.Awaiting
-			out.Writable = loop.Writable
-			if loop.Status == active && !loop.Awaiting {
-				out.Next = stamp(loop.Next)
-			}
-		}
-		if beat := entry.Heartbeat; beat != nil {
-			out.Prompt, out.State, out.Cadence, out.Runs = beat.Prompt, beat.Status, "after "+strs.Span(beat.Interval)+" of inactivity", int32(beat.Count)
-			out.Last, out.Running, out.Writable = stamp(beat.Last), beat.Awaiting, beat.Writable
-		}
-		response.Loops = append(response.Loops, out)
+		response.Loops = append(response.Loops, loopOf(entry))
 	}
 	return response, nil
+}
+
+func (s *service) Status(ctx context.Context, request *loopsv1.LoopRequest) (*loopsv1.StatusResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if kind := request.GetKind(); kind != "" && kind != KindLoop && kind != KindHeartbeat {
+		return nil, refused(errors.New("Specify loop, heartbeat, or neither to describe both."))
+	}
+	said, entries, err := s.loops.Status(ctx, cfg, request.GetSession(), request.GetKind())
+	if err != nil {
+		return nil, refused(err)
+	}
+	response := &loopsv1.StatusResponse{Message: said}
+	for _, entry := range entries {
+		response.Loops = append(response.Loops, loopOf(entry))
+	}
+	return response, nil
+}
+
+// loopOf converts a listed loop or heartbeat into its wire form.
+func loopOf(entry Entry) *loopsv1.Loop {
+	out := &loopsv1.Loop{Session: entry.Session, Title: entry.Title, Kind: entry.Kind, Next: stamp(entry.Next()), Deferred: entry.Deferred}
+	if loop := entry.Loop; loop != nil {
+		times, budget := loop.limit()
+		out.Prompt, out.State, out.Cadence, out.Runs, out.Until = loop.Prompt, loop.Status, loop.cadence(), int32(loop.Fired), loop.Until
+		out.Times, out.Budget, out.Last, out.Reason, out.Running = int32(times), budget, stamp(loop.Last), loop.Reason, loop.Awaiting
+		out.Writable, out.Created, out.Mode, out.Quiet = loop.Writable, stamp(loop.Created), loop.Mode, loop.Quiet
+		out.IntervalSeconds, out.DelaySeconds = loop.Interval.Seconds(), loop.Delay.Seconds()
+		out.SetBy = setter(loop.By)
+	}
+	if beat := entry.Heartbeat; beat != nil {
+		out.Prompt, out.State, out.Cadence, out.Runs = beat.Prompt, beat.Status, beat.cadence(), int32(beat.Count)
+		out.Last, out.Running, out.Writable, out.Reason, out.Created = stamp(beat.Last), beat.Awaiting, beat.Writable, beat.Reason,
+			stamp(beat.Created)
+		out.IntervalSeconds, out.Quiet = beat.Interval.Seconds(), true
+		out.SetBy = setter(beat.By)
+	}
+	return out
+}
+
+// setter names the chat app sender who set a loop or heartbeat as clients show it, or empty when the local user or a client set it.
+func setter(by tools.Author) string {
+	return cmp.Or(by.Name, by.ID)
 }
 
 // every parses a duration string, returning 0 if text is blank.
@@ -102,7 +137,8 @@ func (s *service) SetLoop(ctx context.Context, request *loopsv1.SetLoopRequest) 
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.loops.SetLoop(ctx, cfg, request.GetSession(), interval, request.GetPrompt(), int(request.GetTimes()), request.GetUntil())
+	said, err := s.loops.SetLoop(ctx, cfg, request.GetSession(), LoopSpec{Interval: interval, Prompt: request.GetPrompt(),
+		Times: int(request.GetTimes()), Until: request.GetUntil(), Later: request.GetLater(), Forever: request.GetForever()})
 	if err != nil {
 		return nil, refused(err)
 	}

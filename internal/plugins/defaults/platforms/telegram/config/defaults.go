@@ -13,9 +13,13 @@ import (
 var Shape = access.Shape{Env: "TELEGRAM", Groups: true, Mentions: true, Bots: true, ID: "a numeric user ID from @userinfobot"}
 
 func Register(cfg *config.Config) {
+	// What a bot token looks like, so one is masked wherever it shows up. Its number, a colon and a long word is a shape an ordinary
+	// labelled value can have, so it is looked for once those values are masked.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{{Title: "Telegram bot token", Mask: maskTokens, Loose: true}}})
 	settings := []config.Setting{
 		{Key: Token, Title: "Token", About: "Bot token from @BotFather.",
-			Help: "Send /newbot to @BotFather in Telegram to create a bot and get its token.", Default: "", Secret: true,
+			Help: "Send /newbot to @BotFather in Telegram to get a token: the bot's number, a colon, and a secret of 30 or more characters. " +
+				"The bot stays off until the token has that form.", Default: "", Secret: true,
 			Env: []string{"TELEGRAM_BOT_TOKEN"}},
 	}
 	// Telegram defaults to high visibility while omitting tool progress and busy detail, with draft streaming enabled.
@@ -70,6 +74,9 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: MenuFirst, Title: "Menu order", About: "Commands to list first in the menu.",
 			Help: "Enter command names without slashes. Remaining commands follow in their default order.", Default: DefaultMenuFirst,
 			Empty: true, Entry: &config.Entry{Noun: "command"}, Env: []string{"TELEGRAM_MENU_FIRST"}, Advanced: true},
+		config.Setting{Key: AnchorSplit, Title: "Quote long replies", About: "Quote your message on replies split across several messages.",
+			Help:    "Some Telegram apps hide the first part of a split reply that quotes a message. Disable to send split replies without a quote.",
+			Default: true, Env: []string{"TELEGRAM_ANCHOR_MULTIPART_REPLIES"}, Advanced: true},
 		config.Setting{Key: WebhookURL, Title: "Webhook", About: "Public URL for incoming Telegram messages.",
 			Help: "Set when forwarding requests through a tunnel or proxy. Leave empty to poll Telegram for messages.", Default: "",
 			Empty: true, Starts: []string{"https://"},
@@ -109,6 +116,11 @@ func Register(cfg *config.Config) {
 			About: "Wait this long to group consecutive photos into one message.",
 			Help:  "Each photo resets the timer. Text sent immediately afterward joins the same message.", Default: 800 * time.Millisecond,
 			Unit: time.Millisecond, Min: config.Bound(0), Env: []string{"TELEGRAM_MEDIA_BATCH_DELAY"}, Advanced: true},
+		config.Setting{Key: TextWait, Title: "Text grouping delay",
+			About:   "Longest wait to join quick consecutive texts into one message.",
+			Help:    "Short texts wait far less. A photo or file sent right after a text carries it. Set 0 to send each text at once.",
+			Default: 1500 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0), Max: config.Bound(2 * time.Second),
+			Env: []string{"TELEGRAM_TEXT_BATCH_DELAY"}, Advanced: true},
 		config.Setting{Key: BaseURL, Title: "Address", About: "Bot API base URL.",
 			Help: "Set for a self-hosted Bot API server that supports larger files. Write {token} where the token goes, or /bot and the token will be appended.", Default: DefaultBaseURL, Starts: []string{"http://", "https://"},
 			Env: []string{"TELEGRAM_BASE_URL"}, Advanced: true},
@@ -116,6 +128,9 @@ func Register(cfg *config.Config) {
 			Help: "Leave empty to derive it from Address. Write {token} where the token goes, or the token will be appended.", Default: "",
 			Empty: true, Starts: []string{"http://", "https://"}, Env: []string{"TELEGRAM_BASE_FILE_URL"},
 			Advanced: true},
+		config.Setting{Key: LocalRoot, Title: "Server file folder", About: "Where a self-hosted Bot API server keeps files on this computer.",
+			Help:    "Set when the server stores files in a container or on another mount, so the file paths it reports can be read here.",
+			Default: "", Empty: true, Env: []string{"TELEGRAM_LOCAL_BOT_API_ROOT"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,

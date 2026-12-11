@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -568,10 +569,7 @@ func (s *Store) listed() ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	var items []Item
-	for _, rec := range records {
-		items = append(items, rec.item())
-	}
+	items := itemsOf(records)
 	// Cache under post-read stamps (key permissions or adoption may have updated them) if the vault file stayed unchanged.
 	if files, after := s.stamps(); after && settled && files[0] == before[0] {
 		sightings.mu.Lock()
@@ -807,25 +805,41 @@ func (s *Store) Item(id string) (*Item, error) {
 
 // Secret returns the decrypted secret map for item id (for server-side autofill only).
 func (s *Store) Secret(id string) (map[string]string, error) {
-	var found map[string]string
-	err := s.locked(func() error {
-		records, err := s.read()
-		for _, rec := range records {
-			if rec.ID == id {
-				found = map[string]string{}
-				for k, v := range rec.Secret {
-					found[k] = v
-				}
-				break
-			}
-		}
-		return err
-	})
+	records, err := s.snapshot()
 	if err != nil {
 		return nil, err
 	}
-	if found == nil {
-		return nil, &Error{fmt.Sprintf("No vault item found with handle %q. Use browser_vault action=list to see available handles.", id)}
+	return secretOf(records, id)
+}
+
+// snapshot reads and decrypts every record under the vault lock.
+func (s *Store) snapshot() ([]record, error) {
+	var records []record
+	err := s.locked(func() error {
+		var err error
+		records, err = s.read()
+		return err
+	})
+	return records, err
+}
+
+// itemsOf returns the metadata of records in vault order.
+func itemsOf(records []record) []Item {
+	var items []Item
+	for _, rec := range records {
+		items = append(items, rec.item())
 	}
-	return found, nil
+	return items
+}
+
+// secretOf returns a copy of the secret fields of record id, so the caller may clear it.
+func secretOf(records []record, id string) (map[string]string, error) {
+	for _, rec := range records {
+		if rec.ID == id {
+			found := make(map[string]string, len(rec.Secret))
+			maps.Copy(found, rec.Secret)
+			return found, nil
+		}
+	}
+	return nil, &Error{fmt.Sprintf("No vault item found with handle %q. Use browser_vault action=list to see available handles.", id)}
 }

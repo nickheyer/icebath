@@ -85,9 +85,10 @@ type chat struct {
 	// Cached directory listings for prompt path completion. pathsFrom tracks the pending prompt text.
 	folders   cards.Folders
 	pathsFrom string
-	// Monotonic counter for slash completion requests used to discard stale async responses.
-	slashed  atomic.Int64
-	markdown *render.Markdown
+	// Monotonic counters for slash completion and suggestion requests used to discard stale async responses.
+	slashed   atomic.Int64
+	suggested atomic.Int64
+	markdown  *render.Markdown
 	// Wheel accumulators for transcript, completion popup, and prompt scrolling.
 	wheel       *wheel.Wheel
 	popupWheel  *wheel.Wheel
@@ -214,6 +215,9 @@ type chat struct {
 	// Beside-transcript plugin layout and recent session lifecycle events.
 	flanked flanking
 	did     doings
+	// Tool lines focus view hid during the reply running now and the tool of the last one, told when the reply ends (focus.go).
+	hidden   int
+	lastTool string
 	// Live and archived subagent spawn trees and ticker state.
 	spawn    spawnState
 	counting bool
@@ -448,6 +452,10 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 // hint builds the empty composer placeholder including liner hints.
 func (c *chat) hint() string {
 	hint := "Message the agent · / for commands"
+	// One rotating example per run stands in for the plain prompt once the tips arrive.
+	if example := c.kit.Placeholder(); example != "" {
+		hint = example + " · / for commands"
+	}
 	for _, said := range c.hinted {
 		hint += " · " + said
 	}
@@ -1209,7 +1217,7 @@ func (c *chat) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			before := c.composer.Value()
 			cmd, _ := c.composer.PopupClick(msg.X, msg.Y-c.popAt+c.popCut)
 			if c.composer.Value() != before {
-				return c, tea.Batch(cmd, c.complete(), c.mention())
+				return c, tea.Batch(cmd, c.complete(), c.mention(), c.suggestNext())
 			}
 			return c, cmd
 		case c.onFacts(msg.Y):
@@ -1434,7 +1442,7 @@ func (c *chat) action(id string) tea.Cmd {
 		cmd := c.composer.Action(id)
 		c.entering = false
 		if now := c.composer.Value(); now != before && now != "" && c.composer.ViContext() != keys.ViNormal {
-			return tea.Batch(cmd, c.complete())
+			return tea.Batch(cmd, c.complete(), c.suggestNext())
 		}
 		return cmd
 	default:
@@ -1453,7 +1461,7 @@ func (c *chat) edited(before string) tea.Cmd {
 	if c.composer.Value() == before || c.composer.ViContext() == keys.ViNormal {
 		return nil
 	}
-	return tea.Batch(c.complete(), c.mention())
+	return tea.Batch(c.complete(), c.mention(), c.suggestNext())
 }
 
 func (c *chat) take(text string, replace int) tea.Cmd {
@@ -2219,9 +2227,11 @@ func (c *chat) interrupt() tea.Cmd {
 	if id == "" || c.readOnly() {
 		return nil
 	}
+	// Naming the turn the window shows keeps a stop from ending a reply that started after it.
+	turn := c.log.turn
 	stopping := c.await("Stopping the reply...")
 	return tui.Async(func() func() tea.Cmd {
-		_, err := c.desk.agents.Stop(c.kit.Env.Ctx, &agentv1.StopRequest{SessionId: id, Profile: on})
+		_, err := c.desk.agents.Stop(c.kit.Env.Ctx, &agentv1.StopRequest{SessionId: id, Profile: on, TurnId: turn})
 		return func() tea.Cmd {
 			stopping()
 			if err != nil {
@@ -2339,7 +2349,7 @@ func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 func within(response *agentv1.WatchResponse) bool {
 	switch response.GetEvent().(type) {
 	case *agentv1.WatchResponse_Delta, *agentv1.WatchResponse_Progress, *agentv1.WatchResponse_Activity, *agentv1.WatchResponse_Message,
-		*agentv1.WatchResponse_Notice:
+		*agentv1.WatchResponse_Notice, *agentv1.WatchResponse_Stopped:
 		return true
 	}
 	return false
@@ -2426,6 +2436,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	// Update notifications, token counters, and tips.
 	cmds = append(cmds, c.worked(response, replay || opening, busy, waited), c.tipLongTool(response, replay || opening),
 		c.tipBusy(response, replay || opening))
+	c.focusCount(response, replay || opening)
 	if response.GetRewind() != nil {
 		c.folds = map[string]bool{}
 	}

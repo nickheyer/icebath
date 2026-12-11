@@ -159,9 +159,26 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	b.sweep()
 	mux := http.NewServeMux()
 	mux.HandleFunc(cfg.GetString(teamsconfig.WebhookPath), b.Posted)
+	// Without a listener of its own, or when another profile already holds its address, the bot is served on the shared webhook
+	// listener under /p/<profile>/.
 	var err error
-	if b.address, err = link.Serve(cfg.GetString(teamsconfig.WebhookListen), link.Written(teamsconfig.WebhookListen), mux); err != nil {
-		return nil, err
+	switch b.address, err = link.Serve(cfg.GetString(teamsconfig.WebhookListen), link.Written(teamsconfig.WebhookListen), mux); {
+	case err != nil:
+		prefix := link.Publish(mux)
+		if prefix == "" {
+			return nil, err
+		}
+		link.Served(prefix + cfg.GetString(teamsconfig.WebhookPath))
+		link.Tell(fmt.Sprintf("%v. Teams messages are served on the shared webhook listener instead. Point the bot's messaging "+
+			"endpoint at the address /platforms shows.", strings.TrimRight(err.Error(), ".")))
+	case b.address == "":
+		if prefix := link.Publish(mux); prefix != "" {
+			link.Served(prefix + cfg.GetString(teamsconfig.WebhookPath))
+			link.Log().Info().
+				Msg("Teams messages are served on the shared webhook listener; point the bot's messaging URL at the address /platforms shows")
+		}
+	default:
+		link.ServedOwn(b.address, cfg.GetString(teamsconfig.WebhookPath))
 	}
 	return b, nil
 }

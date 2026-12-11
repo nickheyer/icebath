@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -32,14 +33,17 @@ type service struct {
 	tools *tools.Registry
 	// transports provides checkpoint pruners for imported sessions.
 	transports *transport.Registry
+	// terminal tells whether a profile's commands run on a remote machine, whose folders this machine cannot check.
+	terminal *terminal.Terminal
 	// watching guards hubs so each store has at most one shared subscription.
 	watching sync.Mutex
 	hubs     map[sessions.Store]*hub
 }
 
 func Register(host *server.Server, cfg *config.Config, s *sessions.Sessions, prompts *prompt.Prompt, toolset *tools.Registry,
-	transports *transport.Registry) {
-	host.Register(&service{config: cfg, sessions: s, prompts: prompts, tools: toolset, transports: transports, hubs: map[sessions.Store]*hub{}})
+	transports *transport.Registry, terminals *terminal.Terminal) {
+	host.Register(&service{config: cfg, sessions: s, prompts: prompts, tools: toolset, transports: transports, terminal: terminals,
+		hubs: map[sessions.Store]*hub{}})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -50,12 +54,12 @@ func (s *service) store() (sessions.Store, error) {
 	return s.sessions.Current()
 }
 
-// showMessage returns message with hidden tool call arguments redacted for client display.
+// showMessage returns message with hidden tool call arguments redacted and every tool call labelled for client display.
 func (s *service) showMessage(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
 	if s.tools == nil || message == nil {
 		return message
 	}
-	return s.tools.Show(cfg, message)
+	return Labelled(s.tools, s.tools.Show(cfg, message))
 }
 
 // showMessages returns a slice of messages with each hidden tool call argument redacted for client display.
@@ -65,7 +69,7 @@ func (s *service) showMessages(cfg *config.Config, messages []*sessionsv1.Messag
 	}
 	out := make([]*sessionsv1.Message, len(messages))
 	for i, m := range messages {
-		out[i] = s.tools.Show(cfg, m)
+		out[i] = Labelled(s.tools, s.tools.Show(cfg, m))
 	}
 	return out
 }

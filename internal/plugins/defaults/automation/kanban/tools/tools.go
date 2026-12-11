@@ -128,11 +128,25 @@ func (r registrant) Tools() []tools.Def {
 		if s.reads {
 			effect = tools.ReadOnly
 		}
+		var accepts []string
+		if s.name == "kanban_attach_url" {
+			// The handler takes title as the file name when filename is omitted.
+			accepts = []string{"title"}
+		}
 		defs[i] = tools.Def{Name: s.name, Toolset: toolset, Title: s.title, About: s.about, Group: group, Icon: s.icon, Subject: s.subject,
 			Schema: s.schema, Handler: r.handle(s.name, s.schema, s.run), Check: check, Lacks: missing, Effect: effect, Parallel: s.reads,
-			Timeout: s.limit, Search: tools.Listed}
+			Timeout: s.limit, Search: tools.Listed,
+			// Each handler answers a missing required argument in its own words.
+			Guides: requiredOf(s.schema), Accepts: accepts}
 	}
 	return defs
+}
+
+// requiredOf returns the argument names schema marks required.
+func requiredOf(schema map[string]any) []string {
+	parameters, _ := schema["parameters"].(map[string]any)
+	names, _ := parameters["required"].([]string)
+	return names
 }
 
 // Groups registers the Task board tool group and its config sections.

@@ -20,9 +20,20 @@ import (
 type Verdict struct {
 	Accepted bool
 	Message  string
+	// Model is the ID to store: the provider's listed ID when the requested one matched it only by case, by a leading name of this
+	// provider, or by a single vendor prefix the listing adds; otherwise the requested ID. Empty when rejected.
+	Model string
 }
 
 func accept(message string) Verdict { return Verdict{Accepted: true, Message: message} }
+
+// lookedUp accepts model under the provider's listed ID, explaining the lookup when the two differ.
+func lookedUp(model, listed, why string) Verdict {
+	if listed == model {
+		return Verdict{Accepted: true, Model: model}
+	}
+	return Verdict{Accepted: true, Model: listed, Message: fmt.Sprintf("`%s` %s, so `%s` is used.", model, why, listed)}
+}
 
 func reject(message string) Verdict { return Verdict{Message: message} }
 
@@ -88,7 +99,17 @@ func spaced(route provider.Route, spec provider.Spec, own bool) bool {
 }
 
 // Validate checks whether route.Model is valid for route, rejecting invalid or non-chat models and suggesting alternatives when unlisted.
+// An accepted verdict names the ID to store in Model.
 func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provider.Route) Verdict {
+	verdict := m.validate(ctx, cfg, route)
+	if verdict.Accepted && verdict.Model == "" {
+		verdict.Model = strings.TrimSpace(route.Model)
+	}
+	return verdict
+}
+
+// validate checks route.Model against the route's listing.
+func (m *Models) validate(ctx context.Context, cfg *config.Config, route provider.Route) Verdict {
 	model := strings.TrimSpace(route.Model)
 	spec := m.Spec(route)
 	label, own := cmp.Or(spec.DisplayName, spec.Name, route.Provider), false
@@ -112,8 +133,8 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 		}
 	}
 	catalog := m.Catalog(ctx, cfg, route, false)
-	if slices.ContainsFunc(catalog.IDs, func(have string) bool { return strings.EqualFold(have, model) }) {
-		return accept("")
+	if listed, why, ok := m.lookup(cfg, route, catalog.IDs, model); ok {
+		return lookedUp(model, listed, why)
 	}
 	elsewhere := m.elsewhere(cfg, route, model)
 	switch {
@@ -145,6 +166,85 @@ func (m *Models) Validate(ctx context.Context, cfg *config.Config, route provide
 			"or aliases.", model) + similar)
 	}
 	return reject(fmt.Sprintf("%s does not offer model `%s`.%s", label, model, similar))
+}
+
+// lookup finds the listed ID that model names on route: an exact match, a match ignoring case, the rest of model after a leading
+// "<provider>:" or "<provider>/" that names this provider, the rest of a "<vendor>/<model>" when the listing serves it bare, or the one
+// listed "<vendor>/<model>" when exactly one exists. It never guesses from the shape of an ID: every answer is an ID the provider lists.
+func (m *Models) lookup(cfg *config.Config, route provider.Route, ids []string, model string) (listed, why string, ok bool) {
+	find := func(want string) (string, bool) {
+		if slices.Contains(ids, want) {
+			return want, true
+		}
+		at := slices.IndexFunc(ids, func(have string) bool { return strings.EqualFold(have, want) })
+		if at < 0 {
+			return "", false
+		}
+		return ids[at], true
+	}
+	if found, ok := find(model); ok {
+		return found, "is listed with different capitals", true
+	}
+	if cut := strings.IndexAny(model, ":/"); cut > 0 && cut < len(model)-1 {
+		if prefix, rest := strings.TrimSpace(model[:cut]), strings.TrimSpace(model[cut+1:]); m.names(cfg, route, prefix) {
+			if found, ok := find(rest); ok {
+				return found, "starts with the name of this provider", true
+			}
+		}
+	}
+	if vendor, bare, cut := strings.Cut(model, "/"); cut {
+		// A flat listing serves the bare ID: the vendor prefix copied from a relay's naming is dropped when the rest is listed.
+		if strings.TrimSpace(vendor) == "" {
+			return "", "", false
+		}
+		if found, ok := find(strings.TrimSpace(bare)); ok {
+			return found, "is listed without its vendor prefix", true
+		}
+		return "", "", false
+	}
+	unique := ""
+	for _, id := range ids {
+		vendor, bare, cut := strings.Cut(id, "/")
+		if !cut || strings.TrimSpace(vendor) == "" || !strings.EqualFold(bare, model) {
+			continue
+		}
+		if unique != "" && unique != id {
+			return "", "", false
+		}
+		unique = id
+	}
+	if unique == "" {
+		return "", "", false
+	}
+	return unique, "is listed only with its vendor prefix", true
+}
+
+// ListedID returns the ID route.Model names in the route's cached listing (see lookup), or route.Model when the cache holds no match.
+// It never queries the provider.
+func (m *Models) ListedID(ctx context.Context, cfg *config.Config, route provider.Route) string {
+	model := strings.TrimSpace(route.Model)
+	if model == "" {
+		return ""
+	}
+	if listed, _, ok := m.lookup(cfg, route, m.Catalog(Offline(ctx), cfg, route, false).IDs, model); ok {
+		return listed
+	}
+	return model
+}
+
+// names reports whether name is this route's provider ID, kind, or one of the kind's aliases.
+func (m *Models) names(cfg *config.Config, route provider.Route, name string) bool {
+	if name == "" {
+		return false
+	}
+	known := []string{route.Provider, route.Spec}
+	if instance, ok := m.providers.Instance(cfg, route.Provider); ok {
+		known = append(append(known, instance.ID, instance.Spec.Name), instance.Spec.Aliases...)
+	}
+	if spec, ok := m.providers.Spec(route.Spec); ok {
+		known = append(known, spec.Aliases...)
+	}
+	return slices.ContainsFunc(known, func(have string) bool { return have != "" && strings.EqualFold(have, name) })
 }
 
 // elsewhere suggests other configured providers listing model or matching its vendor prefix.

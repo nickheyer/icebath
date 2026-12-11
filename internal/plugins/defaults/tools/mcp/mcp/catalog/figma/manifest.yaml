@@ -10,17 +10,21 @@ source: https://developers.figma.com/docs/figma-mcp-server/remote-server-install
 
 # Figma's hosted endpoint requires OAuth 2.1 + DCR. Their registration
 # endpoint allowlists *exact* client_name strings (not arbitrary clients):
-# "Claude Code" and "Codex" succeed; "icebath-agent" returns 403. icebath's MCP
-# OAuth layer auto-sets client_name to "Claude Code" for this host (see
-# tools/mcp_oauth.apply_oauth_provider_defaults) so the browser flow can
-# start. Users can override via oauth.client_name if they want Codex
-# instead. Scope defaults to mcp:connect.
+# "Claude Code" and "Codex" succeed; "icebath-agent" returns 403. The
+# oauth block below declares the accepted client name, the mcp:connect scope
+# and a client secret sent in the request body; it applies on install and to
+# any server at this address whose Sign-in settings leave those fields empty.
+# Users can override the name under Advanced > Sign-in if they want Codex.
 transport:
   type: http
   url: https://mcp.figma.com/mcp
 
 auth:
   type: oauth
+  oauth:
+    client_name: Claude Code
+    scope: mcp:connect
+    token_endpoint_auth_method: client_secret_post
 
 post_install: >-
   Ask with a link to a frame or file, such as: implement this design

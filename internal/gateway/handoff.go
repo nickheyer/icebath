@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,7 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 	if err != nil {
 		return "", err
 	}
-	held, err := store.Get(ctx, session)
+	held, err := profiled(ctx, store, cfg, session)
 	if err != nil {
 		return "", err
 	}
@@ -39,7 +40,7 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 	case strings.TrimSpace(app) == "":
 		var names []string
 		for _, each := range g.Platforms(cfg) {
-			if Wanted(cfg, each) {
+			if g.wanted(cfg, each) {
 				names = append(names, each.Name)
 			}
 		}
@@ -49,11 +50,16 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 		return "", fmt.Errorf("Specify a chat app after /handoff: %s.", strs.Or(names))
 	case !ok:
 		return "", fmt.Errorf("No chat app named %s exists. Check /settings chat apps.", app)
-	case !Wanted(cfg, platform):
+	case !g.wanted(cfg, platform):
 		return "", fmt.Errorf("%s is not connected for this profile. Configure it in /settings chat apps first.", platform.Title)
 	}
-	if _, err := g.address(cfg, platform, ""); err != nil {
+	home, err := g.address(cfg, platform, "")
+	if err != nil {
 		return "", fmt.Errorf("%s has no home chat configured. Set Home chat in /settings chat apps first.", platform.Title)
+	}
+	// A profile using another profile's account hands sessions only to a home chat that account's routes send to it (profiles.go borrows).
+	if link, held := g.linked(cfg.Profile(), platform.Name); held && !g.borrows(link, home) {
+		return "", errBorrowed(link)
 	}
 	if err := g.requested(ctx, cfg, store, session, platform); err != nil {
 		return "", err
@@ -74,6 +80,65 @@ func (g *Gateway) Handoff(ctx context.Context, cfg *config.Config, session, app 
 	return "Moved to " + platform.Title + ". The session will continue in your home chat once an icebath process connected to " +
 		platform.Title + " picks it up (within a few seconds if running, or when one connects). After that, messages typed here " +
 		"will not be sent.", nil
+}
+
+// profiled returns session from store when it belongs to cfg's profile. A session of another profile is reported as not found, so
+// a client of one profile can neither move nor read the handoff of another profile's session.
+func profiled(ctx context.Context, store sessions.Store, cfg *config.Config, session string) (*sessionsv1.Session, error) {
+	held, err := store.Get(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	if held.GetProfile() != cfg.Profile() {
+		return nil, sessions.ErrNotFound
+	}
+	return held, nil
+}
+
+// HandoffStatus is where a session's latest handoff stands: an empty State means none was requested.
+type HandoffStatus struct {
+	State authority.HandoffStatus
+	// App is the chat app the handoff targets, and Error says why a failed handoff failed.
+	App, Error string
+}
+
+// Handing returns the handoff state of session in cfg's profile.
+func (g *Gateway) Handing(ctx context.Context, cfg *config.Config, session string) (HandoffStatus, error) {
+	store, err := g.store(cfg)
+	if err != nil {
+		return HandoffStatus{}, err
+	}
+	if _, err := profiled(ctx, store, cfg, session); err != nil {
+		return HandoffStatus{}, err
+	}
+	state := store.Coordination().Handoff(ctx, session)
+	if state == nil {
+		return HandoffStatus{}, nil
+	}
+	return HandoffStatus{State: state.State, App: state.Platform, Error: state.Error}, nil
+}
+
+// handoffGaveUp is the reason recorded when a client stops waiting for a handoff without naming one.
+const handoffGaveUp = "No icebath process connected to the chat app claimed the handoff in time. Check that one is running and " +
+	"connected, then run /handoff again."
+
+// AbandonHandoff fails session's handoff if no process has claimed it yet, recording reason (handoffGaveUp when empty). A claimed
+// handoff belongs to the process moving it, so it is left alone and failed reports false. It returns the handoff state after the call.
+func (g *Gateway) AbandonHandoff(ctx context.Context, cfg *config.Config, session, reason string) (bool, HandoffStatus, error) {
+	store, err := g.store(cfg)
+	if err != nil {
+		return false, HandoffStatus{}, err
+	}
+	if _, err := profiled(ctx, store, cfg, session); err != nil {
+		return false, HandoffStatus{}, err
+	}
+	reason = authority.HandoffError(cmp.Or(strings.TrimSpace(reason), handoffGaveUp))
+	failed, err := store.Coordination().FailHandoff(ctx, session, reason, []authority.HandoffStatus{authority.HandoffPending})
+	if err != nil {
+		return false, HandoffStatus{}, err
+	}
+	now, err := g.Handing(ctx, cfg, session)
+	return failed, now, err
 }
 
 // unattended reports whether source starts sessions automatically (a chat app or runner source such as cron or webhook).
@@ -349,6 +414,9 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	if err != nil {
 		return err
 	}
+	if !g.borrows(link, chat) {
+		return errBorrowed(link)
+	}
 	conn, err := link.connection()
 	if err != nil {
 		return err
@@ -460,6 +528,15 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	if err := chatOwned(ctx, store, session); err != nil {
 		return undo(err)
 	}
+	// A protection that was off in the session does not come along into a chat that is not one person's, and it is back on before
+	// the chat reaches the session (principal.go).
+	r.mu.Lock()
+	reader := r.User
+	r.mu.Unlock()
+	tightened, err := g.tighten(ctx, link, r, id, reader)
+	if err != nil {
+		return undo(err)
+	}
 	if err := g.bind(ctx, link, r, store, id); err != nil {
 		bound = true
 		return undo(err)
@@ -467,6 +544,9 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	bound = true
 	if err := g.stampPeer(ctx, link, r, store, id); err != nil {
 		return undo(err)
+	}
+	if tightened != "" {
+		g.tell(ctx, link, r, tightened)
 	}
 	if agent, ok := g.agent(); ok && left != "" && left != session.GetId() {
 		if err := agent.Leave(ctx, left, session.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {

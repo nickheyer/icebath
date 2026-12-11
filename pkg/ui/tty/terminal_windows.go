@@ -55,6 +55,12 @@ func (t *ttyState) raw() error {
 	return t.vt()
 }
 
+// drain discards console input that arrived but was never read, such as a mouse report or the tail of a key sequence still queued
+// when the screen let go of the terminal, so the shell or the next program does not receive it as typed text.
+func (t *ttyState) drain() {
+	windows.FlushConsoleInputBuffer(windows.Handle(t.in.Fd()))
+}
+
 // adoptInput redirects standard input to an opened console input handle so resize events are received.
 func adoptInput(in *os.File) (func() error, error) {
 	if in == os.Stdin {

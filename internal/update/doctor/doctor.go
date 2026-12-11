@@ -31,7 +31,22 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "update.owed", Title: "Unfinished update steps", Area: doctor.AreaInstall, Order: 22, Run: c.owed},
 		{Name: "update.channels", Title: "Install channels", Area: doctor.AreaInstall, Order: 23, Run: c.channels},
 		{Name: "update.folder", Title: "Program folder", Area: doctor.AreaInstall, Order: 24, Run: c.folder},
+		{Name: "update.fleet", Title: "Servers on older builds", Area: doctor.AreaInstall, Order: 25, Run: c.fleet},
 	}
+}
+
+// fleet reports servers of this installation that still run an older build than the one installed on disk.
+func (c checks) fleet(context.Context, *config.Config) ([]doctor.Finding, error) {
+	var findings []doctor.Finding
+	for _, said := range c.updater.Standing().Stale {
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "A server still runs an older build", Detail: said,
+			Fix: "Run /update restart, or restart the server by hand.", Key: said,
+			Repair: func(ctx context.Context) (string, error) {
+				lines, err := c.updater.Restart(ctx, nil)
+				return strings.Join(lines, " "), err
+			}})
+	}
+	return findings, nil
 }
 
 // check reports available updates or persistent check failures.

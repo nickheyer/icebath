@@ -45,6 +45,24 @@ type Service struct {
 	boxes        map[string]func()
 	// pausing reports whether a profile is currently paused so incoming events can be queued until resumed.
 	pausing func(profile string) bool
+	// ingress lists the handlers chat apps publish for the shared listener, or nil when the gateway offers none.
+	ingress Ingress
+	// refused bounds the journal entries of refusals made before a sender proved a webhook's secret.
+	refused refusals
+}
+
+// Ingress lists the HTTP handlers the chat app links of a profile publish on the shared listener instead of binding a port of their
+// own, so several profiles' webhook-driven chat apps share one public address under /p/<profile>/.
+type Ingress interface {
+	// Published returns a handler serving the routes the profile's links published, or nil when none did.
+	Published(profile string) http.Handler
+}
+
+// SetIngress hands over the gateway's published chat app handlers so the shared listener serves them.
+func (s *Service) SetIngress(ingress Ingress) {
+	s.mu.Lock()
+	s.ingress = ingress
+	s.mu.Unlock()
 }
 
 // service exposes Service over ConnectRPC without embedding it so server shutdown does not close the runner-managed Service.
@@ -96,6 +114,12 @@ func (s *Service) Hooks(cfg *config.Config) ([]*Hook, []string, error) {
 	return listed, addresses, nil
 }
 
+// Handler returns the WebhooksService handler, so in-process callers such as the agent's webhook tool go through the same checks as
+// clients.
+func (s *Service) Handler() webhooksv1connect.WebhooksServiceHandler {
+	return service{hooks: s}
+}
+
 func (s service) Mount(services *connect.Server) {
 	webhooksv1connect.RegisterWebhooksServiceHandler(services, s)
 }
@@ -134,7 +158,7 @@ func (s service) record(ctx context.Context, cfg *config.Config, hook *Hook) *we
 		Deliver: hook.Deliver, DeliverOnly: hook.DeliverOnly, CronJob: hook.CronJob, Script: hook.Script, Filters: string(hook.Filters),
 		Enabled: !hook.Disabled, Unsigned: hook.Unsigned, Created: timestamppb.New(hook.Created), Url: s.hooks.where(cfg, hook),
 		Kind: kind.Name, Resources: hook.Resources, Changes: hook.Changes, ResourceData: hook.Data, Scheme: cmp.Or(hook.Scheme, hooksig.Auto),
-		Writable: hook.Writable}
+		Writable: hook.Writable, Mirror: hook.Mirror, Agent: hook.Agent}
 	if kind.Detail != nil {
 		out.Details = kind.Detail(cfg, hook)
 	}
@@ -145,6 +169,13 @@ func (s service) record(ctx context.Context, cfg *config.Config, hook *Hook) *we
 		out.Sender = senderLines(hook.Scheme, out.Url)
 	}
 	out.Declared, out.Setting, out.Managed, out.Problem = hook.Declared, hook.Setting, hook.Managed, hook.Problem
+	if !hook.Declared {
+		out.Revision = revisionOf(hook)
+		// A saved route whose destination no longer exists refuses every event, so say so where the route is listed.
+		if err := s.checkDeliver(cfg, hook.Deliver); err != nil && out.Problem == "" {
+			out.Problem = strs.Full(err.Error()) + " Edit the webhook's Deliver setting to a destination that exists."
+		}
+	}
 	if hook.Coalesce != nil {
 		out.CoalesceKey, out.CoalesceWindow, out.CoalesceMaxWait = hook.Coalesce.Key, int32(hook.Coalesce.Window), int32(hook.Coalesce.MaxWait)
 	}
@@ -272,13 +303,21 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 	return nil
 }
 
-// checkDeliver validates webhook delivery targets, allowing event placeholders only for targets that support dynamic addresses.
+// checkDeliver validates webhook delivery targets, allowing event placeholders only for targets that support dynamic addresses. A
+// webhook with no destination keeps its answers in the run history, so it needs no check and never consults the runner's targets.
 func (s service) checkDeliver(cfg *config.Config, addresses string) error {
-	targets := map[string]runner.Target{}
-	for _, target := range s.hooks.host.Targets(cfg) {
-		targets[strings.ToLower(target.Kind)] = target
+	listed := runner.Split(addresses)
+	if len(listed) == 0 {
+		return nil
 	}
-	for _, address := range runner.Split(addresses) {
+	var targets map[string]runner.Target
+	for _, address := range listed {
+		if targets == nil && strings.Contains(address, "{") {
+			targets = map[string]runner.Target{}
+			for _, target := range s.hooks.host.Targets(cfg) {
+				targets[strings.ToLower(target.Kind)] = target
+			}
+		}
 		kind, rest, _ := strings.Cut(address, ":")
 		switch {
 		case address == runner.FromOrigin:
@@ -305,10 +344,10 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 	given := request.GetHook()
 	hook := &Hook{Name: normalName(given.GetName()), Description: strings.TrimSpace(given.GetDescription()), Events: strs.Unique(strs.List(given.GetEvents())),
 		Unsigned: given.GetUnsigned(), Prompt: strings.TrimSpace(given.GetPrompt()), Skills: strs.Unique(strs.List(given.GetSkills())),
-		Deliver: strings.TrimSpace(given.GetDeliver()), DeliverOnly: given.GetDeliverOnly(), CronJob: strings.TrimSpace(given.GetCronJob()),
-		Script: strings.TrimSpace(given.GetScript()), Disabled: !given.GetEnabled(), Kind: strings.ToLower(strings.TrimSpace(given.GetKind())),
-		Resources: strs.Unique(strs.List(given.GetResources())), Changes: strs.Unique(strs.List(given.GetChanges())),
-		Data: given.GetResourceData(), Scheme: strings.ToLower(strings.TrimSpace(given.GetScheme()))}
+		Deliver: strings.TrimSpace(given.GetDeliver()), DeliverOnly: given.GetDeliverOnly(), Mirror: given.GetMirror(),
+		CronJob: strings.TrimSpace(given.GetCronJob()), Script: strings.TrimSpace(given.GetScript()), Disabled: !given.GetEnabled(),
+		Kind: strings.ToLower(strings.TrimSpace(given.GetKind())), Resources: strs.Unique(strs.List(given.GetResources())),
+		Changes: strs.Unique(strs.List(given.GetChanges())), Data: given.GetResourceData(), Scheme: strings.ToLower(strings.TrimSpace(given.GetScheme()))}
 	if filters := strings.TrimSpace(given.GetFilters()); filters != "" {
 		hook.Filters = json.RawMessage(filters)
 	}
@@ -335,25 +374,48 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 				hook.Name, declared.Setting))
 		}
 	}
-	secret := ""
+	secret, revision, by := "", strings.TrimSpace(request.GetRevision()), agentOf(ctx)
 	err = storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
 		old := hooks[original]
-		if original != "" && old == nil {
+		switch {
+		case original != "" && old == nil:
 			return fmt.Errorf("Webhook %s was not found. Refresh the webhook list.", original)
+		case old != nil && revision == "":
+			// Every change names the version it was made from, so it is never applied over a change it did not see.
+			return fmt.Errorf("A change to webhook %s must carry the revision it was made from. Reload the webhook list and try again.",
+				original)
+		case old != nil && revisionOf(old) != revision:
+			// A save made from a stale copy must not overwrite, re-enable, or rename a webhook someone else changed meanwhile.
+			return connect.NewError(connect.CodeAborted, fmt.Sprintf("Webhook %s changed since it was opened, so this save was not applied. "+
+				"Reload the webhook list and make the change again.", original))
 		}
 		if hook.Name != original && hooks[hook.Name] != nil {
 			return fmt.Errorf("Webhook %s already exists. Choose another name.", hook.Name)
 		}
 		hook.Created = time.Now().UTC()
 		if old != nil {
-			// Preserve plugin ownership and secret rotation state across user edits.
-			hook.Created, hook.Secret, hook.Owner = old.Created, old.Secret, old.Owner
+			// Preserve plugin ownership, the agent that made the webhook, and secret rotation state across user edits.
+			hook.Created, hook.Secret, hook.Owner, hook.Agent = old.Created, old.Secret, old.Owner, old.Agent
 			hook.Previous, hook.PreviousUntil = old.Previous, old.PreviousUntil
 		}
 		kind := s.hooks.of(hook)
 		if old != nil && s.hooks.of(old).Posted != kind.Posted {
 			// Clear old secrets when switching between user-posted and internal delivery kinds.
 			hook.Secret, hook.Previous, hook.PreviousUntil = "", "", time.Time{}
+		}
+		// A save that names no signature scheme keeps the webhook's pinned scheme, and a new signed webhook is pinned to timestamped
+		// generic signatures, so it never accepts replayable body-only signatures unless someone chooses Any or a provider's scheme.
+		if hook.Scheme == "" && !hook.Unsigned && kind.Posted {
+			hook.Scheme = hooksig.Generic
+			if old != nil && s.hooks.of(old).Posted && !old.Unsigned {
+				hook.Scheme = cmp.Or(old.Scheme, hooksig.Auto)
+			}
+		}
+		// The agent's webhook tool reaches only webhooks an agent made, held to the agent's limits under the same lock as the write.
+		if by != "" {
+			if err := agentMay(by, old, hook, kind.Posted); err != nil {
+				return err
+			}
 		}
 		switch {
 		case hook.Secret == "" && !hook.Unsigned && kind.Posted:
@@ -399,6 +461,9 @@ func (s service) Remove(ctx context.Context, request *webhooksv1.NameRequest) (*
 	err = storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
 		if removed = hooks[name]; removed == nil {
 			return fmt.Errorf("Webhook %s was not found.", name)
+		}
+		if err := agentReaches(agentOf(ctx), removed); err != nil {
+			return err
 		}
 		delete(hooks, name)
 		return nil
@@ -496,6 +561,10 @@ func (s service) Test(ctx context.Context, request *webhooksv1.TestRequest) (*we
 	hook := hooks[name]
 	if hook == nil {
 		return nil, invalid(fmt.Errorf("Webhook %s was not found.", name))
+	}
+	// A test event runs the webhook and reaches its destinations, so the agent may test only the webhooks an agent made.
+	if err := agentReaches(agentOf(ctx), hook); err != nil {
+		return nil, err
 	}
 	payload := strings.TrimSpace(request.GetPayload())
 	if payload == "" {

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -37,6 +38,8 @@ type Options struct {
 	Homes   []string
 	// Pattern matching icebath CLI commands that modify approval settings, or nil for basePolicy (-p/--profile only).
 	Policy *regexp2.Regexp
+	// Credential locations whose deletion, move or overwrite needs approval; the zero value holds the locations core names itself.
+	Secrets config.Secrets
 }
 
 // Reader evaluates shell commands against hardline, dangerous, and guard rules for a single profile.
@@ -46,7 +49,9 @@ type Reader struct {
 	icebath []fold
 	user    []fold
 	policy  *regexp2.Regexp
-	// Compiled dangerous rules configured with this reader's policy rule.
+	// Patterns of this reader's credential rules.
+	credentials []string
+	// Compiled dangerous rules configured with this reader's policy and credential rules.
 	rules []compiled
 	// Cache mapping commands to whether their hardline scan completed within budget.
 	scans map[string]bool
@@ -57,13 +62,15 @@ var basePolicy = PolicyRule(nil)
 
 // New returns a Reader configured with o.
 func New(o Options) *Reader {
-	r := &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy, rules: dangerous, scans: map[string]bool{}}
+	r := &Reader{profile: o.Profile, icebath: icebathFolds(o.Homes), user: userFolds(), policy: o.Policy, rules: slices.Clone(dangerous),
+		credentials: []string{credentialDeleting(o.Secrets), credentialOverwriting(o.Secrets)}, scans: map[string]bool{}}
 	if r.policy == nil {
 		r.policy = basePolicy
 	} else {
-		r.rules = slices.Clone(dangerous)
 		r.rules[policyRow].match = policyMatch(r.policy)
 	}
+	r.rules[deleteRow].match = credentialMatch(r.credentials[0])
+	r.rules[overwriteRow].match = credentialMatch(r.credentials[1])
 	return r
 }
 
@@ -85,7 +92,7 @@ func RemoteKinds() []string {
 
 // Key returns a cache key capturing the reader's profile, policy pattern, and home-directory folds.
 func (r *Reader) Key() string {
-	parts := []string{r.profile, r.policy.String()}
+	parts := append([]string{r.profile, r.policy.String()}, r.credentials...)
 	for _, f := range slices.Concat(r.icebath, r.user) {
 		parts = append(parts, f.replacement, f.re.String(), strconv.FormatBool(f.bare), strconv.FormatBool(f.spelled))
 	}

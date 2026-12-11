@@ -21,6 +21,7 @@ func (specs) Specs() []provider.Spec {
 	goBase := opencodezenconfig.GoBaseURL
 	return []provider.Spec{{
 		Name:               opencodezenconfig.ZenName,
+		Wording:            wording,
 		ReservedTools:      reserved,
 		Shape:              shape,
 		RequestHeaders:     session,
@@ -108,3 +109,6 @@ func goCap(call *provider.Call, requested int) int {
 	}
 	return call.Facts.MaxOutput
 }
+
+// wording declares the rejection of list content in tool messages the relays behind OpenCode Go send.
+var wording = []provider.Wording{{Reason: provider.ReasonToolMedia, Phrases: []string{"tool_call.content must be string", "tool.content.str"}}}

@@ -265,8 +265,9 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		c.warnNoReclaim("prune:reclaim_below_minimum", tokens, before)
 		return messages, 0, nil
 	}
-	// Archive originals on disk before replacing them with archive-pointer summaries.
-	pruned, written, whole := tools.ArchivePruned(env.Config, session, messages, pruned)
+	// Archive originals on disk before replacing them with archive-pointer summaries. The session's tool environment reverts rows whose
+	// archive its read_file could not open and names the archive by the path the session sees.
+	pruned, written, whole := tools.ArchiveOriginals(toolEnv(env), session, messages, pruned)
 	pruned = withPrunedSkillSafety(messages, pruned)
 	count -= whole
 	c.mu.Lock()

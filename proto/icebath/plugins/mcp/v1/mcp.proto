@@ -16,6 +16,10 @@ service McpService {
   rpc Check(CheckRequest) returns (CheckResponse);
   rpc Remove(RemoveRequest) returns (RemoveResponse);
   rpc Enable(EnableRequest) returns (EnableResponse);
+  // Returns one configured server, optionally connecting to list its tools.
+  rpc Get(GetRequest) returns (GetResponse);
+  // Clears the saved OAuth sign-in of one server or of every server, keeping their settings.
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
   // Performs a one-shot connection to list available tools, prompts, and resources.
   rpc Probe(ProbeRequest) returns (ProbeResponse);
   // Updates the tool include/exclude filter for a server.
@@ -26,6 +30,9 @@ service McpService {
   rpc HasValue(HasValueRequest) returns (HasValueResponse);
   // Stores a bearer token for a server and returns its header configuration.
   rpc SaveBearer(SaveBearerRequest) returns (SaveBearerResponse);
+  // Stores an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
+  // local one.
+  rpc SaveKey(SaveKeyRequest) returns (SaveKeyResponse);
   // Generates default settings JSON for installing a catalog entry.
   rpc InstallConfig(InstallConfigRequest) returns (InstallConfigResponse);
   // Clones and bootstraps a source-installed catalog entry.
@@ -43,8 +50,10 @@ service McpService {
   rpc Respond(RespondRequest) returns (RespondResponse);
   // Re-evaluates a pending connection operation immediately.
   rpc Wake(WakeRequest) returns (WakeResponse);
-  // Retries failed or pending targets in a connection operation.
+  // Retries failed targets in a connection operation, the card's Try again.
   rpc Retry(RetryRequest) returns (RetryResponse);
+  // Returns the current snapshot of one open connection operation.
+  rpc Snapshot(SnapshotRequest) returns (Operation);
   // Executes an agent tool when icebath acts as an MCP server.
   rpc CallTool(CallToolRequest) returns (CallToolResponse);
   // Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
@@ -166,6 +175,8 @@ message Server {
   string shown = 22;
   // User-configured ${NAME} variables referenced in settings, excluding built-in context variables.
   repeated string values = 23;
+  // True when the server stopped because it refused its OAuth credential, so it needs a new sign-in.
+  bool needs_auth = 24;
 }
 
 message ListRequest {
@@ -176,6 +187,8 @@ message ListResponse {
   repeated Server servers = 1;
   // Variable names stored in the profile for ${NAME} substitution (values omitted).
   repeated string kept = 2;
+  // Revision of the profile's MCP settings, which a Reload can ask to have loaded.
+  string rev = 3;
 }
 
 message Entry {
@@ -266,11 +279,23 @@ message ProbeRequest {
   double connect_timeout = 4;
   // Variable overrides for ${NAME} placeholders.
   map<string, string> values = 5;
+  // Answers from the tools of the running connection when the server is connected, instead of opening a new one. Ignored when
+  // settings are given.
+  bool live = 6;
+}
+
+// Behavior hints a server declares on a tool, unset when the server gives none.
+message ToolHints {
+  optional bool read_only = 1;
+  optional bool destructive = 2;
+  optional bool idempotent = 3;
+  optional bool open_world = 4;
 }
 
 message ToolSummary {
   string name = 1;
   string description = 2;
+  ToolHints hints = 3;
 }
 
 message ProbeResponse {
@@ -284,6 +309,36 @@ message ProbeResponse {
   optional int32 resources = 7;
   bool initialized = 8;
   map<string, int32> schema_chars = 9;
+  // True when the server signs in with OAuth, and whether tokens for it are saved.
+  bool oauth = 10;
+  bool signed_in = 11;
+  // True when the tools came from the running connection rather than a new one.
+  bool live = 12;
+}
+
+message GetRequest {
+  string profile = 1;
+  string name = 2;
+  // Also connects to the server and lists its tools.
+  bool probe = 3;
+}
+
+message GetResponse {
+  Server server = 1;
+  // Result of the connection, set when probe was asked.
+  ProbeResponse probe = 2;
+}
+
+message LogoutRequest {
+  string profile = 1;
+  string name = 2;
+  // Signs out of every configured server instead of the named one.
+  bool all = 3;
+}
+
+message LogoutResponse {
+  // Servers whose saved sign-in was cleared.
+  repeated string cleared = 1;
 }
 
 message SetFilterRequest {
@@ -328,6 +383,21 @@ message SaveBearerResponse {
   string key = 2;
 }
 
+message SaveKeyRequest {
+  string profile = 1;
+  string name = 2;
+  // The API key or token. A remote server sends it as a bearer token; a local server reads it from its environment.
+  string value = 3;
+  // Variable that stores the key, MCP_<NAME>_API_KEY when empty. The server's settings reference it as ${NAME}, never the key itself.
+  string env_var = 4;
+}
+
+message SaveKeyResponse {
+  string env_var = 1;
+  // The server as saved, with its secrets masked.
+  Server server = 2;
+}
+
 message InstallConfigRequest {
   string profile = 1;
   string entry = 2;
@@ -360,6 +430,10 @@ message LoginRequest {
   string flow = 3;
   // Unsaved server settings JSON to use for login instead of stored settings.
   string settings = 4;
+  // Loopback http URL on which the client receives the browser callback, such as http://127.0.0.1:<port>/callback.
+  // The client hands the callback over through Callback, so no listener starts on the server. A server whose OAuth client pins a
+  // redirect port keeps that port.
+  string client_redirect = 5;
 }
 
 message LoginEvent {
@@ -374,6 +448,12 @@ message LoginEvent {
   int32 tools = 7;
   // True if the flow completed without obtaining a token.
   bool no_token = 8;
+  // How to finish when the browser cannot reach the callback, such as when icebath runs on a machine reached over SSH.
+  string note = 9;
+  // Tools the server listed once sign-in finished.
+  repeated ToolSummary listed = 10;
+  // Why tool discovery failed after the server accepted the sign-in, which is kept.
+  string discovery_error = 11;
 }
 
 message CallbackRequest {
@@ -397,6 +477,13 @@ message ReloadRequest {
   string profile = 1;
   // Requesting session ID within the profile.
   string session = 2;
+  // Answers confirm_required without reconnecting when the profile asks before reconnects.
+  bool ask = 3;
+  // Stops asking before reconnects from now on, then reconnects.
+  bool always = 4;
+  // Revision of the MCP settings the caller wants loaded, from ListResponse.rev. A reconnect that finished while this one waited and
+  // loaded that revision answers for it, so overlapping requests reconnect once.
+  string rev = 5;
 }
 
 message ReloadResponse {
@@ -406,6 +493,28 @@ message ReloadResponse {
   repeated string failed = 4;
   int32 tools = 5;
   int32 servers = 6;
+  // True when nothing was reconnected because the profile asks first, with the message to show.
+  bool confirm_required = 7;
+  string message = 8;
+  // Servers the requesting session runs after the reconnect.
+  repeated string session_servers = 9;
+  // Revision of the MCP settings now loaded.
+  string loaded_rev = 10;
+  // True when a reconnect that finished while this request waited already loaded what it asked for, so the servers were not
+  // reconnected again.
+  bool coalesced = 11;
+}
+
+// What an MCP row will run or contact, shown on the card before the user approves. Display text only, never env values or headers.
+message Launch {
+  // "remote" for a URL, "stdio" for a local command line.
+  string kind = 1;
+  // The scrubbed URL or command line, with secret-named values masked.
+  string target = 2;
+  // Names of the env vars a stdio entry adds to the child, never their values.
+  repeated string env = 3;
+  // Working directory a stdio entry sets, or empty.
+  string cwd = 4;
 }
 
 message Target {
@@ -421,6 +530,30 @@ message Target {
   string discovery_error = 9;
   // Login flow ID associated with connect_url for submitting redirect URLs via Callback.
   string signin = 10;
+  // Target kind: "mcp", "plugin", or "skill".
+  string kind = 11;
+  // True when the row needs nothing more from the user.
+  bool resolved = 12;
+  // What the row will run or contact; set on MCP rows.
+  Launch launch = 13;
+  reserved 14, 15, 16;
+  // Install step of an initiated catalog row, empty in every other state.
+  string phase = 17;
+}
+
+// The directory card of a display operation, with these server names pinned as suggested.
+message Display {
+  repeated string suggested = 1;
+}
+
+// The move that produced an operation frame. Absent on the settlement frame and on snapshots.
+message Change {
+  string target = 1;
+  string from = 2;
+  string to = 3;
+  // Who caused the move: "user" or "backend_watcher".
+  string actor = 4;
+  string detail = 5;
 }
 
 message Operation {
@@ -431,9 +564,18 @@ message Operation {
   google.protobuf.Timestamp deadline = 4;
   // Resolution reason once resolved: "all_resolved", "continue", "deadline", or "interrupt".
   string settled = 5;
+  // Monotonic write counter. A frame whose seq is not higher than the one a renderer holds is older and moves no row.
   int32 seq = 6;
   repeated Target targets = 7;
   string tool_call = 8;
+  // When the operation settled, unset while it is open.
+  google.protobuf.Timestamp settled_at = 9;
+  // The full operation lifetime in seconds.
+  double timeout_seconds = 10;
+  // Set on a display operation, which has no targets.
+  Display display = 11;
+  reserved 12;
+  Change change = 13;
 }
 
 message WatchRequest {
@@ -441,11 +583,27 @@ message WatchRequest {
   string session = 2;
 }
 
+message SnapshotRequest {
+  string id = 1;
+  // Target profile. Defaults to the terminal profile when empty.
+  string profile = 2;
+  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  string session = 3;
+}
+
+// Reason attached as an error detail when a connection operation request is refused.
+message Refusal {
+  // One of "invalid_params", "invalid_answer", "unknown_operation", "unknown_target", "connectors_unavailable", "reissue_refused", or
+  // "link_still_valid".
+  string reason = 1;
+}
+
 message TargetAnswer {
   string name = 1;
   // User decision: "approved" or "skipped".
   string status = 2;
   map<string, string> env = 3;
+  string detail = 4;
 }
 
 message RespondRequest {
@@ -455,14 +613,23 @@ message RespondRequest {
   bool settle = 3;
   // Target profile. Defaults to the terminal profile when empty.
   string profile = 4;
+  // Words the user typed instead of answering a display card. They settle the card like Continue.
+  string said = 5;
+  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  string session = 6;
 }
 
-message RespondResponse {}
+message RespondResponse {
+  // True when the answer settled the operation.
+  bool settled = 1;
+}
 
 message WakeRequest {
   string id = 1;
   // Target profile. Defaults to the terminal profile when empty.
   string profile = 2;
+  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  string session = 3;
 }
 
 message WakeResponse {}
@@ -472,9 +639,14 @@ message RetryRequest {
   repeated string names = 2;
   // Target profile. Defaults to the terminal profile when empty.
   string profile = 3;
+  // Session that owns the operation. When set, only that session's own operation is found; empty finds the id in any session.
+  string session = 4;
+  reserved 5, 6;
 }
 
-message RetryResponse {}
+message RetryResponse {
+  Operation operation = 1;
+}
 
 message CallToolRequest {
   string profile = 1;

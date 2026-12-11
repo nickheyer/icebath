@@ -79,6 +79,11 @@ func window() config.Sections {
 			{Key: TerminalStatus, Title: "Terminal status", About: "Report whether the active session is working or waiting for input.",
 				Help:    "Uses the Program Status Protocol. Terminals without support ignore it.",
 				Default: true},
+			{Key: TerminalResume, Title: "Terminal resume", About: "Let the terminal reopen icebath on the same session after it restarts.",
+				Help:    "Uses the Program Resume Protocol. Terminals without support ignore it.",
+				Default: true},
+			{Key: Tips, Title: "Feature tips", About: "Show a tip about a feature when the app starts or a new session begins.",
+				Default: true},
 			{Key: Notify, Title: "Notifications", About: "Events that send terminal desktop notifications.",
 				Help:    "Sent when the terminal reports it is unfocused. In tmux, requires allow-passthrough.",
 				Default: display.NotifyAll, Options: config.Options(

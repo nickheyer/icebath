@@ -39,6 +39,7 @@ var Points = []Point{
 	{hooks.StreamEnd, "Stream ended", "Runs when a reply stops streaming", GroupReplies},
 	{hooks.AgentLoopStopped, "Reply stopped", "Receives the reason for an interrupted reply", GroupReplies},
 	{hooks.SessionStart, "Session started", "Runs when a session starts", GroupSessions},
+	{hooks.SessionOpen, "Session opened", "Runs when a window opens a local session it was not attached to", GroupSessions},
 	{hooks.SessionFinalize, "Session closed", "Runs when a session permanently closes", GroupSessions},
 	{hooks.SessionReset, "Session reset", "Runs when a window switches to a new session", GroupSessions},
 	{hooks.SessionMove, "Session moved", "Runs when a session changes working folder", GroupSessions},

@@ -68,6 +68,8 @@ const (
 	SessionServiceImportableProcedure = "/icebath.sessions.v1.SessionService/Importable"
 	// SessionServiceAdoptProcedure is the procedure name of the SessionService's Adopt RPC.
 	SessionServiceAdoptProcedure = "/icebath.sessions.v1.SessionService/Adopt"
+	// SessionServicePreviewProcedure is the procedure name of the SessionService's Preview RPC.
+	SessionServicePreviewProcedure = "/icebath.sessions.v1.SessionService/Preview"
 	// SessionServicePruneProcedure is the procedure name of the SessionService's Prune RPC.
 	SessionServicePruneProcedure = "/icebath.sessions.v1.SessionService/Prune"
 	// SessionServiceArchiveProcedure is the procedure name of the SessionService's Archive RPC.
@@ -94,6 +96,10 @@ const (
 	SessionServiceInsightsProcedure = "/icebath.sessions.v1.SessionService/Insights"
 	// SessionServiceAnalyticsProcedure is the procedure name of the SessionService's Analytics RPC.
 	SessionServiceAnalyticsProcedure = "/icebath.sessions.v1.SessionService/Analytics"
+	// SessionServiceRecapProcedure is the procedure name of the SessionService's Recap RPC.
+	SessionServiceRecapProcedure = "/icebath.sessions.v1.SessionService/Recap"
+	// SessionServiceInventoryProcedure is the procedure name of the SessionService's Inventory RPC.
+	SessionServiceInventoryProcedure = "/icebath.sessions.v1.SessionService/Inventory"
 )
 
 var (
@@ -251,6 +257,13 @@ var (
 			Procedure:  SessionServiceAdoptProcedure,
 		}
 	})
+	sessionServicePreviewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Preview"),
+			Procedure:  SessionServicePreviewProcedure,
+		}
+	})
 	sessionServicePruneSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -335,6 +348,20 @@ var (
 			Procedure:  SessionServiceAnalyticsProcedure,
 		}
 	})
+	sessionServiceRecapSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Recap"),
+			Procedure:  SessionServiceRecapProcedure,
+		}
+	})
+	sessionServiceInventorySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Inventory"),
+			Procedure:  SessionServiceInventoryProcedure,
+		}
+	})
 )
 
 // SessionServiceClient is a client for the icebath.sessions.v1.SessionService service.
@@ -377,6 +404,8 @@ type SessionServiceClient interface {
 	Importable(context.Context, *v1.ImportableRequest) (*v1.ImportableResponse, error)
 	// Imports an external agent session file into a profile if not already imported.
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
+	// Reads a page of an external agent session file without importing it.
+	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
 	// Deletes sessions matching a filter, or lists candidates on a dry run.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Archives sessions matching a filter, or lists candidates on a dry run.
@@ -400,6 +429,10 @@ type SessionServiceClient interface {
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
 	// Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
 	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
+	// Summarizes a session's recent turns, tool use, and touched files from its stored transcript, without any model call.
+	Recap(context.Context, *v1.RecapRequest) (*v1.RecapResponse, error)
+	// Returns the banner inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
+	Inventory(context.Context, *v1.InventoryRequest) (*v1.InventoryResponse, error)
 }
 
 // NewSessionServiceClient constructs a client for the icebath.sessions.v1.SessionService service.
@@ -528,6 +561,8 @@ type SessionServiceHandler interface {
 	Importable(context.Context, *v1.ImportableRequest) (*v1.ImportableResponse, error)
 	// Imports an external agent session file into a profile if not already imported.
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
+	// Reads a page of an external agent session file without importing it.
+	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
 	// Deletes sessions matching a filter, or lists candidates on a dry run.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
 	// Archives sessions matching a filter, or lists candidates on a dry run.
@@ -551,6 +586,10 @@ type SessionServiceHandler interface {
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
 	// Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
 	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
+	// Summarizes a session's recent turns, tool use, and touched files from its stored transcript, without any model call.
+	Recap(context.Context, *v1.RecapRequest) (*v1.RecapResponse, error)
+	// Returns the banner inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
+	Inventory(context.Context, *v1.InventoryRequest) (*v1.InventoryResponse, error)
 }
 
 // RegisterSessionServiceHandler registers svc as the icebath.sessions.v1.SessionService
@@ -580,6 +619,7 @@ func RegisterSessionServiceHandler(server *connect.Server, svc SessionServiceHan
 		connect.Method{Spec: sessionServiceImportersSpec(), Handler: adapter.importers},
 		connect.Method{Spec: sessionServiceImportableSpec(), Handler: adapter.importable},
 		connect.Method{Spec: sessionServiceAdoptSpec(), Handler: adapter.adopt},
+		connect.Method{Spec: sessionServicePreviewSpec(), Handler: adapter.preview},
 		connect.Method{Spec: sessionServicePruneSpec(), Handler: adapter.prune},
 		connect.Method{Spec: sessionServiceArchiveSpec(), Handler: adapter.archive},
 		connect.Method{Spec: sessionServiceStatsSpec(), Handler: adapter.stats},
@@ -592,6 +632,8 @@ func RegisterSessionServiceHandler(server *connect.Server, svc SessionServiceHan
 		connect.Method{Spec: sessionServiceNoticesSpec(), Handler: adapter.notices},
 		connect.Method{Spec: sessionServiceInsightsSpec(), Handler: adapter.insights},
 		connect.Method{Spec: sessionServiceAnalyticsSpec(), Handler: adapter.analytics},
+		connect.Method{Spec: sessionServiceRecapSpec(), Handler: adapter.recap},
+		connect.Method{Spec: sessionServiceInventorySpec(), Handler: adapter.inventory},
 	)
 }
 
@@ -746,6 +788,10 @@ func (UnimplementedSessionServiceHandler) Adopt(context.Context, *v1.AdoptReques
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Adopt is not implemented")
 }
 
+func (UnimplementedSessionServiceHandler) Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Preview is not implemented")
+}
+
 func (UnimplementedSessionServiceHandler) Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Prune is not implemented")
 }
@@ -792,6 +838,14 @@ func (UnimplementedSessionServiceHandler) Insights(context.Context, *v1.Insights
 
 func (UnimplementedSessionServiceHandler) Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Analytics is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Recap(context.Context, *v1.RecapRequest) (*v1.RecapResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Recap is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Inventory(context.Context, *v1.InventoryRequest) (*v1.InventoryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Inventory is not implemented")
 }
 
 type sessionServiceClient struct {
@@ -974,6 +1028,14 @@ func (c *sessionServiceClient) Adopt(ctx context.Context, req *v1.AdoptRequest) 
 	return &res, nil
 }
 
+func (c *sessionServiceClient) Preview(ctx context.Context, req *v1.PreviewRequest) (*v1.PreviewResponse, error) {
+	var res v1.PreviewResponse
+	if err := c.client.CallUnary(ctx, sessionServicePreviewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *sessionServiceClient) Prune(ctx context.Context, req *v1.PruneRequest) (*v1.PruneResponse, error) {
 	var res v1.PruneResponse
 	if err := c.client.CallUnary(ctx, sessionServicePruneSpec(), req, &res); err != nil {
@@ -1065,6 +1127,22 @@ func (c *sessionServiceClient) Insights(ctx context.Context, req *v1.InsightsReq
 func (c *sessionServiceClient) Analytics(ctx context.Context, req *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error) {
 	var res v1.AnalyticsResponse
 	if err := c.client.CallUnary(ctx, sessionServiceAnalyticsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Recap(ctx context.Context, req *v1.RecapRequest) (*v1.RecapResponse, error) {
+	var res v1.RecapResponse
+	if err := c.client.CallUnary(ctx, sessionServiceRecapSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Inventory(ctx context.Context, req *v1.InventoryRequest) (*v1.InventoryResponse, error) {
+	var res v1.InventoryResponse
+	if err := c.client.CallUnary(ctx, sessionServiceInventorySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1328,6 +1406,18 @@ func (h sessionServiceHandler) adopt(ctx context.Context, _ connect.Spec, stream
 	return stream.Send(res)
 }
 
+func (h sessionServiceHandler) preview(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PreviewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Preview(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h sessionServiceHandler) prune(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.PruneRequest
 	if err := stream.Receive(&req); err != nil {
@@ -1458,6 +1548,30 @@ func (h sessionServiceHandler) analytics(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.Analytics(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) recap(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecapRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Recap(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) inventory(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InventoryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Inventory(ctx, &req)
 	if err != nil {
 		return err
 	}

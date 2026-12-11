@@ -27,6 +27,7 @@ type Verbs struct {
 	host       *runner.Runner
 	dispatcher *dispatch.Dispatcher
 	plans      *triage.Triage
+	helpers    Helpers
 }
 
 // From identifies the profile, session, and chat/access context of a /kanban command invocation.
@@ -183,7 +184,7 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 	return said, err
 }
 
-// synopsis returns help text for a verb, help keyword, or unsupported streaming/daemon subcommand name.
+// synopsis returns help text for a verb, a help keyword, or a streaming or daemon subcommand name.
 func (v *Verbs) synopsis(word string) (string, error) {
 	word = strings.ToLower(word)
 	if slash.Helping(word) {
@@ -199,7 +200,7 @@ func (v *Verbs) synopsis(word string) (string, error) {
 	return found.synopsis(), nil
 }
 
-// absent returns guidance for legacy or unsupported subcommand names (watch, tail, daemon, claim, heartbeat).
+// absent returns guidance for subcommands that cannot answer with one reply (watch, tail) or have no separate process (daemon).
 func absent(word string) string {
 	switch word {
 	case "watch":
@@ -211,11 +212,6 @@ func absent(word string) string {
 	case "daemon":
 		return "There is no separate dispatcher daemon to start. Every icebath instance dispatches ready tasks automatically while Start " +
 			"tasks is enabled under Task board in /settings. Run /kanban dispatch to check now."
-	case "claim":
-		return "Tasks cannot be claimed manually. Icebath claims tasks for its profiles and runs them as attempts. Run /kanban dispatch " +
-			"to start ready tasks now, or /kanban promote <id> to move a waiting task to ready."
-	case "heartbeat":
-		return "Heartbeats are sent by workers via the kanban_heartbeat tool. Run /kanban runs <id> to view task attempts."
 	}
 	return ""
 }
@@ -390,12 +386,14 @@ func (v *Verbs) catalog() []verb {
 		{name: "workspace", usage: "workspace <id> <scratch|worktree|worktree:<path>|dir|dir:<path>> [--branch B]", values: "branch",
 			open: true, run: v.rehome},
 		{name: "reclaim", usage: "reclaim <id> [--reason T]", values: "reason", open: true, run: v.reclaim},
+		{name: "claim", usage: "claim <id> [--ttl 15m] [--author A]", values: "ttl author", open: true, run: v.claim},
+		{name: "heartbeat", usage: "heartbeat <id> [--note N]", values: "note", open: true, run: v.heartbeat},
 		{name: "comment", usage: "comment [--author A] [--max-len N] <id> <text>", values: "author max-len", raw: 1, open: true,
 			run: v.comment},
 		{name: "attach", usage: "attach <id> <path> [--name N] [--type T] [--author A]", values: "name type author", open: true,
 			run: v.attach},
 		{name: "attachments", usage: "attachments <id> [--json]", flags: "json", reads: true, open: true, run: v.attachments},
-		{name: "detach", usage: "detach <attachment id>", open: true, run: v.detach},
+		{name: "detach", aliases: []string{"attach-rm"}, usage: "detach <attachment id>", open: true, run: v.detach},
 		{name: "complete", usage: "complete <id>... [--summary T] [--result T] [--metadata JSON] [--force]", flags: "force",
 			values: "summary result metadata", open: true, run: v.complete},
 		{name: "edit", usage: "edit <id> [--title T] [--body B] [--priority N] [--result R [--summary S] [--metadata JSON]]",
@@ -424,17 +422,34 @@ func (v *Verbs) catalog() []verb {
 		{name: "diagnostics", aliases: []string{"diag"}, usage: "diagnostics [--severity S] [--task ID] [--json]", flags: "json",
 			values: "severity task", reads: true, open: true, run: v.diagnostics},
 		{name: "runs", usage: "runs <id> [--json] [--outcome O]", flags: "json", values: "outcome", reads: true, open: true, run: v.runs},
+		{name: "run", usage: "run <run id> [--json]", flags: "json", reads: true, open: true, run: v.run},
+		{name: "workers", usage: "workers [--json]", flags: "json", reads: true, open: true, run: v.workers},
+		{name: "inspect", usage: "inspect <run id> [--json]", flags: "json", reads: true, open: true, run: v.inspect},
+		{name: "terminate", usage: "terminate <run id> [--reason T] [--json]", flags: "json", values: "reason", open: true, run: v.terminate},
+		{name: "estimate", usage: "estimate <id> | --title T [--body B] [--json]", flags: "json", values: "title body", reads: true, open: true,
+			run: v.estimate},
+		{name: "bulk", usage: "bulk <id>... [--ids ID,ID...] [--status S] [--archive] [--assignee P|none] [--reclaim] [--priority N] " +
+			"[--result R] [--summary S] [--metadata JSON] [--model M|none] [--provider P] [--effort E|none] [--json]", flags: "json archive reclaim",
+			values: "status assignee priority result summary metadata model provider effort", lists: "ids", open: true, run: v.bulk},
+		{name: "workflow", usage: "workflow [--json]", flags: "json", reads: true, run: v.workflow},
+		{name: "orchestration", usage: "orchestration [--planner P] [--default-assignee P] [--auto-decompose true|false] " +
+			"[--auto-promote true|false] [--json]", flags: "json", values: "planner default-assignee auto-decompose auto-promote",
+			run: v.orchestration},
+		{name: "home-channels", usage: "home-channels [<id>] [--json]", flags: "json", reads: true, open: true, run: v.homeChannels},
+		{name: "home-subscribe", usage: "home-subscribe <id> <app> [--json]", flags: "json", open: true, run: v.homeSubscribe},
+		{name: "home-unsubscribe", usage: "home-unsubscribe <id> <app> [--json]", flags: "json", open: true, run: v.homeSubscribe},
 		{name: "log", usage: "log <id> [--tail N]", values: "tail", reads: true, open: true, run: v.log},
 		{name: "context", usage: "context <id>", reads: true, open: true, run: v.context},
 		{name: "events", usage: "events [<id>] [--kinds a,b] [--assignee P] [--tenant T] [--after N] [--limit N]",
 			values: "kinds assignee tenant after limit", reads: true, open: true, run: v.events},
-		{name: "subscribe", usage: "subscribe <id> [--mode notify|notify+wake|wake] [--app A --chat C [--thread T] [--kind K] | --session S]",
-			values: "mode app chat thread kind session", open: true, run: v.subscribe},
+		{name: "subscribe", usage: "subscribe <id> [--mode notify|notify+wake|wake] [--app A --chat C [--thread T] [--kind K] [--user U] " +
+			"[--scope S] | --session S] [--owner P]", values: "mode app chat thread kind user scope session owner", open: true,
+			run: v.subscribe},
 		{name: "subscriptions", usage: "subscriptions [<id>] [--json]", flags: "json", reads: true, open: true, run: v.subscriptions},
 		{name: "unsubscribe", usage: "unsubscribe <id> [--app A --chat C [--thread T] | --session S]", values: "app chat thread session",
 			open: true, run: v.unsubscribe},
-		{name: "dispatch", usage: "dispatch [--dry-run] [--max N] [--json]", flags: "dry-run json", values: "max", open: true,
-			run: v.dispatch},
+		{name: "dispatch", usage: "dispatch [--dry-run] [--max N] [--failure-limit N] [--json]", flags: "dry-run json",
+			values: "max failure-limit", open: true, run: v.dispatch},
 		{name: "gc", usage: "gc [--events DAYS] [--logs DAYS]", values: "events logs", open: true, run: v.gc},
 		{name: "repair", usage: "repair [--json]", flags: "json", run: v.repair},
 		{name: "boards", usage: "boards [list] [--json] [--all], boards create <slug> [--name N] [--description D] [--icon I] [--color C] " +

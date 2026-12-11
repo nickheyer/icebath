@@ -5,13 +5,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -660,11 +663,20 @@ func (c *clawhub) download(ctx context.Context, slug, version, owner string, bun
 	return true
 }
 
-// unzip extracts safe, UTF-8 files under clawhubFileMax into bundle; returns false on unsupported encryption or compression.
+// unzip extracts safe, UTF-8 files under clawhubFileMax into bundle; returns false on unsupported encryption or compression, or on an
+// archive that unpacks beyond the bundle ceilings, which is refused whole rather than installed in part.
 func (c *clawhub) unzip(archive *zip.Reader, slug, version string, bundle *Bundle) bool {
+	files, size := 0, int64(0)
 	for _, member := range archive.File {
 		if strings.HasSuffix(member.Name, "/") {
 			continue
+		}
+		files++
+		size += int64(min(member.UncompressedSize64, clawhubFileMax+1))
+		if why := oversized(files, size); why != "" {
+			log.Warn().Msgf("ClawHub archive for %s v%s is refused because %s", slug, version, why)
+			bundle.Files = nil
+			return false
 		}
 		name, err := bundlePath(member.Name)
 		if err != nil {
@@ -694,6 +706,10 @@ func (c *clawhub) unzip(archive *zip.Reader, slug, version string, bundle *Bundl
 			log.Warn().Msgf("ClawHub returned invalid ZIP for %s v%s", slug, version)
 			return true
 		}
+		if len(data) > clawhubFileMax {
+			log.Debug().Msgf("Skipping large file in ZIP: %s (more than %d bytes)", name, clawhubFileMax)
+			continue
+		}
 		if !utf8.Valid(data) {
 			log.Debug().Msg("Skipping non-text file in ZIP: " + name)
 			continue
@@ -701,4 +717,120 @@ func (c *clawhub) unzip(archive *zip.Reader, slug, version string, bundle *Bundl
 		bundle.set(name, data)
 	}
 	return true
+}
+
+// Owner enrichment limits for index rebuilds: concurrent detail requests, the time budget for the whole pass, the run of consecutive
+// misses that signals an outage, and the attempts per skill.
+const (
+	clawhubOwnerWorkers  = 30
+	clawhubOwnerBudget   = 8 * time.Minute
+	clawhubOwnerFailures = 50
+	clawhubOwnerAttempts = 3
+)
+
+// clawhubOwner fetches the owner handle of slug from the detail API, which the listing API lacks, or returns "". A 429 waits for
+// Retry-After or backs off from two seconds, server and transport errors back off, and any other response or a refused hop gives up.
+func clawhubOwner(ctx context.Context, at *reach, base, slug string) string {
+	for attempt := range clawhubOwnerAttempts {
+		wait := 2 * time.Second << attempt
+		resp, err := at.get(ctx, base+"/skills/"+url.PathEscape(slug), request{timeout: 20 * time.Second, follow: true})
+		switch {
+		case err != nil && policyRefusal(err):
+			return ""
+		case err != nil:
+		case resp.status == http.StatusOK && !resp.over:
+			return coerceClawhub(resp.body).owner()
+		case resp.status == http.StatusTooManyRequests:
+			if after, ok := httpx.RetryAfter(resp.header.Get("Retry-After")); ok {
+				wait = after
+			}
+		case resp.status < 500 || resp.status >= 600:
+			return ""
+		}
+		if attempt == clawhubOwnerAttempts-1 || !pause(ctx, wait) {
+			return ""
+		}
+	}
+	return ""
+}
+
+// enrichClawhubOwners fills the owner handle of ClawHub entries in metas that lack one, in place, with concurrent detail requests
+// inside budget, and returns how many it filled. It stops after clawhubOwnerFailures consecutive misses, since the API is then down
+// or rate limiting. Entries left without an owner still install; they only lack a link to their owner's page.
+func enrichClawhubOwners(ctx context.Context, at *reach, base string, metas []Meta, budget time.Duration) int {
+	var need []int
+	for i, m := range metas {
+		if m.Source == "clawhub" && m.extra("owner") == "" {
+			need = append(need, i)
+		}
+	}
+	if len(need) == 0 {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	type found struct {
+		i     int
+		owner string
+	}
+	jobs, results := make(chan int), make(chan found)
+	var workers sync.WaitGroup
+	for range min(clawhubOwnerWorkers, len(need)) {
+		workers.Go(func() {
+			for i := range jobs {
+				owner := clawhubOwner(ctx, at, base, metas[i].Identifier)
+				select {
+				case results <- found{i, owner}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		})
+	}
+	go func() {
+		defer close(jobs)
+		for _, i := range need {
+			select {
+			case jobs <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	go func() {
+		workers.Wait()
+		close(results)
+	}()
+	enriched, misses, processed := 0, 0, 0
+	for result := range results {
+		processed++
+		if result.owner == "" {
+			misses++
+		} else {
+			misses = 0
+			if metas[result.i].Extra == nil {
+				metas[result.i].Extra = map[string]any{}
+			}
+			metas[result.i].Extra["owner"] = result.owner
+			enriched++
+		}
+		if processed%1000 == 0 {
+			log.Info().Msgf("ClawHub owner enrichment: %d/%d processed, %d enriched", processed, len(need), enriched)
+		}
+		if misses >= clawhubOwnerFailures {
+			log.Warn().Msgf("ClawHub owner enrichment: %d consecutive failures, stopping early (%d/%d processed, %d enriched). The ClawHub "+
+				"API may be down or rate limited.", clawhubOwnerFailures, processed, len(need), enriched)
+			cancel()
+			break
+		}
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		log.Warn().Msgf("ClawHub owner enrichment: the %s budget ran out after %d/%d (%d enriched). The rest ship without owner handles.",
+			strs.Span(budget), processed, len(need), enriched)
+	}
+	// Let workers blocked on a send see the cancellation and exit.
+	cancel()
+	for range results {
+	}
+	return enriched
 }

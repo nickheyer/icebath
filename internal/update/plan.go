@@ -33,8 +33,13 @@ type Options struct {
 	SwitchBranch bool
 	// KeepStash leaves stashed checkout changes in git stash after the update.
 	KeepStash bool
+	// Force stops the processes the update closes or restarts at once, interrupting their active work and killing any that do not exit
+	// promptly, instead of waiting for the work to finish.
+	Force bool
 	// By records the trigger source (screen, slash, chat, or service); Profile records the caller profile.
 	By, Profile string
+	// Session is the session the command ran in, so the chat it came from, if any, is told once icebath is back after the restart.
+	Session string
 }
 
 // Target describes the release or commit to install.
@@ -92,7 +97,7 @@ func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	gh := newGithub(r, httpx.Env(u.config.Getenv))
+	gh := u.github(r)
 	branch, pinned := strings.TrimSpace(opts.Branch), false
 	switch {
 	case branch != "":

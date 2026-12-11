@@ -75,13 +75,13 @@ func (r registrant) Tools() []tools.Def {
 }
 
 // bearer returns the xAI credentials for a search, preferring the API key.
-func (r registrant) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
-	return web.XAIBearer(ctx, r.providers, r.creds, cfg, true)
+func (r registrant) bearer(ctx context.Context, cfg *config.Config) (web.Bearer, bool) {
+	return web.Borrow(ctx, r.providers, r.creds, cfg, xsearchconfig.Lender, true)
 }
 
 // ready reports whether stored xAI credentials exist for this profile without refreshing them.
 func (r registrant) ready(env *tools.Env) bool {
-	_, ok := web.ViewXAIBearer(r.providers, r.creds, env.Config, true)
+	_, ok := web.ViewBorrowed(r.providers, r.creds, env.Config, xsearchconfig.Lender, true)
 	return ok
 }
 
@@ -229,7 +229,7 @@ func (r registrant) search(ctx context.Context, call *tools.Call, args arguments
 		response, err := once()
 		// Refresh an expired OAuth token on 401 and retry once.
 		if refused, ok := errors.AsType[*statusError](err); ok && refused.response.Status == http.StatusUnauthorized &&
-			bearer.OAuth && web.RenewXAI(ctx, r.providers, r.creds, cfg) == nil {
+			bearer.OAuth && web.RenewBorrowed(ctx, r.providers, r.creds, cfg, xsearchconfig.Lender) == nil {
 			if renewed, ok := r.bearer(ctx, cfg); ok {
 				bearer = renewed
 				response, err = once()

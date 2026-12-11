@@ -175,9 +175,12 @@ func proveWatch() {
 		}
 	}
 	entry := filepath.Join(sub, "entry")
-	passed := heard(named, func() error { return write(file) }) &&
-		heard(named, func() error { return write(file) }) &&
-		write(spare) == nil &&
+	// The first write creates the file and the second appends to it; both must be heard.
+	passed := true
+	for range 2 {
+		passed = passed && heard(named, func() error { return write(file) })
+	}
+	passed = passed && write(spare) == nil &&
 		heard(named, func() error { return os.Rename(spare, file) }) &&
 		heard(named, func() error { return write(file) }) &&
 		heard(named, func() error { return os.Remove(file) }) &&

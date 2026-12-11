@@ -190,7 +190,7 @@ func (s *store) EndAfterSettlement(ctx context.Context, epoch authority.Epoch, s
 	var ended bool
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var err error
-		ended, err = endAndBump(ctx, tx, `UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ?3 AND ended_at IS NULL
+		ended, err = endAndBump(ctx, tx, `UPDATE sessions SET ended_at = ?, end_reason = ?, abandoned_by = '' WHERE id = ?3 AND ended_at IS NULL
 			AND runtime_generation = ?4
 			AND EXISTS (SELECT 1 FROM runtime_epochs WHERE epoch = ? AND holder = ? AND retired_at IS NULL)
 			AND EXISTS (SELECT 1 FROM admissions WHERE admission_id = ? AND session_id = ?3 AND status = 'terminal' AND generation = ?4

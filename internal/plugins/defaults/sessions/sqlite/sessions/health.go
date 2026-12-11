@@ -141,6 +141,10 @@ func (v vitals) State() sessions.State {
 }
 
 // Probe performs a non-creating, read-only health check on the configured database file and latches structural damage if found.
+// Structural damage, found now or latched before, reports DetailCorrupt with the error every write to the file now meets: a halted
+// fault.ErrQuarantined (also fault.ErrCorrupt) naming the file and the damage. Any other read failure reports its SQLite code name
+// with the failure as the store classifies it (translate), so a caller can tell damage confined to the search index or the schema
+// layout, or a lock another writer holds, from damage to the sessions.
 func (v vitals) Probe(ctx context.Context) sessions.Probe {
 	path, err := v.s.file()
 	if err != nil {
@@ -152,13 +156,13 @@ func (v vitals) Probe(ctx context.Context) sessions.Probe {
 		return sessions.Probe{Status: sessions.ProbeDegraded, Detail: kindOf(err)}
 	}
 	if v.State() == sessions.StateCorrupt {
-		return sessions.Probe{Status: sessions.ProbeDegraded, Detail: sessions.DetailCorrupt}
+		return sessions.Probe{Status: sessions.ProbeDegraded, Detail: sessions.DetailCorrupt, Err: v.s.corruption(path)}
 	}
 	if err := look(ctx, path); err != nil {
-		if noteDamage(path, err) {
-			return sessions.Probe{Status: sessions.ProbeDegraded, Detail: sessions.DetailCorrupt}
+		if structural(err) {
+			return sessions.Probe{Status: sessions.ProbeDegraded, Detail: sessions.DetailCorrupt, Err: quarantined(path, err)}
 		}
-		return sessions.Probe{Status: sessions.ProbeDegraded, Detail: kindOf(err)}
+		return sessions.Probe{Status: sessions.ProbeDegraded, Detail: kindOf(err), Err: translate(path, err)}
 	}
 	return sessions.Probe{Status: sessions.ProbeOK}
 }
@@ -168,6 +172,20 @@ func (s *store) stopped(path string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.halted != nil && s.path == path && classify(s.halted) == fault.CauseCorrupt
+}
+
+// corruption returns the halted error writes to path meet because of structural damage: the damage latched for the file, or the
+// corruption this handle halted on. It returns nil when neither holds.
+func (s *store) corruption(path string) error {
+	if err := damaged(path); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.halted != nil && s.path == path && classify(s.halted) == fault.CauseCorrupt {
+		return s.halted
+	}
+	return nil
 }
 
 // look opens a read-only connection to path and queries sqlite_master and the sessions table root to detect structural corruption.

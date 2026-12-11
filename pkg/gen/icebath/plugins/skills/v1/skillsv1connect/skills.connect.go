@@ -84,6 +84,12 @@ const (
 	SkillsServiceAnswerProcedure = "/icebath.plugins.skills.v1.SkillsService/Answer"
 	// SkillsServiceReviseProcedure is the procedure name of the SkillsService's Revise RPC.
 	SkillsServiceReviseProcedure = "/icebath.plugins.skills.v1.SkillsService/Revise"
+	// SkillsServiceImportProcedure is the procedure name of the SkillsService's Import RPC.
+	SkillsServiceImportProcedure = "/icebath.plugins.skills.v1.SkillsService/Import"
+	// SkillsServiceSecretsProcedure is the procedure name of the SkillsService's Secrets RPC.
+	SkillsServiceSecretsProcedure = "/icebath.plugins.skills.v1.SkillsService/Secrets"
+	// SkillsServiceAnswerSecretProcedure is the procedure name of the SkillsService's AnswerSecret RPC.
+	SkillsServiceAnswerSecretProcedure = "/icebath.plugins.skills.v1.SkillsService/AnswerSecret"
 )
 
 var (
@@ -297,6 +303,27 @@ var (
 			Procedure:  SkillsServiceReviseProcedure,
 		}
 	})
+	skillsServiceImportSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Import"),
+			Procedure:  SkillsServiceImportProcedure,
+		}
+	})
+	skillsServiceSecretsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("Secrets"),
+			Procedure:  SkillsServiceSecretsProcedure,
+		}
+	})
+	skillsServiceAnswerSecretSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_skills_v1_skills_proto.Services().ByName("SkillsService").Methods().ByName("AnswerSecret"),
+			Procedure:  SkillsServiceAnswerSecretProcedure,
+		}
+	})
 )
 
 // SkillsServiceClient is a client for the icebath.plugins.skills.v1.SkillsService service.
@@ -359,6 +386,12 @@ type SkillsServiceClient interface {
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
 	// Replaces the operations JSON of a queued skill write before approval.
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
+	// Adds the taps and installs the skills a snapshot lists, streaming progress lines.
+	Import(context.Context, *v1.ImportRequest) (SkillsServiceImportClientStream, error)
+	// Streams pending and incoming skill secret prompts for the profile until the client disconnects, marking settled prompts.
+	Secrets(context.Context, *v1.SecretsRequest) (SkillsServiceSecretsClientStream, error)
+	// Answers a pending skill secret prompt with a value, or an empty value to skip it.
+	AnswerSecret(context.Context, *v1.AnswerSecretRequest) (*v1.AnswerSecretResponse, error)
 }
 
 // NewSkillsServiceClient constructs a client for the icebath.plugins.skills.v1.SkillsService
@@ -507,6 +540,46 @@ func (s SkillsServicePublishClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// SkillsServiceImportClientStream is the client stream for the SkillsService's Import RPC.
+type SkillsServiceImportClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SkillsServiceImportClientStream) Receive() (*v1.ImportResponse, error) {
+	var res v1.ImportResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SkillsServiceImportClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// SkillsServiceSecretsClientStream is the client stream for the SkillsService's Secrets RPC.
+type SkillsServiceSecretsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SkillsServiceSecretsClientStream) Receive() (*v1.SecretsResponse, error) {
+	var res v1.SecretsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SkillsServiceSecretsClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // SkillsServiceHandler is an implementation of the icebath.plugins.skills.v1.SkillsService service.
 type SkillsServiceHandler interface {
 	// Lists profile skills with provenance, enabled status, and usage metrics.
@@ -567,6 +640,12 @@ type SkillsServiceHandler interface {
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
 	// Replaces the operations JSON of a queued skill write before approval.
 	Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error)
+	// Adds the taps and installs the skills a snapshot lists, streaming progress lines.
+	Import(context.Context, *v1.ImportRequest, SkillsServiceImportServerStream) error
+	// Streams pending and incoming skill secret prompts for the profile until the client disconnects, marking settled prompts.
+	Secrets(context.Context, *v1.SecretsRequest, SkillsServiceSecretsServerStream) error
+	// Answers a pending skill secret prompt with a value, or an empty value to skip it.
+	AnswerSecret(context.Context, *v1.AnswerSecretRequest) (*v1.AnswerSecretResponse, error)
 }
 
 // RegisterSkillsServiceHandler registers svc as the icebath.plugins.skills.v1.SkillsService
@@ -604,6 +683,9 @@ func RegisterSkillsServiceHandler(server *connect.Server, svc SkillsServiceHandl
 		connect.Method{Spec: skillsServiceWaitingSpec(), Handler: adapter.waiting},
 		connect.Method{Spec: skillsServiceAnswerSpec(), Handler: adapter.answer},
 		connect.Method{Spec: skillsServiceReviseSpec(), Handler: adapter.revise},
+		connect.Method{Spec: skillsServiceImportSpec(), Handler: adapter._import},
+		connect.Method{Spec: skillsServiceSecretsSpec(), Handler: adapter.secrets},
+		connect.Method{Spec: skillsServiceAnswerSecretSpec(), Handler: adapter.answerSecret},
 	)
 }
 
@@ -709,6 +791,36 @@ func (s SkillsServicePublishServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s SkillsServicePublishServerStream) Send(res *v1.PublishResponse) error {
+	return s.stream.Send(res)
+}
+
+// SkillsServiceImportServerStream is the server stream for the SkillsService's Import RPC.
+type SkillsServiceImportServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SkillsServiceImportServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SkillsServiceImportServerStream) Send(res *v1.ImportResponse) error {
+	return s.stream.Send(res)
+}
+
+// SkillsServiceSecretsServerStream is the server stream for the SkillsService's Secrets RPC.
+type SkillsServiceSecretsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SkillsServiceSecretsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SkillsServiceSecretsServerStream) Send(res *v1.SecretsResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -833,6 +945,18 @@ func (UnimplementedSkillsServiceHandler) Answer(context.Context, *v1.AnswerReque
 
 func (UnimplementedSkillsServiceHandler) Revise(context.Context, *v1.ReviseRequest) (*v1.ReviseResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.skills.v1.SkillsService.Revise is not implemented")
+}
+
+func (UnimplementedSkillsServiceHandler) Import(context.Context, *v1.ImportRequest, SkillsServiceImportServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.skills.v1.SkillsService.Import is not implemented")
+}
+
+func (UnimplementedSkillsServiceHandler) Secrets(context.Context, *v1.SecretsRequest, SkillsServiceSecretsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.skills.v1.SkillsService.Secrets is not implemented")
+}
+
+func (UnimplementedSkillsServiceHandler) AnswerSecret(context.Context, *v1.AnswerSecretRequest) (*v1.AnswerSecretResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.skills.v1.SkillsService.AnswerSecret is not implemented")
 }
 
 type skillsServiceClient struct {
@@ -1074,6 +1198,30 @@ func (c *skillsServiceClient) Answer(ctx context.Context, req *v1.AnswerRequest)
 func (c *skillsServiceClient) Revise(ctx context.Context, req *v1.ReviseRequest) (*v1.ReviseResponse, error) {
 	var res v1.ReviseResponse
 	if err := c.client.CallUnary(ctx, skillsServiceReviseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *skillsServiceClient) Import(ctx context.Context, req *v1.ImportRequest) (SkillsServiceImportClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, skillsServiceImportSpec(), req)
+	if err != nil {
+		return SkillsServiceImportClientStream{}, err
+	}
+	return SkillsServiceImportClientStream{stream: stream}, nil
+}
+
+func (c *skillsServiceClient) Secrets(ctx context.Context, req *v1.SecretsRequest) (SkillsServiceSecretsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, skillsServiceSecretsSpec(), req)
+	if err != nil {
+		return SkillsServiceSecretsClientStream{}, err
+	}
+	return SkillsServiceSecretsClientStream{stream: stream}, nil
+}
+
+func (c *skillsServiceClient) AnswerSecret(ctx context.Context, req *v1.AnswerSecretRequest) (*v1.AnswerSecretResponse, error) {
+	var res v1.AnswerSecretResponse
+	if err := c.client.CallUnary(ctx, skillsServiceAnswerSecretSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1407,6 +1555,34 @@ func (h skillsServiceHandler) revise(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Revise(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h skillsServiceHandler) _import(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImportRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Import(ctx, &req, SkillsServiceImportServerStream{stream: stream})
+}
+
+func (h skillsServiceHandler) secrets(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SecretsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Secrets(ctx, &req, SkillsServiceSecretsServerStream{stream: stream})
+}
+
+func (h skillsServiceHandler) answerSecret(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AnswerSecretRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AnswerSecret(ctx, &req)
 	if err != nil {
 		return err
 	}

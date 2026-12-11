@@ -248,17 +248,20 @@ func Ends(line string) bool {
 func Unified(a, b []string, from, to string, n int) string {
 	var out strings.Builder
 	put := func(sign, line string) {
-		out.WriteString(sign + line)
+		out.WriteString(sign)
+		out.WriteString(line)
 		if !Ends(line) {
-			out.WriteString("\n" + NoNewline + "\n")
+			out.WriteByte('\n')
+			out.WriteString(NoNewline)
+			out.WriteByte('\n')
 		}
 	}
 	for _, group := range New[string](nil, a, b, true).Grouped(n) {
 		if out.Len() == 0 {
-			out.WriteString("--- " + from + "\n+++ " + to + "\n")
+			fmt.Fprintf(&out, "--- %s\n+++ %s\n", from, to)
 		}
 		first, last := group[0], group[len(group)-1]
-		out.WriteString("@@ -" + span(first.I1, last.I2) + " +" + span(first.J1, last.J2) + " @@\n")
+		fmt.Fprintf(&out, "@@ -%s +%s @@\n", span(first.I1, last.I2), span(first.J1, last.J2))
 		for _, c := range group {
 			if c.Tag == "equal" {
 				for _, line := range a[c.I1:c.I2] {

@@ -1,0 +1,37 @@
+package server
+
+import (
+	"context"
+
+	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+)
+
+// contract holds the state behind the verbs a client calls outside a reply: the change signals it follows and what the last reload
+// reported.
+type contract struct {
+	// Open Changes streams and what each still owes its client (changes.go).
+	changes changes
+	// Carrier features raise change signals on (nil until Signals sets it).
+	carrier *hooks.Changes
+	// Digests of the .env values last reported per profile (reload.go).
+	envs envSeen
+	// Methods extensions registered for clients to call (nil until Calling sets it).
+	methods Methods
+}
+
+// Methods reaches the methods running extensions registered for clients to call.
+type Methods interface {
+	// Methods lists the methods the profile's running extensions registered.
+	Methods(cfg *config.Config) []*agentv1.ExtensionMethod
+	// Call runs one registered method and returns the JSON value it answered. session is the session the call acts in, or "".
+	Call(ctx context.Context, cfg *config.Config, extension, method, session string, params *structpb.Struct) (*structpb.Value, error)
+}
+
+// Calling sets how the agent reaches the methods extensions registered.
+func (a *Agent) Calling(methods Methods) {
+	a.contract.methods = methods
+}

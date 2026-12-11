@@ -288,6 +288,27 @@ func on(value any) bool {
 	return config.Truthy(value)
 }
 
+// Spoken reports whether the chat app named app lets a group voice note that needs a mention be admitted by a mention word spoken in
+// it: voice mentions are on and mention words are configured. Only then is the note sent to speech to text before admission.
+func (a *Access) Spoken(cfg *config.Config, app string) bool {
+	app = normal(app)
+	if app == "" || !config.Named(app) {
+		return false
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	return p.on(accessconfig.VoiceMentions) && len(p.list(accessconfig.MentionWords)) > 0
+}
+
+// Says reports whether text, transcribed from a voice note, names the bot through the mention words of the chat app named app.
+func (a *Access) Says(cfg *config.Config, app, text string) bool {
+	app = normal(app)
+	if app == "" || !config.Named(app) {
+		return false
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	return a.worded(p.list(accessconfig.MentionWords), text)
+}
+
 // worded reports whether text matches any configured case-insensitive mention regex, logging invalid patterns once on compilation.
 func (a *Access) worded(patterns []string, text string) bool {
 	if len(patterns) == 0 || strings.TrimSpace(text) == "" {

@@ -23,9 +23,11 @@ const (
 	DefaultScale = 0.33
 )
 
-// Terminal column bounds for block-rendered pets (1 column per 8 pixels at full size).
+// Terminal column bounds for block-rendered pets (1 column per 8 pixels at full size). MostCols caps any requested width, three
+// times the widest width a size can derive.
 const (
 	MinCols  = 16
+	MostCols = 3 * fullCols * MaxScale
 	fullCols = FrameW / 8
 )
 
@@ -122,10 +124,10 @@ func Clamp(scale float64) float64 {
 	return max(MinScale, min(MaxScale, scale))
 }
 
-// Cols returns the column width for a block-rendered pet, using set if positive or deriving from scale.
+// Cols returns the column width for a block-rendered pet, using set if positive (at most MostCols) or deriving from scale.
 func Cols(scale float64, set int) int {
 	if set > 0 {
-		return set
+		return min(set, MostCols)
 	}
 	return max(MinCols, int(math.RoundToEven(fullCols*Clamp(scale))))
 }

@@ -56,13 +56,14 @@ type Capped struct {
 // Guarded records a task held back by a respawn guard.
 type Guarded struct{ Task, Reason string }
 
-// Pass runs one dispatch pass over the board. A dry run reports eligible tasks without starting them.
-func (d *Dispatcher) Pass(ctx context.Context, slug string, dry bool, starts int) (Result, error) {
+// Pass runs one dispatch pass over the board. A dry run reports eligible tasks without starting them. A positive starts caps the
+// tasks started, and a positive limit replaces the Failure limit setting for the attempts this pass settles and the tasks it promotes.
+func (d *Dispatcher) Pass(ctx context.Context, slug string, dry bool, starts, limit int) (Result, error) {
 	store, err := d.boards.Open(slug)
 	if err != nil {
 		return Result{}, err
 	}
-	return d.over(ctx, store, dry, starts)
+	return d.over(ctx, store, dry, starts, limit)
 }
 
 // Outcome returns "waited", "ok", or "idle" for hook payloads.
@@ -103,7 +104,7 @@ func (r Result) fields() map[string]any {
 const passWait = 10 * time.Second
 
 // over runs one pass under the board pass lock, emits dispatch hooks, and kicks off background triage splitting and stall tracking.
-func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, starts int) (Result, error) {
+func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, starts, limit int) (Result, error) {
 	slug := store.Slug()
 	release, err := fsx.Lock(ctx, filepath.Join(store.Folder(), "pass.lock"), passWait)
 	if err != nil {
@@ -127,7 +128,7 @@ func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, sta
 				err = failedWords(slug, p)
 			}
 		}()
-		result, pending, err = d.pass(ctx, store, dry, starts)
+		result, pending, err = d.pass(ctx, store, dry, starts, limit)
 	}()
 	if err != nil {
 		return result, err
@@ -146,9 +147,12 @@ func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, sta
 }
 
 // pass executes the ordered stages of one board pass and reports whether eligible lane work remained unstarted.
-func (d *Dispatcher) pass(ctx context.Context, store *board.Store, dry bool, starts int) (Result, bool, error) {
+func (d *Dispatcher) pass(ctx context.Context, store *board.Store, dry bool, starts, limit int) (Result, bool, error) {
 	var result Result
-	if err := d.reap(ctx, store); err != nil {
+	if limit <= 0 {
+		limit = d.config.GetInt(kanbanconfig.FailureLimit)
+	}
+	if err := d.reap(ctx, store, limit); err != nil {
 		return result, false, err
 	}
 	if d.config.GetBool(kanbanconfig.Reconcile) {
@@ -163,7 +167,7 @@ func (d *Dispatcher) pass(ctx context.Context, store *board.Store, dry bool, sta
 		return result, false, err
 	}
 	result.Woke = woke
-	promoted, err := store.Recompute(ctx, d.config.GetInt(kanbanconfig.FailureLimit))
+	promoted, err := store.Recompute(ctx, limit)
 	if err != nil {
 		return result, false, err
 	}
@@ -173,6 +177,7 @@ func (d *Dispatcher) pass(ctx context.Context, store *board.Store, dry bool, sta
 	if err != nil {
 		return result, false, err
 	}
+	plan.limit = limit
 	pending, err := d.lanes(ctx, store, plan, &result, dry)
 	if err != nil {
 		return result, false, err
@@ -186,8 +191,9 @@ func lockOf(store *board.Store, task string) string {
 	return filepath.Join(store.Folder(), "attempts", task+".lock")
 }
 
-// reap settles running tasks with a dead worker process, using per-task attempt locks to coordinate across icebath instances.
-func (d *Dispatcher) reap(ctx context.Context, store *board.Store) error {
+// reap settles running tasks with a dead worker process or a lapsed hand claim, using per-task attempt locks to coordinate across icebath
+// instances, and books counted failures against limit.
+func (d *Dispatcher) reap(ctx context.Context, store *board.Store, limit int) error {
 	held, err := store.Held(ctx)
 	if err != nil {
 		return err
@@ -219,7 +225,17 @@ func (d *Dispatcher) reap(ctx context.Context, store *board.Store) error {
 				Msg("Failed to read run for task with missing worker")
 			continue
 		}
-		ending := board.Ending{Outcome: board.OutcomeInterrupted, Error: deadWords}
+		if run.Lease > 0 {
+			// A hand claim stays with its holder until its lease runs out, then the task is released as a failed attempt.
+			if time.Now().Before(run.Expires) {
+				continue
+			}
+			found = append(found, dead{task: task, run: run, ending: board.Ending{Outcome: board.OutcomeReclaimed, Error: lapsedWords(run),
+				Counts: true, Lapsed: true, Limit: limit, Detail: map[string]any{"stale_lock": run.Claim, "claim_expires": run.Expires.Unix(),
+					"last_heartbeat_at": heartbeatOf(run)}}})
+			continue
+		}
+		ending := board.Ending{Outcome: board.OutcomeInterrupted, Error: deadWords, Limit: limit}
 		if run.Resumes >= d.boards.Settings(task.Assignee).GetInt(kanbanconfig.Recovery) {
 			ending.Outcome, ending.Counts = board.OutcomeCrashed, true
 		}
@@ -281,6 +297,8 @@ type budget struct {
 	// Per-profile concurrency cap (0 is uncapped) and active counts across all boards.
 	perProfile int
 	running    map[string]int
+	// Consecutive failure limit for the attempts this pass settles while starting tasks.
+	limit int
 }
 
 // lower clamps remaining starts to at most most.
@@ -494,7 +512,7 @@ func (d *Dispatcher) consider(ctx context.Context, store *board.Store, task boar
 	}
 	workspace := task.Workspace.Path
 	if !dry {
-		prepared, ok := d.start(ctx, store, task)
+		prepared, ok := d.start(ctx, store, task, plan.limit)
 		if !ok {
 			return false, true
 		}
@@ -532,8 +550,9 @@ func (d *Dispatcher) waiting(lane []board.Task, fallback string) bool {
 	return false
 }
 
-// start acquires the attempt lock, claims the task, prepares its workspace and skills, and launches the background worker.
-func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.Task) (board.Workspace, bool) {
+// start acquires the attempt lock, claims the task, prepares its workspace and skills, and launches the background worker. A start that
+// fails settles against limit.
+func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.Task, limit int) (board.Workspace, bool) {
 	release, free, err := fsx.TryLock(lockOf(store, task.ID))
 	if err != nil {
 		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).
@@ -559,20 +578,20 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 	claimed, err := store.Task(ctx, task.ID)
 	switch {
 	case err != nil:
-		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: err.Error(), Infrastructure: true})
+		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: err.Error(), Infrastructure: true, Limit: limit})
 		return board.Workspace{}, false
 	case claimed.Status != board.Running || claimed.Run != run.ID:
 		// Another actor closed the run immediately after claim; nothing left to settle.
 		return board.Workspace{}, false
 	case run.Profile != task.Assignee:
-		d.settle(ctx, store, claimed, run, board.Ending{Outcome: board.OutcomeReclaimed, Error: reassignedWords})
+		d.settle(ctx, store, claimed, run, board.Ending{Outcome: board.OutcomeReclaimed, Error: reassignedWords, Limit: limit})
 		return board.Workspace{}, false
 	}
 	// Reload claimed task state so overrides modified since the lane query take effect.
 	task = claimed
 	workspace, err := store.Prepare(ctx, task)
 	if err != nil {
-		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: workspaceWords(err), Counts: true})
+		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: workspaceWords(err), Counts: true, Limit: limit})
 		return board.Workspace{}, false
 	}
 	task.Workspace = workspace
@@ -583,7 +602,20 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 	cfg := d.boards.Settings(task.Assignee)
 	if missing := d.missing(cfg, workspace.Path, skills); len(missing) > 0 {
 		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: skillsWords(missing, task.Assignee),
-			Counts: true})
+			Counts: true, Limit: limit})
+		return board.Workspace{}, false
+	}
+	// Refuse before a worker exists when the assignee's turn would have no model, with the reason in the task's worker log.
+	refusal, err := d.preflight(cfg, store.Slug(), task)
+	switch {
+	case err != nil:
+		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Str("profile", task.Assignee).Err(err).
+			Msg("Deferred task start because the assignee's settings could not be loaded")
+		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: err.Error(), Infrastructure: true, Limit: limit})
+		return board.Workspace{}, false
+	case refusal != "":
+		logged(store, task.ID, "Kanban worker refused: "+refusal)
+		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: refusal, Counts: true, Limit: limit})
 		return board.Workspace{}, false
 	}
 	a := d.begin(store, task, run, skills, cfg)

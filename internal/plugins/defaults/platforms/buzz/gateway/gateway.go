@@ -310,14 +310,43 @@ func record(path string) (key, approval string) {
 	return key, approval
 }
 
+// signing resolves the relay URL, private key and owner approval tag the buzz CLI signs in with: the settings, falling back to the buzz
+// credentials file for a missing key, or for a missing tag when a file is named.
+func signing(cfg *config.Config) (relay, key, approval string) {
+	relay, key = strings.TrimSpace(cfg.GetString(buzzconfig.RelayURL)), strings.TrimSpace(cfg.GetString(buzzconfig.PrivateKey))
+	approval = strings.TrimSpace(cfg.GetString(buzzconfig.AuthTag))
+	if file := cfg.GetString(buzzconfig.Credentials); key == "" || strings.TrimSpace(file) != "" && approval == "" {
+		found, tag := credentials(file)
+		key, approval = strs.Filled(key, found), strs.Filled(approval, tag)
+	}
+	return relay, key, approval
+}
+
+// Signing returns the variables the buzz CLI signs in with for cfg's account: the relay URL, the private key, and the owner approval tag
+// in the JSON form the CLI reads. A value the account lacks, or an approval tag that is malformed, is left out.
+func Signing(cfg *config.Config) map[string]string {
+	relay, key, approval := signing(cfg)
+	out := make(map[string]string, 3)
+	if relay != "" {
+		out["BUZZ_RELAY_URL"] = relay
+	}
+	if key != "" {
+		out["BUZZ_PRIVATE_KEY"] = key
+	}
+	if tag, err := authTag(approval); approval != "" && err == nil {
+		written, _ := json.Marshal(tag)
+		out["BUZZ_AUTH_TAG"] = string(written)
+	}
+	return out
+}
+
 func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (gateway.Connection, error) {
 	cfg := link.Config
-	a := &account{link: link, terminal: host, relay: strings.TrimSpace(cfg.GetString(buzzconfig.RelayURL)),
-		key: strings.TrimSpace(cfg.GetString(buzzconfig.PrivateKey)), approval: strings.TrimSpace(cfg.GetString(buzzconfig.AuthTag)),
-		every: cfg.GetDuration(buzzconfig.PollInterval), transport: cfg.GetString(buzzconfig.Transport),
-		hosts: map[string]bool{}, reactOnly: map[string]bool{}, watched: map[string]*channel{}, restricted: map[string]bool{},
-		titles: map[string]string{}, about: map[string]string{}, people: map[string]label{}, rosters: map[string]roster{},
-		digests: map[string]string{}, roots: map[string]string{}, done: make(chan struct{})}
+	relay, key, approval := signing(cfg)
+	a := &account{link: link, terminal: host, relay: relay, key: key, approval: approval, every: cfg.GetDuration(buzzconfig.PollInterval),
+		transport: cfg.GetString(buzzconfig.Transport), hosts: map[string]bool{}, reactOnly: map[string]bool{}, watched: map[string]*channel{},
+		restricted: map[string]bool{}, titles: map[string]string{}, about: map[string]string{}, people: map[string]label{},
+		rosters: map[string]roster{}, digests: map[string]string{}, roots: map[string]string{}, done: make(chan struct{})}
 	a.program = locate(a, cfg.GetString(buzzconfig.Program))
 	a.run = func(ctx context.Context, args []string, input *string) (ran, error) {
 		return invoke(a, ctx, args, input)
@@ -338,11 +367,6 @@ func connect(ctx context.Context, link *gateway.Link, host *terminal.Terminal) (
 		if key := person(who); key != "" {
 			a.reactOnly[key] = true
 		}
-	}
-	// Fall back to buzz credentials file when private key or auth tag is missing.
-	if file := cfg.GetString(buzzconfig.Credentials); a.key == "" || strings.TrimSpace(file) != "" && a.approval == "" {
-		key, approval := credentials(file)
-		a.key, a.approval = strs.Filled(a.key, key), strs.Filled(a.approval, approval)
 	}
 	if a.program == "" {
 		return nil, errors.New("The buzz CLI was not found on this computer. Install it from https://github.com/block/buzz, or set its path in " +
@@ -728,7 +752,7 @@ func (a *account) discover(ctx context.Context, restored map[string]*channel, fi
 		case state == nil && !first && len(a.chosen) == 0:
 			// Track newly joined channels starting from their current messages.
 			a.seed(ctx, id, false)
-			a.link.Log().Info().Str("channel", id).Msg("Subscribed to newly joined Buzz channel")
+			a.link.Log().Info().Str("channel", a.link.Hashed(id)).Msg("Subscribed to newly joined Buzz channel")
 		}
 	}
 }

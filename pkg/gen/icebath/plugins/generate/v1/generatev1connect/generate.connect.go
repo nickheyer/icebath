@@ -32,6 +32,10 @@ const (
 	GenerateServiceChooseProcedure = "/icebath.plugins.generate.v1.GenerateService/Choose"
 	// GenerateServiceVideosProcedure is the procedure name of the GenerateService's Videos RPC.
 	GenerateServiceVideosProcedure = "/icebath.plugins.generate.v1.GenerateService/Videos"
+	// GenerateServiceGenerateProcedure is the procedure name of the GenerateService's Generate RPC.
+	GenerateServiceGenerateProcedure = "/icebath.plugins.generate.v1.GenerateService/Generate"
+	// GenerateServiceRenderProcedure is the procedure name of the GenerateService's Render RPC.
+	GenerateServiceRenderProcedure = "/icebath.plugins.generate.v1.GenerateService/Render"
 )
 
 var (
@@ -63,6 +67,20 @@ var (
 			Procedure:  GenerateServiceVideosProcedure,
 		}
 	})
+	generateServiceGenerateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Generate"),
+			Procedure:  GenerateServiceGenerateProcedure,
+		}
+	})
+	generateServiceRenderSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_generate_v1_generate_proto.Services().ByName("GenerateService").Methods().ByName("Render"),
+			Procedure:  GenerateServiceRenderProcedure,
+		}
+	})
 )
 
 // GenerateServiceClient is a client for the icebath.plugins.generate.v1.GenerateService service.
@@ -75,6 +93,10 @@ type GenerateServiceClient interface {
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 	// Enables or disables video generation.
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
+	// Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly.
+	Generate(context.Context, *v1.GenerateRequest) (*v1.GenerateResponse, error)
+	// Lays out a local image for an inline terminal preview with the client's graphics protocol.
+	Render(context.Context, *v1.RenderRequest) (*v1.RenderResponse, error)
 }
 
 // NewGenerateServiceClient constructs a client for the icebath.plugins.generate.v1.GenerateService
@@ -94,6 +116,10 @@ type GenerateServiceHandler interface {
 	Choose(context.Context, *v1.ChooseRequest) (*v1.ChooseResponse, error)
 	// Enables or disables video generation.
 	Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error)
+	// Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly.
+	Generate(context.Context, *v1.GenerateRequest) (*v1.GenerateResponse, error)
+	// Lays out a local image for an inline terminal preview with the client's graphics protocol.
+	Render(context.Context, *v1.RenderRequest) (*v1.RenderResponse, error)
 }
 
 // RegisterGenerateServiceHandler registers svc as the icebath.plugins.generate.v1.GenerateService
@@ -105,6 +131,8 @@ func RegisterGenerateServiceHandler(server *connect.Server, svc GenerateServiceH
 		connect.Method{Spec: generateServiceModelsSpec(), Handler: adapter.models},
 		connect.Method{Spec: generateServiceChooseSpec(), Handler: adapter.choose},
 		connect.Method{Spec: generateServiceVideosSpec(), Handler: adapter.videos},
+		connect.Method{Spec: generateServiceGenerateSpec(), Handler: adapter.generate},
+		connect.Method{Spec: generateServiceRenderSpec(), Handler: adapter.render},
 	)
 }
 
@@ -125,6 +153,14 @@ func (UnimplementedGenerateServiceHandler) Choose(context.Context, *v1.ChooseReq
 
 func (UnimplementedGenerateServiceHandler) Videos(context.Context, *v1.VideosRequest) (*v1.ChooseResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Videos is not implemented")
+}
+
+func (UnimplementedGenerateServiceHandler) Generate(context.Context, *v1.GenerateRequest) (*v1.GenerateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Generate is not implemented")
+}
+
+func (UnimplementedGenerateServiceHandler) Render(context.Context, *v1.RenderRequest) (*v1.RenderResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.generate.v1.GenerateService.Render is not implemented")
 }
 
 type generateServiceClient struct {
@@ -158,6 +194,22 @@ func (c *generateServiceClient) Choose(ctx context.Context, req *v1.ChooseReques
 func (c *generateServiceClient) Videos(ctx context.Context, req *v1.VideosRequest) (*v1.ChooseResponse, error) {
 	var res v1.ChooseResponse
 	if err := c.client.CallUnary(ctx, generateServiceVideosSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *generateServiceClient) Generate(ctx context.Context, req *v1.GenerateRequest) (*v1.GenerateResponse, error) {
+	var res v1.GenerateResponse
+	if err := c.client.CallUnary(ctx, generateServiceGenerateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *generateServiceClient) Render(ctx context.Context, req *v1.RenderRequest) (*v1.RenderResponse, error) {
+	var res v1.RenderResponse
+	if err := c.client.CallUnary(ctx, generateServiceRenderSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -207,6 +259,30 @@ func (h generateServiceHandler) videos(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Videos(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h generateServiceHandler) generate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GenerateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Generate(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h generateServiceHandler) render(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenderRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Render(ctx, &req)
 	if err != nil {
 		return err
 	}

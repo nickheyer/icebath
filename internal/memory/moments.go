@@ -274,7 +274,8 @@ func (m *Memory) Recall(ctx context.Context, cfg *config.Config, session, messag
 	recalled = strings.TrimSpace(recalled)
 	if recalled != "" && m.Own(cfg).GetBool(memoryconfig.PrefetchSpill) {
 		budget := tools.BudgetFor(cfg, 0)
-		recalled = tools.Spill(&tools.Env{Config: cfg}, recalled, name+" memory recall", session, budget.Threshold(tools.Def{}), budget.Preview)
+		recalled = tools.SpillContext(ctx, &tools.Env{Config: cfg}, recalled, name+" memory recall", session, budget.Threshold(tools.Def{}),
+			budget.Preview)
 	}
 	return recalled
 }

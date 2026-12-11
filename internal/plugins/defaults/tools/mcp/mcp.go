@@ -10,6 +10,7 @@ import (
 	catalog "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/mcp"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/migrate"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/monitoring"
+	mcpprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/prompt"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/slash"
@@ -22,7 +23,8 @@ func Register(registries *plugins.Registries) {
 	registerAuxiliary(registries.Auxiliary)
 	catalog.Register(registries.MCP)
 	helpers := tools.Helpers{Tasks: registries.Auxiliary, Providers: registries.Provider, Transports: registries.Transport, Credentials: registries.Credentials,
-		Packages: registries.Packages.Host(), Hooks: registries.Hooks.Host(), Terminal: registries.Terminal.Host(), Runner: registries.Runner.Host()}
+		Packages: registries.Packages.Host(), Hooks: registries.Hooks.Host(), Terminal: registries.Terminal.Host(), Runner: registries.Runner.Host(),
+		Approvals: registries.Approvals.Host()}
 	manager := tools.Register(registries.Tools, registries.Profile, registries.Config, registries.MCP, helpers, registries.Terminal.Host().Supervisor)
 	registerRunner(registries.Runner, manager)
 	registerHooks(registries.Hooks)
@@ -30,6 +32,7 @@ func Register(registries *plugins.Registries) {
 		registries.Hooks.Host(), registries.Gateway)
 	slash.Register(registries.Slash, registries.Config, manager, registries.Sessions)
 	acp.Register(registries.ACP, manager)
+	mcpprompt.Register(registries.Prompt, manager)
 	extensions.Register(registries.Extensions, manager, registries.Tools)
 	doctor.Register(registries.Doctor, manager)
 	status.Register(registries.Status, manager)

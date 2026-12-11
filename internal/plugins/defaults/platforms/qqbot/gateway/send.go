@@ -138,6 +138,11 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, body map[string]any, 
 		delete(body, "msg_id")
 	}
 	if err := b.call(ctx, http.MethodPost, messages, body, &sent); err != nil {
+		// QQ forbidding the bot to post in a chat means it lost the chat for good, so scheduled deliveries stop trying it until it is
+		// reached again.
+		if refused, ok := errors.AsType[*refusal](err); ok && refused.Status == http.StatusForbidden {
+			return "", gateway.RefuseGone(err)
+		}
 		return "", settled(err)
 	}
 	return strs.Filled(sent.ID, strs.Random(12)), nil
@@ -539,3 +544,7 @@ func (b *bot) mark(ctx context.Context, method string, chat gateway.Chat, target
 	}
 	return settled(b.call(ctx, method, path, nil, nil))
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a c2c chat or a guild direct message with one person), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

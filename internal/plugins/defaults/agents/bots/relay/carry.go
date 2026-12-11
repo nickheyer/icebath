@@ -36,6 +36,8 @@ const (
 	CodeRefused  = "refused"
 	CodeClosed   = "closed"
 	CodeBusy     = "busy"
+	// The caller may act only for its own profile.
+	CodeDenied = "denied"
 )
 
 // Sends a delivery to the target peer bot, polls its receipt until completion while renewing the lease and forwarding cancellations,
@@ -117,6 +119,7 @@ func (f *follow) unhanded(err error) mail.End {
 func (f *follow) attend(ctx context.Context, target peers.Target) {
 	r := f.relay
 	d := f.delivery
+	defer r.heard(d.ID, "")
 	var failing time.Time
 	stopped := false
 	for {
@@ -151,6 +154,7 @@ func (f *follow) attend(ctx context.Context, target peers.Target) {
 			return
 		case err == nil:
 			failing = time.Time{}
+			r.heard(d.ID, strs.Filled(receipt.State, map[bool]string{true: Working}[receipt.Status == mail.Running]))
 			if receipt.Status == mail.Running {
 				f.begin(ctx)
 			}
@@ -166,6 +170,7 @@ func (f *follow) attend(ctx context.Context, target peers.Target) {
 		if failing.IsZero() {
 			failing = time.Now()
 		}
+		r.heard(d.ID, "unreachable")
 		if time.Since(failing) >= unreachedFor {
 			f.end(ctx, mail.End{Status: mail.Ambiguous, Reason: mail.Unreached, Error: fmt.Sprintf("%s The peer accepted the message and has been "+
 				"unreachable for %s, so whether it was answered is unknown. Do not send it again.", strs.Full(err.Error()),

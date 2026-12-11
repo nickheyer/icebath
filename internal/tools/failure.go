@@ -26,17 +26,32 @@ func Object(result string) map[string]any {
 	return object
 }
 
-// Broke reports whether a tool result indicates failure and returns a short reason label.
-// Completed writes and guardrail refusals are not counted as failures.
-func Broke(tool, result string) (bool, string) {
-	if Wrote(tool, result) {
+// Failure reports whether a result of def indicates failure and returns a short reason label. A result proving def's file change
+// landed and a guardrail refusal are not failures, and a tool whose result reports a command's exit code (Def.Exits) failed exactly
+// when that code is non-zero.
+func Failure(def Def, result string) (bool, string) {
+	if Proved(def, result) {
 		return false, ""
 	}
+	return failure(def.Exits, result)
+}
+
+// Proved reports whether an error-free result of def proves its file change landed, as judged by Def.Lands.
+func Proved(def Def, result string) bool {
+	if def.Lands == nil {
+		return false
+	}
+	object := Object(result)
+	return object != nil && !config.Truthy(object["error"]) && def.Lands(object)
+}
+
+// failure judges a result that proves no landed change: exits reports that the result carries a command's exit code.
+func failure(exits bool, result string) (bool, string) {
 	object := Object(result)
 	if object != nil && object[GuardrailRefusal] == true {
 		return false, ""
 	}
-	if tool == "terminal" {
+	if exits {
 		code, ok := object["exit_code"]
 		if !ok || code == nil {
 			return false, ""
@@ -82,22 +97,6 @@ func shapeFailure(object map[string]any) bool {
 		}
 	}
 	return true
-}
-
-// Wrote reports whether a write_file or patch result indicates the file modification succeeded.
-func Wrote(tool, result string) bool {
-	object := Object(result)
-	if object == nil || config.Truthy(object["error"]) {
-		return false
-	}
-	switch tool {
-	case "write_file":
-		_, ok := object["bytes_written"]
-		return ok
-	case "patch":
-		return object["success"] == true
-	}
-	return false
 }
 
 // ErrorText extracts the non-empty "error" field from a JSON object result (as raw text or JSON), or "" if absent.

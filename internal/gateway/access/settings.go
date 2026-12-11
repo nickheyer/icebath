@@ -42,6 +42,10 @@ func shaped(section string, shape Shape) []config.Setting {
 			config.Option{Value: accessconfig.BotsMentions, Title: "Mentions", About: "Only messages that mention the bot"},
 			config.Option{Value: accessconfig.BotsAll, Title: "All", About: "All messages from other bots"},
 		)}
+	// An app whose messages carry no bot flag names its peer bots, so the bot and loop rules engage for them.
+	peers := config.Setting{Key: key(accessconfig.BotUsers), Title: "Bot users", About: "Senders on this app that are other bots.",
+		Help:    fit(id, "Their messages follow the Other bots setting and loop protection, like any bot."),
+		Default: []string{}, Entry: person, Split: config.SplitCommas, Env: env("BOT_USERS"), Advanced: true}
 	chats := config.Setting{Key: key(accessconfig.ChatRules), Title: "Chat rules",
 		About:   "Settings for individual chats, keyed by chat ID.",
 		Help:    "Use * for all chats or chat:topic for a specific topic.",
@@ -49,9 +53,10 @@ func shaped(section string, shape Shape) []config.Setting {
 	// Apps that enforce their own access control omit allowlists and configure only blocks and ignored senders.
 	if shape.Trusted {
 		settings := append(append([]config.Setting{blocked}, where(key, env, shape, id)...), chats)
-		if shape.Bots {
-			settings = append(settings, bots)
+		if !shape.Bots {
+			settings = append(settings, peers)
 		}
+		settings = append(settings, bots)
 		return append(settings, commanding(key, env, shape, id)...)
 	}
 	settings := []config.Setting{
@@ -96,9 +101,10 @@ func shaped(section string, shape Shape) []config.Setting {
 		)
 	}
 	settings = append(append(settings, where(key, env, shape, id)...), chats)
-	if shape.Bots {
-		settings = append(settings, bots)
+	if !shape.Bots {
+		settings = append(settings, peers)
 	}
+	settings = append(settings, bots)
 	if shape.Roles {
 		settings = append(settings, config.Setting{Key: key(accessconfig.AllowedRoles), Title: "Allowed roles",
 			About: "Server roles that grant access to the bot.", Help: "Enter role IDs or names.", Default: []string{},
@@ -167,6 +173,10 @@ func where(key func(name string) string, env func(name string) []string, shape S
 			About: "Additional words or patterns that count as mentions.",
 			Help:  "Patterns match message text regardless of case. For example: hey bot.", Default: []string{},
 			Split: config.SplitLines, Entry: &config.Entry{Noun: "pattern"}, Env: env("MENTION_PATTERNS"), Advanced: true},
+		config.Setting{Key: key(accessconfig.VoiceMentions), Title: "Spoken mentions",
+			About: "Count mention words spoken in group voice notes.",
+			Help: "Voice notes from allowed members that need a mention go to speech to text to look for mention words, " +
+				"when speech to text is on.", Default: false, Env: env("VOICE_MENTION_PATTERNS"), Advanced: true},
 		config.Setting{Key: key(accessconfig.Guests), Title: "Guest mentions",
 			About: "Answer mentions in chats outside the allowed list.", Default: false, Env: env("GUEST_MODE"),
 			Advanced: true},
@@ -185,8 +195,9 @@ func commanding(key func(name string) string, env func(name string) []string, sh
 			Help:  fit(id, "Leave empty to give all allowed users access to every command."), Default: []string{}, Entry: person,
 			Split: config.SplitCommas, Env: env("ALLOW_ADMIN_FROM"), Advanced: true},
 		{Key: key(accessconfig.UserCommands), Title: "User commands",
-			About: "Commands available to other users in direct messages.",
-			Help:  "Enter command names, such as stop. /help and /whoami are always available. Leave empty to use the group command list.", Default: []string{}, Entry: command, Env: env("USER_ALLOWED_COMMANDS"), Advanced: true},
+			About:   "Commands available to other users in direct messages.",
+			Help:    "Enter command names, such as stop. /help and /whoami are always available. Leave empty to use the group command list.",
+			Default: []string{}, Entry: command, Env: env("USER_ALLOWED_COMMANDS"), Advanced: true},
 	}
 	if !shape.Groups {
 		return settings

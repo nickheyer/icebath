@@ -12,6 +12,8 @@ import (
 var Shape = access.Shape{Env: "QQ", Groups: true, Mentions: true, ID: "a QQ open ID for this bot"}
 
 func Register(cfg *config.Config) {
+	// A bot made from a QR scan keeps its app ID and secret in bot.json in the chat app's folder.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/" + Name + "/bot.json"}}})
 	settings := []config.Setting{
 		{Key: AppID, Title: "App ID", About: "QQ bot app ID.",
 			Help: "To create a bot, leave the ID and secret empty, then scan the code with QQ.", Default: "",

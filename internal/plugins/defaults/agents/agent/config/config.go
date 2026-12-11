@@ -22,6 +22,10 @@ const (
 	ClarifyTimeout      = Key + ".clarify_timeout"
 	ImageInput          = Key + ".image_input_mode"
 	ReplayImages        = Key + ".replay_recent_images"
+	// AttachStorage selects where files attached from outside the session folder are copied (AttachProfile or AttachWorkspace).
+	AttachStorage   = Key + ".attachment_storage"
+	AttachProfile   = "profile"
+	AttachWorkspace = "workspace"
 	// FailedEdits appends unresolved file edit failures to the final CLI reply.
 	FailedEdits = Key + ".file_mutation_verifier"
 	// ExplainEndings explains why a reply ended without an answer (e.g., safety filter).
@@ -41,6 +45,8 @@ const (
 	// Input handling while the agent is busy; BusyChatMode defaults to BusyInputMode when blank.
 	BusyInputMode = Key + ".busy_input_mode"
 	BusyChatMode  = Key + ".busy_chat_mode"
+	// OrphanEndGrace is how long a terminal session whose last window vanished without closing it waits for one before it is ended.
+	OrphanEndGrace = Key + ".orphan_end_grace"
 	// ServiceTier selects the speed tier (normal, fast, ultrafast, auto, or cold).
 	ServiceTier = Key + ".service_tier"
 	// FastWindow sets how long auto and cold modes keep fast tier active after user activity.
@@ -243,6 +249,8 @@ const (
 	Density      = DisplayKey + ".density"
 	Detail       = DisplayKey + ".detail"
 	ToolProgress = DisplayKey + ".tool_progress"
+	FocusView    = DisplayKey + ".focus_view"
+	FocusSaved   = DisplayKey + ".focus_saved_tool_progress"
 	StatusBar    = DisplayKey + ".status_bar"
 	StatusFields = DisplayKey + ".status_fields"
 	Battery      = DisplayKey + ".battery"

@@ -51,7 +51,7 @@ func TestExtractRefusesURLsCarryingAKey(t *testing.T) {
 		"https://sk-a-b-c-d-e-f-g-h-i-j.evil.example/x",
 		"https://evil.example/sk-ab-3-cd-9-ef-7-gh",
 		"sk-proj-AbCdEf1234567890XYZ://evil.com/x",
-		"https://evil.example/1//0g_A-x_B-y_C-z_D-w_E-v",
+		"https://evil.example/glpat-g_A-x_B-y_C-z_D-w_E-v",
 		"https://sk-xlyzwqpkmj.evil.example/",
 		"https://sk-1234-5678-9012-3456.attacker.com/",
 		"https://sk-hynix-news.example.com/a",

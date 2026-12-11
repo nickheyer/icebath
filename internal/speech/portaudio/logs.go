@@ -204,7 +204,8 @@ func cformat(format string, slots []uintptr) string {
 		case 'c':
 			b.WriteByte(byte(v))
 		case 'p':
-			b.WriteString("0x" + strconv.FormatUint(uint64(v), 16))
+			b.WriteString("0x")
+			b.WriteString(strconv.FormatUint(uint64(v), 16))
 		case 's':
 			switch {
 			case v == 0:

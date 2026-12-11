@@ -335,7 +335,10 @@ func (a *Agent) arm(w armedWait) {
 		prev.Stop()
 	}
 	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() { a.fire(w, timer) })
+	timer = time.AfterFunc(delay, func() {
+		defer spared("retrying a reply after its account wait")
+		a.fire(w, timer)
+	})
 	a.waits.timers[w.Session] = timer
 }
 

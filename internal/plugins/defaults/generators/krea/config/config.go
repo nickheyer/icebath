@@ -1,13 +1,14 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 )
 
 const (
 	Key    = generationconfig.ImageKey + ".krea"
 	APIKey = Key + ".api_key"
+	// Host is the address that receives generation, job and enhance requests: Krea's own API by default, or a Krea-compatible proxy.
+	Host = Key + ".host"
 	// Model is Krea's image model setting. When unset, it uses the first image model in Krea's API document.
 	Model   = Key + ".model"
 	Upscale = Key + ".upscale"
@@ -28,6 +29,3 @@ const (
 	// Document is the path to Krea's OpenAPI document containing endpoints, request schemas, and pricing.
 	Document = "/openapi.json"
 )
-
-// Enhancers returns Krea enhancer options for the given media kind ("image" or "video"). Populated by the generate package.
-var Enhancers func(values *config.Config, kind string) []config.Option

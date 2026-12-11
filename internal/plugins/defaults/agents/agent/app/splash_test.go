@@ -10,10 +10,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/v2/pkg/pictures/mosaic"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 

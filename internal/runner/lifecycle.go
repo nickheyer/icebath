@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -154,6 +156,12 @@ func (r *Runner) wantPath(profile string) string {
 	return filepath.Join(r.folder(profile), "schedules.want"+lockExt)
 }
 
+// awayFrom reports whether the profile in the folder dir is marked as running on another host, which then runs its schedules, chat apps
+// and scripts instead of this one.
+func awayFrom(dir string) bool {
+	return profile.AwayAt(dir) != nil
+}
+
 // Scheduling reports whether this process owns schedule execution for profile, acquiring or yielding the file lock as needed.
 func (r *Runner) Scheduling(profile string) bool {
 	r.mu.Lock()
@@ -181,6 +189,11 @@ func (r *Runner) Scheduling(profile string) bool {
 		r.letGo(profile)
 		return false
 	}
+	// A profile marked as running elsewhere has its schedules, chat apps and watchers run by that host, never here.
+	if awayFrom(r.config.ProfileDir(profile)) {
+		r.letGo(profile)
+		return false
+	}
 	if r.serving && r.wanted(profile) {
 		// Yield schedule ownership to the requesting terminal process.
 		r.letGo(profile)
@@ -189,10 +202,13 @@ func (r *Runner) Scheduling(profile string) bool {
 	if _, ok := r.claims[profile]; ok {
 		return true
 	}
-	release, ok, err := fsx.TryLock(r.claimPath(profile))
+	path := r.claimPath(profile)
+	release, ok, err := fsx.TryLock(path)
 	if err != nil {
+		r.block(profile, path, err)
 		return false
 	}
+	delete(r.blocked, profile)
 	if !ok {
 		if !r.serving {
 			r.want(profile)
@@ -215,26 +231,69 @@ func (r *Runner) Claimed(profile string) bool {
 	return ok
 }
 
-// Served reports whether any local icebath process currently holds the schedule lock for profile.
+// Served reports whether any local icebath process currently holds the schedule lock for profile. A lock file that cannot be probed
+// may be held, so it answers true: an unknown owner is never reported as no owner.
 func (r *Runner) Served(profile string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.claims[profile]; ok {
 		return true
 	}
-	// Missing profiles are unserved; avoid creating their directory via TryLock.
+	// Missing profiles are unserved; the probe never creates their directory.
 	if !r.config.Exists(profile) {
 		return false
 	}
-	release, ok, err := fsx.TryLock(r.claimPath(profile))
-	if err != nil {
-		return false
+	held, err := fsx.Locked(r.claimPath(profile))
+	return held || err != nil
+}
+
+// Owner returns the PID of the icebath process that runs profile's schedules: this process while it holds the claim, otherwise the
+// holder recorded in the held schedule lock when that process runs in this PID namespace.
+func (r *Runner) Owner(profile string) (int, bool) {
+	if r.Claimed(profile) {
+		return os.Getpid(), true
 	}
-	if ok {
-		release()
-		return false
+	if !r.Served(profile) {
+		return 0, false
 	}
-	return true
+	holder := fsx.Holder(r.claimPath(profile))
+	if holder == nil {
+		return 0, false
+	}
+	return holder.PID, true
+}
+
+// Blocked returns why this process cannot use profile's schedule lock file, so the profile's schedules never run here, or empty when
+// nothing stops it.
+func (r *Runner) Blocked(profile string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.blocked[profile]
+}
+
+// block remembers why the schedule lock file at path could not be used for profile, and logs each new reason once. Caller must hold
+// r.mu.
+func (r *Runner) block(profile, path string, err error) {
+	var (
+		foreign *fsx.ForeignLockError
+		unsafe  *fsx.UnsafeLockError
+	)
+	why := err.Error()
+	switch {
+	case errors.As(err, &foreign), errors.As(err, &unsafe):
+	case errors.Is(err, fs.ErrPermission):
+		why = "icebath could not open the schedule lock " + path + ", so the scheduled jobs of the " + profile + " profile do not run " +
+			"in this process. Check that this account can write to that folder."
+	default:
+		// A file system without working file locks never proves the profile free, so no process claims it rather than two.
+		why = "icebath could not take the schedule lock " + path + ", so the scheduled jobs of the " + profile + " profile do not run " +
+			"in this process. Check that the folder is writable and on a disk or network share that supports file locks."
+	}
+	if r.blocked[profile] == why {
+		return
+	}
+	r.blocked[profile] = why
+	log.Warn().Str("profile", profile).Err(err).Msg(why)
 }
 
 // Scheduled returns all profiles for which this process currently owns schedules.
@@ -265,19 +324,14 @@ func (r *Runner) want(profile string) {
 
 // wanted reports whether a terminal process is requesting the schedule lock for profile. Caller must hold r.mu.
 func (r *Runner) wanted(profile string) bool {
-	release, ok, err := fsx.TryLock(r.wantPath(profile))
-	if err != nil {
-		return false
-	}
-	if ok {
-		release()
-		return false
-	}
-	return true
+	held, err := fsx.Locked(r.wantPath(profile))
+	return err == nil && held
 }
 
-// letGo releases both the schedule lock and any handoff request lock for profile. Caller must hold r.mu.
+// letGo releases both the schedule lock and any handoff request lock for profile, and forgets why its lock file was unusable, since
+// this process no longer tries to take it. Caller must hold r.mu.
 func (r *Runner) letGo(profile string) {
+	delete(r.blocked, profile)
 	if release, ok := r.claims[profile]; ok {
 		release()
 		delete(r.claims, profile)

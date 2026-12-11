@@ -29,4 +29,5 @@ func Register(cfg *config.Config) {
 				Split: config.SplitLines, Env: []string{"PARALLEL_CUSTOM_HEADERS"}, Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "PARALLEL_API_KEY", Title: "Parallel"}}})
 }

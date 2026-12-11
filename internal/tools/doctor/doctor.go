@@ -3,6 +3,7 @@ package doctor
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -88,10 +89,47 @@ func (c checks) toolsets(_ context.Context, cfg *config.Config) ([]doctor.Findin
 				return c.tools.Repair(cfg, problem)
 			}})
 	}
+	out = append(out, c.partial(cfg, sets)...)
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All toolsets and places are valid"})
 	}
 	return out, nil
+}
+
+// partial warns about each enabled toolset the disabled tools list cuts some, but not all, tools from: the toolset then runs with
+// only part of what it promises, which is easy to miss when the cut was made for another toolset that shares the tool.
+func (c checks) partial(cfg *config.Config, sets *tools.Sets) []doctor.Finding {
+	off := map[string]bool{}
+	for _, name := range cfg.GetStringSlice(toolsconfig.Disabled) {
+		off[name] = true
+	}
+	if len(off) == 0 {
+		return nil
+	}
+	disabled := where(cfg, toolsconfig.Disabled)
+	var out []doctor.Finding
+	for _, set := range sets.List() {
+		if set.Off || len(set.Members) > 0 || len(set.Tools) == 0 {
+			continue
+		}
+		var cut []string
+		for _, name := range slices.Sorted(maps.Keys(set.Tools)) {
+			if off[name] {
+				cut = append(cut, name)
+			}
+		}
+		if len(cut) == 0 || len(cut) == len(set.Tools) {
+			continue
+		}
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Toolset " + set.Name + " is partly disabled",
+			Detail: strings.Join(cut, ", ") + " removed by " + disabled, Key: "partial:" + set.Name,
+			Fix: "Remove " + strs.And(cut) + " from " + disabled + ", or run /tools enable " + strings.Join(cut, " ") + ".",
+			Repair: func(context.Context) (string, error) {
+				turned, err := c.tools.Turn(cfg, cut, true)
+				return turned.Said, err
+			}})
+	}
+	return out
 }
 
 // where returns the settings UI path for key.

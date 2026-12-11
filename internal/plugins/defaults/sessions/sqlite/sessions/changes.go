@@ -299,7 +299,7 @@ func (s *store) Configure(ctx context.Context, id string, values map[string]any,
 		if err := s.check(ctx, tx, id, false); err != nil {
 			return err
 		}
-		return reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
+		err := reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
 			current := &sessions.Overrides{}
 			if kept, ok := merged[sessions.OverridesKey]; ok {
 				if err := json.Unmarshal(kept, current); err != nil {
@@ -320,6 +320,13 @@ func (s *store) Configure(ctx context.Context, id string, values map[string]any,
 			stored = next
 			return nil
 		})
+		if err != nil || fixed {
+			return err
+		}
+		// A setting change is part of the session's revision fence, so a client holding an older revision is refused like after any other
+		// edit. Capturing the profile baseline is bookkeeping of the owning turn and leaves the revision alone.
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET runtime_revision = runtime_revision + 1 WHERE id = ?`, id)
+		return err
 	})
 	if err != nil {
 		return nil, err

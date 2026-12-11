@@ -95,8 +95,14 @@ type Spec struct {
 	// Encoding is the default tiktoken encoding name for models using this kind, or empty if unspecified.
 	Encoding  string
 	Hostnames []string
+	// Lending declares where other plugins may send the kind's credential when they borrow it for requests of their own, or is nil when
+	// the kind lends none.
+	Lending *Lending
 	// Claims reports whether address belongs to this kind when not covered by Hostnames or BaseURL.
-	Claims             func(address string) bool
+	Claims func(address string) bool
+	// Endpoints declares the address shapes this kind knows and the request format each requires. They do not make the kind own
+	// those addresses; Hostnames, Claims and BaseURL do.
+	Endpoints          []Endpoint
 	AmbientCredentials bool
 
 	// Settings lists provider-level config settings beyond title, base URL, default model, and models.
@@ -151,7 +157,8 @@ type Spec struct {
 	// ResponsesCounts reports whether the Responses API supports responses/input_tokens.
 	ResponsesCounts bool
 
-	// MessagesPlatform identifies the cloud wrapping Anthropic Messages ("bedrock" or "vertex"), or empty for direct Anthropic.
+	// MessagesPlatform names the cloud variant of the Messages format the kind speaks (PlatformBedrock or PlatformVertex), or is empty for the
+	// plain format.
 	MessagesPlatform string
 	// MessagesLongContextBeta sends the 1M context beta header until rejected.
 	MessagesLongContextBeta bool
@@ -163,8 +170,6 @@ type Spec struct {
 	MessagesCounts bool
 	// GeminiService identifies the Google Gemini backend ("studio" or "vertex"), or empty for others.
 	GeminiService string
-	// AddressMode returns an override APIMode for address, or empty to use chat completions.
-	AddressMode func(address string) APIMode
 
 	// ListsContext reports whether the model listing endpoint includes context window sizes.
 	ListsContext bool
@@ -211,6 +216,9 @@ type Spec struct {
 	RequestHeaders func(call *Call) map[string]string
 	// Prepare initializes the backend (e.g. starting a local server) and emits user-facing progress, returning the updated Route.
 	Prepare func(ctx context.Context, cfg *config.Config, route Route, request *Request, emit StreamFunc) (Route, error)
+	// Foundation returns the model that serves requests for model on route, such as the model an inference profile stands for, or model
+	// itself when it names a model directly.
+	Foundation func(ctx context.Context, client *http.Client, route Route, model string) string
 	// ReasoningPayload builds the reasoning field for Responses requests (nil omits it).
 	ReasoningPayload func(call *Call) map[string]any
 	// Finish applies final mutations to a Responses request body.
@@ -221,8 +229,10 @@ type Spec struct {
 	RejectionHint func(status int, baseURL, message string) []string
 	// Classify overrides failure classification (reason, kind, and recovery hints) before standard handling.
 	Classify func(failure *APIError)
-	// Codes maps provider-specific error codes to Reason values.
+	// Codes maps provider-specific error codes to Reason values for the kind's own routes.
 	Codes map[string]Reason
+	// Wording declares the error text the kind's servers send, which the classifier matches on every route.
+	Wording []Wording
 	// Backoff returns a custom retry schedule for failure on attempt (1-based), or false to use the caller default.
 	Backoff func(route Route, facts Facts, failure *APIError, attempt int, wait time.Duration) (retry Retry, ok bool)
 	// RefreshNotice returns a custom status message after credential refresh (reason "unauthorized" or "stale"), or empty for default.
@@ -271,6 +281,15 @@ type Spec struct {
 	Assist *Assist
 }
 
+// Lending declares the addresses a kind's borrowed credential may be sent to.
+type Lending struct {
+	// Domain is the domain, itself or one under it, a borrowed credential may be sent to over HTTPS. Requests go to the kind's BaseURL
+	// when the credential's own address is outside it.
+	Domain string
+	// Overrides lists environment variables that move the address, honored only inside Domain.
+	Overrides []string
+}
+
 // Assist configures Google Code Assist API behavior for interactive coding program sign-ins.
 type Assist struct {
 	// Shape customizes the generateContent envelope and request body once per top-level request (not continuations).
@@ -283,6 +302,9 @@ type Assist struct {
 	Tools func(call *Call) Schemas
 	// Plain sends requests over HTTP/1.1 without ALPN or an Accept header.
 	Plain bool
+	// Base normalizes the route address into the versioned API base requests go to. When nil, requests go to the route address, or the
+	// kind's own Base URL when the route has none, with /v1internal added when it names no API version.
+	Base func(address string) string
 }
 
 // MessagesPlatform cloud identifiers.
@@ -393,13 +415,10 @@ func (s Spec) Label() string {
 	return s.Name
 }
 
-// ModeAt returns the first non-empty AddressMode for address across kinds.
+// ModeAt returns the format the first of kinds declares as the only one address serves, or empty when none declares one.
 func ModeAt(address string, kinds ...Spec) APIMode {
 	for _, kind := range kinds {
-		if kind.AddressMode == nil {
-			continue
-		}
-		if mode := kind.AddressMode(address); mode != "" {
+		if mode := kind.only(address); mode != "" {
 			return mode
 		}
 	}
@@ -780,7 +799,7 @@ type Client interface {
 	Stream(ctx context.Context, request *Request, fn StreamFunc) (*Response, error)
 }
 
-// Counter is implemented by clients with native backend token counting (such as Anthropic count_tokens or OpenAI input_tokens).
+// Counter is implemented by clients with native backend token counting (such as Messages count_tokens or Responses input_tokens).
 type Counter interface {
 	Count(ctx context.Context, request *Request) (int, error)
 }
@@ -1057,7 +1076,8 @@ func (r *Registry) leaves() []Registrant {
 	return r.registrants.All()
 }
 
-// kinds builds or returns the cached lookup table for fixed provider specs and aliases.
+// kinds builds or returns the cached lookup table for fixed provider specs and aliases. Building it refuses two kinds that claim the same
+// host, domain or path ending.
 func (r *Registry) kinds() *kinds {
 	count := r.registrants.Len()
 	r.mu.Lock()
@@ -1067,8 +1087,10 @@ func (r *Registry) kinds() *kinds {
 		return made
 	}
 	made = &kinds{plugins: count, names: map[string]Registrant{}, aliases: map[string]Registrant{}}
+	var fixed []Spec
 	for _, plugin := range r.leaves() {
 		for _, spec := range plugin.Specs() {
+			fixed = append(fixed, spec)
 			if _, taken := made.names[spec.Name]; !taken {
 				made.names[spec.Name] = plugin
 			}
@@ -1079,6 +1101,7 @@ func (r *Registry) kinds() *kinds {
 			}
 		}
 	}
+	exclusive(fixed)
 	r.mu.Lock()
 	r.index = made
 	r.mu.Unlock()

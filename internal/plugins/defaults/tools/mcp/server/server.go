@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -19,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/connections"
 	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -143,33 +145,95 @@ func (s *service) List(ctx context.Context, request *mcpv1.ListRequest) (*mcpv1.
 		return nil, err
 	}
 	kept, statuses := s.manager.Listing(cfg)
-	response := &mcpv1.ListResponse{Kept: kept}
-	// Preserve ${NAME} references while masking declared secrets (env vars, headers, OAuth client secrets, and key passphrases).
-	_, servers, _ := cfg.Setting(mcpconfig.Servers)
+	response := &mcpv1.ListResponse{Kept: kept, Rev: s.manager.Revision(cfg)}
 	for _, status := range statuses {
-		raw, _ := config.Masked(servers, map[string]any{status.Name: status.Raw}).(map[string]any)[status.Name].(map[string]any)
-		filter, _ := raw["tools"].(map[string]any)
-		_, included := filter["include"].([]any)
-		shown := &mcpv1.Server{Name: status.Name, Transport: status.Transport, State: status.State, Error: status.Error, Tools: int32(status.Tools),
-			Enabled: status.Enabled, Extension: status.Extension, Oauth: status.OAuth, SignedIn: status.SignedIn, Url: toString(raw["url"]),
-			Command: toString(raw["command"]), Args: mcptools.Args(raw["args"]), Missing: status.Missing, Included: included, Include: stringList(filter["include"]),
-			Exclude: stringList(filter["exclude"]), Auth: toString(raw["auth"]), Settings: encode(raw), Sampling: counts(status.Sampling),
-			Elicitation: counts(status.Elicitation), Shown: status.Words(), Values: status.Reads}
-		switch env := raw["env"].(type) {
-		case []any:
-			for _, item := range env {
-				name, _, _ := strings.Cut(toString(item), "=")
-				shown.Env = append(shown.Env, name)
-			}
-		case map[string]any:
-			for name := range env {
-				shown.Env = append(shown.Env, name)
-			}
-		}
-		slices.Sort(shown.Env)
-		response.Servers = append(response.Servers, shown)
+		response.Servers = append(response.Servers, shown(cfg, status))
 	}
 	return response, nil
+}
+
+// shown converts a server's status to its wire form, preserving ${NAME} references while masking declared secrets (env vars, headers,
+// OAuth client secrets, and key passphrases).
+func shown(cfg *config.Config, status mcptools.Status) *mcpv1.Server {
+	_, servers, _ := cfg.Setting(mcpconfig.Servers)
+	raw, _ := config.Masked(servers, map[string]any{status.Name: status.Raw}).(map[string]any)[status.Name].(map[string]any)
+	filter, _ := raw["tools"].(map[string]any)
+	_, included := filter["include"].([]any)
+	out := &mcpv1.Server{Name: status.Name, Transport: status.Transport, State: status.State, Error: status.Error, Tools: int32(status.Tools),
+		Enabled: status.Enabled, Extension: status.Extension, Oauth: status.OAuth, SignedIn: status.SignedIn, Url: toString(raw["url"]),
+		Command: toString(raw["command"]), Args: mcptools.Args(raw["args"]), Missing: status.Missing, Included: included, Include: stringList(filter["include"]),
+		Exclude: stringList(filter["exclude"]), Auth: toString(raw["auth"]), Settings: encode(raw), Sampling: counts(status.Sampling),
+		Elicitation: counts(status.Elicitation), Shown: status.Words(), Values: status.Reads, NeedsAuth: status.NeedsAuth}
+	switch env := raw["env"].(type) {
+	case []any:
+		for _, item := range env {
+			name, _, _ := strings.Cut(toString(item), "=")
+			out.Env = append(out.Env, name)
+		}
+	case map[string]any:
+		for name := range env {
+			out.Env = append(out.Env, name)
+		}
+	}
+	slices.Sort(out.Env)
+	return out
+}
+
+func (s *service) Get(ctx context.Context, request *mcpv1.GetRequest) (*mcpv1.GetResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	_, statuses := s.manager.Listing(cfg)
+	at := slices.IndexFunc(statuses, func(status mcptools.Status) bool { return status.Name == request.GetName() })
+	if at < 0 {
+		return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Manage servers in /mcp.")
+	}
+	response := &mcpv1.GetResponse{Server: redacted(shown(cfg, statuses[at]))}
+	if request.GetProbe() {
+		response.Probe = s.probe(ctx, cfg, request.GetName(), statuses[at].Raw, 0, nil)
+	}
+	return response, nil
+}
+
+// redacted masks the credentials a server's address, command and arguments may carry, in its fields and in its settings, for the
+// single-server view. Declared secrets are already masked, and a key saved with SaveKey is only ever a ${NAME} reference there.
+func redacted(out *mcpv1.Server) *mcpv1.Server {
+	out.Url, out.Command = mcp.Redact(out.Url), mcp.Redact(out.Command)
+	for i, arg := range out.Args {
+		out.Args[i] = mcp.Redact(arg)
+	}
+	settings, err := table(out.Settings)
+	if err != nil || settings == nil {
+		return out
+	}
+	for _, key := range []string{"url", "command"} {
+		if text, ok := settings[key].(string); ok {
+			settings[key] = mcp.Redact(text)
+		}
+	}
+	switch args := settings["args"].(type) {
+	case string:
+		settings["args"] = mcp.Redact(args)
+	case []any:
+		for i, arg := range args {
+			args[i] = mcp.Redact(toString(arg))
+		}
+	}
+	out.Settings = encode(settings)
+	return out
+}
+
+func (s *service) Logout(ctx context.Context, request *mcpv1.LogoutRequest) (*mcpv1.LogoutResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	cleared, err := s.manager.Logout(cfg, request.GetName(), request.GetAll())
+	if err != nil && len(cleared) == 0 {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &mcpv1.LogoutResponse{Cleared: cleared}, nil
 }
 
 func specs(list []mcp.EnvSpec) []*mcpv1.EnvSpec {
@@ -252,10 +316,92 @@ func (s *service) Enable(ctx context.Context, request *mcpv1.EnableRequest) (*mc
 	if err != nil {
 		return nil, err
 	}
-	if err := s.manager.Enable(cfg, request.GetName(), request.GetEnabled()); err != nil {
+	name := request.GetName()
+	err = s.manager.Enable(cfg, name, request.GetEnabled())
+	if err == nil {
+		return &mcpv1.EnableResponse{}, nil
+	}
+	if !request.GetEnabled() || s.defines(cfg, name) {
+		return nil, connect.NewError(connect.CodeNotFound, err.Error())
+	}
+	if err := s.adopt(ctx, cfg, name); err != nil {
+		return nil, err
+	}
+	if err := s.manager.Enable(cfg, name, true); err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err.Error())
 	}
 	return &mcpv1.EnableResponse{}, nil
+}
+
+// defines reports whether the profile of cfg has an MCP server called name, saved in its settings or brought by an extension.
+func (s *service) defines(cfg *config.Config, name string) bool {
+	_, statuses := s.manager.Listing(cfg)
+	return slices.ContainsFunc(statuses, func(status mcptools.Status) bool { return status.Name == name })
+}
+
+// adopt copies the MCP server name, which the profile of cfg does not define, from the profile the requesting window runs in, so a
+// client editing another profile's tools can switch on a server it already set up. The entry is copied as written in that profile's
+// settings: ${NAME} references stay references, and keys, sign-ins and values stay where they are, including a secret written into
+// the entry itself (keyless). It goes through the same checks as Save, whose refusals it returns.
+func (s *service) adopt(ctx context.Context, cfg *config.Config, name string) error {
+	launch, err := server.Profile(ctx, s.config, "")
+	if err != nil {
+		return err
+	}
+	raw := s.manager.Stored(launch, name)
+	if raw == nil || launch.Profile() == cfg.Profile() {
+		return connect.NewError(connect.CodeNotFound, "MCP server "+name+" is not defined in profile "+cfg.Profile()+" or in profile "+
+			launch.Profile()+". Add it in /mcp first.")
+	}
+	if _, servers, ok := launch.Setting(mcpconfig.Servers); ok {
+		shown, _ := config.Masked(servers, map[string]any{name: raw}).(map[string]any)
+		raw, _ = keyless(raw, shown[name]).(map[string]any)
+	}
+	issues, err := s.manager.Save(cfg, name, raw)
+	switch {
+	case err != nil:
+		return connect.NewError(connect.CodeInvalidArgument, err.Error())
+	case len(issues) > 0:
+		return connect.NewError(connect.CodeFailedPrecondition, strings.Join(issues, " "))
+	}
+	return nil
+}
+
+// keyless returns raw without the secret values written into it, given shown, the same value with its declared secrets masked. A
+// secret that refers to a saved value (${NAME}, or "Bearer ${NAME}") stays, since the value it names stays in its own profile; a
+// secret written out in full is left out, so the copy holds no key.
+func keyless(raw, shown any) any {
+	if shown == config.Hidden {
+		if text, ok := raw.(string); ok && config.Referencing(text) {
+			return raw
+		}
+		return nil
+	}
+	switch held := raw.(type) {
+	case map[string]any:
+		masked, _ := shown.(map[string]any)
+		out := make(map[string]any, len(held))
+		for key, value := range held {
+			if kept := keyless(value, masked[key]); kept != nil {
+				out[key] = kept
+			}
+		}
+		return out
+	case []any:
+		masked, _ := shown.([]any)
+		out := make([]any, 0, len(held))
+		for i, value := range held {
+			var mask any
+			if i < len(masked) {
+				mask = masked[i]
+			}
+			if kept := keyless(value, mask); kept != nil {
+				out = append(out, kept)
+			}
+		}
+		return out
+	}
+	return raw
 }
 
 func (s *service) Probe(ctx context.Context, request *mcpv1.ProbeRequest) (*mcpv1.ProbeResponse, error) {
@@ -271,27 +417,73 @@ func (s *service) Probe(ctx context.Context, request *mcpv1.ProbeRequest) (*mcpv
 		if settings = s.manager.Stored(cfg, request.GetName()); settings == nil {
 			return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Manage servers in /mcp.")
 		}
+		if request.GetLive() {
+			if live, ok := s.manager.Live(cfg, request.GetName()); ok {
+				response := probed(live)
+				response.Live = true
+				s.signedIn(cfg, request.GetName(), settings, response)
+				return response, nil
+			}
+		}
 	}
 	timeout := time.Duration(request.GetConnectTimeout() * float64(time.Second))
-	probe, err := s.manager.Probe(ctx, cfg, request.GetName(), settings, timeout, request.GetValues())
-	response := &mcpv1.ProbeResponse{Ok: err == nil, Initialized: probe.Initialized, SchemaChars: counts(probe.SchemaChars)}
-	if err != nil {
-		response.Error, response.NextStep = err.Error(), mcptools.NextStep(request.GetName(), err)
+	return s.probe(ctx, cfg, request.GetName(), settings, timeout, request.GetValues()), nil
+}
+
+// probe connects to a server once and reports its tools, or the failure with its class and next step.
+func (s *service) probe(ctx context.Context, cfg *config.Config, name string, settings map[string]any, timeout time.Duration, values map[string]string) *mcpv1.ProbeResponse {
+	result, err := s.manager.Probe(ctx, cfg, name, settings, timeout, values)
+	response := &mcpv1.ProbeResponse{Ok: err == nil, Initialized: result.Initialized, SchemaChars: counts(result.SchemaChars)}
+	if err == nil {
+		response = probed(result)
+	} else {
+		response.Error, response.NextStep = err.Error(), mcptools.NextStep(name, err)
 		if failed, ok := errors.AsType[*mcptools.ProbeError](err); ok {
 			response.Class = failed.Class
 		}
-		return response, nil
 	}
-	for _, t := range probe.Tools {
-		response.Tools = append(response.Tools, &mcpv1.ToolSummary{Name: t.Name, Description: t.Description})
+	s.signedIn(cfg, name, settings, response)
+	return response
+}
+
+// signedIn marks whether the server signs in with OAuth and has saved tokens. A server that needs a sign-in it does not have is not ok,
+// even when it answered without one, since its tool calls will be refused.
+func (s *service) signedIn(cfg *config.Config, name string, settings map[string]any, response *mcpv1.ProbeResponse) {
+	response.Oauth = toString(settings["auth"]) == "oauth"
+	if !response.Oauth {
+		return
 	}
-	if probe.Prompts != nil {
-		response.Prompts = new(int32(*probe.Prompts))
+	response.SignedIn = s.manager.SignedIn(cfg, name)
+	if response.Ok && !response.SignedIn {
+		response.Ok, response.Class = false, "auth_required"
+		response.Error = "MCP server " + name + " uses OAuth, but it is not signed in."
+		response.NextStep = "Sign in to " + name + " in /mcp."
 	}
-	if probe.Resources != nil {
-		response.Resources = new(int32(*probe.Resources))
+}
+
+// probed converts a successful probe to its wire form.
+func probed(result mcptools.Probe) *mcpv1.ProbeResponse {
+	response := &mcpv1.ProbeResponse{Ok: true, Initialized: result.Initialized, SchemaChars: counts(result.SchemaChars), Tools: summaries(result.Tools)}
+	if result.Prompts != nil {
+		response.Prompts = new(int32(*result.Prompts))
 	}
-	return response, nil
+	if result.Resources != nil {
+		response.Resources = new(int32(*result.Resources))
+	}
+	return response
+}
+
+// summaries converts probed tools to their wire form, with the behavior hints the server declares.
+func summaries(listed []mcptools.Summary) []*mcpv1.ToolSummary {
+	var out []*mcpv1.ToolSummary
+	for _, t := range listed {
+		summary := &mcpv1.ToolSummary{Name: t.Name, Description: t.Description}
+		if h := t.Hints; h != nil && (h.ReadOnlyHint != nil || h.DestructiveHint != nil || h.IdempotentHint != nil || h.OpenWorldHint != nil) {
+			summary.Hints = &mcpv1.ToolHints{ReadOnly: h.ReadOnlyHint, Destructive: h.DestructiveHint, Idempotent: h.IdempotentHint, OpenWorld: h.OpenWorldHint}
+		}
+		out = append(out, summary)
+	}
+	return out
 }
 
 func (s *service) SetFilter(ctx context.Context, request *mcpv1.SetFilterRequest) (*mcpv1.SetFilterResponse, error) {
@@ -342,6 +534,23 @@ func (s *service) SaveBearer(ctx context.Context, request *mcpv1.SaveBearerReque
 	return &mcpv1.SaveBearerResponse{Headers: encode(headers), Key: mcp.KeyEnv(request.GetName())}, nil
 }
 
+func (s *service) SaveKey(ctx context.Context, request *mcpv1.SaveKeyRequest) (*mcpv1.SaveKeyResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	variable, err := s.manager.SaveKey(cfg, request.GetName(), request.GetValue(), request.GetEnvVar())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	response := &mcpv1.SaveKeyResponse{EnvVar: variable}
+	_, statuses := s.manager.Listing(cfg)
+	if at := slices.IndexFunc(statuses, func(status mcptools.Status) bool { return status.Name == request.GetName() }); at >= 0 {
+		response.Server = redacted(shown(cfg, statuses[at]))
+	}
+	return response, nil
+}
+
 func (s *service) InstallConfig(ctx context.Context, request *mcpv1.InstallConfigRequest) (*mcpv1.InstallConfigResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -386,27 +595,28 @@ func (s *service) Login(ctx context.Context, request *mcpv1.LoginRequest, stream
 	}
 	var signin *mcptools.Signin
 	if settings != nil {
-		signin, err = s.manager.LoginWith(cfg, request.GetName(), settings, request.GetFlow())
+		signin, err = s.manager.LoginWith(cfg, request.GetName(), settings, request.GetFlow(), request.GetClientRedirect())
 	} else {
-		signin, err = s.manager.Login(cfg, request.GetName(), request.GetFlow())
+		signin, err = s.manager.Login(cfg, request.GetName(), request.GetFlow(), request.GetClientRedirect())
 	}
 	if err != nil {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	link, code, err := signin.Login.Link(ctx)
 	if err == nil {
-		if err := stream.Send(&mcpv1.LoginEvent{Id: signin.ID, Link: link, Code: code, Redirect: signin.Login.Redirect()}); err != nil {
-			signin.Login.Fail(err)
+		if err := stream.Send(&mcpv1.LoginEvent{Id: signin.ID, Link: link, Code: code, Redirect: signin.Login.Redirect(), Note: signin.Login.Note()}); err != nil {
+			signin.Cancel(err)
 			return err
 		}
 	}
 	select {
 	case <-signin.Done:
 	case <-ctx.Done():
-		signin.Login.Fail(errors.New("Sign-in canceled."))
+		signin.Cancel(errors.New("Sign-in canceled."))
 		<-signin.Done
 	}
-	event := &mcpv1.LoginEvent{Id: signin.ID, Done: true, Tools: int32(signin.Tools), NoToken: signin.NoToken}
+	event := &mcpv1.LoginEvent{Id: signin.ID, Done: true, Tools: int32(signin.Tools), NoToken: signin.NoToken, Listed: summaries(signin.Listed),
+		DiscoveryError: signin.Discovery}
 	if signin.Err != nil {
 		event.Error = signin.Reason()
 	}
@@ -434,7 +644,7 @@ func (s *service) CancelLogin(ctx context.Context, request *mcpv1.CancelLoginReq
 		return nil, err
 	}
 	if signin, ok := s.manager.Signin(profile, request.GetId()); ok {
-		signin.Login.Fail(errors.New("Sign-in canceled by user."))
+		signin.Cancel(errors.New("Sign-in canceled by user."))
 	}
 	return &mcpv1.CancelLoginResponse{}, nil
 }
@@ -444,21 +654,116 @@ func (s *service) Reload(ctx context.Context, request *mcpv1.ReloadRequest) (*mc
 	if err != nil {
 		return nil, err
 	}
-	r := s.manager.Reload(ctx, cfg)
-	return &mcpv1.ReloadResponse{Reconnected: r.Reconnected, Added: r.Added, Removed: r.Removed, Failed: r.Failed, Tools: int32(r.Tools),
-		Servers: int32(r.Servers)}, nil
+	switch {
+	case request.GetAlways():
+		if err := cfg.In(cfg.Profile()).Set(mcpconfig.ReloadConfirm, false); err != nil {
+			return nil, err
+		}
+	case request.GetAsk() && cfg.GetBool(mcpconfig.ReloadConfirm):
+		return &mcpv1.ReloadResponse{ConfirmRequired: true, Message: mcptools.ReloadWarning}, nil
+	}
+	r := s.manager.Reload(ctx, cfg, request.GetRev())
+	response := &mcpv1.ReloadResponse{Reconnected: r.Reconnected, Added: r.Added, Removed: r.Removed, Failed: r.Failed, Tools: int32(r.Tools),
+		Servers: int32(r.Servers), LoadedRev: r.Rev, Coalesced: r.Coalesced}
+	if session := request.GetSession(); session != "" {
+		response.SessionServers = s.sessionServers(ctx, cfg, session, r.Live)
+	}
+	return response, nil
 }
 
-func operation(op *mcptools.Operation) *mcpv1.Operation {
-	out := &mcpv1.Operation{Id: op.ID, Session: op.Session, Action: op.Action, Settled: op.Settled, Seq: int32(op.Seq), ToolCall: op.ToolCall}
+// sessionServers returns the connected servers whose tools the session's tool selection holds.
+func (s *service) sessionServers(ctx context.Context, cfg *config.Config, session string, connected []string) []string {
+	store, err := s.sessions.Of(cfg)
+	if err != nil {
+		return nil
+	}
+	found, err := store.Get(ctx, session)
+	if err != nil {
+		return nil
+	}
+	held := s.tools.Select(cfg, found.GetSurface()).Tools
+	var out []string
+	for _, name := range connected {
+		if slices.ContainsFunc(s.manager.ServerTools(cfg, name), func(tool string) bool { _, ok := held[tool]; return ok }) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// operation converts a frame or snapshot of a connection operation to its wire form.
+func operation(op *connections.Operation) *mcpv1.Operation {
+	out := &mcpv1.Operation{Id: op.ID, Session: op.Session, Action: op.Action, Settled: string(op.Settled), Seq: int32(op.Seq), ToolCall: op.ToolCall,
+		TimeoutSeconds: connections.Lifetime.Seconds()}
 	if !op.Deadline.IsZero() {
 		out.Deadline = timestamppb.New(op.Deadline)
 	}
+	if !op.SettledAt.IsZero() {
+		out.SettledAt = timestamppb.New(op.SettledAt)
+	}
+	if op.Display != nil {
+		out.Display = &mcpv1.Display{Suggested: op.Display.Suggested}
+	}
+	if c := op.Change; c != nil {
+		out.Change = &mcpv1.Change{Target: c.Target, From: string(c.From), To: string(c.To), Actor: string(c.Actor), Detail: c.Detail}
+	}
 	for _, t := range op.Targets {
-		out.Targets = append(out.Targets, &mcpv1.Target{Name: t.Name, Action: t.Action, State: t.State, Detail: t.Detail, Instructions: t.Instructions,
-			ConnectUrl: t.ConnectURL, Required: specs(t.Required), Tools: t.Tools, DiscoveryError: t.DiscoveryError, Signin: t.Signin})
+		target := &mcpv1.Target{Name: t.Name, Action: t.Action, State: string(t.State), Detail: t.Detail, Instructions: t.Instructions,
+			ConnectUrl: t.ConnectURL, Required: specs(t.Required), Tools: t.Tools, DiscoveryError: t.DiscoveryError, Signin: t.Signin,
+			Kind: string(t.Kind), Resolved: t.Resolved()}
+		if t.State == connections.Initiated {
+			target.Phase = t.Phase
+		}
+		if l := t.Launch; l != nil {
+			target.Launch = &mcpv1.Launch{Kind: l.Kind, Target: l.Target, Env: l.Env, Cwd: l.Cwd}
+		}
+		out.Targets = append(out.Targets, target)
 	}
 	return out
+}
+
+// refused converts an operation refusal to an RPC error carrying its reason as a Refusal detail.
+func refused(err error) error {
+	refusal, ok := errors.AsType[*connections.Refusal](err)
+	if !ok {
+		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	code := connect.CodeFailedPrecondition
+	switch refusal.Reason {
+	case connections.InvalidParams, connections.InvalidAnswer:
+		code = connect.CodeInvalidArgument
+	case connections.UnknownOperation, connections.UnknownTarget:
+		code = connect.CodeNotFound
+	case connections.ConnectorsUnavailable:
+		code = connect.CodePermissionDenied
+	}
+	out := connect.NewError(code, refusal.Message)
+	if detail, err := connectproto.NewErrorDetail(&mcpv1.Refusal{Reason: refusal.Reason}); err == nil {
+		out = out.WithDetail(detail)
+	}
+	return out
+}
+
+// find resolves the operation a card request names. A session limits the lookup to that session's own operation once the session is known
+// to belong to the profile; with no session the id is found in any session of the profile. It also returns the profile config the
+// operation runs under.
+func (s *service) find(ctx context.Context, profile, session, id string) (*config.Config, *connections.Operation, error) {
+	cfg, err := s.scope(ctx, profile, session)
+	if err != nil {
+		return nil, nil, err
+	}
+	live := s.manager.Operations()
+	var op *connections.Operation
+	if session != "" {
+		op = live.Get(cfg.Profile(), session, id)
+	} else {
+		op = live.ByID(cfg.Profile(), id)
+	}
+	if op == nil {
+		return nil, nil, refused(&connections.Refusal{Reason: connections.UnknownOperation, Message: "No open connection operation has that id."})
+	}
+	return cfg, op, nil
 }
 
 func (s *service) Watch(ctx context.Context, request *mcpv1.WatchRequest, stream mcpv1connect.McpServiceWatchServerStream) error {
@@ -467,7 +772,7 @@ func (s *service) Watch(ctx context.Context, request *mcpv1.WatchRequest, stream
 		return err
 	}
 	s.manager.Start(cfg)
-	for op := range s.manager.WatchOperations(ctx, cfg.Profile(), request.GetSession()) {
+	for op := range s.manager.Operations().Watch(ctx, cfg.Profile(), request.GetSession()) {
 		if err := stream.Send(operation(op)); err != nil {
 			return err
 		}
@@ -475,37 +780,78 @@ func (s *service) Watch(ctx context.Context, request *mcpv1.WatchRequest, stream
 	return ctx.Err()
 }
 
-func (s *service) Respond(ctx context.Context, request *mcpv1.RespondRequest) (*mcpv1.RespondResponse, error) {
-	profile, err := s.own(ctx, request.GetProfile())
+func (s *service) Snapshot(ctx context.Context, request *mcpv1.SnapshotRequest) (*mcpv1.Operation, error) {
+	_, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
 	if err != nil {
 		return nil, err
 	}
-	var answers []mcptools.Answer
+	return operation(op.Snapshot()), nil
+}
+
+func (s *service) Respond(ctx context.Context, request *mcpv1.RespondRequest) (*mcpv1.RespondResponse, error) {
+	_, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
+	if err != nil {
+		return nil, err
+	}
+	answer := connections.Answer{Continue: request.GetSettle(), Said: request.GetSaid()}
 	for _, a := range request.GetAnswers() {
-		answers = append(answers, mcptools.Answer{Name: a.GetName(), Status: a.GetStatus(), Env: a.GetEnv()})
+		status := strings.ToLower(strings.TrimSpace(a.GetStatus()))
+		if status != connections.Approved && status != connections.Skip {
+			return nil, refused(&connections.Refusal{Reason: connections.InvalidAnswer, Message: "A connection answer must approve or skip each target."})
+		}
+		answer.Targets = append(answer.Targets, connections.TargetAnswer{Name: a.GetName(), Status: status, Detail: a.GetDetail(), Env: a.GetEnv()})
 	}
-	if err := s.manager.Respond(profile, request.GetId(), answers, request.GetSettle()); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	settled, err := connections.Respond(op, answer)
+	if err != nil {
+		return nil, refused(err)
 	}
-	return &mcpv1.RespondResponse{}, nil
+	return &mcpv1.RespondResponse{Settled: settled}, nil
 }
 
 func (s *service) Wake(ctx context.Context, request *mcpv1.WakeRequest) (*mcpv1.WakeResponse, error) {
-	profile, err := s.own(ctx, request.GetProfile())
+	_, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
 	if err != nil {
 		return nil, err
 	}
-	s.manager.Wake(profile, request.GetId())
+	op.Wake()
 	return &mcpv1.WakeResponse{}, nil
 }
 
+// Retry runs failed targets of an operation again, the card's Try again. It needs manage_connections among the session's tools.
 func (s *service) Retry(ctx context.Context, request *mcpv1.RetryRequest) (*mcpv1.RetryResponse, error) {
-	profile, err := s.own(ctx, request.GetProfile())
+	cfg, op, err := s.find(ctx, request.GetProfile(), request.GetSession(), request.GetId())
 	if err != nil {
 		return nil, err
 	}
-	if err := s.manager.Retry(profile, request.GetId(), request.GetNames()); err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	if err := s.connectable(ctx, cfg, op.Session); err != nil {
+		return nil, err
 	}
-	return &mcpv1.RetryResponse{}, nil
+	if err := connections.Reissue(op, request.GetNames()); err != nil {
+		return nil, refused(err)
+	}
+	return &mcpv1.RetryResponse{Operation: operation(op.Snapshot())}, nil
+}
+
+// connectable refuses connection work where manage_connections is unavailable: safe mode, or a session whose tools leave it out.
+func (s *service) connectable(ctx context.Context, cfg *config.Config, session string) error {
+	unavailable := refused(&connections.Refusal{Reason: connections.ConnectorsUnavailable, Message: "Connections are not available in this session."})
+	def, ok := s.tools.Def(mcptools.Manage)
+	if !ok || (def.Check != nil && !def.Check(&tools.Env{Config: cfg})) {
+		return unavailable
+	}
+	if session == "" {
+		return nil
+	}
+	store, err := s.sessions.Of(cfg)
+	if err != nil {
+		return err
+	}
+	found, err := store.Get(ctx, session)
+	if err != nil {
+		return unavailable
+	}
+	if _, held := s.tools.Select(cfg, found.GetSurface()).Tools[mcptools.Manage]; !held {
+		return unavailable
+	}
+	return nil
 }

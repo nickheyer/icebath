@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -26,6 +27,9 @@ import (
 type Source struct {
 	Name  string
 	Title string
+	// Finishes lets a running run of this source finish on its own for up to the finish floor when the process stops, because stopping
+	// it loses work no later start gets back, such as a scheduled job or a run an API caller waits for.
+	Finishes bool
 }
 
 type Registrant interface {
@@ -47,6 +51,48 @@ type Driver interface {
 type Quieter interface {
 	// Quiet returns a channel that is already closed if session is idle, or closes when the current reply finishes.
 	Quiet(session string) <-chan struct{}
+}
+
+// Finalizer is an optional Driver extension that ends sessions for good, firing their on_session_finalize hooks once each, and returns
+// the user-facing messages the hooks gave per session.
+type Finalizer interface {
+	Finalize(ctx context.Context, sessions []string, reason string) map[string][]string
+}
+
+// Chainer is an optional Driver extension that tells how many fallback models a profile's runs fall back to when their model fails.
+type Chainer interface {
+	Chained(cfg *config.Config) int
+}
+
+// Modeler is an optional Driver extension that tells whether a new run under cfg needs a model of its own to answer: false when another
+// setting supplies the models every reply uses, such as an active mixture.
+type Modeler interface {
+	NeedsModel(cfg *config.Config) bool
+}
+
+// Halter is an optional registrant ability told once when the runner winds down for a process stop, before any run is stopped and while
+// Last services such as chat app links are still up. live holds the records of the runs active in this process at that moment.
+type Halter interface {
+	Halting(ctx context.Context, live []Record)
+}
+
+// haltNotice bounds how long Halter registrants may take to tell others that icebath is stopping before runs are stopped.
+const haltNotice = 5 * time.Second
+
+// Restarting marks the coming process stop as a planned restart, such as an update handing over to a new binary or a restart someone
+// asked for, so Halter registrants tell chats that icebath is restarting and will be back rather than stopping.
+func (r *Runner) Restarting() {
+	r.restart.Store(true)
+}
+
+// Restarts reports whether the coming process stop was marked as a planned restart with Restarting.
+func (r *Runner) Restarts() bool {
+	return r.restart.Load()
+}
+
+// Unrestarting clears the planned restart mark after a restart the service manager refused, so a later stop is announced as a shutdown.
+func (r *Runner) Unrestarting() {
+	r.restart.Store(false)
 }
 
 // Deliverer provides delivery targets for run outputs.
@@ -146,6 +192,29 @@ type Judge interface {
 // Owner reports whether a registrant currently owns autonomous execution for a session.
 type Owner interface {
 	Owns(ctx context.Context, session string) bool
+}
+
+// Sender is implemented by registrants that decide whether the person who saved a recurring prompt in a session may still start turns
+// there, such as the allowlist of the chat app the session is linked to.
+type Sender interface {
+	// Refuses returns why author may no longer start turns in session, or "" when it may or when the registrant fronts no chat for it.
+	Refuses(ctx context.Context, cfg *config.Config, session string, author tools.Author) string
+}
+
+// Refuses returns the first refusal a registered Sender gives for author in session, or "" when none refuses. A zero author (a recurring
+// prompt set by the local user or a client) is never refused.
+func (r *Runner) Refuses(ctx context.Context, cfg *config.Config, session string, author tools.Author) string {
+	if author.ID == "" || session == "" {
+		return ""
+	}
+	for _, registrant := range r.all() {
+		if sender, ok := registrant.(Sender); ok {
+			if why := sender.Refuses(ctx, cfg, session, author); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
 }
 
 // Steerer injects mid-turn guidance into an active session reply.
@@ -302,12 +371,18 @@ type Runner struct {
 	batches map[string]*batch
 	woken   chan struct{}
 	pruned  map[string]time.Time
+	// reserved holds the queued delivery rows whose first try in this process has not claimed them yet, so the keeper leaves them alone.
+	reserved map[string]struct{}
 	// scopes tracks cancelable background tasks per profile.
 	scopes map[string]*scope
+	// quiet closes once the background work tracked at shutdown has ended; nil until the shutdown drain begins.
+	quiet chan struct{}
 	// claims, wants, and waived manage cross-process schedule ownership locks per profile.
 	claims map[string]func()
 	wants  map[string]func()
 	waived map[string]time.Time
+	// blocked holds, per profile, why its schedule lock file cannot be used here (Blocked), logged once per reason.
+	blocked map[string]string
 	// serving marks the long-lived server process, which claims schedules for any profile without an active terminal.
 	serving bool
 	// using overrides active profile detection when set via Using.
@@ -337,6 +412,14 @@ type Runner struct {
 	// notices and dbNotices are file watchers passed by the process via Notices.
 	notices   *fsx.Watch
 	dbNotices *fsx.Watch
+	// restart marks the coming process stop as a planned restart (Restarting).
+	restart atomic.Bool
+	// budget clamps the run drain of the stop in progress, such as to launchd's live exit timeout (Budgeting), or nil.
+	budget func(drain time.Duration) time.Duration
+	// leashLeft returns the time left before the shutdown watchdog ends the stop in progress, false when none bounds it (Leashed), or nil.
+	leashLeft func() (time.Duration, bool)
+	// decide settles what the process stop is for before Halter registrants are told about it (Deciding), or nil.
+	decide func()
 }
 
 // Notices configures the file and database watchers used by the service watch loop.
@@ -349,8 +432,8 @@ func (r *Runner) Notices(files, databases *fsx.Watch) {
 func New(cfg *config.Config, toolset *tools.Registry, stores *sessions.Registry, shells *terminal.Terminal) *Runner {
 	r := &Runner{config: cfg, tools: toolset, sessions: stores, terminal: shells, live: map[string]*Run{}, freed: make(chan struct{}),
 		busy: map[string]int{}, retrying: map[string]int{}, scopes: map[string]*scope{}, claims: map[string]func(){}, wants: map[string]func(){},
-		waived: map[string]time.Time{}, services: supervisor{id: strs.Random(12), wake: make(chan struct{})}, batches: map[string]*batch{},
-		woken: make(chan struct{}, 1), pruned: map[string]time.Time{}}
+		waived: map[string]time.Time{}, blocked: map[string]string{}, services: supervisor{id: strs.Random(12), wake: make(chan struct{})},
+		batches: map[string]*batch{}, woken: make(chan struct{}, 1), pruned: map[string]time.Time{}, reserved: map[string]struct{}{}}
 	r.ctx, r.stop = context.WithCancel(context.Background())
 	r.Registry.host = r
 	runnerconfig.Register(cfg)
@@ -377,24 +460,54 @@ func (r *Runner) Start(ctx context.Context) {
 }
 
 // Close shuts down services and active runs in order, closes registrants and ledgers, releases schedule claims, and returns any timeout
-// errors.
+// errors. Work that outlived the shutdown drain may still write under the profiles' schedule locks, so their claims stay held until
+// that work ends, or until the process exits and the operating system releases them: another process never takes a profile while
+// work here still runs for it.
 func (r *Runner) Close() error {
 	r.wind()
 	err := errors.Join(r.services.late, r.Registry.Close(), r.closeLedgers())
 	r.mu.Lock()
-	for profile := range r.claims {
-		r.letGo(profile)
-	}
 	for profile := range r.wants {
-		r.letGo(profile)
+		delete(r.blocked, profile)
+		r.wants[profile]()
+		delete(r.wants, profile)
 	}
+	quiet := r.quiet
 	r.mu.Unlock()
+	release := func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for profile := range r.claims {
+			r.letGo(profile)
+		}
+	}
+	if quiet == nil {
+		release()
+		return err
+	}
+	select {
+	case <-quiet:
+		release()
+	default:
+		log.Warn().Msg("Background work outlived the shutdown drain, so the profiles' schedule locks stay held until it ends")
+		go func() {
+			<-quiet
+			release()
+		}()
+	}
 	return err
 }
 
 // wind performs ordered shutdown once: stopping non-Last services, draining active runs, stopping Last services, and unpublishing state.
 func (r *Runner) wind() {
 	r.services.wound.Do(func() {
+		r.mu.Lock()
+		decide := r.decide
+		r.mu.Unlock()
+		if decide != nil {
+			decide()
+		}
+		r.notifyHalting()
 		first, last := r.halting()
 		late := r.stopEach(first)
 		r.drain()
@@ -404,25 +517,84 @@ func (r *Runner) wind() {
 	})
 }
 
-// drain stops active runs and waits for background work up to the configured Drain timeout.
+// notifyHalting tells every Halter registrant, concurrently and within haltNotice, which runs are active as the process stop begins.
+func (r *Runner) notifyHalting() {
+	r.mu.Lock()
+	own := make([]*Run, 0, len(r.live))
+	for _, run := range r.live {
+		own = append(own, run)
+	}
+	r.mu.Unlock()
+	live := make([]Record, 0, len(own))
+	for _, run := range own {
+		live = append(live, r.Record(run))
+	}
+	told, cancel := context.WithTimeout(context.Background(), haltNotice)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, registrant := range r.all() {
+		if halter, ok := registrant.(Halter); ok {
+			wg.Go(func() {
+				defer func() {
+					if p := recover(); p != nil {
+						log.Error().Interface("panic", p).Msg("Stop notice handler panicked")
+					}
+				}()
+				halter.Halting(told, slices.Clone(live))
+			})
+		}
+	}
+	wg.Wait()
+}
+
+// drain stops active runs and waits for background work up to the run drain. A running run of a source that finishes, such as a
+// scheduled job or an API run, first keeps going on its own for up to the finish floor (finish.go), because stopping it loses work no
+// later start gets back; every other run stops at once.
 func (r *Runner) drain() {
+	finishes := r.finishing()
 	r.mu.Lock()
 	r.closing = true
+	budget := r.budget
+	var finishing []*Run
+	for _, run := range r.live {
+		// Detached from the runner's stop, the run keeps going through the finish wait.
+		if finishes[run.Source] && run.State == Running && run.unhook() {
+			finishing = append(finishing, run)
+		}
+	}
 	r.mu.Unlock()
 	r.stop()
 	r.mu.Lock()
 	for _, run := range r.live {
-		run.stop(HaltShutdown, shutdown)
+		if !slices.Contains(finishing, run) {
+			run.stop(HaltShutdown, shutdown)
+		}
 	}
 	r.mu.Unlock()
+	drain := max(r.config.GetDuration(runnerconfig.Drain), 0)
+	if budget != nil {
+		drain = budget(drain)
+	}
+	r.finishWait(finishing)
+	for _, run := range finishing {
+		run.stop(HaltShutdown, shutdown)
+	}
 	done := make(chan struct{})
+	r.mu.Lock()
+	r.quiet = done
+	r.mu.Unlock()
 	go func() {
 		r.group.Wait()
 		close(done)
 	}()
+	// The wait after the finish wait keeps the leash's reserve for the teardown that follows it.
+	if left, bounded := r.leashed(); bounded && len(finishing) > 0 {
+		drain = min(drain, max(left-runnerconfig.FinishReserve, 0))
+	}
 	// Periodically log remaining active runs during shutdown drain.
-	began, budget := time.Now(), r.config.GetDuration(runnerconfig.Drain)
-	deadline := time.After(budget)
+	began := time.Now()
+	deadline := time.NewTimer(drain)
+	defer deadline.Stop()
 	every := time.NewTicker(drainReport)
 	defer every.Stop()
 waiting:
@@ -430,10 +602,10 @@ waiting:
 		select {
 		case <-done:
 			break waiting
-		case <-deadline:
+		case <-deadline.C:
 			break waiting
 		case <-every.C:
-			r.draining(time.Since(began), budget)
+			r.draining(time.Since(began), drain)
 		}
 	}
 }
@@ -461,6 +633,32 @@ func (r *Runner) draining(waited, budget time.Duration) {
 // Driver returns the registered session Driver, or false if none is registered.
 func (r *Runner) Driver() (Driver, bool) {
 	return capability[Driver](&r.Registry)
+}
+
+// Fallbacks returns how many fallback models cfg's unpinned runs fall back to when their model fails, or zero when there are none or
+// the driver does not say.
+func (r *Runner) Fallbacks(cfg *config.Config) int {
+	driver, ok := r.Driver()
+	if !ok {
+		return 0
+	}
+	if chainer, ok := driver.(Chainer); ok {
+		return chainer.Chained(cfg)
+	}
+	return 0
+}
+
+// NeedsModel reports whether a new run under cfg needs a model of its own to answer, which is true unless the driver says another
+// setting supplies the models.
+func (r *Runner) NeedsModel(cfg *config.Config) bool {
+	driver, ok := r.Driver()
+	if !ok {
+		return true
+	}
+	if modeler, ok := driver.(Modeler); ok {
+		return modeler.NeedsModel(cfg)
+	}
+	return true
 }
 
 // Scheduler returns the registered job Scheduler, or ErrNoJobs if unavailable.

@@ -11,11 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/peers"
 	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
 )
 
 // Verbs implements room operations for the UI, /rooms slash commands, and HTTP API.
@@ -55,6 +57,10 @@ type State struct {
 	// Replica metadata and queued local operation count for shared replicas.
 	Replica *room.Replica
 	Queued  int
+	// What the replies this icebath runs are doing now, keyed by task ID; nil in list results.
+	Activity map[string]turns.Activity
+	// Settings in force for the next message of a live room; zero for disbanded rooms and in list results.
+	Settings room.Settings
 }
 
 // Told is the host work summary serialized into replica sync payloads.
@@ -76,6 +82,10 @@ type Limits struct {
 	Rounds, Messages int
 	// Local profiles eligible for new rooms.
 	Profiles []string
+	// Driver reports that this instance runs member replies now, and Peers that rooms can seat members from peer instances.
+	Driver, Peers bool
+	// Link is the catalog rooms on other icebaths read to seat the caller's profile; its URL is empty when they cannot.
+	Link link.Catalog
 }
 
 // Pending represents a deferred/indeterminate task or stalled room preparation awaiting user action.
@@ -199,17 +209,17 @@ func (v *Verbs) profiles() ([]string, error) {
 	return names, nil
 }
 
-// seatable returns local profiles eligible for new rooms, filtered by the allowed-profiles setting if non-empty.
-func (v *Verbs) seatable() ([]string, error) {
+// seatable returns local profiles eligible for new rooms: those the allowed-profiles setting permits when it is non-empty, and the
+// request's connection reaches, so a picker never offers a profile Create refuses.
+func (v *Verbs) seatable(ctx context.Context) ([]string, error) {
 	names, err := v.profiles()
 	if err != nil {
 		return nil, err
 	}
 	allowed := v.config.GetStringSlice(roomsconfig.Profiles)
-	if len(allowed) == 0 {
-		return names, nil
-	}
-	return slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(allowed, name) }), nil
+	return slices.DeleteFunc(names, func(name string) bool {
+		return len(allowed) > 0 && !slices.Contains(allowed, name) || !server.Reaches(ctx, name)
+	}), nil
 }
 
 // Capabilities returns local hosting identity, member/discussion limits, and eligible profiles.
@@ -218,10 +228,11 @@ func (v *Verbs) Capabilities(ctx context.Context, from From) (Limits, error) {
 	if err != nil {
 		return Limits{}, err
 	}
-	profiles, err := v.seatable()
+	profiles, err := v.seatable(ctx)
 	if err != nil {
 		return Limits{}, err
 	}
 	return Limits{Authority: authority, LeastMembers: policy.MinMembers, MostMembers: policy.MaxMembers,
-		Rounds: v.config.GetInt(roomsconfig.MaxRounds), Messages: v.config.GetInt(roomsconfig.MaxMessages), Profiles: profiles}, nil
+		Rounds: v.config.GetInt(roomsconfig.MaxRounds), Messages: v.config.GetInt(roomsconfig.MaxMessages), Profiles: profiles,
+		Driver: v.runtime.Looking(), Peers: v.peers != nil, Link: link.CatalogOf(v.config.In(from.Profile), authority)}, nil
 }

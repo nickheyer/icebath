@@ -150,9 +150,13 @@ func (n Notifier) Sequence(note Note) string {
 	for _, seq := range seqs {
 		switch {
 		case n.Tmux:
-			out.WriteString("\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\")
+			out.WriteString("\x1bPtmux;")
+			out.WriteString(strings.ReplaceAll(seq, "\x1b", "\x1b\x1b"))
+			out.WriteString("\x1b\\")
 		case n.Screen:
-			out.WriteString("\x1bP" + seq + "\x1b\\")
+			out.WriteString("\x1bP")
+			out.WriteString(seq)
+			out.WriteString("\x1b\\")
 		default:
 			out.WriteString(seq)
 		}

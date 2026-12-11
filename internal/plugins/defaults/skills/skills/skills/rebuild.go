@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
@@ -100,7 +102,11 @@ func Rebuild(ctx context.Context, client *http.Client, token string) ([]byte, []
 func listRegistry(ctx context.Context, source string, at *reach, gh *github) ([]Meta, bool) {
 	switch source {
 	case "clawhub":
-		return clawhubCatalog(ctx, at, clawhubBase, 0)
+		metas, whole := clawhubCatalog(ctx, at, clawhubBase, 0)
+		// The listing API omits owners, and a skill's page address needs one.
+		enriched := enrichClawhubOwners(ctx, at, clawhubBase, metas, clawhubOwnerBudget)
+		log.Info().Msgf("Enriched %d of %d ClawHub skills with owner handles", enriched, len(metas))
+		return metas, whole
 	case "skills.sh":
 		return skillsShCatalog(ctx, at, skillsShSitemap)
 	case "github":
@@ -139,6 +145,10 @@ func merged(fresh []Meta, whole bool, before []indexEntry) ([]indexEntry, int) {
 		e := entryOf(m)
 		if p, ok := prior[string(e.Identifier)]; ok {
 			e.Resolved = p.Resolved
+			// Keep an owner handle the prior index found when this rebuild's enrichment did not reach the entry.
+			if owner, had := p.Extra["owner"]; had && e.Extra["owner"] == nil {
+				e.Extra["owner"] = owner
+			}
 		}
 		if usable(e) {
 			out[string(e.Identifier)] = e

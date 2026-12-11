@@ -13,6 +13,12 @@ const (
 	MaxInbound = Key + ".max_inbound_media_bytes"
 	// TrustEnv enables proxy and certificate environment variables for chat app connections.
 	TrustEnv = Key + ".trust_env"
+	// QuietNarration drops posts that only narrate silence (such as "*(silent)*" or a lone period) before they reach a chat, except
+	// results of scheduled runs.
+	QuietNarration = Key + ".filter_silence_narration"
+	// JobMirror adds a scheduled job's result to the conversation of the chat it is posted in, so a reply there continues from it, for
+	// results posted to the home chat or back to the chat the job came from. A job's own mirror choice takes precedence.
+	JobMirror = Key + ".mirror_job_results"
 )
 
 // Delay settings applied before sending each attachment in a reply.
@@ -44,6 +50,50 @@ func Enabled(name string) string {
 func Home(name string) string {
 	return Platform(name) + ".home_channel"
 }
+
+// JobThread returns the config key for the thread or topic in an app's home chat that scheduled results addressed to the home chat
+// are posted in.
+func JobThread(name string) string {
+	return Platform(name) + ".job_thread"
+}
+
+// JobSurface returns the config key choosing where a scheduled result a chat may continue is posted: a thread of its own
+// (SurfaceThread) or the chat itself (SurfaceChannel).
+func JobSurface(name string) string {
+	return Platform(name) + ".job_surface"
+}
+
+// FreshThread returns the config key that opens a new thread for each run of a job created inside a thread or topic, instead of
+// posting back into that thread.
+func FreshThread(name string) string {
+	return Platform(name) + ".job_fresh_thread"
+}
+
+// RestartNotice returns the config key that tells an app's home chat when icebath is back online after a planned restart.
+func RestartNotice(name string) string {
+	return Platform(name) + ".restart_notice"
+}
+
+// HomeTipped returns the config key recording that an app's chats were told once how to set a home chat.
+func HomeTipped(name string) string {
+	return Platform(name) + ".home_tipped"
+}
+
+// Housekeeping and watcher settings of the chat app service.
+const (
+	// RouteDays is how many days a chat may stay silent before the saved link between it and a session is dropped (0 keeps every one).
+	RouteDays = Key + ".route_days"
+	// StallNotice is how long a running reply may make no progress before the chat is told (0 never tells).
+	StallNotice = Key + ".stall_notice"
+	// ReconnectAttention is how long a chat app may keep failing to reconnect before it is flagged as needing attention (0 never flags).
+	ReconnectAttention = Key + ".reconnect_attention_after"
+)
+
+// Places for scheduled results a chat may continue.
+const (
+	SurfaceThread  = "thread"  // A thread of its own, whose conversation starts from the result.
+	SurfaceChannel = "channel" // The chat itself, whose own conversation gets the result.
+)
 
 // Reactions returns the config key controlling progress emoji reactions on incoming messages.
 func Reactions(name string) string {
@@ -282,6 +332,10 @@ const (
 	// BusyGap and BusyCap control coalescing bursts received while a reply is in progress.
 	BusyGap = SessionsKey + ".busy_batch_gap"
 	BusyCap = SessionsKey + ".busy_batch_cap"
+	// MessageTimes opens each chat message the agent reads with the date and time it was sent; the chat history keeps the message clean.
+	MessageTimes = SessionsKey + ".message_timestamps"
+	// HideIDs shows the agent digests in place of the IDs of people and chats, on chat apps where it never needs the real ones.
+	HideIDs = SessionsKey + ".hide_ids"
 )
 
 // Long chat summarization settings before a reply.
@@ -305,6 +359,9 @@ const (
 	RouteThread  = "thread"
 	RouteUser    = "user"
 	RouteProfile = "profile"
+	// RouteScope matches the server, workspace, or team holding the chat, and RouteOn turns a route off without deleting it.
+	RouteScope = "scope"
+	RouteOn    = "on"
 )
 
 // Live reply streaming settings.

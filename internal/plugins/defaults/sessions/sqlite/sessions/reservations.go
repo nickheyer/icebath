@@ -21,7 +21,7 @@ import (
 
 const (
 	// reserveDelegateKey is stored in a reserved subagent's model_config to identify its parent session.
-	reserveDelegateKey = "_delegate_from"
+	reserveDelegateKey = sessions.DelegateFromKey
 	// reserveMints caps ID collision retries when minting a subagent session ID.
 	reserveMints = 64
 	// reserveUnreadable is returned when a stored child.reserve receipt fails decoding or invariant checks.

@@ -234,27 +234,27 @@ func tomlQuote(s string) string {
 // pylock generates a target-specific pylock.toml document for uv.
 func pylock(short string, packages []Locked) []byte {
 	var b strings.Builder
-	b.WriteString("lock-version = \"1.0\"\ncreated-by = \"icebath\"\nrequires-python = " + tomlQuote("=="+short+".*") + "\n")
+	fmt.Fprintf(&b, "lock-version = \"1.0\"\ncreated-by = \"icebath\"\nrequires-python = %s\n", tomlQuote("=="+short+".*"))
 	file := func(f LockedFile) string {
 		return "{ url = " + tomlQuote(f.URL) + ", hashes = { sha256 = " + tomlQuote(f.SHA256) + " } }"
 	}
 	for _, p := range packages {
-		b.WriteString("\n[[packages]]\nname = " + tomlQuote(p.Name) + "\nversion = " + tomlQuote(p.Version) + "\n")
+		fmt.Fprintf(&b, "\n[[packages]]\nname = %s\nversion = %s\n", tomlQuote(p.Name), tomlQuote(p.Version))
 		if p.Marker != "" {
-			b.WriteString("marker = " + tomlQuote(p.Marker) + "\n")
+			fmt.Fprintf(&b, "marker = %s\n", tomlQuote(p.Marker))
 		}
 		if p.Index != "" {
-			b.WriteString("index = " + tomlQuote(p.Index) + "\n")
+			fmt.Fprintf(&b, "index = %s\n", tomlQuote(p.Index))
 		}
 		if p.Sdist != nil {
-			b.WriteString("sdist = " + file(*p.Sdist) + "\n")
+			fmt.Fprintf(&b, "sdist = %s\n", file(*p.Sdist))
 		}
 		if len(p.Wheels) > 0 {
 			rows := make([]string, len(p.Wheels))
 			for i, w := range p.Wheels {
 				rows[i] = "    " + file(w)
 			}
-			b.WriteString("wheels = [\n" + strings.Join(rows, ",\n") + ",\n]\n")
+			fmt.Fprintf(&b, "wheels = [\n%s,\n]\n", strings.Join(rows, ",\n"))
 		}
 	}
 	return []byte(b.String())
@@ -264,13 +264,13 @@ func pylock(short string, packages []Locked) []byte {
 func constraints(packages []Locked) []byte {
 	var b strings.Builder
 	for _, p := range packages {
-		b.WriteString(p.Name + "==" + p.Version)
+		fmt.Fprintf(&b, "%s==%s", p.Name, p.Version)
 		files := slices.Clone(p.Wheels)
 		if p.Sdist != nil {
 			files = append(files, *p.Sdist)
 		}
 		for _, f := range files {
-			b.WriteString(" \\\n    --hash=sha256:" + f.SHA256)
+			fmt.Fprintf(&b, " \\\n    --hash=sha256:%s", f.SHA256)
 		}
 		b.WriteString("\n")
 	}
@@ -326,8 +326,11 @@ func compilerPresent(ctx context.Context, env map[string]string) bool {
 		if runtime.GOARCH == "arm64" {
 			component = "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
 		}
-		vswhere := filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-		out, err := proc.Helper(ctx, nil, vswhere, "-latest", "-products", "*", "-requires", component, "-property", "installationPath").Output()
+		locator := vswhere()
+		if locator == "" {
+			return false
+		}
+		out, err := proc.Helper(ctx, nil, locator, "-latest", "-products", "*", "-requires", component, "-property", "installationPath").Output()
 		return err == nil && strings.TrimSpace(string(out)) != ""
 	case "darwin":
 		return proc.Helper(ctx, nil, "xcode-select", "-p").Run() == nil
@@ -415,7 +418,7 @@ func pinInputs(pins []byte, buildDeps []Locked) map[string]any {
 
 // pinnedGeneration creates or reuses a venv generation matching pins and buildDeps.
 func (h *Packages) pinnedGeneration(ctx context.Context, cfg *config.Config, env map[string]string, name, root string, pins []byte, buildDeps []Locked,
-	record map[string]any, tools []string, r Reporter) (string, error) {
+	record map[string]any, tools, anchors []string, r Reporter) (string, error) {
 	inputs := pinInputs(pins, buildDeps)
 	selection := maps.Clone(inputs)
 	maps.Copy(inputs, record)
@@ -435,6 +438,9 @@ func (h *Packages) pinnedGeneration(ctx context.Context, cfg *config.Config, env
 		}
 		if err := h.installLocked(ctx, cfg.Getenv, e, pins, buildDeps, r); err != nil {
 			return "", err
+		}
+		if err := probeImports(ctx, e.executable(), anchors, proc.Machine()); err != nil {
+			return "", Failure(name, "Python packages were installed, but "+err.Error()+".", "")
 		}
 		return e.executable(), nil
 	}
@@ -526,7 +532,19 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 		return "", h.unknownExtra(name)
 	}
 	target := CurrentTarget()
+	// A Nix package's Python environment is immutable, so a set is admitted against it instead of built.
+	if closure := pythonClosure(); closure != nil {
+		return closure.admit(e, target)
+	}
 	env := h.spawned(cfg)
+	if e.Unsupported[target] == "" {
+		// Native build tools the target lacks are prepared before preflight judges the toolchain.
+		prepared, err := h.nativeEnvironment(ctx, cfg, e, target, env, r)
+		if err != nil {
+			return "", err
+		}
+		env = prepared
+	}
 	if err := preflight(ctx, e, target, env, r); err != nil {
 		return "", err
 	}
@@ -548,7 +566,7 @@ func (h *Packages) ProvisionExtra(ctx context.Context, cfg *config.Config, name 
 		return "", err
 	}
 	python, err := h.pinnedGeneration(ctx, cfg, env, e.Title, filepath.Join(h.extrasRoot(), e.Name), pins, buildDeps, map[string]any{"extra": e.Name},
-		e.Tools, r)
+		e.Tools, e.Anchors, r)
 	if err != nil {
 		if ie, ok := errors.AsType[*InstallError](err); ok {
 			return "", provisioningFailure(e.Title, ie)
@@ -575,6 +593,9 @@ func (h *Packages) ExtraPython(name string) (string, bool) {
 	e, ok := h.extra(name)
 	if !ok {
 		return "", false
+	}
+	if closure := pythonClosure(); closure != nil {
+		return closure.python, closure.admitted(e, CurrentTarget())
 	}
 	python, found, err := selectedPython(e.Name, filepath.Join(h.extrasRoot(), e.Name))
 	return python, err == nil && found
@@ -659,6 +680,12 @@ func (h *Packages) extraStanding(e *Extra, target string) (Standing, error) {
 func (h *Packages) standingOf(e *Extra, target string, want func() (map[string]any, bool)) (Standing, error) {
 	if e.Unsupported[target] != "" {
 		return Unsupported, nil
+	}
+	if closure := pythonClosure(); closure != nil {
+		if closure.admitted(e, target) {
+			return Current, nil
+		}
+		return Absent, nil
 	}
 	root := filepath.Join(h.extrasRoot(), e.Name)
 	record, err := selected(root)

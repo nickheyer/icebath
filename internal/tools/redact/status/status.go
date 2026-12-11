@@ -24,6 +24,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		switch {
 		case listed.Builtin:
 			carried++
+		case listed.Declared:
+			// A built-in shape the matcher could not take is a defect of the build, which /doctor explains.
+			refused++
+			added = append(added, status.Row{Label: listed.Title, Value: "Built in (disabled)", Mark: status.Warn, Notes: []string{listed.Refused}})
 		case listed.Refused != "":
 			refused++
 			added = append(added, status.Row{Label: listed.Title, Value: "From " + listed.Source + " (disabled)", Mark: status.Warn,
@@ -38,7 +42,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	if refused > 0 {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, strs.Capital(strs.Count(refused, "added pattern"))+" disabled; run /doctor redaction for details.")
+		row.Notes = append(row.Notes, strs.Capital(strs.Count(refused, "pattern"))+" disabled; run /doctor redaction for details.")
 	}
 	if ask.Depth != status.Brief {
 		row.Rows = added

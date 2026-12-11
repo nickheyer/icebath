@@ -112,13 +112,16 @@ func (t *SSE) do(ctx context.Context, method, target string, body []byte) (*http
 		if err != nil {
 			return nil, err
 		}
+		resp, asked := unchallenged(ctx, auth, attempt, req, resp)
 		if auth == nil || attempt > 0 || resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 			return resp, nil
 		}
-		peek, _ := readCapped(resp.Body, 64<<10, target)
-		resp.Body.Close()
-		t.client.rejected.record(resp, peek)
-		resp.Body = io.NopCloser(bytes.NewReader(peek))
+		if !asked {
+			peek, _ := readCapped(resp.Body, 64<<10, target)
+			resp.Body.Close()
+			t.client.rejected.record(resp, peek)
+			resp.Body = io.NopCloser(bytes.NewReader(peek))
+		}
 		retry, err := auth.HandleUnauthorized(ctx, req, resp)
 		if err != nil {
 			return nil, err

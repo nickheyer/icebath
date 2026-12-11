@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+package icebath.plugins.workspace.v1;
+
+// Browses and edits the files of a session's workspace wherever its terminal runs: on this computer, over SSH or in a container.
+// Paths are absolute in the workspace's own file system; a relative path resolves against the workspace folder and "~" against the
+// workspace user's home.
+service WorkspaceService {
+  // Describes the workspace: its folder, home, terminal and whether renaming works there.
+  rpc Where(WhereRequest) returns (WhereResponse);
+  // Lists a folder's entries, folders first, then by name.
+  rpc List(ListRequest) returns (ListResponse);
+  // Reads a whole regular file, or its first bytes, refusing files larger than a limit.
+  rpc Read(ReadRequest) returns (ReadResponse);
+  // Streams a regular file, or one byte range of it, in chunks without holding it in memory.
+  rpc Stream(StreamRequest) returns (stream StreamResponse);
+  // Resolves a regular file and reports its size and change stamp without reading it.
+  rpc Stat(StatRequest) returns (StatResponse);
+  // Replaces a file's text atomically, creating the file when it is missing.
+  rpc Write(WriteRequest) returns (WriteResponse);
+  // Renames a file or folder within its parent folder, refusing to replace an existing name.
+  rpc Rename(RenameRequest) returns (RenameResponse);
+  // Finds the git repository holding a path and its current branch.
+  rpc Git(GitRequest) returns (GitResponse);
+}
+
+// Which workspace a request reads: a session's, or a folder in the profile's terminal when no session is given.
+message Scope {
+  // Target profile name; defaults to the terminal's active profile if empty.
+  string profile = 1;
+  // Session whose terminal and folder answer, or empty.
+  string session_id = 2;
+  // Workspace folder used when session_id is empty.
+  string folder = 3;
+}
+
+message WhereRequest {
+  Scope scope = 1;
+}
+
+message WhereResponse {
+  // Workspace folder, absolute.
+  string folder = 1;
+  // Home folder of the workspace user, or empty when unknown.
+  string home = 2;
+  // Terminal name, such as "local" or "ssh".
+  string terminal = 3;
+  // True when the files live on this computer.
+  bool local = 4;
+  // True when Rename works here. Off this computer it needs python3 on the workspace machine.
+  bool renames = 5;
+}
+
+message ListRequest {
+  Scope scope = 1;
+  string path = 2;
+  // Entry names left out of the listing, such as ".DS_Store".
+  repeated string hidden = 3;
+}
+
+// One folder entry.
+message Entry {
+  string name = 1;
+  string path = 2;
+  bool folder = 3;
+}
+
+message ListResponse {
+  // Normalized folder path.
+  string path = 1;
+  repeated Entry entries = 2;
+}
+
+message ReadRequest {
+  Scope scope = 1;
+  string path = 2;
+  // Largest file read, in bytes; defaults to 2 MiB and cannot exceed 16 MiB. Larger files are refused.
+  int64 max_bytes = 3;
+  // Reads only this many leading bytes when set.
+  optional int64 limit = 4;
+}
+
+message ReadResponse {
+  // Normalized file path.
+  string path = 1;
+  bytes data = 2;
+  // Full file size, which exceeds the data length when limit cut the read short.
+  int64 size = 3;
+}
+
+message StreamRequest {
+  Scope scope = 1;
+  string path = 2;
+  // First byte to send.
+  int64 offset = 3;
+  // Bytes to send from offset; the rest of the file when absent.
+  optional int64 length = 4;
+}
+
+message StreamResponse {
+  bytes chunk = 1;
+  // Resolved file path and full size, set on the first message only.
+  string path = 2;
+  int64 size = 3;
+}
+
+message StatRequest {
+  Scope scope = 1;
+  string path = 2;
+}
+
+message StatResponse {
+  // Path with links resolved.
+  string path = 1;
+  int64 size = 2;
+  // Opaque stamp that changes when the file changes.
+  string stamp = 3;
+}
+
+message WriteRequest {
+  Scope scope = 1;
+  string path = 2;
+  // Full new text of the file, at most 16 MiB.
+  string text = 3;
+}
+
+message WriteResponse {
+  string path = 1;
+  // Bytes written.
+  int64 size = 2;
+}
+
+message RenameRequest {
+  Scope scope = 1;
+  // Absolute path of the file or folder to rename.
+  string path = 2;
+  // New name, a single path element.
+  string name = 3;
+}
+
+message RenameResponse {
+  // New path.
+  string path = 1;
+}
+
+message GitRequest {
+  Scope scope = 1;
+  string path = 2;
+}
+
+message GitResponse {
+  // Repository root holding path, or empty when path is outside a repository.
+  string root = 1;
+  // Current branch, or empty when detached or outside a repository.
+  string branch = 2;
+}

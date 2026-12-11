@@ -59,7 +59,7 @@ func (b backends) Backends(*config.Config) []web.Backend {
 			About:  "Uses your Grok sign-in or xAI API key",
 			Prompt: "Grok sign-in or xAI API key",
 			Link:   "https://console.x.ai/",
-			SignIn: web.XAIOAuth,
+			SignIn: xaiconfig.Lender,
 		}},
 		Search:   b.search,
 		Ready:    b.ready,
@@ -68,13 +68,13 @@ func (b backends) Backends(*config.Config) []web.Backend {
 }
 
 // bearer resolves xAI search credentials, preferring Grok OAuth over an API key.
-func (b backends) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
-	return web.XAIBearer(ctx, b.providers, b.creds, cfg, false)
+func (b backends) bearer(ctx context.Context, cfg *config.Config) (web.Bearer, bool) {
+	return web.Borrow(ctx, b.providers, b.creds, cfg, xaiconfig.Lender, false)
 }
 
 // ready reports whether stored xAI credentials exist without triggering token renewal.
 func (b backends) ready(cfg *config.Config) bool {
-	_, ok := web.ViewXAIBearer(b.providers, b.creds, cfg, false)
+	_, ok := web.ViewBorrowed(b.providers, b.creds, cfg, xaiconfig.Lender, false)
 	return ok
 }
 
@@ -151,7 +151,7 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 		response, err := web.Send(ctx, cfg, call)
 		// Renew expired Grok OAuth credentials once on 401 Unauthorized and retry.
 		if err == nil && response.Status == http.StatusUnauthorized && bearer.OAuth &&
-			web.RenewXAI(ctx, b.providers, b.creds, cfg) == nil {
+			web.RenewBorrowed(ctx, b.providers, b.creds, cfg, xaiconfig.Lender) == nil {
 			if fresh, ok := b.bearer(ctx, cfg); ok && fresh.Key != bearer.Key {
 				bearer = fresh
 				call.Header["Authorization"] = "Bearer " + fresh.Key

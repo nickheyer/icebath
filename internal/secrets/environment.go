@@ -212,6 +212,10 @@ func mark(c *config.Config) string {
 
 // scoped returns the fetched store report and .op.env fills for the profile, fetching if needed.
 func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
+	// A profile a plugin runs elsewhere resolves none of its secret sources on this host: that backend writes the config naming them.
+	if c.Away() != nil {
+		return Report{}, gaps(c)
+	}
 	profile := c.Profile()
 	for {
 		h.mu.Lock()
@@ -287,7 +291,7 @@ func (h *Secrets) unscoped(c *config.Config, gaps map[string]string) map[string]
 	}
 	over, _ := c.Layers()
 	maps.Copy(env, over)
-	maps.Copy(env, c.Dotenv())
+	maps.Copy(env, c.Loaded())
 	return env
 }
 
@@ -327,7 +331,7 @@ func (h *Secrets) resolver(c *config.Config, value string) (Source, bool) {
 // omitting unresolved store references used as header credentials.
 func (h *Secrets) Lookup(c *config.Config, name string) (string, bool) {
 	report, gaps := h.scoped(c)
-	dotenv := c.Dotenv()
+	dotenv := c.Loaded()
 	if value, _, ok := h.shown(c, report, dotenv, name); ok {
 		return h.clean(c, name, value), true
 	}
@@ -372,7 +376,7 @@ func (h *Secrets) unresolved(c *config.Config, name string, spec Spec) {
 // Environ returns the complete resolved environment map for the profile.
 func (h *Secrets) Environ(c *config.Config) map[string]string {
 	report, gaps := h.scoped(c)
-	dotenv := c.Dotenv()
+	dotenv := c.Loaded()
 	env := h.unscoped(c, gaps)
 	for name := range report.Applied {
 		if value, _, ok := h.shown(c, report, dotenv, name); ok {

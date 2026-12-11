@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/rs/zerolog/log"
 
@@ -36,6 +37,7 @@ type result struct {
 	RetryHint      string  `json:"retry_hint,omitempty"`
 	Cwd            string  `json:"cwd,omitempty"`
 	Recreated      string  `json:"environment_recreated,omitempty"`
+	CwdFallback    string  `json:"cwd_fallback,omitempty"`
 	TotalChars     int     `json:"output_total_chars,omitempty"`
 	FullOutput     string  `json:"full_output_path,omitempty"`
 	TruncationNote string  `json:"truncation_note,omitempty"`
@@ -110,6 +112,9 @@ func (r *registrant) finish(ctx context.Context, call *tools.Call, lease *termin
 		Pipeline: res.Pipeline})
 	if res.Recreated {
 		out.Recreated = recreatedNote
+	}
+	if res.Fallback != nil {
+		out.CwdFallback = fallbackNote(res.Fallback)
 	}
 	if res.Spilled != "" {
 		if err := cleanSpill(cfg, res.Spilled, command); err != nil {
@@ -295,9 +300,31 @@ func exitHint(code, ceiling int) string {
 	return ""
 }
 
+// wrapperCd matches bash's error for the wrapper's own `builtin cd -- <cwd> || exit 126`, run before a command that may not fall back
+// (an explicit workdir). The shell path may start with a drive letter, and bash localizes "line N: " ("Zeile 2: ", "ligne 2 : ").
+var wrapperCd = regexp.MustCompile(`^(?:[A-Za-z]:)?[^:\n]*: (?:[^:\n]+ \d+ ?: )?cd: (.+): ([^:\n]+)$`)
+
+// wrapperCdHint explains an exit 126 whose last output line is the wrapper's failed cd: the command never ran, and the working directory
+// is the problem, so the chmod hint for 126 would send the model after the wrong file.
+func wrapperCdHint(output string) string {
+	last := strings.TrimRightFunc(strs.Tail(output, hintScan), unicode.IsSpace)
+	last = last[strings.LastIndexByte(last, '\n')+1:]
+	m := wrapperCd.FindStringSubmatch(last)
+	if m == nil {
+		return ""
+	}
+	return "The command never ran: icebath could not enter its working directory " + m[1] + " (" + m[2] + ") before running it, so a `cd` " +
+		"inside the command cannot help. Pass `workdir` set to an accessible directory (on each call while this one stays unusable)."
+}
+
 // failureHint returns the first matching recovery hint from command output or exit code.
 func failureHint(code int, output string, ceiling int) string {
-	window := output[:min(len(output), hintScan)]
+	if code == 126 {
+		if hint := wrapperCdHint(output); hint != "" {
+			return hint
+		}
+	}
+	window := strs.Head(output, hintScan)
 	if window != "" {
 		for _, hint := range outputHints {
 			if groups := hint.pattern.FindStringSubmatch(window); groups != nil {
@@ -345,7 +372,7 @@ func pipedToConsumer(command string) bool {
 
 // maskedSuccess warns if an exit code 0 likely masks an upstream failure in a pipeline or fallback.
 func maskedSuccess(command, output string) string {
-	window := output[:min(len(output), hintScan)]
+	window := strs.Head(output, hintScan)
 	if command == "" || window == "" || readonly[head(command)] || !failureShapes.MatchString(window) {
 		return ""
 	}
@@ -356,4 +383,11 @@ func maskedSuccess(command, output string) string {
 		return maskingNotes[1]
 	}
 	return ""
+}
+
+// fallbackNote tells the model that the working directory was gone and the command ran elsewhere, so relative paths resolved there.
+func fallbackNote(f *terminal.Fallback) string {
+	return "Working directory " + f.Requested + " no longer exists or is not accessible, so this command ran in " + f.Used +
+		" instead and relative paths resolved there. Check where you are before anything destructive, and cd to the intended directory " +
+		"explicitly."
 }

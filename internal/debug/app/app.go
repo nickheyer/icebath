@@ -35,6 +35,8 @@ var debugKeys = []keys.Action{
 	{ID: "debug.share", Context: reportContext, Label: "share", Doc: "Upload the report after you confirm", Default: []string{"s"}},
 	{ID: "debug.copy", Context: reportContext, Label: "copy", Doc: "Copy the report to the clipboard", Default: []string{"c"}},
 	{ID: "debug.pastes", Context: reportContext, Label: "pastes", Doc: "Show the reports shared and kept online", Default: []string{"p"}},
+	{ID: "debug.full", Context: reportContext, Label: "full report", Doc: "Switch between the public summary and the full report",
+		Default: []string{"f"}},
 	{ID: "debug.delete", Context: pastesContext, Label: "delete", Doc: "Delete the selected paste now", Default: []string{"d"}},
 	{ID: "debug.address", Context: pastesContext, Label: "copy", Doc: "Copy the selected paste's URL", Default: []string{"c"}},
 }
@@ -81,8 +83,10 @@ type report struct {
 	// Target profile name (empty for active profile) and per-log line limit (0 for default).
 	profile string
 	lines   int
-	hub     *cards.Hub
-	page    *cards.Page
+	// Full shows the masked report with logs instead of the allowlisted public summary.
+	full bool
+	hub  *cards.Hub
+	page *cards.Page
 	// Collected report bundle and resulting upload links.
 	collected *debugv1.CollectResponse
 	shared    *debugv1.ShareResponse
@@ -102,6 +106,10 @@ func (r *report) open() tea.Cmd {
 				}
 				p.Confirm(cards.Question{Text: "Upload this report where anyone with the link can read it?", Verb: "Share"}, r.share)
 				return nil
+			},
+			"debug.full": func(*cards.Page) tea.Cmd {
+				r.full = !r.full
+				return r.collect()
 			},
 			"debug.copy": func(*cards.Page) tea.Cmd {
 				if r.collected == nil || len(r.collected.GetParts()) == 0 {
@@ -130,8 +138,9 @@ func (r *report) open() tea.Cmd {
 func (r *report) collect() tea.Cmd {
 	r.reading, r.shared = true, nil
 	r.hub.Busy("Collecting the report and masking its secrets...")
+	full := r.full
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
-		collected, err := r.service.Collect(r.kit.Env.Ctx, &debugv1.CollectRequest{Profile: r.profile, Lines: int32(r.lines)})
+		collected, err := r.service.Collect(r.kit.Env.Ctx, &debugv1.CollectRequest{Profile: r.profile, Lines: int32(r.lines), Full: full})
 		return func() tea.Cmd {
 			r.reading = false
 			if err != nil {

@@ -339,7 +339,7 @@ func (g *guardrails) after(tool string, args map[string]any, result string, fail
 	delete(g.exact, sig)
 	delete(g.failing, tool)
 	// A successful mutation invalidates prior failure and unchanged-read state.
-	if def.Effect == tools.Mutates || tools.Wrote(tool, result) {
+	if def.Effect == tools.Mutates || tools.Proved(def, result) {
 		for s := range g.exact {
 			g.progressed[s] = true
 		}

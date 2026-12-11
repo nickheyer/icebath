@@ -25,7 +25,7 @@ func newQueryResponder(rows, cols int) *queryResponder {
 	}
 	return &queryResponder{answers: [][2][]byte{
 		{[]byte("\x1b[5n"), []byte("\x1b[0n")},
-		{[]byte("\x1b[18t"), []byte(fmt.Sprintf("\x1b[8;%d;%dt", rows, cols))},
+		{[]byte("\x1b[18t"), fmt.Appendf(nil, "\x1b[8;%d;%dt", rows, cols)},
 		{[]byte("\x1b[6n"), []byte("\x1b[1;1R")},
 	}}
 }

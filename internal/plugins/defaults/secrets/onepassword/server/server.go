@@ -66,7 +66,7 @@ func (s *service) settings(cfg *config.Config, env map[string]string) *onepasswo
 }
 
 func (s *service) State(ctx context.Context, request *onepasswordv1.StateRequest) (*onepasswordv1.StateResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (s *service) State(ctx context.Context, request *onepasswordv1.StateRequest
 }
 
 func (s *service) Accounts(ctx context.Context, request *onepasswordv1.AccountsRequest) (*onepasswordv1.AccountsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func (s *service) Accounts(ctx context.Context, request *onepasswordv1.AccountsR
 }
 
 func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest) (*onepasswordv1.SetupResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func chosen(cfg *config.Config, account, tokenEnv, program string) error {
 }
 
 func (s *service) Token(ctx context.Context, request *onepasswordv1.TokenRequest) (*onepasswordv1.TokenResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

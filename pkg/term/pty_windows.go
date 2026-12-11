@@ -35,6 +35,7 @@ func startProcess(c Command, cols, rows int) (*Process, error) {
 		return nil, err
 	}
 	var console windows.Handle
+	cols, rows = clampSize(cols, rows)
 	size := windows.Coord{X: int16(cols), Y: int16(rows)}
 	if err := windows.CreatePseudoConsole(size, inRead, outWrite, 0, &console); err != nil {
 		for _, h := range []windows.Handle{inRead, inWrite, outRead, outWrite} {
@@ -134,8 +135,9 @@ func (p *Process) Read(b []byte) (int, error) {
 // Write writes input to the ConPTY pipe.
 func (p *Process) Write(b []byte) (int, error) { return p.in.Write(b) }
 
-// Resize updates the ConPTY dimensions to cols by rows.
+// Resize updates the ConPTY dimensions to cols by rows, bounded by clampSize.
 func (p *Process) Resize(cols, rows int) error {
+	cols, rows = clampSize(cols, rows)
 	return windows.ResizePseudoConsole(p.console, windows.Coord{X: int16(cols), Y: int16(rows)})
 }
 

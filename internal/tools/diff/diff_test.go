@@ -55,10 +55,14 @@ func numbered(first, last int, reworded map[int]string) string {
 	var out strings.Builder
 	for n := first; n <= last; n++ {
 		if word, ok := reworded[n]; ok {
-			out.WriteString(word + "\n")
+			out.WriteString(word)
+			out.WriteByte('\n')
 			continue
 		}
-		out.WriteString("line " + string(rune('a'+n%26)) + string(rune('a'+n/26)) + "\n")
+		out.WriteString("line ")
+		out.WriteRune(rune('a' + n%26))
+		out.WriteRune(rune('a' + n/26))
+		out.WriteByte('\n')
 	}
 	return out.String()
 }

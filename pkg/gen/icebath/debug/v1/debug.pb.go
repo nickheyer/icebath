@@ -81,8 +81,10 @@ type CollectRequest struct {
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Trailing lines to include from each log; defaults to the configured count if zero.
 	Lines int32 `protobuf:"varint,2,opt,name=lines,proto3" json:"lines,omitempty"`
-	// Include only the main report without full log attachments.
-	Alone         bool `protobuf:"varint,3,opt,name=alone,proto3" json:"alone,omitempty"`
+	// Include only the main report without full log attachments. Applies to the full report only.
+	Alone bool `protobuf:"varint,3,opt,name=alone,proto3" json:"alone,omitempty"`
+	// Collect the masked report with setup details, log tails and full logs instead of the allowlisted public summary.
+	Full          bool `protobuf:"varint,4,opt,name=full,proto3" json:"full,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -138,13 +140,22 @@ func (x *CollectRequest) GetAlone() bool {
 	return false
 }
 
+func (x *CollectRequest) GetFull() bool {
+	if x != nil {
+		return x.Full
+	}
+	return false
+}
+
 type CollectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	// Report sections, starting with the main report followed by full logs.
 	Parts []*Part `protobuf:"bytes,2,rep,name=parts,proto3" json:"parts,omitempty"`
 	// Disclosure notice explaining the destination, potential unmasked data, visibility, and retention.
-	Notice        string `protobuf:"bytes,3,opt,name=notice,proto3" json:"notice,omitempty"`
+	Notice string `protobuf:"bytes,3,opt,name=notice,proto3" json:"notice,omitempty"`
+	// True when the parts hold the full masked report, false when they hold the allowlisted public summary.
+	Full          bool `protobuf:"varint,4,opt,name=full,proto3" json:"full,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -198,6 +209,13 @@ func (x *CollectResponse) GetNotice() string {
 		return x.Notice
 	}
 	return ""
+}
+
+func (x *CollectResponse) GetFull() bool {
+	if x != nil {
+		return x.Full
+	}
+	return false
 }
 
 // Uploaded paste link for a report part.
@@ -631,15 +649,17 @@ const file_icebath_debug_v1_debug_proto_rawDesc = "" +
 	"\x1cicebath/debug/v1/debug.proto\x12\x10icebath.debug.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"0\n" +
 	"\x04Part\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"V\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"j\n" +
 	"\x0eCollectRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05lines\x18\x02 \x01(\x05R\x05lines\x12\x14\n" +
-	"\x05alone\x18\x03 \x01(\bR\x05alone\"m\n" +
+	"\x05alone\x18\x03 \x01(\bR\x05alone\x12\x12\n" +
+	"\x04full\x18\x04 \x01(\bR\x04full\"\x81\x01\n" +
 	"\x0fCollectResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12,\n" +
 	"\x05parts\x18\x02 \x03(\v2\x16.icebath.debug.v1.PartR\x05parts\x12\x16\n" +
-	"\x06notice\x18\x03 \x01(\tR\x06notice\"\x9c\x01\n" +
+	"\x06notice\x18\x03 \x01(\tR\x06notice\x12\x12\n" +
+	"\x04full\x18\x04 \x01(\bR\x04full\"\x9c\x01\n" +
 	"\x04Link\x12\x14\n" +
 	"\x05title\x18\x01 \x01(\tR\x05title\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x18\n" +

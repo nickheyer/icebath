@@ -640,7 +640,10 @@ func Inputrc(cfg *config.Config) (string, bool) {
 	var key strings.Builder
 	for _, path := range files {
 		if info, err := os.Stat(path); err == nil {
-			key.WriteString(path + "\x00" + strconv.FormatInt(info.Size(), 10) + "\x00" + info.ModTime().String() + "\x00")
+			for _, part := range []string{path, strconv.FormatInt(info.Size(), 10), info.ModTime().String()} {
+				key.WriteString(part)
+				key.WriteByte(0)
+			}
 		}
 	}
 	inputrcs.Lock()
@@ -675,7 +678,8 @@ func Inputrc(cfg *config.Config) (string, bool) {
 				include(next, level+1)
 				continue
 			}
-			text.WriteString(line + "\n")
+			text.WriteString(line)
+			text.WriteByte('\n')
 		}
 	}
 	for _, path := range files {

@@ -35,24 +35,39 @@ const answerHeading = "\n## Answer\n"
 // answerLength parses the answer length line in saved run outputs so answers can be extracted reliably from the end of the file.
 var answerLength = regexp.MustCompile(` (?:Its answer is (\d+) characters? long|It gave no answer)\.$`)
 
-// prompt assembles the full prompt for a job run and reports whether it includes external data beyond the user prompt.
-func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monitor string) (string, bool) {
+// runTime states the wall-clock time of a run in the job's zone, so a morning run can tell itself from an evening retry: the system prompt
+// carries only the date.
+func runTime(now time.Time, loc *time.Location) string {
+	now = now.In(loc)
+	return "[CURRENT RUN TIME: " + now.Format("Monday, 2006-01-02 15:04 MST") + " (UTC" + now.Format("-07:00") + ")]\n\n"
+}
+
+// prompt assembles the full prompt for a job run and reports whether it includes external data beyond the user prompt. script is the
+// output of the job's pre-run script, or broken the error and output of one that failed, which the run is asked to report. when is the
+// run-time line, kept after the hint so the hint stays the same on every run.
+func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, broken, monitor, unseen, when string) (string, bool) {
 	var b strings.Builder
 	b.WriteString(hint)
+	b.WriteString(when)
 	if extra := strings.TrimSpace(job.ManualRunPrompt); extra != "" {
 		fmt.Fprintf(&b, "## Run context\nThis run was started with the following context. Use it only for this run.\n\n%s\n\n", extra)
 	}
-	answers, notes := s.answers(job, jobs), s.notesSection(ctx, job.ID)
+	answers, notes := s.answers(job, jobs, unseen), s.notesSection(ctx, job.ID)
 	b.WriteString(answers)
 	b.WriteString(notes)
 	if script != "" {
 		fmt.Fprintf(&b, "## Script output\nA pre-run script produced the following output. Use it as context.\n\n```\n%s\n```\n\n", script)
 	}
+	if broken != "" {
+		fmt.Fprintf(&b, "## Script error\nThe pre-run script that collects this job's data failed. Report this to the user.\n\n```\n%s\n```\n\n",
+			broken)
+	}
 	if monitor != "" {
-		b.WriteString(monitor + "\n\n")
+		b.WriteString(monitor)
+		b.WriteString("\n\n")
 	}
 	b.WriteString(job.Prompt)
-	return b.String(), script != "" || monitor != "" || answers != "" || notes != ""
+	return b.String(), script != "" || broken != "" || monitor != "" || answers != "" || notes != ""
 }
 
 // userPrompt returns the user-authored portion of the job prompt for strict threat scanning.
@@ -63,8 +78,9 @@ func userPrompt(job *Job) string {
 	return job.Prompt
 }
 
-// answers formats the latest non-empty answers from jobs listed in job.ContextFrom.
-func (s *Store) answers(job *Job, jobs []*Job) string {
+// answers formats the latest non-empty answers from jobs listed in job.ContextFrom. unseen is the caveat added to the job's own last
+// answer when that answer was not delivered (Scheduler.unseen).
+func (s *Store) answers(job *Job, jobs []*Job, unseen string) string {
 	var b strings.Builder
 	for _, ref := range job.ContextFrom {
 		id := strings.TrimSpace(ref)
@@ -84,8 +100,11 @@ func (s *Store) answers(job *Job, jobs []*Job) string {
 			last = strs.Head(last, contextBudget/2) + "\n\n[... cut ...]\n\n" + strs.Tail(last, contextBudget/2)
 		}
 		if self {
-			fmt.Fprintf(&b, "## Your last answer\nThis is the previous answer from this job. Continue from where it left "+
-				"off and omit items already reported.\n\n```\n%s\n```\n\n", last)
+			intro := "This is the previous answer from this job. Continue from where it left off and omit items already reported."
+			if unseen != "" {
+				intro = "This is the previous answer from this job. " + unseen + " Continue from where it left off."
+			}
+			fmt.Fprintf(&b, "## Your last answer\n%s\n\n```\n%s\n```\n\n", intro, last)
 		} else {
 			fmt.Fprintf(&b, "## Answer from job %q\nThis is the latest answer from that job. Use it as context.\n\n```\n%s\n```\n\n",
 				id, last)
@@ -174,6 +193,8 @@ func statusWords(status string) string {
 		return "was stopped"
 	case statusBusy:
 		return "waited, its session busy"
+	case statusMissed:
+		return "was missed"
 	}
 	return status
 }

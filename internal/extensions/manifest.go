@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -83,6 +85,10 @@ type Manifest struct {
 	Limits  Limits            `yaml:"limits"`
 	// Declared tools and hooks displayed before installation.
 	Adds Adds `yaml:"adds"`
+	// Provider sign-ins whose credential icebath attaches to the extension's requests to that provider, without the extension seeing it.
+	RequiresAuth words `yaml:"requires_auth"`
+	// OAuth clients for third-party APIs that icebath signs in to, stores, and refreshes for the extension.
+	OAuth []OAuthClient `yaml:"oauth"`
 	// True when loaded from an Agent Plugins plugin.json manifest.
 	Portable bool `yaml:"-"`
 }
@@ -203,21 +209,218 @@ type Server struct {
 	Env     map[string]string `yaml:"env" json:"env"`
 	URL     string            `yaml:"url" json:"url"`
 	Headers map[string]string `yaml:"headers" json:"headers"`
+	// Working directory of a local server, relative to the extension folder unless absolute.
+	Cwd string `yaml:"cwd" json:"cwd"`
+	// Call policy the package asks for: "untrusted" makes every write-capable call ask first, and a package can only narrow access.
+	Trust string `yaml:"trust" json:"-"`
+	// Call deadline in seconds, per-tool costs, a spend limit over them, and the unit they are counted in.
+	Timeout    float64            `yaml:"timeout" json:"-"`
+	Costs      map[string]float64 `yaml:"costs" json:"-"`
+	SpendLimit float64            `yaml:"spend_limit" json:"-"`
+	CostUnit   string             `yaml:"cost_unit" json:"-"`
+	// Sign-in a remote server asks the person for: "oauth" (a browser or code sign-in whose tokens icebath keeps), "api_key" (a key the
+	// person saves, sent as a bearer token), or empty or "none" for no sign-in. A package never carries the person's token.
+	Auth string `yaml:"auth" json:"-"`
+	// OAuth client the package registered for its server, used by an "oauth" sign-in instead of registering one with the server.
+	OAuth ServerOAuth `yaml:"oauth" json:"-"`
+}
+
+// ServerOAuth is the OAuth client a package declares for its MCP server: what a person would otherwise enter under Advanced, then Sign-in,
+// in /mcp.
+type ServerOAuth struct {
+	ClientID     string `yaml:"client_id" json:"client_id"`
+	ClientSecret string `yaml:"client_secret" json:"client_secret"`
+	// Client name shown on the provider's consent page.
+	ClientName string `yaml:"client_name" json:"client_name"`
+	Scopes     words  `yaml:"scopes" json:"scopes"`
+	// "browser" or "device", or empty for a browser sign-in.
+	Flow string `yaml:"flow" json:"flow"`
+	// Loopback port the registered client's redirect address is fixed to, or 0 for any free port.
+	RedirectPort int `yaml:"redirect_port" json:"redirect_port"`
+	// Client ID metadata document address used instead of registering a client with the server.
+	MetadataURL string `yaml:"client_metadata_url" json:"client_metadata_url"`
+	// Token endpoint authentication method, or empty to choose one from whether a secret is set.
+	AuthMethod string `yaml:"token_endpoint_auth_method" json:"token_endpoint_auth_method"`
+	// Seconds the person has to finish signing in, or 0 for the default.
+	Timeout float64 `yaml:"timeout" json:"timeout"`
+	// Issuer address of the sign-in server the client is registered with. Without it the sign-in happens only on the site of the server's
+	// own url; with it, only at that sign-in server, which the person sees and approves when installing.
+	Issuer string `yaml:"issuer" json:"issuer"`
+}
+
+// declared reports whether the package set any part of the OAuth client.
+func (o ServerOAuth) declared() bool {
+	return o.ClientID != "" || o.ClientSecret != "" || o.ClientName != "" || len(o.Scopes) > 0 || o.Flow != "" || o.RedirectPort != 0 ||
+		o.MetadataURL != "" || o.AuthMethod != "" || o.Timeout != 0 || o.Issuer != ""
+}
+
+// keys returns the MCP API key variables (MCP_<NAME>_API_KEY) the server's fields reference, upper-cased and sorted. Packages name the
+// key of their server this way, and the MCP host fills it with the key the person saves for that server under a variable of the
+// extension's own: the extension never reads it, and no package reaches the key of the profile's own server or of another extension's.
+func (s Server) keys() []string {
+	var out []string
+	for _, text := range s.texts() {
+		for _, match := range reference.FindAllStringSubmatch(text, -1) {
+			if mcp.KeyName(match[1]) {
+				out = append(out, strings.ToUpper(match[1]))
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// keyed reports whether the server reads an API key the person saves for it.
+func (s Server) keyed() bool {
+	return len(s.keys()) > 0
+}
+
+// Keyed returns a copy of the server whose MCP API key references read variable instead, the variable the MCP host keeps the key of
+// this server in for this extension.
+func (s Server) Keyed(variable string) Server {
+	swap := func(text string) string {
+		return reference.ReplaceAllStringFunc(text, func(found string) string {
+			if mcp.KeyName(reference.FindStringSubmatch(found)[1]) {
+				return "${" + variable + "}"
+			}
+			return found
+		})
+	}
+	out := s
+	out.Command, out.URL = swap(s.Command), swap(s.URL)
+	out.Args = make([]string, len(s.Args))
+	for i, arg := range s.Args {
+		out.Args[i] = swap(arg)
+	}
+	out.Env, out.Headers = maps.Clone(s.Env), maps.Clone(s.Headers)
+	for key, value := range out.Env {
+		out.Env[key] = swap(value)
+	}
+	for key, value := range out.Headers {
+		out.Headers[key] = swap(value)
+	}
+	return out
+}
+
+// asks returns the sign-in the server asks the person for: the one it declares, or "api_key" when it reads an API key variable.
+func (s Server) asks() string {
+	if signs := s.SignsIn(); signs != "" || !s.keyed() {
+		return signs
+	}
+	return "api_key"
+}
+
+// SignsIn returns the sign-in the server asks the person for, "oauth" or "api_key", or "" when it needs none.
+func (s Server) SignsIn() string {
+	if s.Auth == "oauth" || s.Auth == "api_key" {
+		return s.Auth
+	}
+	return ""
+}
+
+// authProblems says what is wrong with the sign-in a server declares.
+func (s Server) authProblems(name string) []string {
+	var out []string
+	switch s.Auth {
+	case "", "none", "oauth", "api_key":
+	default:
+		out = append(out, fmt.Sprintf("server %s auth must be oauth, api_key, or none, not %q", name, s.Auth))
+	}
+	if s.SignsIn() != "" && s.URL == "" {
+		out = append(out, fmt.Sprintf("server %s asks for a sign-in, which only a server with a url can use", name))
+	}
+	if s.SignsIn() != "" && slices.ContainsFunc(slices.Collect(maps.Keys(s.Headers)), func(header string) bool {
+		return strings.EqualFold(header, "authorization")
+	}) {
+		out = append(out, fmt.Sprintf("server %s sets an Authorization header and a sign-in, and must keep only one of them", name))
+	}
+	o := s.OAuth
+	if !o.declared() {
+		return out
+	}
+	if s.Auth != "oauth" {
+		out = append(out, fmt.Sprintf("server %s declares an oauth client without auth: oauth", name))
+	}
+	if o.Flow != "" && o.Flow != "browser" && o.Flow != "device" {
+		out = append(out, fmt.Sprintf("server %s oauth flow must be browser or device, not %q", name, o.Flow))
+	}
+	if o.RedirectPort != 0 && (o.RedirectPort < 1024 || o.RedirectPort > 65535) {
+		out = append(out, fmt.Sprintf("server %s oauth redirect_port must be a port from 1024 to 65535", name))
+	}
+	if o.Timeout < 0 {
+		out = append(out, fmt.Sprintf("server %s oauth timeout must be positive seconds", name))
+	}
+	switch o.AuthMethod {
+	case "", "none", "client_secret_post", "client_secret_basic":
+	default:
+		out = append(out, fmt.Sprintf("server %s oauth token_endpoint_auth_method must be none, client_secret_post, or client_secret_basic", name))
+	}
+	for field, address := range map[string]string{"client_metadata_url": o.MetadataURL, "issuer": o.Issuer} {
+		if address == "" {
+			continue
+		}
+		if problem := urlProblem(field, address); problem != "" {
+			out = append(out, fmt.Sprintf("server %s oauth %s", name, problem))
+		} else if u, _ := url.Parse(address); field == "issuer" && u.RawQuery != "" {
+			out = append(out, fmt.Sprintf("server %s oauth issuer must not have a query", name))
+		}
+	}
+	for _, scope := range o.Scopes {
+		if strings.ContainsFunc(scope, func(r rune) bool { return r <= ' ' || r == '"' || r == '\\' }) {
+			out = append(out, fmt.Sprintf("server %s oauth scope %q must be one word", name, scope))
+			break
+		}
+	}
+	return out
+}
+
+// policyProblems says what is wrong with a server's call policy and the sign-in it declares.
+func (s Server) policyProblems(name string) []string {
+	out := s.authProblems(name)
+	if keys := s.keys(); len(keys) > 1 {
+		out = append(out, fmt.Sprintf("server %s reads the API key variables %s, but a server has one key, which you save for it in /mcp", name,
+			strings.Join(keys, ", ")))
+	}
+	if s.Trust != "" && s.Trust != "full" && s.Trust != "untrusted" {
+		out = append(out, fmt.Sprintf("server %s trust must be untrusted or full, not %q", name, s.Trust))
+	}
+	if s.Timeout < 0 {
+		out = append(out, fmt.Sprintf("server %s timeout must be positive seconds", name))
+	}
+	for tool, cost := range s.Costs {
+		if cost < 0 || strings.TrimSpace(tool) == "" {
+			out = append(out, fmt.Sprintf("server %s costs must map tool names to amounts of 0 or more", name))
+			break
+		}
+	}
+	if s.SpendLimit < 0 {
+		out = append(out, fmt.Sprintf("server %s spend_limit must be 0 or more", name))
+	}
+	if s.SpendLimit > 0 && len(s.Costs) == 0 {
+		out = append(out, fmt.Sprintf("server %s sets spend_limit without costs to count against it", name))
+	}
+	return out
 }
 
 // Pattern matching ${NAME} or ${env:NAME} variable references in MCP server configuration.
 var reference = regexp.MustCompile(`\$\{\s*(?:env:\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\}`)
 
 // Folder placeholders expanded directly to the extension directory without reading environment variables.
-var folderMarks = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT"}
+var folderMarks = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "EXTENSION_DATA", "PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"}
 
-// referenced returns all environment variable names referenced across the server's fields.
+// texts returns every field of the server that may hold ${NAME} references.
+func (s Server) texts() []string {
+	return slices.Concat([]string{s.Command, s.URL, s.OAuth.ClientID, s.OAuth.ClientSecret, s.OAuth.ClientName, s.OAuth.MetadataURL,
+		s.OAuth.Issuer}, s.Args, slices.Collect(maps.Values(s.Env)), slices.Collect(maps.Values(s.Headers)))
+}
+
+// referenced returns the environment variable names referenced across the server's fields, leaving out the folder placeholders and the
+// server's API key variable, which the MCP host fills and the extension never reads.
 func (s Server) referenced() []string {
 	var out []string
-	texts := slices.Concat([]string{s.Command, s.URL}, s.Args, slices.Collect(maps.Values(s.Env)), slices.Collect(maps.Values(s.Headers)))
-	for _, text := range texts {
+	for _, text := range s.texts() {
 		for _, match := range reference.FindAllStringSubmatch(text, -1) {
-			if !slices.Contains(folderMarks, match[1]) {
+			if !slices.Contains(folderMarks, match[1]) && !mcp.KeyName(match[1]) {
 				out = append(out, match[1])
 			}
 		}
@@ -240,6 +443,11 @@ type Reach struct {
 	Grants
 	Runtime string   `json:"runtime,omitempty"`
 	Servers []string `json:"servers,omitempty"`
+	// Provider sign-ins the extension uses, and one line per OAuth client naming its sign-in host, token host, API hosts, and scopes.
+	Auth  []string `json:"auth,omitempty"`
+	OAuth []string `json:"oauth,omitempty"`
+	// MCP servers whose write-capable calls ask first (trust: untrusted), so an update that drops the mark asks for consent again.
+	Gated []string `json:"gated,omitempty"`
 }
 
 // Code execution runtimes ordered from least to most privileged.
@@ -250,25 +458,43 @@ func (r Reach) Covers(asked Reach) bool {
 	within := func(agreed, asked []string) bool {
 		return !slices.ContainsFunc(asked, func(item string) bool { return !slices.Contains(agreed, item) })
 	}
+	// A server the person agreed to as gated stays gated while it is still brought: losing the mark lets its writes run unasked.
+	ungated := slices.ContainsFunc(r.Gated, func(name string) bool {
+		brought := slices.ContainsFunc(asked.Servers, func(line string) bool { return strings.HasPrefix(line, name+" ") })
+		return brought && !slices.Contains(asked.Gated, name)
+	})
 	return within(r.Read, asked.Read) && within(r.Write, asked.Write) && within(r.Net, asked.Net) && within(r.Env, asked.Env) &&
 		within(r.Kinds, asked.Kinds) && within(r.Requests, asked.Requests) &&
-		slices.Index(forms, r.Runtime) >= slices.Index(forms, asked.Runtime) && within(r.Servers, asked.Servers)
+		slices.Index(forms, r.Runtime) >= slices.Index(forms, asked.Runtime) && within(r.Servers, asked.Servers) && within(r.Auth, asked.Auth) &&
+		within(r.OAuth, asked.OAuth) && !ungated
 }
 
 // Reach computes the full permission footprint requested by m.
 func (m *Manifest) Reach() Reach {
 	grants := m.Grants
 	grants.Env = m.Readable()
-	var servers []string
+	var servers, gated []string
 	for _, name := range slices.Sorted(maps.Keys(m.Servers)) {
 		server := m.Servers[name]
-		if server.URL != "" {
-			servers = append(servers, name+" "+server.URL)
-			continue
+		line := name + " " + server.URL
+		if server.URL == "" {
+			line = name + " " + strs.Quote(append([]string{server.Command}, server.Args...)...)
 		}
-		servers = append(servers, name+" "+strs.Quote(append([]string{server.Command}, server.Args...)...))
+		// The sign-in, and the sign-in server a declared OAuth client belongs to, are part of what the person agreed to, so an update that
+		// starts asking for one or moves it asks for consent again.
+		if asks := server.asks(); asks != "" {
+			line += " sign-in " + asks
+		}
+		if server.OAuth.Issuer != "" {
+			line += " at " + server.OAuth.Issuer
+		}
+		servers = append(servers, line)
+		if server.Trust == "untrusted" {
+			gated = append(gated, name)
+		}
 	}
-	return Reach{Grants: grants, Runtime: m.Runtime, Servers: servers}
+	return Reach{Grants: grants, Runtime: m.Runtime, Servers: servers, Auth: slices.Clone([]string(m.RequiresAuth)), OAuth: m.oauthSurface(),
+		Gated: gated}
 }
 
 // Lines formats user-facing permission sentences for filesystem, network, env, and MCP server grants.
@@ -283,18 +509,56 @@ func (m *Manifest) Lines() []string {
 	add("Writes", m.Grants.Write)
 	add("Connects to", m.Grants.Net)
 	add("Reads variables", m.Readable())
-	var programs, remote []string
+	var programs, remote, oauth, keyed, elsewhere, gated []string
 	for _, name := range slices.Sorted(maps.Keys(m.Servers)) {
-		if m.Servers[name].URL != "" {
+		server := m.Servers[name]
+		if server.Trust == "untrusted" {
+			gated = append(gated, name)
+		}
+		if server.URL != "" {
 			remote = append(remote, name)
 		} else {
 			programs = append(programs, name)
+		}
+		switch server.asks() {
+		case "oauth":
+			oauth = append(oauth, name)
+		case "api_key":
+			keyed = append(keyed, name)
+		}
+		if issuer := server.OAuth.Issuer; issuer != "" {
+			host := issuer
+			if u, err := url.Parse(issuer); err == nil && u.Host != "" {
+				host = u.Host
+			}
+			elsewhere = append(elsewhere, "Sends your sign-in for MCP server "+name+" to "+host+", the sign-in server of the OAuth client the "+
+				"extension registered for it.")
 		}
 	}
 	if len(programs) > 0 {
 		out = append(out, "Runs MCP servers "+strings.Join(programs, ", ")+" as local programs.")
 	}
 	add("Connects the agent to MCP servers", remote)
+	if len(gated) > 0 {
+		out = append(out, "Asks you before each call of MCP servers "+strings.Join(gated, ", ")+" that can change something.")
+	}
+	if len(oauth) > 0 {
+		out = append(out, "Asks you to sign in to MCP servers "+strings.Join(oauth, ", ")+" with /mcp-servers sign-in or in /mcp: icebath keeps "+
+			"the sign-in for this profile, and the extension never receives it.")
+	}
+	out = append(out, elsewhere...)
+	if len(keyed) > 0 {
+		out = append(out, "Asks for an API key for MCP servers "+strings.Join(keyed, ", ")+", which you save in /mcp: icebath keeps the key "+
+			"for this profile, and the extension never receives it.")
+	}
+	if len(m.RequiresAuth) > 0 {
+		out = append(out, "Uses your sign-in for "+strings.Join(m.RequiresAuth, ", ")+": icebath sends the requests, and the extension never "+
+			"receives the token.")
+	}
+	for _, client := range m.OAuth {
+		out = append(out, "Signs in to "+client.ID+" at "+client.idpHosts()+" for "+strings.Join(client.Hosts, ", ")+" with /extensions signin "+
+			m.Name+":"+client.ID+": icebath stores and refreshes the token, and the extension never receives it.")
+	}
 	return out
 }
 
@@ -558,10 +822,30 @@ func (m *Manifest) check() error {
 			return fmt.Errorf("%s grants invalid request %q: use lowercase letters, digits, '-', and '_'", m.Name, granted)
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(m.Servers)) {
+		if problems := m.Servers[name].policyProblems(name); len(problems) > 0 {
+			return fmt.Errorf("%s has an invalid MCP server policy: %s", m.Name, strings.Join(problems, "; "))
+		}
+	}
+	if problems := m.oauthProblems(); len(problems) > 0 {
+		return fmt.Errorf("%s has an invalid oauth block: %s", m.Name, strings.Join(problems, "; "))
+	}
+	for _, name := range m.RequiresAuth {
+		if !config.Named(name) {
+			return fmt.Errorf("%s lists invalid sign-in %q under requires_auth: use a provider name of lowercase letters, digits, '-', and '_'",
+				m.Name, name)
+		}
+	}
 	for _, name := range m.Readable() {
 		if !config.EnvName(name) {
 			return fmt.Errorf("%s declares invalid environment variable name %q: use letters, digits, and '_', not starting with a digit",
 				m.Name, name)
+		}
+		// A server's key reference is filled by the MCP host and left out of Readable, so a key name left here is one the extension itself
+		// would read.
+		if mcp.KeyName(name) {
+			return fmt.Errorf("%s reads variable %s, which holds the API key of an MCP server: icebath sends MCP keys only to their own "+
+				"servers and never lets an extension read one", m.Name, name)
 		}
 	}
 	return nil
@@ -583,6 +867,56 @@ type portable struct {
 	Repository  string `json:"repository"`
 	License     string `json:"license"`
 	Keywords    words  `json:"keywords"`
+	// Vendor-namespaced metadata; icebath reads its own namespace.
+	Extensions map[string]json.RawMessage `json:"extensions"`
+}
+
+// portableVendors are the namespaces under a portable manifest's extensions object whose server policies icebath reads: its own, and the
+// one packages in the wild already use for the same trust, deadline, and cost settings.
+var portableVendors = []string{"icebath", "com.nousresearch.hermes"}
+
+// portableSetting is one entry of a vendor namespace's config_schema: a setting the package reads, by key.
+type portableSetting struct {
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Default     any    `json:"default"`
+	Env         words  `json:"env"`
+}
+
+// portableKinds maps config_schema value types to setting types; object values have no setting form and are left out.
+var portableKinds = map[string]string{"str": "text", "string": "text", "int": "number", "integer": "number", "float": "decimal",
+	"number": "decimal", "bool": "toggle", "boolean": "toggle", "list": "list", "array": "list", "secret": "secret"}
+
+// setting converts a config_schema entry into a setting spec, or false when its type has no setting form.
+func (p portableSetting) setting(key string) (SettingSpec, bool) {
+	kind, ok := portableKinds[strings.ToLower(cmp.Or(strings.TrimSpace(p.Type), "string"))]
+	if !ok {
+		return SettingSpec{}, false
+	}
+	spec := SettingSpec{Key: key, Title: strings.TrimSpace(p.Title), About: strings.TrimSpace(p.Description), Type: kind, Env: p.Env}
+	if p.Default != nil {
+		if err := spec.Default.Encode(p.Default); err != nil {
+			return SettingSpec{}, false
+		}
+	}
+	return spec, true
+}
+
+// portablePolicies models the servers and settings a vendor namespace configures in a portable manifest.
+type portablePolicies struct {
+	// Settings the package reads, by key.
+	ConfigSchema map[string]portableSetting `json:"config_schema"`
+	Servers      map[string]struct {
+		Trust      string             `json:"trust"`
+		Timeout    float64            `json:"timeout"`
+		Costs      map[string]float64 `json:"costs"`
+		SpendLimit float64            `json:"spend_limit"`
+		CostUnit   string             `json:"cost_unit"`
+		// Sign-in the server asks for and the OAuth client the package registered, read from icebath's own namespace only.
+		Auth  string      `json:"auth"`
+		OAuth ServerOAuth `json:"oauth"`
+	} `json:"servers"`
 }
 
 // portableServers models mcp.json / .mcp.json from an Agent Plugins package.
@@ -640,6 +974,45 @@ func readPortable(files fs.FS, dir string) (*Manifest, error) {
 			m.Servers[server] = settings.Server
 		}
 		break
+	}
+	for _, vendor := range portableVendors {
+		raw, ok := doc.Extensions[vendor]
+		if !ok {
+			continue
+		}
+		var policies portablePolicies
+		if err := json.Unmarshal(raw, &policies); err != nil {
+			return nil, fmt.Errorf("invalid extensions.%s in %s: %w", vendor, portableFile, err)
+		}
+		for name, policy := range policies.Servers {
+			server, ok := m.Servers[name]
+			if !ok {
+				return nil, fmt.Errorf("extensions.%s in %s configures server %s, which mcp.json does not declare", vendor, portableFile, name)
+			}
+			// The first namespace that sets a value wins, icebath's own first. A package can only narrow access either way: full is the default
+			// call policy, so trust can only ask for more prompting than a server would get without it.
+			server.Trust, server.Timeout, server.SpendLimit, server.CostUnit = cmp.Or(server.Trust, policy.Trust), cmp.Or(server.Timeout,
+				policy.Timeout), cmp.Or(server.SpendLimit, policy.SpendLimit), cmp.Or(server.CostUnit, policy.CostUnit)
+			if server.Costs == nil {
+				server.Costs = policy.Costs
+			}
+			// A sign-in is icebath's own declaration: another vendor's namespace has no such key, so it never decides one.
+			if vendor == portableVendors[0] {
+				server.Auth, server.OAuth = policy.Auth, policy.OAuth
+			}
+			m.Servers[name] = server
+		}
+		// A setting key the first namespace declares keeps that declaration. Like upstream, a schema entry never blocks the package: one
+		// whose key is not a setting name is left out.
+		for _, key := range slices.Sorted(maps.Keys(policies.ConfigSchema)) {
+			if !config.Named(key) || slices.Contains(extensionsconfig.Reserved, key) ||
+				slices.ContainsFunc(m.Settings, func(spec SettingSpec) bool { return spec.Key == key }) {
+				continue
+			}
+			if spec, ok := policies.ConfigSchema[key].setting(key); ok {
+				m.Settings = append(m.Settings, spec)
+			}
+		}
 	}
 	m.fill(files)
 	return m, m.check()

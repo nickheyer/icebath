@@ -134,7 +134,7 @@ func TestPyCaseFoldsTheTurkishI(t *testing.T) {
 	}
 	// Trailing hyphen inside a character class stays literal alongside the Turkish I characters.
 	host := regexp2.MustCompile(pyCase(`\A[A-Za-z0-9.-]+\z`), regexp2.IgnoreCase)
-	for _, name := range []string{"prod-01.westus.logic.azure.com", "a-b", "s" + dotless + "te-1." + dotted + "o"} {
+	for _, name := range []string{"prod-01.westus.logic.cloud.example", "a-b", "s" + dotless + "te-1." + dotted + "o"} {
 		if ok, _ := host.MatchString(name); !ok {
 			t.Errorf("folded host class rejected %q", name)
 		}

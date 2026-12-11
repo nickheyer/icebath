@@ -155,6 +155,25 @@ func (m manager) OTP(ctx context.Context, session, id string) (string, bool) {
 	return vault.Code(secret.GetValue())
 }
 
+// Fill opens the extension's fill window for one fill when it declares one, and returns the function that closes it. A manager that holds
+// no window returns a nil end, so the fill reads directly.
+func (m manager) Fill(ctx context.Context, session string) (func(ctx context.Context) error, error) {
+	if !m.spec.GetFills() {
+		return nil, nil
+	}
+	var begun protocolv1.LoginsFillBegun
+	if err := m.call(ctx, &protocolv1.LoginsFillBegin{Session: session}, &begun); err != nil {
+		return nil, err
+	}
+	if begun.GetLocked() {
+		return nil, vault.ErrLocked
+	}
+	window := begun.GetWindow()
+	return func(ctx context.Context) error {
+		return m.call(ctx, &protocolv1.LoginsFillEnd{Window: window}, &protocolv1.LoginsFillEnded{})
+	}, nil
+}
+
 // sections registers config sections for running extension password managers.
 type sections struct {
 	managers managers

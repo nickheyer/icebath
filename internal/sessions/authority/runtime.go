@@ -61,6 +61,11 @@ type Runtime interface {
 	ViewerClose(ctx context.Context, session string) (string, bool, error)
 	// ViewerCloses returns all stored viewer close records ordered by session then record.
 	ViewerCloses(ctx context.Context) ([]StoredClose, error)
+	// Abandoned returns the IDs of the open sessions whose owning process stopped without releasing them (a crash or a kill) and that
+	// no other running process holds, leaving out subagent sessions and sessions with a stored viewer close. It writes only to release
+	// an owner that is not running, judging each owner once in the transaction that releases it; an owner whose liveness cannot be
+	// judged counts as running.
+	Abandoned(ctx context.Context) ([]string, error)
 	// PendingLedgerStatus returns the status of a non-terminal admission or worker execution for key, or "" if idle.
 	PendingLedgerStatus(ctx context.Context, key string) (string, error)
 	// DeleteFootprint computes all sessions and child sessions reachable by deleting session under owner without mutating the store.

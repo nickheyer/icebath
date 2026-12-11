@@ -44,6 +44,10 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		rows = append(rows, row)
 	}
+	if ask.Depth == status.Brief && r.gateway.ServesSessionsOnly() {
+		return []status.Section{{Name: status.Chats, Rows: []status.Row{{Label: "Chat apps", Value: "Off, this server serves sessions only",
+			Mark: status.Off}}}}
+	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Chats, Rows: []status.Row{brief(connected, failing, len(rows))}}}
 	}
@@ -60,7 +64,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if unset > 0 {
 		rows = append(rows, status.Row{Label: "Not configured", Value: strs.Count(unset, "app"), Mark: status.Off})
 	}
-	if len(statuses) > 0 && !statuses[0].Here {
+	switch {
+	case r.gateway.ServesSessionsOnly():
+		rows = append(rows, status.Row{Label: "Sessions only", Value: "Chat apps and scheduled jobs off", Mark: status.Off,
+			Notes: []string{"This server serves sessions only. Turn off Sessions only in /settings and restart it to connect chat apps " +
+				"and run scheduled jobs."}})
+	case len(statuses) > 0 && !statuses[0].Here:
 		rows = append(rows, status.Row{Label: "Managed by", Value: "Another icebath process",
 			Notes: []string{"Another icebath process (e.g., icebath server) runs schedules and chat connections for profile " + cfg.Profile() + "."}})
 	}
@@ -136,6 +145,11 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 		if who := strs.Filled(app.Identity.Name, app.Identity.ID); who != "" {
 			row.Value += " as " + who
 		}
+		// The address may hold a secret path token, and status rows reach chats and shared debug reports, so only /platforms at an
+		// icebath client and the chat app list show it.
+		if app.Webhook != "" {
+			row.Notes = append(row.Notes, "/platforms shows the webhook address to enter in the app's console.")
+		}
 	case app.State == gateway.Connecting:
 		row.Value = "Connecting"
 	case app.State == gateway.Failed:
@@ -143,6 +157,8 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 		if !app.Next.IsZero() {
 			row.Value += "; next retry at " + app.Next.Local().Format(time.TimeOnly)
 		}
+	case r.gateway.ServesSessionsOnly():
+		row.Value, row.Mark = "Off while this server serves sessions only", status.Off
 	default:
 		row.Value = "Connecting"
 		if !app.Here {
@@ -151,6 +167,10 @@ func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	}
 	if app.Problem != "" {
 		row.Notes = append(row.Notes, strs.Full(app.Problem))
+	}
+	if app.Attention {
+		// Reconnecting failed for longer than the reconnect alert time, or stopped because another program keeps the account.
+		row.Notes = append(row.Notes, "Needs attention: it has not connected since "+app.Failing.Local().Format(time.DateTime)+".")
 	}
 	if app.Note != "" {
 		row.Notes = append(row.Notes, strs.Full(app.Note))

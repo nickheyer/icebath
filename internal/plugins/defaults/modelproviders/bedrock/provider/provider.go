@@ -13,15 +13,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-type specs struct{}
-
-func Register(registry *provider.Registry) {
-	registry.Register(specs{})
+// specs holds the cache of the foundation models application inference profiles stand for.
+type specs struct {
+	inference *inference
 }
 
-func (specs) Specs() []provider.Spec {
+func Register(registry *provider.Registry) {
+	registry.Register(specs{inference: &inference{}})
+}
+
+func (s specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               bedrockconfig.Name,
+		Wording:            wording,
 		SignIn:             true,
 		DisplayName:        bedrockconfig.Title,
 		Description:        "Models on AWS, with AWS credentials or a Bedrock key",
@@ -37,6 +41,7 @@ func (specs) Specs() []provider.Spec {
 		TierShares:         tierShares,
 		AutoTier:           transportconfig.CacheShort,
 		Route:              route,
+		Foundation:         s.inference.foundation,
 		RequestHeaders:     guardrailHeaders,
 		Shape:              guardrail,
 		Claims:             runtimeHost,
@@ -84,3 +89,6 @@ func runtimeHost(address string) bool {
 	labeled := slices.ContainsFunc(strings.Split(host, "."), func(label string) bool { return strings.HasPrefix(label, "bedrock-runtime") })
 	return labeled && aws.Domain(host)
 }
+
+// wording declares the throttling exceptions AWS services send.
+var wording = []provider.Wording{{Reason: provider.ReasonRateLimit, Phrases: []string{"throttlingexception", "servicequotaexceededexception"}}}

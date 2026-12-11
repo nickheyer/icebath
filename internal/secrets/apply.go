@@ -12,7 +12,7 @@ import (
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 )
 
-// aliasEndings lists suffixes that a profile-scoped secret may precede (for example, OPENAI_API_KEY_WORK).
+// aliasEndings lists suffixes that a profile-scoped secret may precede (for example, ACME_API_KEY_WORK).
 var aliasEndings = []string{"_API_KEY", "_TOKEN", "_SECRET", "_KEY", "_PASSWORD"}
 
 // Applied records which secret store set a variable.
@@ -41,7 +41,7 @@ type Report struct {
 	Conflicts []string
 }
 
-// alias strips the profile suffix from a matching secret name (for example, OPENAI_API_KEY_WORK -> OPENAI_API_KEY in profile work).
+// alias strips the profile suffix from a matching secret name (for example, ACME_API_KEY_WORK -> ACME_API_KEY in profile work).
 func alias(name, profile string) string {
 	if profile == "" {
 		return ""

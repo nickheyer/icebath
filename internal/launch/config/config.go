@@ -5,7 +5,8 @@ const (
 	// SafeMode enables troubleshooting mode for launch sessions, skipping profile config, project rules, memory, MCP servers, fallback
 	// models, plugins, and hooks.
 	SafeMode = Key + ".safe_mode"
-	// ExitWatchdog bounds shutdown cleanup duration before forcing exit. A stop signal doubles this limit; zero disables it.
+	// ExitWatchdog bounds shutdown cleanup duration before forcing exit. A stop signal doubles this limit, a server's shutdown watchdog
+	// backstop extends it; zero disables it.
 	ExitWatchdog = Key + ".exit_watchdog"
 	// SignalGrace is the wait after a stop signal interrupts a single-question run before forcing exit.
 	SignalGrace = Key + ".signal_grace"

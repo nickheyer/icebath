@@ -29,7 +29,7 @@ const (
 		display_name = COALESCE(NULLIF(display_name, ''), NULLIF(?7, '')), parent_session_id = COALESCE(NULLIF(parent_session_id, ''), ?8)
 		WHERE id = ?9 AND COALESCE(session_key, '') = ''`
 	// supersedeDonorSQL ends donor ?3 at ?1 with reason ?2 while preserving any existing ended_at and donorKeptEnds reasons.
-	supersedeDonorSQL = `UPDATE sessions SET ended_at = COALESCE(ended_at, ?1),
+	supersedeDonorSQL = `UPDATE sessions SET ended_at = COALESCE(ended_at, ?1), abandoned_by = '',
 		end_reason = CASE WHEN ended_at IS NOT NULL AND end_reason IN (` + donorKeptEnds + `) THEN end_reason ELSE ?2 END WHERE id = ?3`
 	// neverActiveWhere matches keyed, open, untitled chat-app sessions with no activity, counters, stored messages, pins, or archives
 	// started before cutoff (binding profile twice and cutoff timestamp once).

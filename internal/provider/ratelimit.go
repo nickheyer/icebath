@@ -57,8 +57,8 @@ type RateLimits struct {
 	Provider string
 }
 
-// windows maps standard vendor rate-limit response header sets (OpenAI/Azure, Anthropic, OpenRouter).
-// xAI, Fireworks, and Gemini do not publish rate-limit headers.
+// windows maps the standard rate-limit response header sets: the x-ratelimit headers of OpenAI-style APIs and the headers of the
+// Anthropic Messages format.
 var windows = []struct{ name, limit, remaining, reset string }{
 	{"Requests", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"},
 	{"Requests an hour", "x-ratelimit-limit-requests-1h", "x-ratelimit-remaining-requests-1h", "x-ratelimit-reset-requests-1h"},
@@ -80,7 +80,7 @@ var windows = []struct{ name, limit, remaining, reset string }{
 	{"Requests", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"},
 }
 
-// Retry wait headers: retry-after-ms (Azure milliseconds) and Retry-After (seconds or HTTP date).
+// Retry wait headers: retry-after-ms (milliseconds) and Retry-After (seconds or HTTP date).
 const (
 	retryAfterMS = "retry-after-ms"
 	retryAfter   = "Retry-After"
@@ -161,14 +161,14 @@ func RetryWait(header http.Header, now time.Time) time.Duration {
 	return wait
 }
 
-// Anthropic unified rate-limit header names.
+// Unified rate-limit header names of the Anthropic Messages format.
 const (
 	unifiedStatus = "anthropic-ratelimit-unified-status"
 	unified5h     = "anthropic-ratelimit-unified-5h-reset"
 	unified7d     = "anthropic-ratelimit-unified-7d-reset"
 )
 
-// Unified holds Anthropic's account-wide unified rate-limit header state.
+// Unified holds the account-wide unified rate-limit header state of the Anthropic Messages format.
 type Unified struct {
 	// Open reports status "allowed", indicating a transient throttle rather than an exhausted account.
 	Open bool
@@ -177,7 +177,7 @@ type Unified struct {
 	Reset   time.Duration
 }
 
-// UnifiedOf parses Anthropic unified rate-limit headers relative to now. Resets are read only when blocked or rejected.
+// UnifiedOf parses the Messages format unified rate-limit headers relative to now. Resets are read only when blocked or rejected.
 func UnifiedOf(header http.Header, now time.Time) Unified {
 	var state Unified
 	switch strings.ToLower(strings.TrimSpace(header.Get(unifiedStatus))) {

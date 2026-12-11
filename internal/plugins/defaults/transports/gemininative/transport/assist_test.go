@@ -174,13 +174,3 @@ func TestTheStrictSchemaIsSentForACodeAssistModelThatAsks(t *testing.T) {
 		t.Errorf("expected parametersJsonSchema for Gemini API, got %v", decl)
 	}
 }
-
-func TestAssistBaseNamesTheAPIVersion(t *testing.T) {
-	for base, want := range map[string]string{"": "https://cloudcode-pa.googleapis.com/v1internal",
-		"https://daily-cloudcode-pa.googleapis.com/": "https://daily-cloudcode-pa.googleapis.com/v1internal",
-		"https://aicode.googleapis.com/v1alpha":      "https://aicode.googleapis.com/v1alpha"} {
-		if got := provider.AssistBase(base); got != want {
-			t.Errorf("AssistBase(%q) = %q, want %q", base, got, want)
-		}
-	}
-}

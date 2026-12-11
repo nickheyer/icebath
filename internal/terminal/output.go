@@ -172,6 +172,67 @@ type collector struct {
 	raw, fed int
 	// Sorted diagnostic phrases wholly within the visible output window.
 	seen []string
+	// Marker of the control line the wrapper prints before the command runs (a cwd fallback), cut out of the leading output before the
+	// head/tail window can truncate it.
+	lead string
+	// Leading output held back while it may still be the control line, or nil once released.
+	pending *string
+	// Value of the leading control line, or nil if none was printed.
+	leadValue *string
+}
+
+// leading makes the collector cut the control line marked by marker out of the start of the stream.
+func (c *collector) leading(marker string) {
+	if marker == "" {
+		return
+	}
+	c.mu.Lock()
+	c.lead, c.pending = marker, new(string)
+	c.mu.Unlock()
+}
+
+// takeLead cuts a leading control line out of the held-back prefix and reports whether the prefix may be released.
+func (c *collector) takeLead(final bool) bool {
+	pending, opener := *c.pending, "\n"+c.lead
+	if !strings.HasPrefix(pending, opener) {
+		return final || !strings.HasPrefix(opener, pending)
+	}
+	end := -1
+	closing := strings.Index(pending[len(opener):], c.lead)
+	if closing >= 0 {
+		closing += len(opener)
+		if i := strings.IndexByte(pending[closing+len(c.lead):], '\n'); i >= 0 {
+			end = closing + len(c.lead) + i
+		}
+	}
+	if end == -1 {
+		return final || len(pending) > controlScan
+	}
+	// Verbatim: a directory name may end in a space.
+	if value := pending[len(opener):closing]; value != "" {
+		c.leadValue = &value
+	}
+	*c.pending = pending[end+1:]
+	return true
+}
+
+// releasePending stores the held-back prefix once the leading control line is settled. Caller holds c.mu.
+func (c *collector) releasePending(final bool) {
+	if c.pending != nil && c.takeLead(final) {
+		held := *c.pending
+		c.pending = nil
+		c.ingest(held)
+	}
+}
+
+// fallback returns the value of the leading control line, or "" if none was printed.
+func (c *collector) fallback() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.leadValue == nil {
+		return ""
+	}
+	return *c.leadValue
 }
 
 // newCollector creates a 40/60 head/tail collector (unbounded when max <= 0) with optional spillover,
@@ -240,6 +301,19 @@ func (c *collector) add(text string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.pending != nil {
+		*c.pending += text
+		c.releasePending(false)
+		return
+	}
+	c.ingest(text)
+}
+
+// ingest runs rawWatch, buffers potential closing markers, and stores scrubbed output. Caller holds c.mu.
+func (c *collector) ingest(text string) {
+	if text == "" {
+		return
+	}
 	if c.scrub == nil {
 		c.store(text)
 		return
@@ -447,6 +521,7 @@ func (c *collector) count() int {
 func (c *collector) render(suffix string, final bool) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.releasePending(true)
 	if c.scrub != nil && final {
 		if c.watch != nil && c.watchLine != "" {
 			c.watchRaw("", true)

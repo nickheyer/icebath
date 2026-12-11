@@ -37,6 +37,20 @@ service CronService {
   rpc Ack(AckRequest) returns (AckResponse);
   // Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
   rpc Lift(LiftRequest) returns (LiftResponse);
+  // Lists job runs filed into the profile inbox, newest first, with the unread count.
+  rpc Inbox(InboxRequest) returns (InboxResponse);
+  // Marks an inbox item read or unread.
+  rpc MarkInbox(MarkInboxRequest) returns (MarkInboxResponse);
+  // Checks the profile's jobs now and starts the runs that are due.
+  rpc Tick(TickRequest) returns (TickResponse);
+  // Reports whether the profile's jobs are being scheduled: the scheduler serving them, its heartbeat, the job store and the next run.
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Lists health problems of the profile's jobs, such as overdue runs, failing deliveries, or missing scripts.
+  rpc Doctor(DoctorRequest) returns (DoctorResponse);
+  // Adds the catalog starter automations not yet offered or answered to the pending suggestions.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
+  // Removes accepted suggestion records; dismissed ones are kept so they are not offered again.
+  rpc ClearSuggestions(ClearSuggestionsRequest) returns (ClearSuggestionsResponse);
 }
 
 message Job {
@@ -116,6 +130,20 @@ message Job {
   string speed = 50;
   // Additional directories writable by job runs without prompting, beyond the session directory.
   repeated string writable = 51;
+  // Heading override for delivered results: "on", "off", or empty to use the jobs setting.
+  string wrap = 52;
+  // Why the last due run was held without running, such as icebath stopping as it came due, and when.
+  string last_fire_error = 53;
+  google.protobuf.Timestamp last_fire_error_at = 54;
+  // Scoring stage applied to the job script's output; unset when the script output is used as is.
+  Triage triage = 55;
+  // When a run-now was asked for while the job was already running; it starts once that run ends. Unset when none is waiting.
+  google.protobuf.Timestamp queued = 56;
+  // Why the pending retry was scheduled: "model_unreachable" or "storage_busy"; empty when no retry is pending.
+  string retry_cause = 57;
+  // Whether a chat that receives the result also gets it in its conversation so a reply continues from it: "on", "off", or empty to
+  // follow the chat's settings.
+  string mirror = 58;
 }
 
 // Active provider hold blocking scheduled jobs until expiration.
@@ -203,6 +231,10 @@ message ListResponse {
   string scheduler_problem = 3;
   // Active provider holds ordered by earliest expiration.
   repeated Hold holds = 4;
+  // Job store health; writable with no error when the store accepts writes.
+  StoreHealth store = 5;
+  // Warning that no scheduler checks the profile's jobs, so none of them will run; empty when they are served.
+  string notice = 6;
 }
 
 // Optional wrapper for a list of names.
@@ -257,6 +289,12 @@ message Changes {
   optional string speed = 27;
   // Additional directories writable without prompting, beyond the session directory.
   Names writable = 28;
+  // Heading override ("on", "off", or empty to use the jobs setting).
+  optional string wrap = 29;
+  // Scoring stage for the script output; a Triage with empty criteria clears it.
+  Triage triage = 30;
+  // Conversation override for chats that receive the result ("on", "off", or empty to follow the chat's settings).
+  optional string mirror = 31;
 }
 
 message SaveRequest {
@@ -269,6 +307,8 @@ message SaveRequest {
 
 message SaveResponse {
   Job job = 1;
+  // Warnings about the saved job, such as results that stay local or a profile no scheduler serves.
+  repeated string notices = 2;
 }
 
 message JobRequest {
@@ -277,17 +317,24 @@ message JobRequest {
   // For Pause: auto-resume time. For Resume: target start time or next run for a completed one-off job.
   // Accepts durations ("3h"), times ("9am"), or timestamps ("2026-12-02T09:00").
   string until = 3;
+  // For Cancel: why the run is stopped, kept in its run history and notice. For Pause: why the job is paused.
+  string reason = 4;
 }
 
 message JobResponse {
   Job job = 1;
   string message = 2;
+  // For a Run that waited: the run outcome ("ok", "error", "silent", "no_change", "stopped", or "busy") and why it failed.
+  string outcome = 3;
+  string failure = 4;
 }
 
 message RunRequest {
   string profile = 1;
   string id = 2;
   string context = 3;
+  // Wait for the run to finish and report its outcome instead of returning once it starts.
+  bool wait = 4;
 }
 
 message Output {
@@ -321,6 +368,8 @@ message NoteRequest {
 
 message NotesResponse {
   map<string, string> notes = 1;
+  // When each note was last set, by key.
+  map<string, google.protobuf.Timestamp> updated = 2;
 }
 
 message Slot {
@@ -388,6 +437,163 @@ message SuggestionRequest {
 }
 
 message DismissResponse {}
+
+// Scoring stage that filters a job script's JSON items down to the ones that matter under a rule.
+message Triage {
+  // Plain-language rule the items are scored against; empty clears the stage.
+  string criteria = 1;
+  // Lowest score from 0 to 10 that is kept; zero uses 7.
+  int32 threshold = 2;
+  // Output shape of the kept items: "text" or "json"; empty uses text.
+  string format = 3;
+}
+
+// Health of the profile's job store as this process last saw it, or as a write probe finds it now.
+message StoreHealth {
+  // False while writes to the job store fail, so due runs are held until it accepts writes again.
+  bool writable = 1;
+  // Error the last failed write or probe hit.
+  string error = 2;
+  // When the first failed write happened, or when jobs.json was last written when only a probe saw the failure.
+  google.protobuf.Timestamp since = 3;
+  // What to do about it.
+  string fix = 4;
+  // Distinct scheduled runs held while the store was unwritable.
+  int32 skipped = 5;
+  // Bytes this process can still write on the store's disk; zero when unknown.
+  int64 free = 6;
+  // True when free space is low enough that writes may soon fail.
+  bool low = 7;
+}
+
+// A finished job run filed into the profile inbox by the inbox delivery target.
+message InboxItem {
+  // Session holding the run's transcript and answer.
+  string session = 1;
+  string job = 2;
+  string job_name = 3;
+  google.protobuf.Timestamp delivered = 4;
+  // Start of the delivered text on one line.
+  string preview = 5;
+  bool unread = 6;
+  // True while the run session is still replying.
+  bool running = 7;
+  // True when the filed result is a failure notice.
+  bool failure = 8;
+}
+
+message InboxRequest {
+  string profile = 1;
+  // Most items to return, newest first; zero uses 50 and the most is 200.
+  int32 limit = 2;
+}
+
+message InboxResponse {
+  repeated InboxItem items = 1;
+  // Unread items among the newest 200.
+  int32 unread = 2;
+}
+
+message MarkInboxRequest {
+  string profile = 1;
+  string session = 2;
+  // True marks the item read, false marks it unread again.
+  bool read = 3;
+}
+
+message MarkInboxResponse {
+  InboxItem item = 1;
+}
+
+message TickRequest {
+  string profile = 1;
+}
+
+message TickResponse {
+  // Due runs the check started.
+  int32 started = 1;
+  // Human-readable summary of the check.
+  string said = 2;
+}
+
+// Liveness of the scheduler that checks a profile's jobs, as the heartbeat in its job store records it.
+message Ticker {
+  // Process and host of the icebath that last checked the profile's jobs.
+  int32 pid = 1;
+  string host = 2;
+  // When that check started, and when a check last read every job without error.
+  google.protobuf.Timestamp beat = 3;
+  google.protobuf.Timestamp good = 4;
+  // Error the last failed check hit, and what to do about it.
+  string error = 5;
+  string fix = 6;
+  // True while the process that wrote the heartbeat is running.
+  bool alive = 7;
+  // True when the heartbeat is recent enough that checks are still happening.
+  bool fresh = 8;
+}
+
+message StatusRequest {
+  string profile = 1;
+}
+
+message StatusResponse {
+  // True when a scheduler in this or another icebath checks the profile's jobs, so due runs start.
+  bool served = 1;
+  // Display name of the scheduler serving the profile, and why the built-in one stands in for a configured external scheduler.
+  string scheduler = 2;
+  string scheduler_problem = 3;
+  // Heartbeat of the built-in scheduler; unset when no check has run for the profile yet or an external scheduler fires its jobs.
+  Ticker ticker = 4;
+  StoreHealth store = 5;
+  // Enabled jobs, jobs running now, and enabled jobs past their due time that have not run.
+  int32 active = 6;
+  int32 running = 7;
+  int32 overdue = 8;
+  // Enabled job with the earliest next run; unset when no job is scheduled.
+  Job next = 9;
+  // Plain-language report of the above, one finding per line.
+  repeated string lines = 10;
+}
+
+// Health problem of one job found by the job doctor.
+message Issue {
+  string job = 1;
+  string job_name = 2;
+  // What is wrong, and what to do about it.
+  string problem = 3;
+  string fix = 4;
+  // True when the problem stops the job from running or delivering, false for a warning.
+  bool severe = 5;
+}
+
+message DoctorRequest {
+  string profile = 1;
+}
+
+message DoctorResponse {
+  repeated Issue issues = 1;
+  // Jobs checked.
+  int32 checked = 2;
+}
+
+message CatalogRequest {
+  string profile = 1;
+}
+
+message CatalogResponse {
+  // Catalog starters added to the pending suggestions; empty when each was already offered or answered, or the list is full.
+  repeated Suggestion added = 1;
+}
+
+message ClearSuggestionsRequest {
+  string profile = 1;
+}
+
+message ClearSuggestionsResponse {
+  // Accepted suggestion records removed.
+  int32 cleared = 1;
+}
 
 message PreviewRequest {
   string profile = 1;

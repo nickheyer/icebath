@@ -52,8 +52,12 @@ func (r *Registry) Rechecks(env *Env) int {
 	return 0
 }
 
-// Verified passes run to the first Verifier that recognizes it and returns its Evidence, or nil.
+// Verified passes run to the first Verifier that recognizes it and returns its Evidence, or nil. A hosted agent's commands, paths and
+// output are its own, so nothing about them is recorded on this computer.
 func (r *Registry) Verified(env *Env, run Run) *Evidence {
+	if env.Hosted() {
+		return nil
+	}
 	for _, registrant := range r.registrants {
 		if verifier, ok := registrant.(Verifier); ok {
 			if evidence := verifier.Verified(env, run); evidence != nil {
@@ -64,8 +68,12 @@ func (r *Registry) Verified(env *Env, run Run) *Evidence {
 	return nil
 }
 
-// Unverified returns the first non-empty verification prompt from registered Verifiers for changed files.
+// Unverified returns the first non-empty verification prompt from registered Verifiers for changed files. A hosted agent records no
+// verification evidence on this computer, so it is never asked for any.
 func (r *Registry) Unverified(env *Env, session string, changed []string) string {
+	if env.Hosted() {
+		return ""
+	}
 	for _, registrant := range r.registrants {
 		if verifier, ok := registrant.(Verifier); ok {
 			if message := verifier.Unverified(env, session, changed); message != "" {

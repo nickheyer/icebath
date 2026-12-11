@@ -10,8 +10,8 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 

@@ -721,7 +721,7 @@ func (s *Scope) delete(ctx context.Context, name string, absorbed *string) (Resu
 		}
 		return Result{"success": true, "message": fmt.Sprintf("Skill '%s' archived (archived to %s).%s", name, dest, note), "_archived": true}, nil
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := fsx.RemoveTree(dir); err != nil {
 		return nil, err
 	}
 	if parent := filepath.Dir(dir); parent != root {
@@ -1204,7 +1204,7 @@ func (s *Scope) batch(ctx context.Context, ops []Op, names []string) (Result, er
 		snap := snapshot{name: name, dir: dir}
 		if found && fsx.IsDir(dir) {
 			snap.copy = filepath.Join(root, name)
-			if err := copyTree(os.DirFS(dir), ".", snap.copy, false, false); err != nil {
+			if err := mirror(dir, snap.copy); err != nil {
 				os.RemoveAll(root)
 				return toolError(fmt.Sprintf("Could not snapshot '%s' for atomic batch: %s", name, pathError(err))), nil
 			}
@@ -1311,14 +1311,14 @@ func restoreSnapshot(snap snapshot, after string, written []string) error {
 		return nil
 	}
 	if !present {
-		return copyTree(os.DirFS(snap.copy), ".", snap.dir, false, false)
+		return mirror(snap.copy, snap.dir)
 	}
 	aside := after + ".rollback-broken"
 	os.RemoveAll(aside)
 	if err := os.Rename(after, aside); err != nil {
 		return err
 	}
-	if err := copyTree(os.DirFS(snap.copy), ".", snap.dir, false, false); err != nil {
+	if err := mirror(snap.copy, snap.dir); err != nil {
 		os.RemoveAll(snap.dir)
 		os.Rename(aside, snap.dir)
 		return err
@@ -1414,7 +1414,8 @@ func (s *Scope) expandHome(value string) string {
 			if m[1] < len(value) && value[m[1]] != '/' && value[m[1]] != '\\' {
 				continue
 			}
-			b.WriteString(value[last:m[0]] + home)
+			b.WriteString(value[last:m[0]])
+			b.WriteString(home)
 			last = m[1]
 		}
 		value = b.String() + value[last:]

@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -97,10 +97,10 @@ func TestUsingOAuthOnlyRoutesOpenAISpecToCodex(t *testing.T) {
 	}
 
 	// Verify learned refusals on Codex do not affect the public OpenAI API backend.
-	if err := settings.Set(openaiconfig.Model, "gpt-image-1"); err != nil {
+	if err := settings.Set(openaiconfig.Model, "model-a"); err != nil {
 		t.Fatal(err)
 	}
-	generation.Refuse(settings, openaiconfig.CodexAlias, "gpt-image-1", shaping.Edits, "")
+	generation.Refuse(settings, openaiconfig.CodexAlias, "model-a", shaping.Edits, "")
 	if svc.takes(settings).Edits {
 		t.Error("Codex backend should see refusal learned on CodexAlias")
 	}

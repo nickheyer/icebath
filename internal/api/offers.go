@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -126,7 +127,41 @@ func (a *API) listToolsets(w http.ResponseWriter, _ *http.Request, cfg *config.C
 	return nil
 }
 
+// Mixtures is an optional Registrant ability listing the mixture-of-agents presets a reply can use. A client picks one as provider
+// MixtureProvider with the preset name as the model, on a request or as a session's model lock.
+type Mixtures interface {
+	// Mixtures returns the enabled preset names in order and the preset every reply uses, or "" when replies use the session model.
+	Mixtures(cfg *config.Config) (presets []string, active string)
+}
+
+// MixtureProvider is the provider name that selects a mixture-of-agents preset.
+const MixtureProvider = "moa"
+
+// mixture returns the enabled mixture presets and the active one when a registrant offers mixtures.
+func (a *API) mixture(cfg *config.Config) ([]string, string) {
+	if mixtures, ok := capability[Mixtures](&a.Registry); ok {
+		return mixtures.Mixtures(cfg)
+	}
+	return nil, ""
+}
+
+// usages is the optional ability of a provider catalog to fetch a provider's account usage live.
+type usages interface {
+	Usage(ctx context.Context, request *providerv1.UsageRequest) (*providerv1.UsageResponse, error)
+}
+
+// Picker limits: the newest models listed per vendor on an aggregator row, how old cached account usage may be before it is shown as
+// unknown, the usage at which a window is exhausted, and how long a background usage refresh may take.
+const (
+	featuredPerVendor = 5
+	usageFresh        = 15 * time.Minute
+	usageExhausted    = 100.0
+	usageWait         = 30 * time.Second
+)
+
 // offered queries configured providers and their models concurrently, returning provider rows and the profile's default provider/model.
+// A normal read takes catalogs from cache and warms stale ones in the background, so a slow provider delays neither the other rows nor
+// the reply; refresh fetches every catalog live.
 func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bool) ([]map[string]any, string, string, error) {
 	listing := a.listing
 	if listing == nil {
@@ -160,8 +195,12 @@ func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bo
 			row["warning"], row["source"] = one.GetWhy(), "unconfigured"
 			continue
 		}
+		if usage := a.usageOf(cfg, one); usage != nil {
+			row["usage"] = usage
+		}
 		asking.Go(func() {
-			offered, err := listing.Models(ctx, &providerv1.ModelsRequest{Provider: one.GetName(), Profile: cfg.Profile(), Refresh: refresh})
+			offered, err := listing.Models(ctx, &providerv1.ModelsRequest{Provider: one.GetName(), Profile: cfg.Profile(), Refresh: refresh,
+				Cached: !refresh})
 			if err != nil {
 				row["warning"] = strs.Full(err.Error())
 				return
@@ -184,17 +223,215 @@ func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bo
 				capabilities[model.GetId()] = known
 				if model.GetInputPrice() != "" || model.GetOutputPrice() != "" {
 					pricing[model.GetId()] = map[string]any{"input": model.GetInputPrice(), "output": model.GetOutputPrice(),
-						"cache": model.GetCacheReadPrice()}
+						"cache": model.GetCacheReadPrice(), "free": gratis(model.GetInputPrice()) && (strings.TrimSpace(model.GetOutputPrice()) == "" || gratis(model.GetOutputPrice()))}
 				}
 				if model.GetNote() != "" {
 					notes[model.GetId()] = model.GetNote()
 				}
 			}
 			row["capabilities"], row["pricing"], row["notes"] = capabilities, pricing, notes
+			if limit := limitOf(offered); limit != nil {
+				row["limit"] = limit
+			}
 		})
 	}
 	asking.Wait()
+	stripOverlaps(rows)
+	for _, row := range rows {
+		row["featured_models"] = featured(row)
+	}
+	// Mixture presets are offered as one virtual provider, first, once the user enabled at least one.
+	if presets, active := a.mixture(cfg); len(presets) > 0 {
+		rows = slices.Insert(rows, 0, map[string]any{"slug": MixtureProvider, "name": "Mixture of Agents",
+			"is_current": current == MixtureProvider || active != "", "is_user_defined": false, "authenticated": true, "auth_type": "virtual",
+			"models": slices.Clone(presets), "total_models": len(presets), "source": "virtual", "featured_models": []string{},
+			"warning": "The acting model is billed for the run. Reference models advise once per user message by default."})
+	}
 	return rows, current, main, nil
+}
+
+// gratis reports whether a decimal USD price is zero.
+func gratis(price string) bool {
+	value, err := strconv.ParseFloat(strings.TrimSpace(price), 64)
+	return err == nil && value == 0
+}
+
+// limitOf says why and until when a provider's models cannot be used: every account is rate limited, or some models are.
+func limitOf(offered *providerv1.ModelsResponse) map[string]any {
+	if until := offered.GetAccountLimitedUntil(); until != nil {
+		return map[string]any{"scope": "account", "resets_at": until.AsTime().UTC().Format(time.RFC3339)}
+	}
+	models := map[string]any{}
+	for _, model := range offered.GetDetails() {
+		if until := model.GetLimitedUntil(); until != nil && until.AsTime().After(time.Now()) {
+			models[model.GetId()] = until.AsTime().UTC().Format(time.RFC3339)
+		}
+	}
+	if len(models) == 0 {
+		return nil
+	}
+	return map[string]any{"scope": "models", "models": models}
+}
+
+// usageOf reports a signed-in provider's subscription windows from cached usage, one row per account when it has several, and asks for
+// a background refresh when the cache is missing or stale, so the picker never waits on a usage API. A stale reading is shown as
+// unknown, never as a confident gauge.
+func (a *API) usageOf(cfg *config.Config, one *providerv1.Provider) map[string]any {
+	if !one.GetKnown() {
+		return nil
+	}
+	cached := one.GetAccountUsage()
+	fresh := cached != nil && cached.GetUnavailable() == "" && cached.GetFetched() != nil &&
+		time.Since(cached.GetFetched().AsTime()) <= usageFresh && time.Since(cached.GetFetched().AsTime()) >= 0
+	if one.GetUsage() && !fresh {
+		a.refreshUsage(cfg, one.GetName())
+	}
+	var windows []any
+	exhausted := false
+	if fresh {
+		for _, window := range cached.GetWindows() {
+			if window.Used == nil {
+				continue
+			}
+			scope := map[bool]string{true: "model", false: "account"}[window.GetModel()]
+			var resets any
+			if window.GetResets() != nil {
+				resets = window.GetResets().AsTime().UTC().Format(time.RFC3339)
+			}
+			windows = append(windows, map[string]any{"label": window.GetLabel(), "used_percent": window.GetUsed(), "resets_at": resets,
+				"scope": scope})
+			exhausted = exhausted || scope == "account" && window.GetUsed() >= usageExhausted
+		}
+	}
+	accounts := one.GetAccounts()
+	if len(accounts) < 2 {
+		if len(windows) == 0 {
+			return nil
+		}
+		return map[string]any{"windows": windows}
+	}
+	// A provider with several accounts reports each one: one account's quota says nothing about the others.
+	rank := map[string]int{"limited": 3, "ready": 2, "unknown": 1, "unavailable": 0}
+	var told []any
+	seen := map[string]int{}
+	for _, account := range accounts {
+		row := map[string]any{"id": strs.Filled(account.GetFingerprint(), account.GetName()), "label": strs.Filled(account.GetTitle(),
+			account.GetName()), "windows": []any{}, "state": "unknown", "resets_at": nil}
+		switch {
+		case account.GetStatus() == "dead" || account.GetStatus() == "unavailable" || account.GetStatus() == "needs_sign_in":
+			row["state"] = "unavailable"
+		case account.GetStatus() == "limited" || account.GetActive() && exhausted:
+			row["state"] = "limited"
+			if account.GetResets() != nil {
+				row["resets_at"] = account.GetResets().AsTime().UTC().Format(time.RFC3339)
+			}
+		case account.GetActive() && len(windows) > 0:
+			row["state"] = "ready"
+		}
+		if account.GetActive() && len(windows) > 0 {
+			row["windows"] = windows
+		}
+		// Several credentials of one signed-in identity are one account: keep the row that says the most.
+		identity := strs.Filled(account.GetIdentity(), account.GetName())
+		if at, ok := seen[identity]; ok {
+			if rank[row["state"].(string)] > rank[told[at].(map[string]any)["state"].(string)] {
+				told[at] = row
+			}
+			continue
+		}
+		seen[identity] = len(told)
+		told = append(told, row)
+	}
+	return map[string]any{"accounts": told}
+}
+
+// refreshUsage fetches provider's account usage in the background, once at a time per profile and provider, so the next read shows it.
+func (a *API) refreshUsage(cfg *config.Config, name string) {
+	fetcher, ok := a.listing.(usages)
+	if !ok {
+		return
+	}
+	key := cfg.Profile() + "\x00" + name
+	a.mu.Lock()
+	if a.usaging[key] {
+		a.mu.Unlock()
+		return
+	}
+	a.usaging[key] = true
+	a.mu.Unlock()
+	go func() {
+		defer func() {
+			a.mu.Lock()
+			delete(a.usaging, key)
+			a.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(a.runner.Context(), usageWait)
+		defer cancel()
+		if _, err := fetcher.Usage(ctx, &providerv1.UsageRequest{Provider: name, Profile: cfg.Profile()}); err != nil && ctx.Err() == nil {
+			log.Debug().Err(err).Str("provider", name).Msg("Failed to refresh account usage for the model picker")
+		}
+	}()
+}
+
+// stripOverlaps drops from built-in aggregator rows the vendor-namespaced models a provider the user defined also serves, so the
+// aggregator row never shadows the user's own route to the same model. A user provider at a built-in aggregator's own address is that
+// aggregator, not a rival, and models without a vendor namespace are an aggregator's own catalog and stay.
+func stripOverlaps(rows []map[string]any) {
+	aggregators := map[string]bool{}
+	for _, row := range rows {
+		if row["aggregator"] == true && row["is_user_defined"] == false {
+			aggregators[strings.TrimRight(strings.ToLower(row["api_url"].(string)), "/")] = true
+		}
+	}
+	if len(aggregators) == 0 {
+		return
+	}
+	own := map[string]bool{}
+	for _, row := range rows {
+		if row["is_user_defined"] != true || aggregators[strings.TrimRight(strings.ToLower(row["api_url"].(string)), "/")] {
+			continue
+		}
+		for _, model := range row["models"].([]string) {
+			own[strings.ToLower(model)] = true
+		}
+	}
+	if len(own) == 0 {
+		return
+	}
+	for _, row := range rows {
+		if row["aggregator"] != true || row["is_user_defined"] != false {
+			continue
+		}
+		models := row["models"].([]string)
+		kept := slices.DeleteFunc(slices.Clone(models), func(model string) bool { return strings.Contains(model, "/") && own[strings.ToLower(model)] })
+		if len(kept) < len(models) {
+			row["models"], row["total_models"] = kept, len(kept)
+		}
+	}
+}
+
+// featured shortlists an aggregator row's models: the first featuredPerVendor listed per vendor namespace, in the row's order. Rows that
+// are not built-in aggregators, list a model without a vendor namespace, or carry a single vendor get no shortlist.
+func featured(row map[string]any) []string {
+	if row["aggregator"] != true || row["is_user_defined"] != false {
+		return []string{}
+	}
+	models, _ := row["models"].([]string)
+	counted, picked := map[string]int{}, []string{}
+	for _, model := range models {
+		vendor, _, namespaced := strings.Cut(model, "/")
+		if !namespaced || vendor == "" {
+			return []string{}
+		}
+		if counted[vendor] < featuredPerVendor {
+			picked = append(picked, model)
+		}
+		counted[vendor]++
+	}
+	if len(counted) < 2 {
+		return []string{}
+	}
+	return picked
 }
 
 // modelOptions lists configured providers, models, and aliases for model selection UIs.
@@ -257,18 +494,12 @@ func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config
 			platforms[status.Platform.Name] = app
 		}
 	}
-	a.mu.Lock()
-	answering, tracked := a.answering[profile], 0
-	for _, run := range a.live {
-		if run.profile == profile {
-			tracked++
-		}
-	}
-	a.mu.Unlock()
+	now, metered := time.Now(), a.Metrics(profile)
 	limit := cfg.GetInt(apiconfig.MaxRuns)
-	served := map[string]any{"state": "connected", "enabled": cfg.GetBool(apiconfig.Enabled), "active_runs": answering, "max_runs": limit,
-		"tracked_runs": tracked, "model": modelName(cfg), "started_at": a.started.UTC().Format(time.RFC3339),
-		"uptime_seconds": int64(time.Since(a.started).Seconds())}
+	served := metered.told(now)
+	maps.Copy(served, map[string]any{"state": "connected", "enabled": cfg.GetBool(apiconfig.Enabled), "max_runs": limit,
+		"tracked_runs": metered.Tracked, "model": modelName(cfg), "started_at": a.started.UTC().Format(time.RFC3339),
+		"uptime_seconds": int64(time.Since(a.started).Seconds())})
 	platforms[Source] = map[string]any{"title": "API", "state": "connected", "metrics": served}
 	// Exclude abandoned runs left by exited processes; they are waiting for recovery rather than actively running.
 	live := slices.DeleteFunc(a.runner.Live(profile), func(record runner.Record) bool { return record.State == runner.Left })
@@ -295,7 +526,8 @@ func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config
 	Write(w, http.StatusOK, map[string]any{"status": status, "readiness": map[string]any{"status": status, "problems": problems},
 		"platform": product, "version": provider.Version(), "profile": profile, "gateway_state": map[bool]string{true: "running", false: "elsewhere"}[scheduling],
 		"platforms": platforms, "api_server": served, "active_agents": len(live), "active_by_source": sources, "gateway_busy": len(live) > 0,
-		"gateway_drainable": scheduling, "services": services, "updated_at": time.Now().UTC().Format(time.RFC3339), "pid": os.Getpid()})
+		"gateway_drainable": scheduling, "services": services, "metrics_today": served["metrics_today"], "last_heartbeat": served["last_heartbeat"],
+		"updated_at": now.UTC().Format(time.RFC3339), "pid": os.Getpid()})
 	return nil
 }
 

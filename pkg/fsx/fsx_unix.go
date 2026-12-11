@@ -4,8 +4,6 @@ package fsx
 
 import (
 	"errors"
-	"io/fs"
-	"math"
 	"os"
 	"strconv"
 	"syscall"
@@ -52,18 +50,6 @@ func Linked(f *os.File) bool {
 	return !ok || st.Nlink > 0
 }
 
-func flock(f *os.File, how int) error {
-	for {
-		err := unix.Flock(int(f.Fd()), how)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, unix.EINTR) {
-			return &fs.PathError{Op: "flock", Path: f.Name(), Err: err}
-		}
-	}
-}
-
 // processGone reports whether no process exists for pid (permission errors still count as alive).
 func processGone(pid int) bool { return errors.Is(unix.Kill(pid, 0), unix.ESRCH) }
 
@@ -74,17 +60,6 @@ func Held(err error) bool {
 
 // Executable reports whether path resolves to an executable regular file.
 func Executable(path string) bool { return IsFile(path) && unix.Access(path, unix.X_OK) == nil }
-
-// Disk returns available user bytes and total volume size for path, or false if unavailable.
-func Disk(path string) (free, total int64, ok bool) {
-	var stat unix.Statfs_t
-	if unix.Statfs(path, &stat) != nil || stat.Blocks == 0 {
-		return 0, 0, false
-	}
-	free = int64(min(uint64(stat.Bavail)*uint64(stat.Bsize), math.MaxInt64))
-	total = int64(min(uint64(stat.Blocks)*uint64(stat.Bsize), math.MaxInt64))
-	return free, total, true
-}
 
 // syncDir flushes directory metadata so renames persist across crashes.
 func syncDir(dir string) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ func newReader(cfg *config.Config, policy *regexp2.Regexp) *detect.Reader {
 	for _, dir := range homes[:2] {
 		homes = append(homes, fsx.Resolved(dir))
 	}
-	return detect.New(detect.Options{Profile: cfg.Profile(), Homes: homes, Policy: policy})
+	return detect.New(detect.Options{Profile: cfg.Profile(), Homes: homes, Policy: policy, Secrets: cfg.Secrets()})
 }
 
 // display redacts secrets and reveals hidden characters in text before showing it in an approval prompt.
@@ -807,21 +808,65 @@ const hostKillRefusal = "Blocked: this command kills every process with an image
 
 // Script returns a refusal message if code would stop, restart, or uninstall the running gateway server, or kill its host process.
 func (a *Approvals) Script(cfg *config.Config, code string) string {
-	if !a.serving.Load() || !detect.ContainsLifecycle(code, cfg.Profile()) {
+	// A cell that only mentions a lifecycle command (a printed runbook, a file it writes) cannot start or signal a process.
+	if !a.serving.Load() || !detect.ContainsLifecycle(code, cfg.Profile()) || detect.InertPython(code) {
 		return ""
 	}
 	if detect.WithinBudget(code) && detect.ContainsHostKill(code) {
 		return hostKillRefusal
 	}
+	trigger := ""
+	if matched := detect.FirstLifecycle(code); matched != "" {
+		trigger = " Matched `" + strs.Head(matched, scriptMatchChars) + "` in the script."
+	}
 	return "Blocked: cannot restart or stop the gateway from inside the gateway process. The gateway would kill this script before it could " +
-		"complete (SIGTERM propagates to child processes). Run the lifecycle command from a shell outside the gateway."
+		"complete (SIGTERM propagates to child processes)." + trigger + " Run the lifecycle command from a shell outside the gateway. If the " +
+		"script only prints or writes that text as documentation, write it as straight-line top-level code (no def, lambda, class, loop, if, " +
+		"try or comprehension) that imports only pure stdlib modules (json, pathlib, re, textwrap, ...) and calls no process, shell or " +
+		"dynamic-code API (os, subprocess, exec, terminal, helpers from earlier cells); it is then treated as inert data."
 }
 
-// Lifecycle returns a refusal message if command or any referenced script would stop, restart, or uninstall the gateway server, or cannot be
-// scanned safely.
+// CronJob returns a refusal when a scheduled job's prompt or script would stop, restart, or uninstall the gateway, or when its script
+// cannot be scanned, and "" when the job may be saved. script is the resolved path of the job's script ("" when it has none). Jobs
+// always run inside the server, so the check applies whether or not this process is serving chats.
+func (a *Approvals) CronJob(cfg *config.Config, prompt, script string) string {
+	if script != "" && detect.Cloud(script) {
+		return "Blocked: the cron script lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage). Opening an evicted FileProvider " +
+			"placeholder can hang the guard's scan indefinitely, so it is refused without being read. Move the script to a local, non-cloud " +
+			"path and save the job again."
+	}
+	unsafe, why := detect.ScanJob(prompt, script, cfg.Profile())
+	switch {
+	case unsafe && why != "":
+		return fmt.Sprintf("Blocked: the lifecycle guard could not scan this cron job or referenced script: %s. ", why) +
+			"Nothing in the job is known to contain a gateway lifecycle command, but a script the job executes must be scannable (a regular " +
+			"text file under 1 MiB) before it can run."
+	case unsafe:
+		return "Blocked: the cron job contains a gateway lifecycle command or a persistent launchctl submit operation. It is refused to " +
+			"prevent agent-driven restart loops under launchd or systemd supervision. Restart icebath's server from a shell outside the " +
+			"running gateway instead."
+	}
+	return ""
+}
+
+// Longest lifecycle match quoted in a script refusal.
+const scriptMatchChars = 120
+
+// Lifecycle is LifecycleIn for a command that runs on this computer, in this process's process table.
 func (a *Approvals) Lifecycle(cfg *config.Config, command, cwd string, read func(path string) (string, bool)) string {
+	return a.LifecycleIn(cfg, command, cwd, true, read)
+}
+
+// LifecycleIn returns a refusal message if command or any referenced script would stop, restart, or uninstall the gateway server, or
+// cannot be scanned safely. local reports that the command runs in this process's process table (the local backend), where an
+// executed kill naming the gateway's own process id is refused too; a sandbox or remote machine numbers its processes on its own.
+func (a *Approvals) LifecycleIn(cfg *config.Config, command, cwd string, local bool, read func(path string) (string, bool)) string {
 	if !a.serving.Load() {
 		return ""
+	}
+	pid := 0
+	if local {
+		pid = os.Getpid()
 	}
 	if detect.WithinBudget(command) && detect.ContainsLaunchctlSubmit(command) {
 		return "Blocked: launchctl submit/bootstrap is restricted inside a supervised gateway regardless of the job label, to prevent indirect " +
@@ -829,7 +874,7 @@ func (a *Approvals) Lifecycle(cfg *config.Config, command, cwd string, read func
 			"Perform authorized LaunchAgent maintenance from a separate shell outside the gateway, not by switching launchctl verbs to bypass " +
 			"this rejection."
 	}
-	unsafe, why := detect.ScanLifecycle(command, cwd, cfg.Profile(), read)
+	unsafe, why := detect.ScanLifecycle(command, cwd, cfg.Profile(), pid, read)
 	switch {
 	case unsafe && why != "":
 		return fmt.Sprintf("Blocked: the lifecycle guard could not scan this command or referenced script: %s. ", why) +

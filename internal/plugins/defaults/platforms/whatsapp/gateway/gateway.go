@@ -75,6 +75,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	looked := &builds{}
 	registry.Register(gateway.Platform{
 		Name:         whatsappconfig.Name,
+		IDFree:       true,
 		Title:        "WhatsApp",
 		About:        "WhatsApp account linked as a device",
 		VoiceFormat:  "ogg",
@@ -426,7 +427,8 @@ func (d *device) event(raw any) {
 		// whatsmeow clears device keys on logout, so the next connection initiates re-pairing.
 		d.lost(errors.New("WhatsApp unlinked the device. Reconnecting to generate a new linking code."))
 	case *events.StreamReplaced:
-		d.lost(errors.New("Another client replaced this WhatsApp session. Stop the other client because only one session can be active."))
+		d.lost(gateway.Contend(errors.New("Another client replaced this WhatsApp session. Stop the other client because only one session " +
+			"can be active.")))
 	case *events.TemporaryBan:
 		d.lost(banned(e))
 	case *events.ClientOutdated:

@@ -47,7 +47,7 @@ func (specs) Specs() []provider.Spec {
 		ExtraBody:                 extraBody,
 		RequestHeaders:            requestHeaders,
 		AccountUsage:              accountUsage,
-		Assist:                    &provider.Assist{Shape: shape, Thinking: signs, Tools: tools, Plain: true},
+		Assist:                    &provider.Assist{Shape: shape, Thinking: signs, Tools: tools, Plain: true, Base: codeassist.Base},
 		Codes: map[string]provider.Reason{"unavailable": provider.ReasonOverloaded, "deadline_exceeded": provider.ReasonTimeout,
 			"internal": provider.ReasonServerError},
 		Settings: []config.Setting{

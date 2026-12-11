@@ -331,7 +331,15 @@ type Service struct {
 	Settings []string `protobuf:"bytes,6,rep,name=settings,proto3" json:"settings,omitempty"`
 	Tools    []string `protobuf:"bytes,7,rep,name=tools,proto3" json:"tools,omitempty"`
 	// Installable package name, or empty if none.
-	Program       string `protobuf:"bytes,8,opt,name=program,proto3" json:"program,omitempty"`
+	Program string `protobuf:"bytes,8,opt,name=program,proto3" json:"program,omitempty"`
+	// Setup effort: "no setup needed", "local", "requires an API key", or "API key or local".
+	Hint string `protobuf:"bytes,9,opt,name=hint,proto3" json:"hint,omitempty"`
+	// Settings a setup form asks for, with whether each has a value.
+	Fields []*Field `protobuf:"bytes,10,rep,name=fields,proto3" json:"fields,omitempty"`
+	// Indicates that this service is the profile's active memory service.
+	Active bool `protobuf:"varint,11,opt,name=active,proto3" json:"active,omitempty"`
+	// Indicates that the service's program is installed, or that it needs none.
+	Installed     bool `protobuf:"varint,12,opt,name=installed,proto3" json:"installed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -422,21 +430,124 @@ func (x *Service) GetProgram() string {
 	return ""
 }
 
+func (x *Service) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
+}
+
+func (x *Service) GetFields() []*Field {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+func (x *Service) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *Service) GetInstalled() bool {
+	if x != nil {
+		return x.Installed
+	}
+	return false
+}
+
+// Memory service this profile cannot use yet: a catalog extension it has not installed, or an installed one that is turned off.
+type Offer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Indicates that the service is installed but turned off.
+	Off bool `protobuf:"varint,3,opt,name=off,proto3" json:"off,omitempty"`
+	// Slash command that installs the service, or turns it on when it is off.
+	Install       string `protobuf:"bytes,4,opt,name=install,proto3" json:"install,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Offer) Reset() {
+	*x = Offer{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Offer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Offer) ProtoMessage() {}
+
+func (x *Offer) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Offer.ProtoReflect.Descriptor instead.
+func (*Offer) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Offer) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Offer) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Offer) GetOff() bool {
+	if x != nil {
+		return x.Off
+	}
+	return false
+}
+
+func (x *Offer) GetInstall() string {
+	if x != nil {
+		return x.Install
+	}
+	return ""
+}
+
 type StateResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Targets  []*Target              `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
 	Pending  []*Staged              `protobuf:"bytes,2,rep,name=pending,proto3" json:"pending,omitempty"`
 	Services []*Service             `protobuf:"bytes,3,rep,name=services,proto3" json:"services,omitempty"`
 	// Active external memory service name, or empty if disabled.
-	Service       string `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"`
-	Approval      bool   `protobuf:"varint,5,opt,name=approval,proto3" json:"approval,omitempty"`
+	Service  string `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"`
+	Approval bool   `protobuf:"varint,5,opt,name=approval,proto3" json:"approval,omitempty"`
+	// Indicates that the memory tool is offered to the agent in this profile.
+	Tool bool `protobuf:"varint,6,opt,name=tool,proto3" json:"tool,omitempty"`
+	// Memory services the profile could add: catalog extensions to install and installed ones to turn on.
+	Offers        []*Offer `protobuf:"bytes,7,rep,name=offers,proto3" json:"offers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[5]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -448,7 +559,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[5]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -461,7 +572,7 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{5}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *StateResponse) GetTargets() []*Target {
@@ -499,6 +610,20 @@ func (x *StateResponse) GetApproval() bool {
 	return false
 }
 
+func (x *StateResponse) GetTool() bool {
+	if x != nil {
+		return x.Tool
+	}
+	return false
+}
+
+func (x *StateResponse) GetOffers() []*Offer {
+	if x != nil {
+		return x.Offers
+	}
+	return nil
+}
+
 type AddRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -510,7 +635,7 @@ type AddRequest struct {
 
 func (x *AddRequest) Reset() {
 	*x = AddRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[6]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +647,7 @@ func (x *AddRequest) String() string {
 func (*AddRequest) ProtoMessage() {}
 
 func (x *AddRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[6]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,7 +660,7 @@ func (x *AddRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddRequest.ProtoReflect.Descriptor instead.
 func (*AddRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{6}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AddRequest) GetProfile() string {
@@ -571,7 +696,7 @@ type EditRequest struct {
 
 func (x *EditRequest) Reset() {
 	*x = EditRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[7]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -583,7 +708,7 @@ func (x *EditRequest) String() string {
 func (*EditRequest) ProtoMessage() {}
 
 func (x *EditRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[7]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -596,7 +721,7 @@ func (x *EditRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditRequest.ProtoReflect.Descriptor instead.
 func (*EditRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{7}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *EditRequest) GetProfile() string {
@@ -638,7 +763,7 @@ type RemoveRequest struct {
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[8]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -650,7 +775,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[8]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -663,7 +788,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{8}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RemoveRequest) GetProfile() string {
@@ -697,7 +822,7 @@ type PendingRequest struct {
 
 func (x *PendingRequest) Reset() {
 	*x = PendingRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[9]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -709,7 +834,7 @@ func (x *PendingRequest) String() string {
 func (*PendingRequest) ProtoMessage() {}
 
 func (x *PendingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[9]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -722,7 +847,7 @@ func (x *PendingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PendingRequest.ProtoReflect.Descriptor instead.
 func (*PendingRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{9}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PendingRequest) GetProfile() string {
@@ -749,7 +874,7 @@ type ChangeResponse struct {
 
 func (x *ChangeResponse) Reset() {
 	*x = ChangeResponse{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[10]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -761,7 +886,7 @@ func (x *ChangeResponse) String() string {
 func (*ChangeResponse) ProtoMessage() {}
 
 func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[10]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -774,7 +899,7 @@ func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{10}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ChangeResponse) GetMessage() string {
@@ -793,7 +918,7 @@ type JourneyRequest struct {
 
 func (x *JourneyRequest) Reset() {
 	*x = JourneyRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[11]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -805,7 +930,7 @@ func (x *JourneyRequest) String() string {
 func (*JourneyRequest) ProtoMessage() {}
 
 func (x *JourneyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[11]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -818,7 +943,7 @@ func (x *JourneyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JourneyRequest.ProtoReflect.Descriptor instead.
 func (*JourneyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{11}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *JourneyRequest) GetProfile() string {
@@ -852,7 +977,7 @@ type Node struct {
 
 func (x *Node) Reset() {
 	*x = Node{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[12]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -864,7 +989,7 @@ func (x *Node) String() string {
 func (*Node) ProtoMessage() {}
 
 func (x *Node) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[12]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -877,7 +1002,7 @@ func (x *Node) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Node.ProtoReflect.Descriptor instead.
 func (*Node) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{12}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Node) GetId() string {
@@ -968,7 +1093,7 @@ type Category struct {
 
 func (x *Category) Reset() {
 	*x = Category{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[13]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -980,7 +1105,7 @@ func (x *Category) String() string {
 func (*Category) ProtoMessage() {}
 
 func (x *Category) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[13]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -993,7 +1118,7 @@ func (x *Category) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Category.ProtoReflect.Descriptor instead.
 func (*Category) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{13}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Category) GetName() string {
@@ -1028,7 +1153,7 @@ type JourneyEvent struct {
 
 func (x *JourneyEvent) Reset() {
 	*x = JourneyEvent{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[14]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1040,7 +1165,7 @@ func (x *JourneyEvent) String() string {
 func (*JourneyEvent) ProtoMessage() {}
 
 func (x *JourneyEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[14]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1053,7 +1178,7 @@ func (x *JourneyEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JourneyEvent.ProtoReflect.Descriptor instead.
 func (*JourneyEvent) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{14}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *JourneyEvent) GetAt() *timestamppb.Timestamp {
@@ -1104,7 +1229,7 @@ type JourneyResponse struct {
 
 func (x *JourneyResponse) Reset() {
 	*x = JourneyResponse{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[15]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1116,7 +1241,7 @@ func (x *JourneyResponse) String() string {
 func (*JourneyResponse) ProtoMessage() {}
 
 func (x *JourneyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[15]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1129,7 +1254,7 @@ func (x *JourneyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JourneyResponse.ProtoReflect.Descriptor instead.
 func (*JourneyResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{15}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *JourneyResponse) GetNodes() []*Node {
@@ -1170,7 +1295,7 @@ type NodeRequest struct {
 
 func (x *NodeRequest) Reset() {
 	*x = NodeRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[16]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1182,7 +1307,7 @@ func (x *NodeRequest) String() string {
 func (*NodeRequest) ProtoMessage() {}
 
 func (x *NodeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[16]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1195,7 +1320,7 @@ func (x *NodeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeRequest.ProtoReflect.Descriptor instead.
 func (*NodeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{16}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *NodeRequest) GetProfile() string {
@@ -1223,7 +1348,7 @@ type NodeResponse struct {
 
 func (x *NodeResponse) Reset() {
 	*x = NodeResponse{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[17]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1235,7 +1360,7 @@ func (x *NodeResponse) String() string {
 func (*NodeResponse) ProtoMessage() {}
 
 func (x *NodeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[17]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1248,7 +1373,7 @@ func (x *NodeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeResponse.ProtoReflect.Descriptor instead.
 func (*NodeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{17}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *NodeResponse) GetText() string {
@@ -1276,7 +1401,7 @@ type EditNodeRequest struct {
 
 func (x *EditNodeRequest) Reset() {
 	*x = EditNodeRequest{}
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[18]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1288,7 +1413,7 @@ func (x *EditNodeRequest) String() string {
 func (*EditNodeRequest) ProtoMessage() {}
 
 func (x *EditNodeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_memory_v1_memory_proto_msgTypes[18]
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1426,7 @@ func (x *EditNodeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditNodeRequest.ProtoReflect.Descriptor instead.
 func (*EditNodeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{18}
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EditNodeRequest) GetProfile() string {
@@ -1321,6 +1446,420 @@ func (x *EditNodeRequest) GetId() string {
 func (x *EditNodeRequest) GetText() string {
 	if x != nil {
 		return x.Text
+	}
+	return ""
+}
+
+type ResetRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Note files to erase: "all", "notes" (the agent's notes), or "user" (notes about the user).
+	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// Lists what Reset would erase without erasing anything.
+	Preview       bool `protobuf:"varint,3,opt,name=preview,proto3" json:"preview,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetRequest) Reset() {
+	*x = ResetRequest{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetRequest) ProtoMessage() {}
+
+func (x *ResetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetRequest.ProtoReflect.Descriptor instead.
+func (*ResetRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ResetRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ResetRequest) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *ResetRequest) GetPreview() bool {
+	if x != nil {
+		return x.Preview
+	}
+	return false
+}
+
+// Note file that Reset erased, or would erase in a preview.
+type Erased struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Target string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Path   string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// File size in bytes and the number of entries it held before erasing.
+	Bytes         int64 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	Entries       int64 `protobuf:"varint,5,opt,name=entries,proto3" json:"entries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Erased) Reset() {
+	*x = Erased{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Erased) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Erased) ProtoMessage() {}
+
+func (x *Erased) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Erased.ProtoReflect.Descriptor instead.
+func (*Erased) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *Erased) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *Erased) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Erased) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Erased) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *Erased) GetEntries() int64 {
+	if x != nil {
+		return x.Entries
+	}
+	return 0
+}
+
+type ResetResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Erased []*Erased              `protobuf:"bytes,1,rep,name=erased,proto3" json:"erased,omitempty"`
+	// Human-readable result summary.
+	Message       string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResetResponse) Reset() {
+	*x = ResetResponse{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResetResponse) ProtoMessage() {}
+
+func (x *ResetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResetResponse.ProtoReflect.Descriptor instead.
+func (*ResetResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ResetResponse) GetErased() []*Erased {
+	if x != nil {
+		return x.Erased
+	}
+	return nil
+}
+
+func (x *ResetResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Setting of an external memory service, as a setup form shows it.
+type Field struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Key    string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	About  string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	Secret bool                   `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Indicates that the setting has a value.
+	Set bool `protobuf:"varint,5,opt,name=set,proto3" json:"set,omitempty"`
+	// Current value of a setting that is not secret.
+	Value         string `protobuf:"bytes,6,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Field) Reset() {
+	*x = Field{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Field) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Field) ProtoMessage() {}
+
+func (x *Field) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Field.ProtoReflect.Descriptor instead.
+func (*Field) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *Field) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *Field) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Field) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Field) GetSecret() bool {
+	if x != nil {
+		return x.Secret
+	}
+	return false
+}
+
+func (x *Field) GetSet() bool {
+	if x != nil {
+		return x.Set
+	}
+	return false
+}
+
+func (x *Field) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type SetupRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// External memory service to use alongside the built-in notes, or empty to use the built-in notes only.
+	Service string `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	// Values for the service's settings, keyed by setting key. Secret settings are stored as secrets.
+	Values        map[string]string `protobuf:"bytes,3,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetupRequest) Reset() {
+	*x = SetupRequest{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetupRequest) ProtoMessage() {}
+
+func (x *SetupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetupRequest.ProtoReflect.Descriptor instead.
+func (*SetupRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SetupRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetupRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *SetupRequest) GetValues() map[string]string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+type SetupResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Active external memory service after the change, or empty for built-in notes only.
+	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	// Titles of the settings the service still needs before it can run.
+	Missing []string `protobuf:"bytes,2,rep,name=missing,proto3" json:"missing,omitempty"`
+	// Program installed for the service during this call, or empty.
+	Installed string `protobuf:"bytes,3,opt,name=installed,proto3" json:"installed,omitempty"`
+	// Human-readable result summary.
+	Message       string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetupResponse) Reset() {
+	*x = SetupResponse{}
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetupResponse) ProtoMessage() {}
+
+func (x *SetupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_memory_v1_memory_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetupResponse.ProtoReflect.Descriptor instead.
+func (*SetupResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_memory_v1_memory_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SetupResponse) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *SetupResponse) GetMissing() []string {
+	if x != nil {
+		return x.Missing
+	}
+	return nil
+}
+
+func (x *SetupResponse) GetInstalled() string {
+	if x != nil {
+		return x.Installed
+	}
+	return ""
+}
+
+func (x *SetupResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
 	}
 	return ""
 }
@@ -1351,7 +1890,7 @@ const file_icebath_memory_v1_memory_proto_rawDesc = "" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x123\n" +
 	"\achanges\x18\x03 \x03(\v2\x19.icebath.memory.v1.ChangeR\achanges\x12\x16\n" +
 	"\x06origin\x18\x04 \x01(\tR\x06origin\x124\n" +
-	"\acreated\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\xbf\x01\n" +
+	"\acreated\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\xbb\x02\n" +
 	"\aService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1360,13 +1899,25 @@ const file_icebath_memory_v1_memory_proto_rawDesc = "" +
 	"\x05lacks\x18\x05 \x01(\tR\x05lacks\x12\x1a\n" +
 	"\bsettings\x18\x06 \x03(\tR\bsettings\x12\x14\n" +
 	"\x05tools\x18\a \x03(\tR\x05tools\x12\x18\n" +
-	"\aprogram\x18\b \x01(\tR\aprogram\"\xe7\x01\n" +
+	"\aprogram\x18\b \x01(\tR\aprogram\x12\x12\n" +
+	"\x04hint\x18\t \x01(\tR\x04hint\x120\n" +
+	"\x06fields\x18\n" +
+	" \x03(\v2\x18.icebath.memory.v1.FieldR\x06fields\x12\x16\n" +
+	"\x06active\x18\v \x01(\bR\x06active\x12\x1c\n" +
+	"\tinstalled\x18\f \x01(\bR\tinstalled\"]\n" +
+	"\x05Offer\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x10\n" +
+	"\x03off\x18\x03 \x01(\bR\x03off\x12\x18\n" +
+	"\ainstall\x18\x04 \x01(\tR\ainstall\"\xad\x02\n" +
 	"\rStateResponse\x123\n" +
 	"\atargets\x18\x01 \x03(\v2\x19.icebath.memory.v1.TargetR\atargets\x123\n" +
 	"\apending\x18\x02 \x03(\v2\x19.icebath.memory.v1.StagedR\apending\x126\n" +
 	"\bservices\x18\x03 \x03(\v2\x1a.icebath.memory.v1.ServiceR\bservices\x12\x18\n" +
 	"\aservice\x18\x04 \x01(\tR\aservice\x12\x1a\n" +
-	"\bapproval\x18\x05 \x01(\bR\bapproval\"R\n" +
+	"\bapproval\x18\x05 \x01(\bR\bapproval\x12\x12\n" +
+	"\x04tool\x18\x06 \x01(\bR\x04tool\x120\n" +
+	"\x06offers\x18\a \x03(\v2\x18.icebath.memory.v1.OfferR\x06offers\"R\n" +
 	"\n" +
 	"AddRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
@@ -1426,7 +1977,39 @@ const file_icebath_memory_v1_memory_proto_rawDesc = "" +
 	"\x0fEditNodeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text2\x9e\x06\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"Z\n" +
+	"\fResetRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x18\n" +
+	"\apreview\x18\x03 \x01(\bR\apreview\"z\n" +
+	"\x06Erased\x12\x16\n" +
+	"\x06target\x18\x01 \x01(\tR\x06target\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x14\n" +
+	"\x05bytes\x18\x04 \x01(\x03R\x05bytes\x12\x18\n" +
+	"\aentries\x18\x05 \x01(\x03R\aentries\"\\\n" +
+	"\rResetResponse\x121\n" +
+	"\x06erased\x18\x01 \x03(\v2\x19.icebath.memory.v1.ErasedR\x06erased\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x85\x01\n" +
+	"\x05Field\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\x12\x16\n" +
+	"\x06secret\x18\x04 \x01(\bR\x06secret\x12\x10\n" +
+	"\x03set\x18\x05 \x01(\bR\x03set\x12\x14\n" +
+	"\x05value\x18\x06 \x01(\tR\x05value\"\xc2\x01\n" +
+	"\fSetupRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12C\n" +
+	"\x06values\x18\x03 \x03(\v2+.icebath.memory.v1.SetupRequest.ValuesEntryR\x06values\x1a9\n" +
+	"\vValuesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"{\n" +
+	"\rSetupResponse\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x18\n" +
+	"\amissing\x18\x02 \x03(\tR\amissing\x12\x1c\n" +
+	"\tinstalled\x18\x03 \x01(\tR\tinstalled\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage2\xb6\a\n" +
 	"\rMemoryService\x12J\n" +
 	"\x05State\x12\x1f.icebath.memory.v1.StateRequest\x1a .icebath.memory.v1.StateResponse\x12G\n" +
 	"\x03Add\x12\x1d.icebath.memory.v1.AddRequest\x1a!.icebath.memory.v1.ChangeResponse\x12I\n" +
@@ -1438,7 +2021,9 @@ const file_icebath_memory_v1_memory_proto_rawDesc = "" +
 	"\x04Node\x12\x1e.icebath.memory.v1.NodeRequest\x1a\x1f.icebath.memory.v1.NodeResponse\x12Q\n" +
 	"\bEditNode\x12\".icebath.memory.v1.EditNodeRequest\x1a!.icebath.memory.v1.ChangeResponse\x12O\n" +
 	"\n" +
-	"DeleteNode\x12\x1e.icebath.memory.v1.NodeRequest\x1a!.icebath.memory.v1.ChangeResponseB\xce\x01\n" +
+	"DeleteNode\x12\x1e.icebath.memory.v1.NodeRequest\x1a!.icebath.memory.v1.ChangeResponse\x12J\n" +
+	"\x05Reset\x12\x1f.icebath.memory.v1.ResetRequest\x1a .icebath.memory.v1.ResetResponse\x12J\n" +
+	"\x05Setup\x12\x1f.icebath.memory.v1.SetupRequest\x1a .icebath.memory.v1.SetupResponseB\xce\x01\n" +
 	"\x15com.icebath.memory.v1B\vMemoryProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1;memoryv1\xa2\x02\x03IMX\xaa\x02\x11Icebath.Memory.V1\xca\x02\x11Icebath\\Memory\\V1\xe2\x02\x1dIcebath\\Memory\\V1\\GPBMetadata\xea\x02\x13Icebath::Memory::V1b\x06proto3"
 
 var (
@@ -1453,66 +2038,82 @@ func file_icebath_memory_v1_memory_proto_rawDescGZIP() []byte {
 	return file_icebath_memory_v1_memory_proto_rawDescData
 }
 
-var file_icebath_memory_v1_memory_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_icebath_memory_v1_memory_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_icebath_memory_v1_memory_proto_goTypes = []any{
 	(*StateRequest)(nil),          // 0: icebath.memory.v1.StateRequest
 	(*Target)(nil),                // 1: icebath.memory.v1.Target
 	(*Change)(nil),                // 2: icebath.memory.v1.Change
 	(*Staged)(nil),                // 3: icebath.memory.v1.Staged
 	(*Service)(nil),               // 4: icebath.memory.v1.Service
-	(*StateResponse)(nil),         // 5: icebath.memory.v1.StateResponse
-	(*AddRequest)(nil),            // 6: icebath.memory.v1.AddRequest
-	(*EditRequest)(nil),           // 7: icebath.memory.v1.EditRequest
-	(*RemoveRequest)(nil),         // 8: icebath.memory.v1.RemoveRequest
-	(*PendingRequest)(nil),        // 9: icebath.memory.v1.PendingRequest
-	(*ChangeResponse)(nil),        // 10: icebath.memory.v1.ChangeResponse
-	(*JourneyRequest)(nil),        // 11: icebath.memory.v1.JourneyRequest
-	(*Node)(nil),                  // 12: icebath.memory.v1.Node
-	(*Category)(nil),              // 13: icebath.memory.v1.Category
-	(*JourneyEvent)(nil),          // 14: icebath.memory.v1.JourneyEvent
-	(*JourneyResponse)(nil),       // 15: icebath.memory.v1.JourneyResponse
-	(*NodeRequest)(nil),           // 16: icebath.memory.v1.NodeRequest
-	(*NodeResponse)(nil),          // 17: icebath.memory.v1.NodeResponse
-	(*EditNodeRequest)(nil),       // 18: icebath.memory.v1.EditNodeRequest
-	(*timestamppb.Timestamp)(nil), // 19: google.protobuf.Timestamp
+	(*Offer)(nil),                 // 5: icebath.memory.v1.Offer
+	(*StateResponse)(nil),         // 6: icebath.memory.v1.StateResponse
+	(*AddRequest)(nil),            // 7: icebath.memory.v1.AddRequest
+	(*EditRequest)(nil),           // 8: icebath.memory.v1.EditRequest
+	(*RemoveRequest)(nil),         // 9: icebath.memory.v1.RemoveRequest
+	(*PendingRequest)(nil),        // 10: icebath.memory.v1.PendingRequest
+	(*ChangeResponse)(nil),        // 11: icebath.memory.v1.ChangeResponse
+	(*JourneyRequest)(nil),        // 12: icebath.memory.v1.JourneyRequest
+	(*Node)(nil),                  // 13: icebath.memory.v1.Node
+	(*Category)(nil),              // 14: icebath.memory.v1.Category
+	(*JourneyEvent)(nil),          // 15: icebath.memory.v1.JourneyEvent
+	(*JourneyResponse)(nil),       // 16: icebath.memory.v1.JourneyResponse
+	(*NodeRequest)(nil),           // 17: icebath.memory.v1.NodeRequest
+	(*NodeResponse)(nil),          // 18: icebath.memory.v1.NodeResponse
+	(*EditNodeRequest)(nil),       // 19: icebath.memory.v1.EditNodeRequest
+	(*ResetRequest)(nil),          // 20: icebath.memory.v1.ResetRequest
+	(*Erased)(nil),                // 21: icebath.memory.v1.Erased
+	(*ResetResponse)(nil),         // 22: icebath.memory.v1.ResetResponse
+	(*Field)(nil),                 // 23: icebath.memory.v1.Field
+	(*SetupRequest)(nil),          // 24: icebath.memory.v1.SetupRequest
+	(*SetupResponse)(nil),         // 25: icebath.memory.v1.SetupResponse
+	nil,                           // 26: icebath.memory.v1.SetupRequest.ValuesEntry
+	(*timestamppb.Timestamp)(nil), // 27: google.protobuf.Timestamp
 }
 var file_icebath_memory_v1_memory_proto_depIdxs = []int32{
-	19, // 0: icebath.memory.v1.Target.written:type_name -> google.protobuf.Timestamp
+	27, // 0: icebath.memory.v1.Target.written:type_name -> google.protobuf.Timestamp
 	2,  // 1: icebath.memory.v1.Staged.changes:type_name -> icebath.memory.v1.Change
-	19, // 2: icebath.memory.v1.Staged.created:type_name -> google.protobuf.Timestamp
-	1,  // 3: icebath.memory.v1.StateResponse.targets:type_name -> icebath.memory.v1.Target
-	3,  // 4: icebath.memory.v1.StateResponse.pending:type_name -> icebath.memory.v1.Staged
-	4,  // 5: icebath.memory.v1.StateResponse.services:type_name -> icebath.memory.v1.Service
-	19, // 6: icebath.memory.v1.Node.when:type_name -> google.protobuf.Timestamp
-	19, // 7: icebath.memory.v1.JourneyEvent.at:type_name -> google.protobuf.Timestamp
-	12, // 8: icebath.memory.v1.JourneyResponse.nodes:type_name -> icebath.memory.v1.Node
-	13, // 9: icebath.memory.v1.JourneyResponse.categories:type_name -> icebath.memory.v1.Category
-	14, // 10: icebath.memory.v1.JourneyResponse.events:type_name -> icebath.memory.v1.JourneyEvent
-	0,  // 11: icebath.memory.v1.MemoryService.State:input_type -> icebath.memory.v1.StateRequest
-	6,  // 12: icebath.memory.v1.MemoryService.Add:input_type -> icebath.memory.v1.AddRequest
-	7,  // 13: icebath.memory.v1.MemoryService.Edit:input_type -> icebath.memory.v1.EditRequest
-	8,  // 14: icebath.memory.v1.MemoryService.Remove:input_type -> icebath.memory.v1.RemoveRequest
-	9,  // 15: icebath.memory.v1.MemoryService.Approve:input_type -> icebath.memory.v1.PendingRequest
-	9,  // 16: icebath.memory.v1.MemoryService.Reject:input_type -> icebath.memory.v1.PendingRequest
-	11, // 17: icebath.memory.v1.MemoryService.Journey:input_type -> icebath.memory.v1.JourneyRequest
-	16, // 18: icebath.memory.v1.MemoryService.Node:input_type -> icebath.memory.v1.NodeRequest
-	18, // 19: icebath.memory.v1.MemoryService.EditNode:input_type -> icebath.memory.v1.EditNodeRequest
-	16, // 20: icebath.memory.v1.MemoryService.DeleteNode:input_type -> icebath.memory.v1.NodeRequest
-	5,  // 21: icebath.memory.v1.MemoryService.State:output_type -> icebath.memory.v1.StateResponse
-	10, // 22: icebath.memory.v1.MemoryService.Add:output_type -> icebath.memory.v1.ChangeResponse
-	10, // 23: icebath.memory.v1.MemoryService.Edit:output_type -> icebath.memory.v1.ChangeResponse
-	10, // 24: icebath.memory.v1.MemoryService.Remove:output_type -> icebath.memory.v1.ChangeResponse
-	10, // 25: icebath.memory.v1.MemoryService.Approve:output_type -> icebath.memory.v1.ChangeResponse
-	10, // 26: icebath.memory.v1.MemoryService.Reject:output_type -> icebath.memory.v1.ChangeResponse
-	15, // 27: icebath.memory.v1.MemoryService.Journey:output_type -> icebath.memory.v1.JourneyResponse
-	17, // 28: icebath.memory.v1.MemoryService.Node:output_type -> icebath.memory.v1.NodeResponse
-	10, // 29: icebath.memory.v1.MemoryService.EditNode:output_type -> icebath.memory.v1.ChangeResponse
-	10, // 30: icebath.memory.v1.MemoryService.DeleteNode:output_type -> icebath.memory.v1.ChangeResponse
-	21, // [21:31] is the sub-list for method output_type
-	11, // [11:21] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	27, // 2: icebath.memory.v1.Staged.created:type_name -> google.protobuf.Timestamp
+	23, // 3: icebath.memory.v1.Service.fields:type_name -> icebath.memory.v1.Field
+	1,  // 4: icebath.memory.v1.StateResponse.targets:type_name -> icebath.memory.v1.Target
+	3,  // 5: icebath.memory.v1.StateResponse.pending:type_name -> icebath.memory.v1.Staged
+	4,  // 6: icebath.memory.v1.StateResponse.services:type_name -> icebath.memory.v1.Service
+	5,  // 7: icebath.memory.v1.StateResponse.offers:type_name -> icebath.memory.v1.Offer
+	27, // 8: icebath.memory.v1.Node.when:type_name -> google.protobuf.Timestamp
+	27, // 9: icebath.memory.v1.JourneyEvent.at:type_name -> google.protobuf.Timestamp
+	13, // 10: icebath.memory.v1.JourneyResponse.nodes:type_name -> icebath.memory.v1.Node
+	14, // 11: icebath.memory.v1.JourneyResponse.categories:type_name -> icebath.memory.v1.Category
+	15, // 12: icebath.memory.v1.JourneyResponse.events:type_name -> icebath.memory.v1.JourneyEvent
+	21, // 13: icebath.memory.v1.ResetResponse.erased:type_name -> icebath.memory.v1.Erased
+	26, // 14: icebath.memory.v1.SetupRequest.values:type_name -> icebath.memory.v1.SetupRequest.ValuesEntry
+	0,  // 15: icebath.memory.v1.MemoryService.State:input_type -> icebath.memory.v1.StateRequest
+	7,  // 16: icebath.memory.v1.MemoryService.Add:input_type -> icebath.memory.v1.AddRequest
+	8,  // 17: icebath.memory.v1.MemoryService.Edit:input_type -> icebath.memory.v1.EditRequest
+	9,  // 18: icebath.memory.v1.MemoryService.Remove:input_type -> icebath.memory.v1.RemoveRequest
+	10, // 19: icebath.memory.v1.MemoryService.Approve:input_type -> icebath.memory.v1.PendingRequest
+	10, // 20: icebath.memory.v1.MemoryService.Reject:input_type -> icebath.memory.v1.PendingRequest
+	12, // 21: icebath.memory.v1.MemoryService.Journey:input_type -> icebath.memory.v1.JourneyRequest
+	17, // 22: icebath.memory.v1.MemoryService.Node:input_type -> icebath.memory.v1.NodeRequest
+	19, // 23: icebath.memory.v1.MemoryService.EditNode:input_type -> icebath.memory.v1.EditNodeRequest
+	17, // 24: icebath.memory.v1.MemoryService.DeleteNode:input_type -> icebath.memory.v1.NodeRequest
+	20, // 25: icebath.memory.v1.MemoryService.Reset:input_type -> icebath.memory.v1.ResetRequest
+	24, // 26: icebath.memory.v1.MemoryService.Setup:input_type -> icebath.memory.v1.SetupRequest
+	6,  // 27: icebath.memory.v1.MemoryService.State:output_type -> icebath.memory.v1.StateResponse
+	11, // 28: icebath.memory.v1.MemoryService.Add:output_type -> icebath.memory.v1.ChangeResponse
+	11, // 29: icebath.memory.v1.MemoryService.Edit:output_type -> icebath.memory.v1.ChangeResponse
+	11, // 30: icebath.memory.v1.MemoryService.Remove:output_type -> icebath.memory.v1.ChangeResponse
+	11, // 31: icebath.memory.v1.MemoryService.Approve:output_type -> icebath.memory.v1.ChangeResponse
+	11, // 32: icebath.memory.v1.MemoryService.Reject:output_type -> icebath.memory.v1.ChangeResponse
+	16, // 33: icebath.memory.v1.MemoryService.Journey:output_type -> icebath.memory.v1.JourneyResponse
+	18, // 34: icebath.memory.v1.MemoryService.Node:output_type -> icebath.memory.v1.NodeResponse
+	11, // 35: icebath.memory.v1.MemoryService.EditNode:output_type -> icebath.memory.v1.ChangeResponse
+	11, // 36: icebath.memory.v1.MemoryService.DeleteNode:output_type -> icebath.memory.v1.ChangeResponse
+	22, // 37: icebath.memory.v1.MemoryService.Reset:output_type -> icebath.memory.v1.ResetResponse
+	25, // 38: icebath.memory.v1.MemoryService.Setup:output_type -> icebath.memory.v1.SetupResponse
+	27, // [27:39] is the sub-list for method output_type
+	15, // [15:27] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_icebath_memory_v1_memory_proto_init() }
@@ -1526,7 +2127,7 @@ func file_icebath_memory_v1_memory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_memory_v1_memory_proto_rawDesc), len(file_icebath_memory_v1_memory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

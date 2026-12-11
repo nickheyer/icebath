@@ -146,6 +146,19 @@ let
         description = "Extra packages on server PATH for agent commands.";
       };
 
+      extraPythonPackages = mkOption {
+        type = types.functionTo (types.listOf types.package);
+        default = _: [ ];
+        defaultText = literalExpression "ps: [ ]";
+        description = ''
+          Python packages, as a function of the Python package set, added to the Python environment of the icebath package.
+          A Nix install never builds Python environments itself: each Python feature runs when this environment meets its
+          requirements, and is refused by name otherwise. With no packages, Python features build their environments as on
+          any other install.
+        '';
+        example = literalExpression "ps: [ ps.numpy ps.pillow ]";
+      };
+
       restart = mkOption {
         type = types.str;
         default = "always";
@@ -182,6 +195,30 @@ let
     ];
 
   portOf = address: builtins.fromJSON (lib.last (lib.splitString ":" address));
+
+  # Whether cfg.package is built from package.nix with callPackage, so extraPythonPackages can be added to it.
+  takesPython = cfg: cfg.package ? override && lib.functionArgs cfg.package.override ? extraPythonPackages;
+
+  # The package the modules run: cfg.package with the module's extraPythonPackages added to the Python packages it already carries.
+  effectivePackage =
+    cfg:
+    if takesPython cfg then
+      cfg.package.override (prev: {
+        extraPythonPackages = ps: (prev.extraPythonPackages or (_: [ ])) ps ++ cfg.extraPythonPackages ps;
+      })
+    else
+      cfg.package;
+
+  # Assertion that a package which cannot carry extraPythonPackages is not given any.
+  pythonAssertion =
+    { cfg, pkgs }:
+    {
+      assertion = cfg.extraPythonPackages (cfg.package.passthru.python or pkgs.python3).pkgs == [ ] || takesPython cfg;
+      message = ''
+        services.icebath.extraPythonPackages needs services.icebath.package to be icebath's package.nix built with callPackage,
+        so the Python packages can be added to its Python environment.
+      '';
+    };
 
   mkManaged =
     {
@@ -341,9 +378,11 @@ in
   inherit
     deepConfigType
     declaredSettings
+    effectivePackage
     mkManaged
     mkStateScript
     portOf
+    pythonAssertion
     sharedOptions
     ;
 }

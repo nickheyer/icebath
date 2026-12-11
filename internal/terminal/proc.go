@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -28,7 +30,21 @@ type HostProc struct {
 	// Recorded process group ID and leader start timestamp.
 	pgid      int
 	pgidStart int64
+	// Transient systemd scope the command runs in, or empty.
+	unit string
+	// File on the far side of a backend's exec channel holding the remote shell's pid, or empty.
+	pidfile string
 }
+
+// Recorded notes the file where the command's remote shell records its pid (RecordExecGroup), so a kill can reach it there.
+func (p *HostProc) Recorded(pidfile string) { p.pidfile = pidfile }
+
+// Pidfile returns the file holding the command's remote shell pid, or "".
+func (p *HostProc) Pidfile() string { return p.pidfile }
+
+// Scoped records the transient systemd scope the process runs in, stopped after its group is killed so a double-forked descendant
+// reparented to init still dies with its cgroup.
+func (p *HostProc) Scoped(unit string) { p.unit = unit }
 
 // Start launches cmd with merged stdout/stderr and optional stdin text.
 func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) {
@@ -62,6 +78,22 @@ func Start(cmd *exec.Cmd, stdin *string) (*HostProc, error) {
 		stdinR.Close()
 		p.feed(stdinW, *stdin)
 	}
+	go func() {
+		defer close(p.done)
+		p.code = exitCode(cmd, cmd.Wait())
+	}()
+	return p, nil
+}
+
+// StartTo launches cmd with stdout and stderr written to out and stdin empty. The caller closes its copy of out once StartTo returns;
+// the process has no output pipe, so Output returns nil.
+func StartTo(cmd *exec.Cmd, out *os.File) (*HostProc, error) {
+	cmd.Stdout, cmd.Stderr = out, out
+	proc.HideWindow(cmd)
+	if err := launch(cmd); err != nil {
+		return nil, err
+	}
+	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
 	go func() {
 		defer close(p.done)
 		p.code = exitCode(cmd, cmd.Wait())
@@ -110,6 +142,9 @@ func exitCode(cmd *exec.Cmd, err error) int {
 	}
 	return 0
 }
+
+// Done is closed when the process exits.
+func (p *HostProc) Done() <-chan struct{} { return p.done }
 
 func (p *HostProc) Poll() (int, bool) {
 	select {
@@ -201,11 +236,17 @@ func (p *HostProc) KillTree() {
 	if err := killTree(p); err != nil {
 		p.Kill()
 	}
+	if p.unit != "" && !stopUnit(p.unit) {
+		log.Debug().Str("unit", p.unit).Msg("Foreground scope could not be stopped, so its survivors may outlive the command")
+	}
 }
 
-// ForceKill immediately terminates the process tree without grace.
+// ForceKill immediately terminates the process tree without grace, and its scope without waiting, since icebath exits next.
 func (p *HostProc) ForceKill() {
 	forceKillTree(p)
+	if p.unit != "" {
+		stopUnitAsync(p.unit, "SIGKILL")
+	}
 }
 
 // HostProcs implements Runner Kill, ForceKill, and Finish for local HostProc instances.
@@ -280,6 +321,9 @@ func call(run func() (string, int)) (output string, code int, ok bool) {
 
 func (p *FuncProc) Output() *os.File { return p.out }
 func (p *FuncProc) Pid() int         { return p.pid }
+
+// Done is closed when the backend call returns.
+func (p *FuncProc) Done() <-chan struct{} { return p.done }
 
 func (p *FuncProc) Poll() (int, bool) {
 	select {

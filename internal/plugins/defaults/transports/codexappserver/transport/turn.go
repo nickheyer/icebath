@@ -271,6 +271,10 @@ func (p *pass) open(ctx context.Context, o opening) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				// The crash stopped the app server, so a fresh thread on it cannot start either.
+				if _, crashed := errors.AsType[*transport.CrashError](err); crashed {
+					return p.refused("resume session thread", err)
+				}
 				if p.fallback(&o, &retried, err) {
 					told = true
 					continue

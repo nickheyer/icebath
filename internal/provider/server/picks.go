@@ -22,6 +22,8 @@ func (s *service) Guard(ctx context.Context, request *providerv1.GuardRequest) (
 		return nil, err
 	}
 	viewed, _ := s.credentials.View(instance, strings.TrimSpace(request.GetModel()), "", nil)
+	// Guard the ID SetPrimary stores, so the confirmation token matches it.
+	viewed.Route.Model = s.models.ListedID(ctx, cfg, viewed.Route)
 	g := s.models.Guards(ctx, cfg, models.Pick{Route: viewed.Route, Held: int(request.GetHeld()), From: strings.TrimSpace(request.GetFrom())})
 	out := &providerv1.GuardResponse{Token: g.Token, Lasting: g.Lasting(), Never: len(g.Never()) > 0}
 	if len(g.Warnings) == 0 {

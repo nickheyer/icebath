@@ -49,7 +49,7 @@ func (c callbacks) Hooks(cfg *config.Config) []hooks.Hook {
 					}
 					session, _ := fields["session_id"].(string)
 					var result protocolv1.HookResult
-					if err := guest.Call(ctx, kind, item.Key, &protocolv1.HookRun{Point: event.Point(), Session: session, Event: payload}, &result,
+					if err := guest.Call(extensions.ForSession(ctx, session), kind, item.Key, &protocolv1.HookRun{Point: event.Point(), Session: session, Event: payload}, &result,
 						0); err != nil {
 						return nil, err
 					}

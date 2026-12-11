@@ -156,6 +156,9 @@ type Result struct {
 	Retryable bool `json:"retryable,omitempty"`
 	// Timeout is the execution limit in seconds when timed out.
 	Timeout int64 `json:"timeout,omitempty"`
+	// Tools lists the first tool calls of a settled reply for its turn.tools record, and Omitted counts the calls past them.
+	Tools   []ToolUse `json:"tools,omitempty"`
+	Omitted int       `json:"omitted,omitempty"`
 }
 
 // Task represents a persisted room reply task record.

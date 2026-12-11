@@ -47,6 +47,8 @@ type store struct {
 	mode string
 	// Latched error when file replacement, structural corruption, or missing WAL is detected, blocking further writes.
 	halted error
+	// Backoff between attempts to open a database file that failed to open.
+	opening openBackoff
 	// True while search indexes are out of sync after corruption so queries fall back to scanning.
 	stale   atomic.Bool
 	trigram atomic.Bool

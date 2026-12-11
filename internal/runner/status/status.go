@@ -44,10 +44,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		runs.Mark = status.Warn
 	}
 	schedules := status.Row{Label: "Schedules", Value: "Owned by this process", Mark: status.Good}
-	switch {
+	switch blocked := r.runner.Blocked(profile); {
 	case r.runner.Claimed(profile):
+	case blocked != "":
+		schedules.Value, schedules.Mark, schedules.Notes = "Cannot run in this process", status.Bad, []string{blocked}
 	case r.runner.Served(profile):
-		schedules.Value = "Owned by another icebath process on this machine"
+		// The holder may run in a container or on another host sharing the folder, or the lock may only be unreadable here.
+		schedules.Value = "Owned by another icebath process"
+		if pid, ok := r.runner.Owner(profile); ok {
+			schedules.Value = "Owned by icebath process " + strconv.Itoa(pid) + " on this machine"
+		}
 	default:
 		schedules.Value, schedules.Mark = "Not running", status.Warn
 		schedules.Notes = []string{"The " + profile + " profile's scheduled jobs, loops and webhooks are not running. Open icebath on the " +
@@ -76,7 +82,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	if ask.Depth == status.Brief {
 		rows := []status.Row{runs, services}
-		if schedules.Mark == status.Warn {
+		if schedules.Mark == status.Warn || schedules.Mark == status.Bad {
 			rows = append(rows, schedules)
 		}
 		return []status.Section{{Name: status.Automation, Rows: rows}}

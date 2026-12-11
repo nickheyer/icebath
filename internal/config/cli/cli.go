@@ -39,9 +39,9 @@ var (
 		[]string{"icebath config get agent.model", "icebath config get terminal.backend", "icebath config get skills.config --json"}}
 	usageSet = usage{"Usage: icebath config set <key> <value>",
 		[]string{"icebath config set agent.model vendor/model-a", "icebath config set terminal.backend docker",
-			"icebath config set OPENROUTER_API_KEY sk-or-..."}}
+			"icebath config set ACME_API_KEY key-value"}}
 	usageUnset = usage{"Usage: icebath config unset <key>",
-		[]string{"icebath config unset agent.model", "icebath config unset terminal.backend", "icebath config unset OPENROUTER_API_KEY"}}
+		[]string{"icebath config unset agent.model", "icebath config unset terminal.backend", "icebath config unset ACME_API_KEY"}}
 )
 
 // exit prints usage and examples, then exits with status 1.
@@ -184,9 +184,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		&cobra.Command{
 			Use:   "set [key] [value]",
 			Short: "Change a setting or save an API key",
-			Long: "Saves a setting value to the settings file, or saves uppercase keys such as OPENROUTER_API_KEY to the keys file. " +
+			Long: "Saves a setting value to the settings file, or saves uppercase keys such as ACME_API_KEY to the keys file. " +
 				"Durations accept formats like 30s, 5m, or 2h.",
-			Example: "  icebath config set terminal.backend docker\n  icebath config set terminal.timeout 5m\n  icebath config set OPENROUTER_API_KEY sk-or-...",
+			Example: "  icebath config set terminal.backend docker\n  icebath config set terminal.timeout 5m\n  icebath config set ACME_API_KEY key-value",
 			Args:    cobra.MaximumNArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				c := cli.NewConsole(cmd)
@@ -211,7 +211,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			Use:     "unset [key]",
 			Short:   "Reset a setting or remove a saved API key",
 			Long:    "Removes a saved setting value to restore its default, or removes uppercase keys from the keys file.",
-			Example: "  icebath config unset agent.model\n  icebath config unset OPENROUTER_API_KEY",
+			Example: "  icebath config unset agent.model\n  icebath config unset ACME_API_KEY",
 			Args:    cobra.MaximumNArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				c := cli.NewConsole(cmd)

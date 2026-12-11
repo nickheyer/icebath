@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -70,4 +71,25 @@ func imageCosts(data map[string]any) map[string]int {
 		}
 	}
 	return costs
+}
+
+// ImageTypes returns the image MIME types the server behind route decodes: the route kind's own list, or, for a route of another kind
+// (such as a custom provider) whose address serves a detected local runtime, that runtime's list. It returns nil when neither states one,
+// so the caller's default applies. A server that silently drops an image format it cannot decode then still receives only formats it reads.
+func (m *Models) ImageTypes(cfg *config.Config, route provider.Route) []string {
+	if spec := m.Spec(route); len(spec.ImageTypes) > 0 {
+		return slices.Clone(spec.ImageTypes)
+	}
+	if instance, ok := m.providers.Instance(cfg, route.Provider); ok && len(instance.Spec.ImageTypes) > 0 {
+		return slices.Clone(instance.Spec.ImageTypes)
+	}
+	if strings.TrimSpace(route.BaseURL) == "" {
+		return nil
+	}
+	if kind := m.Kind(route.BaseURL); kind != "" && kind != route.Spec {
+		if spec, ok := m.providers.Spec(kind); ok && len(spec.ImageTypes) > 0 {
+			return slices.Clone(spec.ImageTypes)
+		}
+	}
+	return nil
 }

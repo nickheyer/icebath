@@ -13,7 +13,7 @@ import (
 var authors = map[string]string{room.KindMessage: room.ActorUser, room.KindReply: room.ActorMember, room.KindStart: room.ActorHost,
 	room.KindSettlement: room.ActorHost, room.KindFailure: room.ActorHost, room.KindCancellation: room.ActorHost,
 	room.KindDeferral: room.ActorHost, room.KindHalt: room.ActorHost, room.KindActivity: room.ActorHost,
-	room.KindContinuation: room.ActorHost, room.KindRouted: room.ActorHost, room.KindAssignment: room.ActorHost,
+	room.KindContinuation: room.ActorHost, room.KindRouted: room.ActorHost, room.KindAssignment: room.ActorHost, room.KindTools: room.ActorHost,
 	room.KindOutage: room.ActorHost, room.KindCreation: room.ActorSystem, room.KindRenaming: room.ActorSystem,
 	room.KindDisbanding: room.ActorSystem, room.KindSettings: room.ActorSystem, room.KindMembers: room.ActorSystem,
 	room.KindClaim: room.ActorSystem, room.KindLoss: room.ActorSystem}

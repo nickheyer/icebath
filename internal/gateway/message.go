@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"time"
+	"unicode/utf8"
 )
 
 // Chat kind identifiers recorded in session metadata.
@@ -80,6 +81,8 @@ type File struct {
 	Path string
 	// Optional caption text attached to the file.
 	Caption string
+	// Replied marks an incoming attachment taken from the message being replied to rather than sent with this one.
+	Replied bool
 }
 
 // Quote represents the target message of a reply.
@@ -89,6 +92,9 @@ type Quote struct {
 	Text string
 	// True if the quoted message was sent by this bot.
 	Own bool
+	// Scheduled marks a quoted message a scheduled delivery posted: a past report the reply refers to, not a new instruction. The
+	// gateway sets it from what its deliveries posted.
+	Scheduled bool
 }
 
 // Press represents an interactive button press on a bot message.
@@ -138,9 +144,47 @@ type Message struct {
 	Reaction *Reaction
 	// Message timestamp (defaults to arrival time if omitted by the platform).
 	Time time.Time
+	// Agent profile the transport routed this message to, such as a relay connector serving several agents from one link. It is
+	// honored before profile route rules; empty leaves routing to the rules.
+	Profile string
+	// Name the transport gave a thread it created for this message. The thread's title then follows the session title like a thread
+	// the gateway created.
+	Titled string
+	// Read-only messages surrounding this one, oldest first, attached by the transport for reference: they are recorded as chat
+	// context and never answered.
+	Context []Message
+	// Taken, when set, is called once: with nil when the message reached its session or was dropped for good, or with the error that
+	// kept it from its session. A transport that redelivers unacknowledged messages acknowledges only the ones taken.
+	Taken func(error)
+	// Redelivers is true when the transport answers its chat app only after Taken reports, so a delivery refused as retryable
+	// (ErrUnavailable) is delivered again by the chat app instead of being refused in the chat (parked.go).
+	Redelivers bool
 
 	// True when the user opened the chat without sending text, preparing the session silently (Link.Opened).
 	opening bool
+	// Attachments already downloaded and their download problems, set when the spoken mention check or a parked voice note fetched
+	// them, so the turn does not download them again (nil until then).
+	taken    []File
+	problems []string
+	// Voice transcripts keyed by downloaded path, set when the spoken mention check transcribed them, so the turn reuses them.
+	heard map[string]hearing
+	// IDs of the messages batched into this one after it (Link.burst), so whether a reply is expected answers for all of them.
+	merged []string
+	// True for a message icebath injected itself (Gateway.Inject), which a chat mute never drops (mute.go), and by names who sent it.
+	injected bool
+	by       string
+	// The burst the lane held when this stop or reset arrived behind it: an accepted stop or reset drops it, anything else hands it
+	// back to the lane ahead of what follows (burst.go). Nil for other messages.
+	held *heldBurst
+}
+
+// take calls the Taken callback once with err, if the transport set one.
+func (m *Message) take(err error) {
+	if m.Taken != nil {
+		taken := m.Taken
+		m.Taken = nil
+		taken(err)
+	}
 }
 
 // Reaction represents an emoji reaction added to or removed from a message.
@@ -197,6 +241,9 @@ type Outgoing struct {
 	To Person
 	// Select-menu choices used instead of Buttons when choices exceed button limits on platforms with Lists.
 	List []Button
+	// Person whose message or command a prompt in a shared chat answers; platforms that restrict prompt buttons let only them and
+	// admins press it. Empty outside prompts and in direct chats.
+	Asker Person
 }
 
 // Mention maps a @mention substring in Text to a chat participant.
@@ -399,6 +446,8 @@ type Command struct {
 	Help    string
 	// Steers marks commands that control active session work (restricted to authorized users in shared chats).
 	Steers bool
+	// Skill marks a command that loads a skill or skill bundle, which a size-limited menu describes more briefly.
+	Skill bool
 }
 
 // Webhook is implemented by connections that receive inbound HTTP callbacks mounted on the gateway API server.
@@ -429,4 +478,77 @@ type Worker interface {
 // Roomless is an optional Caller interface indicating an embedded connection has no voice-room support.
 type Roomless interface {
 	Roomless() bool
+}
+
+// Expecter is implemented by connections that know whether an incoming message needs a reply. known false lets the agent stay
+// silent on that message; known true counts it as addressed to the bot; unknown leaves the chat's own silence rule in charge.
+type Expecter interface {
+	ReplyExpected(chat Chat, id string) (expected, known bool)
+}
+
+// Introducer is implemented by connections that add a session-stable identity line to the instructions of a chat, such as the bot's
+// own handle in a group, or return empty to add nothing.
+type Introducer interface {
+	Introduce(chat Chat) string
+}
+
+// Triggered is implemented by connections whose tools act on a chat message by its ID, such as replying to, reacting to or pinning it.
+// Triggering returns a note that names the message a reply answers, which the agent reads with that message only and the transcript
+// never keeps, or empty when the tools are not offered.
+type Triggered interface {
+	Triggering(chat Chat, id string) string
+}
+
+// Holder is implemented by connections that buffer inbound messages before dispatching them (albums, bursts, pastes), so the
+// gateway knows input is still on its way before it lets a profile stop, move or restart.
+type Holder interface {
+	Holding() bool
+}
+
+// Dormant is implemented by connections that can quiet themselves for a machine suspend without closing, such as a relay connector
+// that has the far side buffer inbound messages while the machine sleeps and replays them when the link redials on wake.
+type Dormant interface {
+	// GoDormant asks the far side to buffer and closes the socket while keeping the redial armed. False means nothing is buffered and
+	// the connection stays connected and serving, so the caller must not suspend.
+	GoDormant(ctx context.Context) bool
+	// HoldRedial parks the redial until ReleaseRedial or a cap; it must precede GoDormant, whose close arms the redial. False means the
+	// hold did not take, so a suspend would be unprotected.
+	HoldRedial() bool
+	// ReleaseRedial lets the redial run again, for a suspend that did not land.
+	ReleaseRedial() bool
+}
+
+// Fit is a connection's message limit and choice capabilities for one chat.
+type Fit struct {
+	// Limit is measured by Measure (runes when Measure is nil); 0 means unlimited.
+	Limit   int
+	Measure func(text string) int
+	// Buttons, MostButtons and Lists mean what they mean on Platform.
+	Buttons     bool
+	MostButtons int
+	Lists       bool
+}
+
+// Fitted is implemented by connections whose limit and choices differ per chat, such as a relay connector fronting several chat
+// apps. Its answer takes precedence over the Platform's for that chat.
+type Fitted interface {
+	Fits(chat Chat) (Fit, bool)
+}
+
+// fit returns the message limit, measure and choices for chat: the connection's own answer when it is Fitted, else the Platform's
+// for the link's profile.
+func (l *Link) fit(chat Chat) Fit {
+	if conn, err := l.connection(); err == nil {
+		if fitted, ok := conn.(Fitted); ok {
+			if own, ok := fitted.Fits(chat); ok {
+				if own.Measure == nil {
+					own.Measure = utf8.RuneCountInString
+				}
+				return own
+			}
+		}
+	}
+	fit := Fit{Limit: l.Platform.limit(l.Config), Measure: l.Platform.measure}
+	fit.Buttons, fit.MostButtons, fit.Lists = l.Platform.choices(l.Config)
+	return fit
 }

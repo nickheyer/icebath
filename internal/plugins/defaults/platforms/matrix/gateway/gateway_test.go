@@ -115,7 +115,7 @@ func TestMatrix(t *testing.T) {
 	t.Cleanup(server.CloseClientConnections)
 	cfg := gatewaytest.Config(t, matrixconfig.Register, map[string]any{matrixconfig.Homeserver: server.URL,
 		matrixconfig.UserID: "@ice:example.org", matrixconfig.AccessToken: "TOKEN", matrixconfig.AutoJoin: true})
-	platform := gatewaytest.Platform(t, Register)
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	if !platform.Ready(cfg) {
 		t.Fatal("expected platform to be ready with homeserver, user ID, and access token")
 	}
@@ -187,7 +187,7 @@ func TestMatrixTokenRefused(t *testing.T) {
 	defer server.Close()
 	cfg := gatewaytest.Config(t, matrixconfig.Register, map[string]any{matrixconfig.Homeserver: server.URL,
 		matrixconfig.UserID: "@ice:example.org", matrixconfig.AccessToken: "OTHER"})
-	platform := gatewaytest.Platform(t, Register)
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "access token") {
 		t.Errorf("expected invalid access token error, got %v", err)
@@ -195,7 +195,7 @@ func TestMatrixTokenRefused(t *testing.T) {
 }
 
 func TestMatrixAddresses(t *testing.T) {
-	platform := gatewaytest.Platform(t, Register)
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	for address, want := range map[string]gateway.Chat{"!room:example.org": {ID: "!room:example.org"},
 		"!room:example.org:$event": {ID: "!room:example.org", Thread: "$event"}, " !room:example.org:8448 ": {ID: "!room:example.org:8448"}} {
 		if got := platform.Address(address); got != want {

@@ -207,6 +207,14 @@ type Extensions struct {
 	wg     sync.WaitGroup
 	// Wakes the background update and idle-sweep loop.
 	roused chan struct{}
+	// Cards and messages extensions posted, and the events they broadcast to clients.
+	cards      cardBook
+	posts      postBook
+	broadcasts broadcasts
+	// Idle task runs this process started.
+	idle idleRuns
+	// Manifests read at catalog pins for presence checks.
+	pins pins
 }
 
 type guestKey struct{ profile, name string }
@@ -221,7 +229,7 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 		busy: map[string]int{}, askers: map[*config.Config]int{}, listeners: map[int]func(profile string){}, ctx: ctx, cancel: cancel,
 		roused: make(chan struct{}, 1)}
 	h.Registry.host = h
-	h.Registry.Register(Parts{Take: own})
+	h.Registry.Register(Parts{Take: own, Serve: h.hosted()})
 	cfg.Register(sections{host: h})
 	// Withhold private extension variables from child commands.
 	tm.Register(&keeper{host: h, last: map[string]map[string][]string{}})

@@ -19,7 +19,7 @@ func (s sections) Sources(ctx context.Context, env *prompt.Env) ([]prompt.Source
 	quiet := *env
 	quiet.Note, quiet.Flagged = nil, nil
 	var out []prompt.Source
-	if env.Cwd != "" {
+	if env.Cwd != "" && !hosted(env.Config) {
 		cwd := fsx.Resolved(env.Cwd)
 		root := gitRoot(cwd)
 		won := false

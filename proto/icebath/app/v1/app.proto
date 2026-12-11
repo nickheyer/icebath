@@ -6,6 +6,20 @@ package icebath.app.v1;
 service AppService {
   // Returns custom color themes from the profile's skins directory.
   rpc Skins(SkinsRequest) returns (SkinsResponse);
+  // Streams the profile's skin files once at the start and again each time a skin file is added, changed or removed, so every
+  // window repaints when one window or an editor changes a style.
+  rpc WatchSkins(WatchSkinsRequest) returns (stream SkinsResponse);
+  // Lists every style the profile can wear: the built-in styles, the profile's own style files and the styles bundled by enabled
+  // extensions, marking the active one.
+  rpc Styles(StylesRequest) returns (StylesResponse);
+  // Makes a style the profile's active style after checking that the profile can wear it.
+  rpc Wear(WearRequest) returns (WearResponse);
+  // Sets one color of a style. A profile style file is edited in place and keeps everything else it holds; a built-in or
+  // extension style is first copied into an editable profile style named "<style>-custom", which becomes the active style.
+  rpc Paint(PaintRequest) returns (PaintResponse);
+  // Returns the startup tips and the example prompts of an empty message box in the caller's language, optionally only the tips that
+  // hold outside the terminal window.
+  rpc Tips(TipsRequest) returns (TipsResponse);
 }
 
 message SkinsRequest {
@@ -23,4 +37,97 @@ message Skin {
 
 message SkinsResponse {
   repeated Skin skins = 1;
+  // Content tag of the profile's skin files: 16 hex digits of a SHA-256 over each file's name and contents in name order, empty when
+  // the profile has none. The hello answer carries it without the files, so a reconnecting client tells an unchanged set apart.
+  string etag = 2;
+}
+
+message WatchSkinsRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Content tag the client already holds; the stream skips its first answer when the files still match it.
+  string etag = 2;
+}
+
+// Where a style comes from.
+enum StyleSource {
+  STYLE_SOURCE_UNSPECIFIED = 0;
+  // Style built into icebath.
+  STYLE_SOURCE_BUILTIN = 1;
+  // Style file in the profile's styles folder.
+  STYLE_SOURCE_PROFILE = 2;
+  // Style bundled by an enabled extension.
+  STYLE_SOURCE_EXTENSION = 3;
+}
+
+// One style a profile can wear.
+message Style {
+  // Lowercase style name, the value the theme style setting takes.
+  string name = 1;
+  StyleSource source = 2;
+  // Description from the style file; empty for built-in styles, whose descriptions the terminal app holds.
+  string about = 3;
+  // Extension that bundles the style; set only for extension styles.
+  string extension = 4;
+  // True for the profile's active style.
+  bool active = 5;
+  // Profile file that holds the style, relative to the profile folder; set only for profile styles.
+  string file = 6;
+}
+
+message StylesRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+}
+
+message StylesResponse {
+  // Built-in styles first, then profile styles, then extension styles, each group in name order. A profile style hides an extension
+  // style of the same name.
+  repeated Style styles = 1;
+  // Name of the active style.
+  string active = 2;
+}
+
+message WearRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Style to wear, matched without regard to case.
+  string name = 2;
+}
+
+message WearResponse {
+  // Lowercase name of the style the profile wears now.
+  string name = 1;
+}
+
+message PaintRequest {
+  // Profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Style to change; the active style when empty.
+  string style = 2;
+  // Color key under colors in a style file, for example "accent" or "text_dim".
+  string part = 3;
+  // New color as #rrggbb.
+  string color = 4;
+}
+
+message PaintResponse {
+  // Name of the style that holds the new color.
+  string style = 1;
+  // Style file written, relative to the profile folder.
+  string file = 2;
+  // True when the color went into a new or existing "<style>-custom" copy, which became the active style.
+  bool forked = 3;
+}
+
+message TipsRequest {
+  // Leave out the tips about what only the terminal window has, such as its keys, layout and styles, for a client without them.
+  bool chat = 1;
+}
+
+message TipsResponse {
+  // Short tips about icebath's features, in catalog order.
+  repeated string tips = 1;
+  // Example prompts for an empty message box, in catalog order.
+  repeated string placeholders = 2;
 }

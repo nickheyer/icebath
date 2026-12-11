@@ -26,6 +26,11 @@ func Register(host *status.Status) {
 // Sections returns the full settings status report: config sources and non-default settings grouped by section, with secrets redacted.
 func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
+		// Even the brief report says why a profile a plugin runs elsewhere shows every key as not set.
+		if away := ask.Config.Away(); away != nil {
+			return []status.Section{{Name: status.Settings, Rows: []status.Row{{Label: ".env", Value: "Not read on this host", Mark: status.Warn,
+				Notes: []string{away.Keys()}}}}}
+		}
 		return nil
 	}
 	cfg := ask.Config
@@ -40,7 +45,10 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		files.Rows = append(files.Rows, status.Row{Label: "Remote Config", Value: remote})
 	}
 	env := status.Row{Label: ".env", Mark: status.Off}
-	if variables := cfg.Dotenv(); len(variables) > 0 {
+	if away := cfg.Away(); away != nil {
+		// A plugin runs this profile elsewhere, so its keys show as not set here; the line says why.
+		env = status.Row{Label: ".env", Value: "Not read on this host", Mark: status.Warn, Notes: []string{away.Keys()}}
+	} else if variables := cfg.Dotenv(); len(variables) > 0 {
 		env = status.Row{Label: ".env", Value: strs.Count(len(variables), "variable") + " in " + cfg.EnvPath()}
 	}
 	files.Rows = append(files.Rows, env)

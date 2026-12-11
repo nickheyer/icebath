@@ -13,8 +13,11 @@ import (
 // Usage string for the /system slash command.
 const usage = "[all|deep] [section] | dump [keys]"
 
-// Platform identifier for the local terminal UI, where partial secret characters are shown.
-const app = "tui"
+// here reports whether call comes from the terminal app or an interactive shell session, where partial secret characters are shown on
+// the person's own screen instead of in a chat.
+func here(call *slash.Call) bool {
+	return call.Platform == "tui" || call.Platform == "cli"
+}
 
 type commands struct {
 	status *status.Status
@@ -64,7 +67,7 @@ func (c commands) system(ctx context.Context, call *slash.Call) (string, error) 
 		depth = max(depth, status.Full)
 	}
 	form := status.Set
-	if call.Platform == app {
+	if here(call) {
 		form = status.Ends
 	}
 	report := c.status.Report(ctx, call.Config, depth, form, section)
@@ -92,7 +95,7 @@ func (c commands) dump(ctx context.Context, call *slash.Call, given slash.Given)
 		}
 		keys = true
 	}
-	if keys && call.Platform != app {
+	if keys && !here(call) {
 		return slash.Answered("", given.Wrong("Partial keys are only shown in the terminal app. Run /system dump to show each key as set."))
 	}
 	said := "Paste this when asking for help. Keys and passwords only show as set, and other detected secrets are masked."

@@ -504,7 +504,12 @@ func facts(a *gatewayv1.App) []render.Fact {
 	if at := a.GetSince(); at != nil {
 		since = strs.Relative(at.AsTime())
 	}
-	return []render.Fact{{Label: "Account", Value: a.GetAccount()}, {Label: "Since", Value: since}}
+	out := []render.Fact{{Label: "Account", Value: a.GetAccount()}, {Label: "Since", Value: since}}
+	// The address to enter in the app's console, for an app that receives webhooks.
+	if webhook := a.GetWebhook(); webhook != "" {
+		out = append(out, render.Fact{Label: "Webhook address", Value: webhook})
+	}
+	return out
 }
 
 // hints returns the footer action hints for the selected app.

@@ -117,6 +117,7 @@ func (a *API) capabilities(w http.ResponseWriter, _ *http.Request, cfg *config.C
 		endpoints[served.Name] = map[string]any{"method": served.Method, "path": served.Path}
 	}
 	has := func(name string) bool { _, ok := endpoints[name]; return ok }
+	_, bots := a.botChats()
 	Write(w, http.StatusOK, map[string]any{
 		"object": "icebath.api_server.capabilities", "platform": product, "version": provider.Version(), "model": modelName(cfg),
 		"profile": cfg.Profile(),
@@ -139,6 +140,8 @@ func (a *API) capabilities(w http.ResponseWriter, _ *http.Request, cfg *config.C
 			"cors":            len(cfg.GetStringSlice(apiconfig.CORSOrigins)) > 0,
 			"admin_config_rw": false, "memory_write_api": false, "audio_api": false, "realtime_voice": false,
 			"session_continuity_header": sessionHeader, "session_key_header": keyHeader,
+			"bot_chat_delivery": bots, "turn_author": true, "runs_owner_scope": true,
+			"responses_idempotency": map[string]any{"supported": true, "durable": true, "retention_seconds": int64(replayKept.Seconds())},
 		},
 		"endpoints": endpoints,
 	})

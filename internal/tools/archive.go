@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
@@ -60,10 +61,24 @@ func ArchivePointer(content string) bool {
 	return strings.Contains(content, pointerLead) && utf8.RuneCountInString(content) < pointerLine && archivePointer.MatchString(content)
 }
 
-// ArchivePruned saves the original text of each modified tool result to disk and updates the pruned message to point to it.
-// Results that are unchanged, already pointed, or read from an existing archive skip archiving; failed writes revert to the full original.
-// Returns the updated messages, written paths, and revert count.
+// ArchivePruned archives pruned originals for a session that reads host files; see ArchiveOriginals.
 func ArchivePruned(cfg *config.Config, session string, original, pruned []*sessionsv1.Message) ([]*sessionsv1.Message, []string, int) {
+	return ArchiveOriginals(&Env{Config: cfg}, session, original, pruned)
+}
+
+// ArchiveOriginals saves the original text of each modified tool result to disk and updates the pruned message to point to it.
+// Results that are unchanged, already pointed, or read from an existing archive skip archiving. A failed write, or a session whose
+// read_file cannot open the archive folder, reverts the row to its full original. Returns the updated messages, written paths, and
+// revert count.
+func ArchiveOriginals(env *Env, session string, original, pruned []*sessionsv1.Message) ([]*sessionsv1.Message, []string, int) {
+	view, reachable := archiveView(env)
+	return archiveOriginals(env, view, reachable, session, original, pruned)
+}
+
+// archiveOriginals is ArchiveOriginals for the archive folder as the session's read_file sees it (view), and whether it can open it.
+func archiveOriginals(env *Env, view string, reachable bool, session string, original, pruned []*sessionsv1.Message) ([]*sessionsv1.Message,
+	[]string, int) {
+	cfg := env.Config
 	calls := answering(original)
 	rows := slices.Clone(pruned)
 	var written []string
@@ -77,8 +92,16 @@ func ArchivePruned(cfg *config.Config, session string, original, pruned []*sessi
 			continue
 		}
 		call := calls[i]
-		if read := readArchive(cfg, call); read != "" {
-			rows[i] = pointed(after, read)
+		// A read-back of an existing archive points at it again, which only a session reading host files can rely on.
+		if env.Sandbox == nil && !env.Hosted() {
+			if read := readArchive(cfg, call); read != "" {
+				rows[i] = pointed(after, read)
+				continue
+			}
+		}
+		if !reachable {
+			rows[i] = before
+			reverted++
 			continue
 		}
 		tool := cmp.Or(call.GetName(), before.GetToolName(), "unknown")
@@ -89,9 +112,95 @@ func ArchivePruned(cfg *config.Config, session string, original, pruned []*sessi
 			continue
 		}
 		written = append(written, path)
-		rows[i] = pointed(after, filepath.ToSlash(path))
+		rows[i] = pointed(after, view+"/"+filepath.Base(path))
+	}
+	if len(written) > 0 && env.Sandbox != nil && env.Visible != nil {
+		// One mapping after the writes pushes every new archive into a sandbox that copies the profile cache rather than mounting it.
+		env.Visible(written[len(written)-1])
 	}
 	return rows, written, reverted
+}
+
+// ArchiveDrops archives the originals of the tool results a compaction shortens (window prune, lean tail). A compaction must still
+// reclaim where read_file cannot open an archive (a hosted sandbox, a sandbox the profile cache is not published into), so there the
+// plain stubs stand and nothing is written. Elsewhere it behaves like ArchiveOriginals.
+func ArchiveDrops(env *Env, session string, original, dropped []*sessionsv1.Message) ([]*sessionsv1.Message, []string, int) {
+	view, reachable := archiveView(env)
+	if !reachable {
+		return dropped, nil, 0
+	}
+	return archiveOriginals(env, view, true, session, original, dropped)
+}
+
+// archiveView returns the slash-separated path at which read_file in the session's environment finds the profile's cache/pruned
+// folder, and whether it can open files there: always on host files, and in a sandbox only when the profile cache is published into
+// it. A hosted profile keeps nothing on this computer, whether or not the session's sandbox was handed over.
+func archiveView(env *Env) (string, bool) {
+	folder := archiveFolder(env.Config, PrunedDir)
+	switch {
+	case env.Sandbox == nil:
+		return filepath.ToSlash(folder), !env.Hosted()
+	case env.Visible == nil || env.Hosted():
+		return filepath.ToSlash(folder), false
+	}
+	shown := env.Visible(folder)
+	return filepath.ToSlash(shown), shown != folder
+}
+
+// ArchiveHeading introduces the list of archived originals a compaction appends to its summary.
+const ArchiveHeading = "Archived tool output (exact originals; read_file a path to recover one):"
+
+// Matches exactly the archive list blocks ArchiveList produces: the heading, then only "- <path>/cache/pruned/<name>" lines.
+var archiveList = regexp.MustCompile(`(?m)\n*` + regexp.QuoteMeta(ArchiveHeading) + `(?:\n- [^\n]*cache/pruned/[A-Za-z0-9_.-]+$)+`)
+
+// StripArchiveList removes the archive list blocks a compaction appended to summary, leaving a quoted heading in the summary text
+// alone. The lists stay on the stored rows the retention sweep reads.
+func StripArchiveList(summary string) string {
+	if !strings.Contains(summary, ArchiveHeading) {
+		return summary
+	}
+	return strings.TrimRightFunc(archiveList.ReplaceAllString(summary, ""), unicode.IsSpace)
+}
+
+// PrunedRefs returns the cache/pruned archive names the messages point at, each as "cache/pruned/<name>".
+func PrunedRefs(messages []*sessionsv1.Message) map[string]bool {
+	texts := make([]string, len(messages))
+	for i, m := range messages {
+		texts[i] = modelText(m)
+	}
+	refs := map[string]bool{}
+	for _, name := range SpillNames(texts...) {
+		if strings.HasPrefix(name, PrunedMarker) {
+			refs[name] = true
+		}
+	}
+	return refs
+}
+
+// ArchiveList returns the named archives (each "cache/pruned/<name>") no message of kept points at, as a deterministic list to append
+// to a committed compaction summary, or "" when none are missing. A generated summary may drop a pointer, so the list keeps the
+// model's recovery path and the reference the retention sweep reads whatever the summarizer wrote.
+func ArchiveList(env *Env, named map[string]bool, kept []*sessionsv1.Message) string {
+	present := PrunedRefs(kept)
+	var missing []string
+	for name := range named {
+		if !present[name] {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	slices.Sort(missing)
+	var b strings.Builder
+	b.WriteString("\n\n")
+	b.WriteString(ArchiveHeading)
+	view, _ := archiveView(env)
+	for _, name := range missing {
+		b.WriteString("\n- ")
+		b.WriteString(view + "/" + strings.TrimPrefix(name, PrunedMarker))
+	}
+	return b.String()
 }
 
 // DiscardArchives removes archive files created for an uncommitted prune; files that fail to delete are left for the sweep.

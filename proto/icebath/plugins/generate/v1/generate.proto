@@ -12,6 +12,10 @@ service GenerateService {
   rpc Choose(ChooseRequest) returns (ChooseResponse);
   // Enables or disables video generation.
   rpc Videos(VideosRequest) returns (ChooseResponse);
+  // Generates one image on the active image service outside a tool call and returns it as a data URL a renderer can show directly.
+  rpc Generate(GenerateRequest) returns (GenerateResponse);
+  // Lays out a local image for an inline terminal preview with the client's graphics protocol.
+  rpc Render(RenderRequest) returns (RenderResponse);
 }
 
 // Generated media type.
@@ -120,4 +124,69 @@ message ChooseResponse {
 message VideosRequest {
   string profile = 1;
   bool on = 2;
+}
+
+message GenerateRequest {
+  // Target profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Image description; required unless probe is set.
+  string prompt = 2;
+  // Image shape: "landscape", "square", or "portrait"; defaults to square.
+  string aspect = 3;
+  // If true, reports only whether image generation is available without generating anything.
+  bool probe = 4;
+  // Largest data URL returned, in bytes; defaults to 8 MB and is capped at 16 MB.
+  int64 max_bytes = 5;
+}
+
+message GenerateResponse {
+  // True if the profile has a ready image service.
+  bool available = 1;
+  bool success = 2;
+  // Generated image as the service returned it: a local cache path or a remote URL.
+  string image = 3;
+  // Generated image as a data URL; empty when it could not be read or exceeded max_bytes, so clients fall back to image.
+  string image_data = 4;
+  // User-facing failure reason, or empty on success.
+  string error = 5;
+  // Failure category (e.g., "no_provider_configured", "invalid_request", "provider_error").
+  string error_type = 6;
+  // Service name and model that handled the request.
+  string provider = 7;
+  string model = 8;
+}
+
+message RenderRequest {
+  // Target profile name whose inline image setting applies; defaults to the active profile when empty.
+  string profile = 1;
+  // Local image file on the server; URLs and data URLs are not fetched.
+  string path = 2;
+  // Cell budget; the image keeps its aspect inside it and never upscales. Capped at 64 columns by 16 rows.
+  int32 cols = 3;
+  int32 rows = 4;
+  // True if the client paints into a real terminal that accepts graphics escapes.
+  bool graphics = 5;
+  // Graphics protocol the client verified on its own terminal ("kitty", "kitty placed", "sixel", "iterm2", or "none").
+  string protocol = 6;
+  // Measured terminal cell size in pixels, each side capped at 128; 8 by 16 is assumed when zero.
+  int32 cell_width = 7;
+  int32 cell_height = 8;
+}
+
+message RenderResponse {
+  // Rendering mode used: "kitty", "sixel", "iterm", "unicode", or "off" when inline images are disabled or the file is not a readable image.
+  string mode = 1;
+  // Cell grid the image occupies.
+  int32 cols = 2;
+  int32 rows = 3;
+  // Kitty mode: placeholder foreground color as #rrggbb; empty when the client reported "kitty placed" and the image is drawn at the cursor.
+  string color = 4;
+  // Escape sequence the client writes once: the kitty transmit, the sixel image, or the iTerm2 inline image. Sixel, iTerm2 and cursor-placed
+  // kitty images draw at the cursor, so the client writes them with the cursor at the top-left cell of the blank rows.
+  string transmit = 5;
+  // Rows the client paints: kitty placeholder rows, colored block rows in unicode mode, or blank rows that reserve space for sixel, iTerm2
+  // and cursor-placed kitty images.
+  repeated string lines = 6;
+  // Unicode mode half-block pixels for clients that paint cells themselves: per cell the top then bottom RGBA (8 bytes), row by row.
+  bytes cells = 7;
 }

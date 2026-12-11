@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -14,6 +15,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
+
+// probeLimit bounds the quick check for an image after reading one failed.
+const probeLimit = 10 * time.Second
 
 // clips returns the directory under Pasted (or pasted.Fallback) where clipboard images are saved.
 func (c *Composer) clips() string {
@@ -37,10 +41,13 @@ func (c *Composer) clipboardImage(quiet bool) tea.Cmd {
 		defer cancel()
 		sys := clipimage.Here()
 		img, err := clipimage.Read(ctx, sys, clipimage.Run)
-		// Explain why no clipboard image could be read when a tool or environment blocker exists.
+		// Explain why no clipboard image could be read when a tool or environment blocker exists, and tell an image that could not
+		// be extracted apart from an empty clipboard.
 		if errors.Is(err, clipimage.ErrNone) {
 			if blocker := clipimage.Blocker(sys, clipimage.Installed); blocker != nil {
 				err = blocker
+			} else if imageHeld(sys) {
+				err = clipimage.ErrUnread
 			}
 		}
 		path := ""
@@ -57,6 +64,13 @@ func (c *Composer) clipboardImage(quiet bool) tea.Cmd {
 			return c.placeImage(path, img, false)
 		}}
 	}
+}
+
+// imageHeld reports whether the clipboard holds an image, asking for at most probeLimit.
+func imageHeld(sys clipimage.System) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
+	defer cancel()
+	return clipimage.Has(ctx, sys, clipimage.Run)
 }
 
 // unpasted returns a notification command explaining why a clipboard image could not be attached.

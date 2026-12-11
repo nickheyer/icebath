@@ -47,6 +47,12 @@ service PetService {
   rpc Discard(HatchIdRequest) returns (HatchResponse);
   // Resumes a stopped or failed hatch from saved intermediate state.
   rpc Resume(HatchIdRequest) returns (HatchResponse);
+  // Sets the profile's pet size, clamped to the supported range.
+  rpc Scale(ScaleRequest) returns (ScaleResponse);
+  // Renders one animation state of the profile's pet as colored half-block cells, or as kitty placeholder frames when asked.
+  rpc Cells(CellsRequest) returns (CellsResponse);
+  // Returns a small PNG of a pet's first idle frame, from the installed pet or from its sprite sheet on the catalog host.
+  rpc Thumb(ThumbRequest) returns (ThumbResponse);
 }
 
 message QuoteRequest {
@@ -213,6 +219,8 @@ message IndexRequest {
   string profile = 1;
   // If true, bypasses the 5-minute cache and fetches the index fresh.
   bool fresh = 2;
+  // Keeps only entries whose name or title contains this text, ignoring case.
+  string query = 3;
 }
 
 // Pet catalog entry in the remote index.
@@ -318,4 +326,80 @@ message RefetchResponse {
   // Re-downloaded pet names and per-pet failure details.
   repeated string fetched = 1;
   repeated Broken failed = 2;
+}
+
+message ScaleRequest {
+  string profile = 1;
+  // Requested size, such as 0.5 for half size.
+  double scale = 2;
+}
+
+message ScaleResponse {
+  // Size applied after clamping.
+  double scale = 1;
+}
+
+// One terminal cell drawn with the upper half block: the top pixel as foreground and the bottom pixel as background.
+message Cell {
+  // Colors packed as 0xRRGGBBAA; an alpha of zero is transparent.
+  fixed32 top = 1;
+  fixed32 bottom = 2;
+}
+
+message CellRow {
+  repeated Cell cells = 1;
+}
+
+// One animation frame: cell rows for half-block drawing, or a kitty transmit sequence.
+message CellFrame {
+  repeated CellRow rows = 1;
+  // Kitty graphics escape that transmits the frame as a virtual placement replacing the previous frame.
+  string kitty = 2;
+}
+
+message CellsRequest {
+  string profile = 1;
+  // Animation state, such as "idle", "run", or "review"; defaults to idle.
+  string state = 2;
+  // Width in columns for half-block frames; defaults to the width derived from the pet size.
+  int32 cols = 3;
+  // Asks for kitty placeholder frames when the terminal supports them.
+  bool graphics = 4;
+  // Terminal emulator the client detected, used when the rendering setting is automatic.
+  string terminal = 5;
+}
+
+message CellsResponse {
+  // False when the pet is hidden or none is installed.
+  bool enabled = 1;
+  string name = 2;
+  string title = 3;
+  string state = 4;
+  // Grid size of every frame in columns and rows.
+  int32 cols = 5;
+  int32 rows = 6;
+  // Milliseconds each frame stays on screen.
+  int32 frame_ms = 7;
+  repeated CellFrame frames = 8;
+  double scale = 9;
+  // "kitty" when frames carry kitty sequences, or empty for half-block cells.
+  string graphics = 10;
+  // Kitty image ID, the foreground color that selects it, and the placeholder text rows to print in that color.
+  uint32 image_id = 11;
+  string color = 12;
+  repeated string placeholder = 13;
+}
+
+message ThumbRequest {
+  string profile = 1;
+  string name = 2;
+  // Sprite sheet URL of a pet that is not installed; only addresses on the catalog host are fetched.
+  string address = 3;
+}
+
+message ThumbResponse {
+  // False when no sprite sheet could be read for the pet.
+  bool ok = 1;
+  string name = 2;
+  bytes png = 3;
 }

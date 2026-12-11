@@ -238,7 +238,7 @@ func (c *clocks) run(ctx context.Context, cfg *config.Config, e *extensions.Exte
 // fire claims and runs a single job trigger requested by the scheduler.
 func (c *clocks) fire(ctx context.Context, fires runner.Fires, fire *protocolv1.ClockFire) *protocolv1.ClockTold {
 	out := &protocolv1.ClockTold{Job: fire.GetJob()}
-	claim, err := fires.Claim(ctx, fire.GetJob(), fire.GetForce(), fire.GetManual())
+	claim, err := claimed(ctx, fires, fire)
 	outcome := fireRefused
 	switch {
 	case err != nil:
@@ -270,4 +270,13 @@ func (*clocks) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{{Name: "icebath.extensions.scheduler.fires",
 		About: "Job triggers requested by extension schedulers, by outcome", Unit: "{fire}", Kind: monitoring.Counter,
 		Labels: []monitoring.Label{{Name: "outcome"}}, From: fireAsked}}
+}
+
+// claimed claims fire's job, naming the occurrence the scheduler armed it for when it sent one, so a redelivery of a past occurrence a run
+// already took is refused rather than run twice.
+func claimed(ctx context.Context, fires runner.Fires, fire *protocolv1.ClockFire) (*runner.Claim, error) {
+	if armed, ok := fires.(runner.Armed); ok && fire.GetAt() != 0 {
+		return armed.ClaimAt(ctx, fire.GetJob(), time.UnixMilli(fire.GetAt()), fire.GetForce(), fire.GetManual())
+	}
+	return fires.Claim(ctx, fire.GetJob(), fire.GetForce(), fire.GetManual())
 }

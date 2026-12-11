@@ -20,6 +20,7 @@ import (
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
 )
 
 // TestNoCommandGetsWhatItsOwnersKeep verifies that child command environments exclude all declared credential and private variables
@@ -108,7 +109,7 @@ func TestNoCommandGetsWhatItsOwnersKeep(t *testing.T) {
 	for _, spec := range []proto.Message{&protocolv1.ChatApp{}, &protocolv1.ModelProvider{}, &protocolv1.SignInMethod{},
 		&protocolv1.PasswordManager{}, &protocolv1.BrowserService{}, &protocolv1.MemoryProvider{}, &protocolv1.ApprovalTransport{},
 		&protocolv1.Middleware{}, &protocolv1.WebBackend{}, &protocolv1.SecretStore{}, &protocolv1.ImageService{}, &protocolv1.VideoService{},
-		&protocolv1.Voice{}, &protocolv1.Recognizer{}, &protocolv1.WakeEngine{}} {
+		&protocolv1.Voice{}, &protocolv1.Recognizer{}, &protocolv1.WakeEngine{}, &computerusev1.Driver{}} {
 		private[extensions.KindOf(spec)] = true
 	}
 	brought := map[string]bool{}

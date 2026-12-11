@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -255,8 +256,42 @@ func approve(ctx context.Context, env *tools.Env, scope string, args map[string]
 	return refusal("error", message, "action", scope)
 }
 
-// handle validates, authorizes, and dispatches a computer_use tool call.
+// device is the user's own computer a device="user" call acts on, reached through the shell its dispatch authorized.
+type device struct {
+	// Device environment key: one environment per device and chat.
+	key string
+	// Temporary folder on the user's computer.
+	temp string
+	// Runs commands there under the call's grant.
+	shell cua.Shell
+}
+
+// handle validates, authorizes, and dispatches a computer_use tool call: on the user's own computer for a call the device="user"
+// dispatch pinned there, otherwise on the agent's computer. A pinned call never falls back to the agent's computer.
 func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
+	term := r.driver.Terminal()
+	if term == nil || tc.Env == nil || tc.Env.Config == nil {
+		return r.run(ctx, tc, nil)
+	}
+	backend, key, bound := term.Binding(ctx, tc.Env.Config, tc.SessionID)
+	if !bound {
+		return r.run(ctx, tc, nil)
+	}
+	lease, err := term.Bound(ctx, tc.Env.Config, backend, key)
+	if err != nil {
+		return refusal("error", "computer_use backend unavailable: "+err.Error())
+	}
+	defer lease.Release()
+	shell, ok := lease.Env.(cua.Shell)
+	if !ok {
+		return refusal("error", "computer_use backend unavailable: the user's computer cannot copy screenshots back to this machine")
+	}
+	return r.run(ctx, tc, &device{key: lease.Key, temp: lease.Env.TempDir(), shell: shell})
+}
+
+// run validates, authorizes, and dispatches a computer_use call. A non-nil dev drives the user's own computer, where this computer's
+// desktop lease and screen say nothing.
+func (r *registrant) run(ctx context.Context, tc *tools.Call, dev *device) string {
 	args := tc.Args
 	if raw, ok := args["action"]; ok && config.Truthy(raw) {
 		if _, isText := raw.(string); !isText {
@@ -268,17 +303,17 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 		return refusal("error", "missing `action`")
 	}
 	cfg, desktop := tc.Env.Config, r.driver.Desktop
-	admitted, err := desktop.Admit(cfg)
-	if err != nil {
-		return taken(action, err)
-	}
-	desktop.Ready(ctx, cfg)
-	// Default to foreground delivery when targeting the agent's own desktop so user focus is unaffected.
-	if s, ok := actions[action]; ok && s.input && args["delivery_mode"] == nil && r.onScreen(ctx, cfg) {
-		args["delivery_mode"] = "foreground"
-	}
-	if err := cua.Unknown(cfg); err != nil {
-		return refusal("error", "computer_use backend unavailable: "+err.Error())
+	var admitted int64
+	if dev == nil {
+		var err error
+		if admitted, err = desktop.Admit(cfg); err != nil {
+			return taken(action, err)
+		}
+		desktop.Ready(ctx, cfg)
+		// Default to foreground delivery when targeting the agent's own desktop so user focus is unaffected.
+		if s, ok := actions[action]; ok && s.input && args["delivery_mode"] == nil && r.onScreen(ctx, cfg) {
+			args["delivery_mode"] = "foreground"
+		}
 	}
 	if blocked := unsafe(action, args); blocked != "" {
 		return blocked
@@ -295,21 +330,27 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 			return refused
 		}
 	}
-	h, err := r.backend(ctx, tc.Env.Config, tc.SessionID)
+	h, err := r.backend(ctx, cfg, tc.SessionID, dev)
 	if err != nil {
-		return refusal("error", "computer_use backend unavailable: "+err.Error(), "hint", "If cua-driver is missing, ask the user to install it in "+
-			"/programs.")
+		if dev == nil && drivers.Selected(cfg) == cuconfig.Cua {
+			return refusal("error", "computer_use backend unavailable: "+err.Error(), "hint", "If cua-driver is missing, ask the user to install "+
+				"it in /programs.")
+		}
+		return refusal("error", "computer_use backend unavailable: "+err.Error())
 	}
 	defer h.call.Unlock()
-	if _, err := desktop.Admit(cfg); err != nil {
-		return taken(action, err)
-	}
 	// Fail closed if the user took control of the desktop during execution.
-	fence := func() error {
-		if desktop.Epoch(cfg) != admitted {
-			return &botdesktop.HumanHasControl{Message: fenceMessage}
+	fence := func() error { return nil }
+	if dev == nil {
+		if _, err := desktop.Admit(cfg); err != nil {
+			return taken(action, err)
 		}
-		return nil
+		fence = func() error {
+			if desktop.Epoch(cfg) != admitted {
+				return &botdesktop.HumanHasControl{Message: fenceMessage}
+			}
+			return nil
+		}
 	}
 	if err := fence(); err != nil {
 		return taken(action, err)
@@ -354,7 +395,7 @@ type call struct {
 	ctx      context.Context
 	r        *registrant
 	tc       *tools.Call
-	backend  *cua.Backend
+	backend  drivers.Backend
 	action   string
 	args     map[string]any
 	delivery cua.Delivery
@@ -363,7 +404,8 @@ type call struct {
 }
 
 // dispatch validates target constraints, runs the action, and handles follow-up captures.
-func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend *cua.Backend, action string, args map[string]any, fence func() error) (string, error) {
+func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend drivers.Backend, action string, args map[string]any,
+	fence func() error) (string, error) {
 	s, ok := actions[action]
 	if !ok {
 		message := "unknown action '" + action + "'"
@@ -421,6 +463,30 @@ func whole(key string, v any) (*int, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s must be an integer, got %s", key, show(v))
+}
+
+// identifier reads an exact capture target. An integer or integer text is the target, zero or below is a filler some models send
+// for every optional integer and means none, and any other value becomes an invalid zero so the capture refuses it and disarms the
+// previous target.
+func identifier(v any) *int {
+	n, ok := 0, false
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case float64:
+		n, ok = int(t), t == math.Trunc(t) && !math.IsInf(t, 0)
+	case string:
+		parsed, err := strconv.Atoi(strings.ReplaceAll(strings.TrimSpace(t), "_", ""))
+		n, ok = parsed, err == nil
+	}
+	switch {
+	case !ok:
+		invalid := 0
+		return &invalid
+	case n <= 0:
+		return nil
+	}
+	return &n
 }
 
 func number(v any) (float64, error) {
@@ -607,15 +673,7 @@ func (c *call) capture() (any, error) {
 	if raw := c.args["app"]; raw != nil && !isText {
 		return nil, fmt.Errorf("app must be a string, got %s", show(raw))
 	}
-	pid, err := whole("pid", c.args["pid"])
-	if err != nil {
-		return nil, err
-	}
-	window, err := whole("window_id", c.args["window_id"])
-	if err != nil {
-		return nil, err
-	}
-	shot, err := c.backend.Capture(c.ctx, mode, app, pid, window)
+	shot, err := c.backend.Capture(c.ctx, mode, app, identifier(c.args["pid"]), identifier(c.args["window_id"]))
 	if err != nil {
 		return nil, err
 	}

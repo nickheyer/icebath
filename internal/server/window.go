@@ -125,10 +125,16 @@ type Windows struct {
 	// Disconnect grace timers per window ID.
 	leaving map[string]*time.Timer
 	gone    []func(id string)
+	// What each window declared, the sessions it shows and its presence records.
+	clients map[string]*client
+	// Told the ID of an expired window that had declared a device it had not withdrawn.
+	withdrawn func(id string)
+	// When a window of another process last connected or left, zero before the first
+	seen time.Time
 }
 
 func newWindows() *Windows {
-	return &Windows{open: map[string]int{}, own: map[string]bool{}, leaving: map[string]*time.Timer{}}
+	return &Windows{open: map[string]int{}, own: map[string]bool{}, leaving: map[string]*time.Timer{}, clients: map[string]*client{}}
 }
 
 // Live reports whether the window is currently connected or within its disconnect grace period.
@@ -139,6 +145,26 @@ func (w *Windows) Live(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.own[id] || w.open[id] > 0 || w.leaving[id] != nil
+}
+
+// Attached returns how many windows of other processes hold a stream to this server or may still reconnect within their grace, and when
+// one last connected or left. In-process windows are not counted, so a server's own window does not hold it awake.
+func (w *Windows) Attached() (int, time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	attached := len(w.leaving)
+	for id, n := range w.open {
+		if n > 0 && !w.own[id] {
+			attached++
+		}
+	}
+	return attached, w.seen
+}
+
+// Attaching reports whether a client is attaching right now: a ticket was minted for it and not yet redeemed.
+func (s *Server) Attaching() bool {
+	tickets := s.tickets.Load()
+	return tickets != nil && tickets.Outstanding()
 }
 
 // OnGone registers a callback invoked with the ID of each expired window.
@@ -157,6 +183,9 @@ func (w *Windows) Attend(id string, own bool) (leave func()) {
 	defer w.mu.Unlock()
 	if own {
 		w.own[id] = true
+	}
+	if !w.own[id] {
+		w.seen = time.Now()
 	}
 	if timer := w.leaving[id]; timer != nil {
 		timer.Stop()
@@ -178,6 +207,7 @@ func (w *Windows) leave(id string) {
 	if w.own[id] {
 		return
 	}
+	w.seen = time.Now()
 	var timer *time.Timer
 	timer = time.AfterFunc(windowGrace, func() { w.expire(id, func() *time.Timer { return timer }) })
 	w.leaving[id] = timer
@@ -191,9 +221,15 @@ func (w *Windows) expire(id string, mine func() *time.Timer) {
 		return
 	}
 	delete(w.leaving, id)
+	gone := w.clients[id]
+	delete(w.clients, id)
 	told := append([]func(string){}, w.gone...)
+	withdrawn := w.withdrawn
 	w.mu.Unlock()
 	for _, fn := range told {
 		fn(id)
+	}
+	if withdrawn != nil && gone != nil && gone.device != nil && !gone.device.Off() {
+		withdrawn(id)
 	}
 }

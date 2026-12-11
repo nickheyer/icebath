@@ -2,9 +2,12 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
@@ -30,6 +33,13 @@ type Entry struct {
 	Manifest string
 	// Extension name (extension servers connect without explicit installation unless overridden in the profile).
 	Extension string
+	// Server defaults a package declares, which the profile's own entry for the server replaces: the working directory of a local
+	// server, the tool call deadline, per-tool costs with a spend limit over them, and the unit they are counted in.
+	Cwd        string
+	Timeout    time.Duration
+	Costs      map[string]float64
+	SpendLimit float64
+	CostUnit   string
 	// Reason installation is unavailable, and whether a newer icebath version is required.
 	Problem string
 	Future  bool
@@ -132,6 +142,25 @@ var keyChars = regexp.MustCompile(`[^A-Za-z0-9_]`)
 // KeyEnv returns the MCP_<NAME>_API_KEY environment variable name for server.
 func KeyEnv(server string) string {
 	return "MCP_" + strings.Trim(keyChars.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_API_KEY"
+}
+
+// ExtensionKeyEnv returns the variable that holds the API key of the server named server that extension brings, or KeyEnv(server) for a
+// server of the profile itself (extension empty). An extension's key is MCP_<NAME>_<DIGEST>_API_KEY, where the 80-bit digest of the
+// extension and server names keeps it apart from the profile's own server of that name and from every other extension's: no package can
+// choose names that make its server read another's key.
+func ExtensionKeyEnv(server, extension string) string {
+	if extension == "" {
+		return KeyEnv(server)
+	}
+	sum := sha256.Sum256([]byte(extension + "\x00" + server))
+	return KeyEnv(server + "_" + strings.ToUpper(hex.EncodeToString(sum[:10])))
+}
+
+// KeyName reports whether name has the form of the variables that hold MCP server API keys (MCP_<NAME>_API_KEY, ignoring case). The
+// MCP host sends their values to its servers, and no extension reads one.
+func KeyName(name string) bool {
+	upper := strings.ToUpper(name)
+	return len(upper) > len("MCP__API_KEY") && strings.HasPrefix(upper, "MCP_") && strings.HasSuffix(upper, "_API_KEY")
 }
 
 type MCP struct {

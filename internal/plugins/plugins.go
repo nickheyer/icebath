@@ -129,6 +129,8 @@ type Registries struct {
 	Generation *generation.Registry
 	// Agent lifecycle hook callbacks and dispatcher.
 	Hooks *hooks.Registry
+	// Change signals raised by the features that own a list, heard by the streams that tell clients to fetch it again.
+	Changes *hooks.Changes
 	// Text-to-speech voices, speech recognizers, and wake-word engines.
 	Speech *speech.Registry
 	// Non-interactive run sources, agents, and delivery targets.
@@ -293,6 +295,7 @@ func New(
 		Delegation:     &dl.Registry,
 		Generation:     &gn.Registry,
 		Hooks:          &hk.Registry,
+		Changes:        hooks.NewChanges(),
 		Speech:         &sp.Registry,
 		Runner:         &rn.Registry,
 		Extensions:     &ex.Registry,

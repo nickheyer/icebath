@@ -16,6 +16,9 @@ const (
 	Retries            = Key + ".retries"
 	// Scheduled-job delivery destinations for summaries.
 	Deliver = Key + ".deliver"
+	// How summaries are posted to Teams (auto, incoming_webhook, or graph) and the incoming webhook URL.
+	TeamsMode    = Key + ".teams_mode"
+	TeamsWebhook = Key + ".teams_webhook"
 	// User-delegated Microsoft Graph token and target chat or team channel.
 	GraphToken   = Key + ".graph_token"
 	TeamsChat    = Key + ".teams_chat"
@@ -37,6 +40,13 @@ const (
 	Transcripts = "communications/onlineMeetings/getAllTranscripts"
 	Recordings  = "communications/onlineMeetings/getAllRecordings"
 	CallRecords = "communications/callRecords"
+)
+
+// Teams posting modes: auto picks the webhook when its URL is set, else Graph when a chat or team channel is set.
+const (
+	ModeAuto    = "auto"
+	ModeWebhook = "incoming_webhook"
+	ModeGraph   = "graph"
 )
 
 // Environment/secret variable names for Notion and Linear sinks.

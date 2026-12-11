@@ -80,6 +80,9 @@ func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
 			}
 			ids = append(ids, id)
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("%q: %v", query, err)
+		}
 		return ids
 	}
 	for query, want := range map[string][]int{"일본": {1}, "선순": {1}, "京都": {3}, "東京都": {3}, "Go": {5}, "言語": {5}, "구글 OR 일본": {1, 2},

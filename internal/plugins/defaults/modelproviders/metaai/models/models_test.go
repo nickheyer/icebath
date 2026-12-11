@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 )
 
-// Read sets ExtraTrains only when a boolean input-training field is present.
+// Read sets Trains only when a boolean input-training field says so.
 func TestReadMarksTraining(t *testing.T) {
 	var reply struct {
 		Data []any `json:"data"`
@@ -24,14 +24,11 @@ func TestReadMarksTraining(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("rows = %+v", rows)
 	}
-	if rows[0].Extra[ExtraTrains] != true {
+	if !rows[0].Trains {
 		t.Fatalf("model-a = %+v", rows[0])
 	}
-	if trains, stated := rows[1].Extra[ExtraTrains]; !stated || trains != false {
-		t.Fatalf("model-b = %+v", rows[1])
-	}
-	for _, row := range rows[2:] {
-		if _, stated := row.Extra[ExtraTrains]; stated {
+	for _, row := range rows[1:] {
+		if row.Trains {
 			t.Fatalf("%s = %+v", row.ID, row)
 		}
 	}

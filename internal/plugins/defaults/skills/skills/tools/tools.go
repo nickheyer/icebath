@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -38,13 +39,13 @@ type registrant struct {
 	skills *skills.Registry
 
 	mu sync.Mutex
-	// Digests of served views keyed by session ID, skill, and file path.
+	// Served views keyed by session ID, then by skill and file path.
 	views map[string]*served
 }
 
 type served struct {
-	order   []string
-	digests map[string]string
+	order []string
+	seen  map[string]view
 }
 
 func Register(registry *tools.Registry, skillset *skills.Registry) {
@@ -106,6 +107,8 @@ func (r *registrant) Tools() []tools.Def {
 				}
 				return nil
 			},
+			// The handler answers a missing operations array with an example of its shape.
+			Guides:  []string{"operations"},
 			Handler: r.manage,
 			Effect:  tools.Mutates,
 			Search:  tools.Listed,
@@ -193,27 +196,33 @@ func summarized(content string) bool {
 		utf8.RuneCountInString(s) < 1_000 && demotedLine.MatchString(s)
 }
 
-// scope constructs a skills.Scope bound to the tool call's config, surface, session, and clarification handler.
+// scope constructs a skills.Scope bound to the tool call's config, surface, session, and secret prompt.
+// A local session with an interactive channel asks for missing skill secrets through it as masked questions. Delegated subagents
+// never ask. A chat-platform session never asks in its chat, where a typed secret stays in the chat history, and like every other
+// session it asks the profile's listening icebath apps instead.
 func (r *registrant) scope(call *tools.Call) *skills.Scope {
 	env := call.Env
 	s := r.skills.Scope(env.Config, env.Cwd)
 	s.Platform, s.Session, s.Gate = env.Platform, call.SessionID, env.Gate
-	if env.Clarify != nil {
+	s.Silent = env.Delegated != nil
+	switch {
+	case s.Silent:
+	case env.Clarify == nil || env.Peer != nil:
+		s.Ask = r.skills.AskListening(env.Config, call.SessionID)
+	default:
 		s.Ask = func(ctx context.Context, skill string, v skills.Variable) (string, error) {
-			question := fmt.Sprintf("The %s skill needs %s. %s", skill, v.Name, v.Prompt)
-			if v.For != "" {
-				question += " (needed for " + v.For + ")"
-			}
-			if v.Help != "" {
-				question += "\n" + v.Help
-			}
-			reply, err := env.Clarify(ctx, []tools.Question{{ID: v.Name, Text: question}})
+			ctx, cancel := context.WithTimeout(ctx, skills.SecretWait)
+			defer cancel()
+			reply, err := env.Clarify(ctx, []tools.Question{{ID: v.Name, Text: skills.SecretQuestion(skill, v), Secret: true}})
 			if err != nil {
 				return "", err
 			}
 			answer := reply.Answers[v.Name]
-			if reply.Outcome != tools.Submitted || len(answer) == 0 {
-				return "", errors.New(cmp.Or(reply.Notice, "Skipped by user."))
+			switch {
+			case reply.Outcome == tools.TimedOut:
+				return "", skills.ErrSecretTimedOut
+			case reply.Outcome != tools.Submitted || len(answer) == 0 || strings.TrimSpace(answer[0]) == "":
+				return "", skills.ErrSecretSkipped
 			}
 			return strings.TrimSpace(answer[0]), nil
 		}
@@ -231,6 +240,9 @@ type listed struct {
 func (r *registrant) list(ctx context.Context, call *tools.Call, args struct {
 	Category string `json:"category"`
 }) (string, error) {
+	if refusal := hostedRefusal(call.Env.Config, skills.ListTool); refusal != "" {
+		return tools.JSON(skills.Result{"success": false, "error": refusal}), nil
+	}
 	s := r.scope(call)
 	if err := s.Seed(ctx); err != nil {
 		return "", err
@@ -273,6 +285,9 @@ func (r *registrant) list(ctx context.Context, call *tools.Call, args struct {
 }
 
 func (r *registrant) view(ctx context.Context, call *tools.Call) string {
+	if refusal := hostedRefusal(call.Env.Config, skills.ViewTool); refusal != "" {
+		return tools.JSON(skills.Result{"success": false, "error": refusal})
+	}
 	name, ok := call.Args["name"].(string)
 	if !ok {
 		return tools.JSON(skills.Result{"success": false, "error": "Skill name must be a string.", "hint": "Use a skill name or relative path within the skills directory."})
@@ -287,8 +302,12 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 		return tools.JSON(result)
 	}
 	text := tools.JSON(result)
-	if notice := r.dedup(call.SessionID, name, file, result, text); notice != "" {
-		return notice
+	// A background review never gets the unchanged notice: it must read the file itself before it may write, and its views stay out
+	// of the session's record. A result the per-tool budget will spill is not recorded either, since the model only sees a preview.
+	if !skills.Reviewing(ctx) && !r.spilled(call, text) {
+		if notice := r.dedup(call.SessionID, call.ToolCallID, name, file, result, text); notice != "" {
+			return notice
+		}
 	}
 	resolved := cmp.Or(result.Text("name"), name)
 	s.Viewed(ctx, resolved)
@@ -296,16 +315,32 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 	return text
 }
 
-// dedup returns an "unchanged" notice if session already loaded the identical view, or records its digest.
-func (r *registrant) dedup(session, name, file string, result skills.Result, text string) string {
+// spilled reports whether the session's per-tool result budget will replace text with a spill preview.
+func (r *registrant) spilled(call *tools.Call, text string) bool {
+	env := call.Env
+	if env == nil || env.Config == nil {
+		return false
+	}
+	threshold := tools.BudgetFor(env.Config, env.Window).Threshold(tools.Def{Name: skills.ViewTool})
+	return threshold != tools.Unlimited && utf8.RuneCountInString(text) > threshold
+}
+
+// view records one served skill view: the digest of its result, the tool call that served it, and the result length.
+type view struct {
+	digest string
+	call   string
+	length int
+}
+
+// dedup returns an "unchanged" notice if session already loaded the identical view, or records the view served by call.
+func (r *registrant) dedup(session, call, name, file string, result skills.Result, text string) string {
 	needed, _ := result["setup_needed"].(bool)
 	if session == "" || needed || result.Text("readiness_status") == skills.SetupNeeded {
 		return ""
 	}
 	resolved := cmp.Or(result.Text("name"), name)
 	key := resolved + "\x00" + file
-	sum := sha256.Sum256([]byte(text))
-	digest := hex.EncodeToString(sum[:])
+	digest := digestOf(text)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	views := r.views[session]
@@ -313,22 +348,62 @@ func (r *registrant) dedup(session, name, file string, result skills.Result, tex
 		if len(r.views) >= mostSessions {
 			clear(r.views)
 		}
-		views = &served{digests: map[string]string{}}
+		views = &served{seen: map[string]view{}}
 		r.views[session] = views
 	}
-	if prior, ok := views.digests[key]; ok {
-		if prior == digest {
+	if prior, ok := views.seen[key]; ok {
+		if prior.digest == digest {
 			return tools.JSON(skills.Result{"success": true, "status": "unchanged", "name": resolved, "file": cmp.Or(file, "SKILL.md"), "dedup": true, "content_returned": false, "message": unchanged})
 		}
 		views.order = slices.DeleteFunc(views.order, func(k string) bool { return k == key })
 	}
-	views.digests[key] = digest
+	views.seen[key] = view{digest: digest, call: call, length: len(text)}
 	views.order = append(views.order, key)
 	for len(views.order) > remembered {
-		delete(views.digests, views.order[0])
+		delete(views.seen, views.order[0])
 		views.order = views.order[1:]
 	}
 	return ""
+}
+
+// digestOf returns the hex SHA-256 digest of text.
+func digestOf(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// Replaced forgets the skill view that call served in session unless delivered still begins with that whole result. A spill preview
+// or reference stub put in its place leaves the model without the content a later unchanged notice would point at, while a notice
+// appended after the whole result keeps it.
+func (r *registrant) Replaced(_ *config.Config, session, call, delivered string) {
+	if call == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	views := r.views[session]
+	if views == nil {
+		return
+	}
+	for key, v := range views.seen {
+		if v.call != call {
+			continue
+		}
+		if len(delivered) < v.length || digestOf(delivered[:v.length]) != v.digest {
+			delete(views.seen, key)
+			views.order = slices.DeleteFunc(views.order, func(k string) bool { return k == key })
+		}
+		return
+	}
+}
+
+// hostedRefusal explains why a hosted agent cannot use tool, or returns "" when the profile runs on this computer.
+func hostedRefusal(cfg *config.Config, tool string) string {
+	if _, hosted := terminal.Hosted(cfg); !hosted {
+		return ""
+	}
+	return tool + " is not available to a hosted agent because it uses this computer's skill files. A hosted agent's tools run only in " +
+		"its own sandbox."
 }
 
 // Compacted clears cached view digests for session after context compaction so subsequent calls return full content.
@@ -339,6 +414,9 @@ func (r *registrant) Compacted(_ *config.Config, session string) {
 }
 
 func (r *registrant) manage(ctx context.Context, call *tools.Call) string {
+	if refusal := hostedRefusal(call.Env.Config, skills.ManageTool); refusal != "" {
+		return tools.JSON(skills.Result{"success": false, "error": refusal})
+	}
 	ops, err := parseOps(cmp.Or(call.RawArgs, "{}"))
 	if err != nil {
 		return tools.ErrorResult(err)

@@ -176,6 +176,9 @@ func (s *Scope) KeepOff(names []string, surface string) error {
 	}
 	// Only catalog caches store disabled flags; disk file caches stay valid.
 	s.registry.forgetCatalogs()
+	if err == nil {
+		s.registry.changed(s.Config.Profile())
+	}
 	return err
 }
 

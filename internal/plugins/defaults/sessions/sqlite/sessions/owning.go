@@ -138,17 +138,23 @@ func (s *store) checkProfile(ctx context.Context, tx *sql.Tx, profile string) er
 	return nil
 }
 
-// release clears a dead owner on session id and triggers full dead-owner epoch takeover within tx.
+// leftOpen clears the dead owner it binds from sessions and records it as the process that abandoned each one still open (Abandoned).
+const leftOpen = `UPDATE sessions SET abandoned_by = CASE WHEN ended_at IS NULL THEN owner ELSE '' END, owner = '', owner_since = NULL
+	WHERE owner = ?`
+
+// release clears a dead owner on session id, recording it as the process that abandoned the session while open, and triggers full
+// dead-owner epoch takeover within tx.
 func (s *store) release(ctx context.Context, tx *sql.Tx, id, owner string) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = '', owner_since = NULL WHERE id = ? AND owner = ?`, id, owner); err != nil {
+	if _, err := tx.ExecContext(ctx, leftOpen+` AND id = ?`, owner, id); err != nil {
 		return err
 	}
 	return s.takeoverHolder(ctx, tx, owner)
 }
 
-// releaseAll clears ownership for every session owned by dead process key after its epoch takeover finalizes active turns.
+// releaseAll clears ownership for every session owned by dead process key after its epoch takeover finalizes active turns, recording
+// the key as the process that abandoned each session still open.
 func releaseAll(ctx context.Context, tx *sql.Tx, owner string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE sessions SET owner = '', owner_since = NULL WHERE owner = ?`, owner)
+	_, err := tx.ExecContext(ctx, leftOpen, owner)
 	return err
 }
 

@@ -3,11 +3,19 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +23,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -38,6 +45,7 @@ var methods = map[string][]string{
 	"pushGet":    {"GetTaskPushNotificationConfig", "tasks/pushNotificationConfig/get"},
 	"pushList":   {"ListTaskPushNotificationConfigs", "tasks/pushNotificationConfig/list"},
 	"pushDelete": {"DeleteTaskPushNotificationConfig", "tasks/pushNotificationConfig/delete"},
+	"card":       {"GetExtendedAgentCard", "agent/getAuthenticatedExtendedCard"},
 }
 
 // method returns the internal handler key and whether name is the A2A v1.0 method name.
@@ -252,13 +260,34 @@ func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 		served.stream(w, r, id, params, who)
 	case which == "subscribe":
 		served.subscribe(w, r, id, params)
+	case which == "card":
+		reply(w, http.StatusOK, result(id, served.extended(r)))
 	default:
 		reply(w, http.StatusOK, served.manage(which, id, params))
 	}
 }
 
-// begin validates and dispatches an inbound A2A task to the profile's agent, returning a completed error object or a waiter.
-func (a *agent) begin(params object, peer string) (object, *waiting) {
+// admission derives the ID that recognizes a resend of message in talk.
+func admission(talk, message string) string {
+	sum := sha256.Sum256([]byte(talk + "\x00" + message))
+	return "a2a-msg:" + hex.EncodeToString(sum[:])
+}
+
+// pushOf returns the callback URL an inbound message's configuration registers inline, across A2A versions.
+func pushOf(params object) string {
+	config, _ := params["configuration"].(object)
+	push, _ := config["taskPushNotificationConfig"].(object)
+	if address := text(push["url"]); address != "" {
+		return address
+	}
+	nested, _ := push["pushNotificationConfig"].(object)
+	return text(nested["url"])
+}
+
+// begin validates and dispatches an inbound A2A task to the profile's agent. It returns a finished task when the request ends at once,
+// a waiter for a dispatched task, or the ID of the task that already accepted the same message when this request is a resend of it,
+// so a retry after a timeout finds the accepted work instead of starting another turn.
+func (a *agent) begin(params object, peer string) (object, *waiting, string) {
 	said := said(params)
 	talk, message := contextOf(params), messageID(params)
 	if talk == "" {
@@ -267,16 +296,35 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 			talk = conversation(a.slug+"\x00"+peer, message)
 		}
 	}
-	// Deduplicate retried messages so they do not increment the turn counter.
-	again := message != "" && a.again(talk+"\x00"+message)
 	id := fresh("task")
-	created := a.tasks.create(id, talk, peer)
-	end := func(state, why string) (object, *waiting) {
+	input, again := "", false
+	if message != "" {
+		input = admission(talk, message)
+		prior, seen := a.accept(input, id)
+		if _, known := a.tasks.get(prior); seen && known {
+			if address := pushOf(params); address != "" {
+				a.tasks.push(prior, address)
+			}
+			return nil, nil, prior
+		}
+		// The memory of accepted requests misses a resend after a restart or an eviction, and the transcript still knows it.
+		accepted, task, answer := a.records.admitted(talk, input)
+		if accepted && answer != "" {
+			return shown(task, talk, completed, answer, time.Now(), true), nil, ""
+		}
+		again = seen || accepted
+	}
+	asked, _ := params["message"].(object)
+	created := a.tasks.create(id, talk, peer, asked)
+	end := func(state, why string) (object, *waiting, string) {
+		if !again {
+			a.unaccept(input)
+		}
 		a.tasks.complete(id, state, "")
 		if state == failed {
 			a.metrics.failed.Add(1)
 		}
-		return shown(id, talk, state, why, created.Created, true), nil
+		return shown(id, talk, state, why, created.Created, true), nil, ""
 	}
 	if !again {
 		if taken := a.turns.track(talk); taken > a.maxTurns {
@@ -292,25 +340,135 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 	}
 	a.records.audit("inbound", peer, id, said)
 	if !again {
-		a.records.keep(talk, "user", said, id)
+		a.records.keep(talk, "user", said, id, input)
 		a.metrics.inbound.Add(1)
 	}
-	if config, ok := params["configuration"].(object); ok {
-		if push, ok := config["taskPushNotificationConfig"].(object); ok {
-			address := text(push["url"])
-			if nested, ok := push["pushNotificationConfig"].(object); ok && address == "" {
-				address = text(nested["url"])
-			}
-			if address != "" {
-				a.tasks.push(id, address)
-			}
-		}
+	if address := pushOf(params); address != "" {
+		a.tasks.push(id, address)
 	}
 	w := a.await(id, talk, peer)
 	a.tasks.set(id, working)
 	a.link.Receive(gateway.Message{ID: id, Chat: gateway.Chat{ID: talk, Kind: gateway.Direct, Title: "a2a:" + peer},
-		From: gateway.Person{ID: peer, Name: peer}, Text: framed(peer, said), Mentioned: true})
-	return nil, w
+		From: gateway.Person{ID: peer, Name: peer}, Text: framed(peer, said), Files: a.attachments(params), Mentioned: true})
+	return nil, w, ""
+}
+
+// follow waits until task id ends, the reply timeout passes, or ctx ends, sending keepalives through alive, and returns the task as it
+// then stands. It reports false when the task is unknown or the caller went away.
+func (a *agent) follow(ctx context.Context, id string, alive func() error) (task, bool) {
+	ended := a.tasks.watch(id)
+	if ended == nil {
+		return task{}, false
+	}
+	limit := time.NewTimer(a.replyWait)
+	defer limit.Stop()
+	beat := time.NewTicker(keepAlive)
+	defer beat.Stop()
+	for ended != nil {
+		select {
+		case <-ended:
+			ended = nil
+		case <-limit.C:
+			ended = nil
+		case <-ctx.Done():
+			return task{}, false
+		case <-beat.C:
+			if alive != nil && alive() != nil {
+				return task{}, false
+			}
+		}
+	}
+	return a.tasks.get(id)
+}
+
+// attachments turns the file parts of an inbound message into gateway files across A2A versions. URL parts are downloaded by the
+// gateway through its private-address guard, and inline base64 parts are staged under the platform folder, which the gateway moves
+// into the media cache.
+func (a *agent) attachments(params object) []gateway.File {
+	message, ok := params["message"].(object)
+	if !ok {
+		message = params
+	}
+	parts, _ := message["parts"].([]any)
+	var out []gateway.File
+	for _, one := range parts {
+		part, ok := one.(object)
+		if !ok {
+			continue
+		}
+		name, kind := text(first(part["filename"], part["name"])), text(first(part["mediaType"], part["mimeType"]))
+		address, raw := text(part["url"]), text(part["raw"])
+		if file, ok := part["file"].(object); ok {
+			name, kind = strs.Filled(name, text(file["name"])), strs.Filled(kind, text(file["mimeType"]))
+			address = strs.Filled(address, text(first(file["fileWithUri"], file["uri"])))
+			raw = strs.Filled(raw, text(first(file["fileWithBytes"], file["bytes"])))
+		}
+		switch {
+		case address != "":
+			parsed, err := url.Parse(address)
+			if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
+				continue
+			}
+			name = strs.Filled(name, path.Base(parsed.Path))
+			if name == "/" || name == "." {
+				name = ""
+			}
+			out = append(out, gateway.File{Kind: kindOf(name, kind), Name: name, MIME: kind, URL: address})
+		case raw != "":
+			staged, err := a.stage(name, kind, raw)
+			if err != nil {
+				a.link.Log().Warn().Err(err).Str("file", name).Msg("Failed to save a file sent by an A2A peer")
+				continue
+			}
+			out = append(out, staged)
+		}
+	}
+	return out
+}
+
+// kindOf classifies an attachment by its media type, falling back to its file extension.
+func kindOf(name, media string) string {
+	switch major, _, _ := strings.Cut(strings.ToLower(media), "/"); major {
+	case "image":
+		return gateway.Image
+	case "audio":
+		return gateway.Audio
+	case "video":
+		return gateway.Video
+	}
+	return gateway.KindOf(name)
+}
+
+// stage decodes a base64 file part into a fresh folder under the platform folder.
+func (a *agent) stage(name, media, raw string) (gateway.File, error) {
+	raw = strings.TrimSpace(raw)
+	var data []byte
+	var err error
+	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if data, err = encoding.DecodeString(raw); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return gateway.File{}, fmt.Errorf("the file is not valid base64: %w", err)
+	}
+	name = path.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	if name == "" || name == "." || name == ".." || name == "/" || strings.ContainsAny(name, "\x00:") {
+		name = "attachment"
+		if extensions, _ := mime.ExtensionsByType(media); len(extensions) > 0 {
+			name += extensions[0]
+		}
+	}
+	folder := filepath.Join(a.link.Folder(), "incoming", strs.Random(12))
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return gateway.File{}, err
+	}
+	target := filepath.Join(folder, name)
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		os.RemoveAll(folder)
+		return gateway.File{}, err
+	}
+	return gateway.File{Kind: kindOf(name, media), Name: name, MIME: media, Size: int64(len(data)), Path: target}, nil
 }
 
 // finish finalizes a task, redacts and persists the reply, updates metrics, and sends any push notification.
@@ -321,7 +479,7 @@ func (a *agent) finish(w *waiting, state, said string) (string, string) {
 		strings.EqualFold(trimmed[:len(inputMarker)], inputMarker) {
 		state, said = inputRequired, strings.TrimSpace(trimmed[len(inputMarker):])
 	}
-	a.records.keep(w.talk, "agent", said, w.task)
+	a.records.keep(w.talk, "agent", said, w.task, "")
 	a.records.audit("outbound", w.peer, w.task, said)
 	if state == completed || state == inputRequired {
 		a.metrics.outbound.Add(1)
@@ -341,7 +499,7 @@ func (a *agent) notify(task, talk, state, said string) {
 	if address == "" {
 		return
 	}
-	if !safeCallback(address, a.security.local()) {
+	if !safeCallback(a.link.Config, address, a.security.local()) {
 		a.metrics.pushFailed.Add(1)
 		a.link.Log().Warn().Str("address", address).
 			Msg("Skipped A2A push notification because target address is private")
@@ -356,7 +514,14 @@ func (a *agent) notify(task, talk, state, said string) {
 		if signature != "" {
 			request.Header.Set("X-A2A-Signature", signature)
 		}
-		err = wire.Do(a.notices(request.URL.Hostname()), request, nil)
+		// Only the status matters: the callback's body is never read, so a hostile receiver cannot stream data back at the agent.
+		var response *http.Response
+		if response, err = a.notices(request.URL.Hostname()).Do(request); err == nil {
+			response.Body.Close()
+			if response.StatusCode/100 != 2 {
+				err = fmt.Errorf("the callback answered HTTP %d", response.StatusCode)
+			}
+		}
 	}
 	if err != nil {
 		a.metrics.pushFailed.Add(1)
@@ -366,10 +531,12 @@ func (a *agent) notify(task, talk, state, said string) {
 	a.metrics.pushed.Add(1)
 }
 
-// notices returns an HTTP client for push notifications, blocking private redirects and disabling redirects for local callbacks.
+// notices returns an HTTP client for push notifications. Redirects are never followed, because the callback check covered this URL
+// only, and a public callback must not be able to bounce the request onto an internal service. Non-loopback callbacks also go through
+// the private-address guard at connect time.
 func (a *agent) notices(host string) *http.Client {
 	if !loopback(host) {
-		return web.Client(a.link.Config, 0, true)
+		return web.Client(a.link.Config, 0, false)
 	}
 	client := a.link.Client(0)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -385,15 +552,17 @@ func (a *agent) answered(ctx context.Context, w *waiting, each func(interim stri
 	for {
 		select {
 		case <-w.done:
-			// Flush any remaining interim updates before returning the final result.
-			for each != nil {
+			// Flush any remaining interim updates into the history and the stream before returning the final result.
+			for drained := false; !drained; {
 				select {
 				case said := <-w.interim:
-					each(said)
-					continue
+					a.tasks.note(w.task, a.records.redacted(said))
+					if each != nil {
+						each(said)
+					}
 				default:
+					drained = true
 				}
-				break
 			}
 			return w.state, w.reply
 		case <-limit.C:
@@ -401,6 +570,7 @@ func (a *agent) answered(ctx context.Context, w *waiting, each func(interim stri
 		case <-ctx.Done():
 			return failed, "[client disconnected]"
 		case said := <-w.interim:
+			a.tasks.note(w.task, a.records.redacted(said))
 			if each != nil && each(said) != nil {
 				return failed, "[client disconnected]"
 			}
@@ -414,11 +584,23 @@ func (a *agent) answered(ctx context.Context, w *waiting, each func(interim stri
 
 // send handles synchronous SendMessage requests.
 func (a *agent) send(ctx context.Context, id any, params object, peer string, current bool) object {
-	task, w := a.begin(params, peer)
-	if task == nil {
+	configured, _ := params["configuration"].(object)
+	history := historyLength(configured["historyLength"])
+	task, w, prior := a.begin(params, peer)
+	switch {
+	case prior != "":
+		found, ok := a.follow(ctx, prior, nil)
+		if !ok {
+			return failure(id, errNoTask, "task not found: "+prior)
+		}
+		task = found.view(true, history)
+	case task == nil:
 		state, said := a.answered(ctx, w, nil, nil)
 		state, said = a.finish(w, state, said)
 		task = shown(w.task, w.talk, state, said, time.Now(), true)
+		if kept, ok := a.tasks.get(w.task); ok {
+			task = kept.view(true, history)
+		}
 	}
 	if current {
 		return result(id, object{"task": task})
@@ -475,8 +657,17 @@ func (a *agent) stream(w http.ResponseWriter, r *http.Request, id any, params ob
 	a.metrics.streams.Add(1)
 	out := events{w: w, id: id}
 	out.open()
-	task, waiter := a.begin(params, peer)
-	if task != nil {
+	task, waiter, prior := a.begin(params, peer)
+	switch {
+	case prior != "":
+		// A resend streams the accepted task to its end instead of starting another one.
+		if found, ok := a.tasks.get(prior); ok && out.event(object{"task": found.view(false, 0)}) == nil {
+			if found, ok = a.follow(r.Context(), prior, out.alive); ok {
+				out.end(found.ID, found.Context, found.State, found.Reply)
+			}
+		}
+		return
+	case task != nil:
 		status, _ := task["status"].(object)
 		message, _ := status["message"].(object)
 		out.end(text(task["id"]), text(task["contextId"]), text(status["state"]), said(object{"message": message}))
@@ -496,36 +687,15 @@ func (a *agent) stream(w http.ResponseWriter, r *http.Request, id any, params ob
 // subscribe streams updates for an existing task until it reaches a terminal state.
 func (a *agent) subscribe(w http.ResponseWriter, r *http.Request, id any, params object) {
 	name := text(first(params["taskId"], params["id"]))
-	found, ok := a.tasks.get(name)
-	if !ok {
+	if _, ok := a.tasks.get(name); !ok {
 		reply(w, http.StatusOK, failure(id, errNoTask, "task not found: "+name))
 		return
 	}
 	out := events{w: w, id: id}
 	out.open()
-	ended := a.tasks.watch(name)
-	limit := time.NewTimer(a.replyWait)
-	defer limit.Stop()
-	beat := time.NewTicker(keepAlive)
-	defer beat.Stop()
-	for ended != nil {
-		select {
-		case <-ended:
-			ended = nil
-		case <-limit.C:
-			ended = nil
-		case <-r.Context().Done():
-			return
-		case <-beat.C:
-			if out.alive() != nil {
-				return
-			}
-		}
+	if found, ok := a.follow(r.Context(), name, out.alive); ok {
+		out.end(found.ID, found.Context, found.State, found.Reply)
 	}
-	if now, ok := a.tasks.get(name); ok {
-		found = now
-	}
-	out.end(found.ID, found.Context, found.State, found.Reply)
 }
 
 // manage handles GetTask, ListTasks, CancelTask, and push notification configuration methods.
@@ -543,7 +713,7 @@ func (a *agent) manage(which string, id any, params object) object {
 		artifacts, _ := params["includeArtifacts"].(bool)
 		listed := make([]any, len(page))
 		for i, one := range page {
-			listed[i] = one.view(artifacts)
+			listed[i] = one.view(artifacts, historyLength(params["historyLength"]))
 		}
 		token := ""
 		if next != 0 {
@@ -609,5 +779,5 @@ func (a *agent) manage(which string, id any, params object) object {
 			found = now
 		}
 	}
-	return result(id, found.view(true))
+	return result(id, found.view(true, historyLength(params["historyLength"])))
 }

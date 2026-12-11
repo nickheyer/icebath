@@ -31,6 +31,19 @@ service BotsService {
   rpc Unpause(UnpauseRequest) returns (UnpauseResponse);
   // Executes a /bots slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
+  // Lists the unsettled messages a bot sent to its local teammates, newest first, with what each teammate is doing with them.
+  rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse);
+  // Replaces the bots a relaying client reaches on its other connections so bots here can message them.
+  rpc Sync(SyncRequest) returns (SyncResponse);
+  // Claims every relayed message waiting for the client, replaying claimed messages that have no reply yet, oldest first.
+  rpc Drain(DrainRequest) returns (DrainResponse);
+  // Streams the number of relayed messages waiting for the client and of claimed ones to stop, once at start and again whenever they
+  // change.
+  rpc Outbox(OutboxRequest) returns (stream OutboxResponse);
+  // Records the reply or error a relaying client got for a relayed message; the first answer stands.
+  rpc Reply(ReplyRequest) returns (ReplyResponse);
+  // Admits a message a relaying client carries from a bot on another connection and returns its receipt.
+  rpc Deliver(DeliverRequest) returns (DeliverResponse);
 }
 
 // Roster entry representing a local or peer bot.
@@ -59,6 +72,12 @@ message Bot {
   bool self = 12;
   // Most recent profile session available to resume; unset if none or for peer bots.
   Chat newest = 13;
+  // Relaying client connection that reaches this bot; empty for local and peer bots.
+  string link = 14;
+  // Display label of the relaying client connection.
+  string link_label = 15;
+  // Whether the relaying client last reported this bot online; unset when unknown.
+  optional bool online = 16;
 }
 
 // Bot session metadata.
@@ -74,6 +93,8 @@ message Chat {
   string preview = 5;
   // Session title.
   string title = 6;
+  // Live state: "idle", "working", "waiting_approval", "waiting_clarify", or "paused".
+  string state = 7;
 }
 
 // Message queue and loop-guard state for a bot.
@@ -130,6 +151,151 @@ message Message {
   google.protobuf.Timestamp ended = 21;
   // Expiration deadline after which undelivered messages are refused; unset for no limit.
   google.protobuf.Timestamp until = 22;
+  // Live state of the target Bot Session while a local message is unsettled: "idle", "working", "waiting_approval",
+  // "waiting_clarify", or "paused"; empty once settled and for messages to peer or relayed bots.
+  string state = 23;
+  // Group shared by the messages one message_agent call sent to several bots, answered together; empty otherwise.
+  string fan = 24;
+  // Relaying client connection of the target bot; empty for local and peer bots.
+  string link = 25;
+  // Relaying client connection of the sending bot; empty unless a client relayed the message here.
+  string via = 26;
+}
+
+// Teammate delivery strip state: "queued", "claimed", "working", "waiting_on_you", or "failed".
+message Delivery {
+  string id = 1;
+  // Target local profile and its mention handle.
+  string target = 2;
+  string target_handle = 3;
+  string state = 4;
+  // Last time the message record changed.
+  google.protobuf.Timestamp since = 5;
+  // Single-line preview of the message body.
+  string preview = 6;
+  // Prompt kind the target waits on in "waiting_on_you": "approval" or "clarify".
+  string waiting_on = 7;
+  // Reason code for "failed"; "unknown_outcome" means the target may have acted, so never resend it.
+  string reason = 8;
+  string error = 9;
+}
+
+message DeliveriesRequest {
+  string profile = 1;
+  // Sending bot handle, title, or profile name; the requesting profile's bot when empty.
+  string bot = 2;
+}
+
+message DeliveriesResponse {
+  // Sending bot's profile.
+  string sender = 1;
+  repeated Delivery deliveries = 2;
+}
+
+// Bot on another connection of a relaying client.
+message Agent {
+  // Remote profile name and mention handle.
+  string profile = 1;
+  string handle = 2;
+  // Connection ID and display label assigned by the relaying client.
+  string connection = 3;
+  string connection_label = 4;
+  string title = 5;
+  string description = 6;
+  // Liveness reported by the client; unset when unknown.
+  optional bool online = 7;
+}
+
+message SyncRequest {
+  string profile = 1;
+  repeated Agent agents = 2;
+}
+
+message SyncResponse {
+  // Rows accepted after dropping invalid and duplicate rows.
+  int32 count = 1;
+}
+
+// Message waiting for a relaying client to carry it to a bot on another connection.
+message Envelope {
+  string id = 1;
+  google.protobuf.Timestamp created = 2;
+  // Sending local profile, its handle, and display name.
+  string from_profile = 3;
+  string from_handle = 4;
+  string from_name = 5;
+  // Target connection, remote profile, and remote handle.
+  string target_connection = 6;
+  string target_profile = 7;
+  string target_handle = 8;
+  // Body the sender wrote, without the sender stamp.
+  string message = 9;
+  // Exchange hop count the target must carry into its own replies.
+  int32 hops = 10;
+  // True when the sender expects no reply.
+  bool quiet = 11;
+  // Stop reason when the sender asked to cancel; the client forwards it to the target.
+  string stop = 12;
+  // True when the envelope was claimed by an earlier drain and has no reply yet.
+  bool replayed = 13;
+}
+
+message DrainRequest {
+  string profile = 1;
+}
+
+message DrainResponse {
+  repeated Envelope envelopes = 1;
+}
+
+message OutboxRequest {
+  string profile = 1;
+}
+
+message OutboxResponse {
+  // Relayed messages waiting to be claimed.
+  int32 pending = 1;
+  // Claimed relayed messages still waiting for a reply.
+  int32 claimed = 2;
+  // Claimed relayed messages whose sender asked to stop them; a drain returns each with its stop reason for the client to forward.
+  int32 stopping = 3;
+}
+
+message ReplyRequest {
+  string profile = 1;
+  // Envelope ID.
+  string id = 2;
+  string reply = 3;
+  string error = 4;
+  // Machine-readable reason code for the error.
+  string reason = 5;
+}
+
+message ReplyResponse {
+  Message message = 1;
+}
+
+message DeliverRequest {
+  string profile = 1;
+  // Envelope ID, reused as the delivery ID so a replayed envelope never runs twice.
+  string id = 2;
+  // Target bot handle or profile name on this icebath.
+  string bot = 3;
+  // Body the sender wrote.
+  string text = 4;
+  // Sender handle, display name, and the connection ID the relaying client uses for the sender's icebath.
+  string from_handle = 5;
+  string from_name = 6;
+  string from_connection = 7;
+  int32 hops = 8;
+  // Seconds to wait for the reply (0 for immediate return, maximum 600).
+  int32 wait = 9;
+}
+
+message DeliverResponse {
+  Message message = 1;
+  // True if a message with this ID already existed.
+  bool existed = 2;
 }
 
 // Unreachable peer and the reason its bot roster could not be fetched.

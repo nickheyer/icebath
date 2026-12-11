@@ -38,7 +38,11 @@ type Set struct {
 	// Toolset from a plugin, extension, or MCP server not referenced by any built-in toolset, automatically included in open placements.
 	Loose bool `protobuf:"varint,8,opt,name=loose,proto3" json:"loose,omitempty"`
 	// Configuration validation errors (e.g., self-reference cycles or unknown member names).
-	Problems      []string `protobuf:"bytes,9,rep,name=problems,proto3" json:"problems,omitempty"`
+	Problems []string `protobuf:"bytes,9,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Estimated tokens the member tools' definitions add to every request, each tool counted once.
+	Tokens int32 `protobuf:"varint,10,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	// Member tools turned off in the profile's disabled list, so the set runs with only part of its tools.
+	Disabled      []string `protobuf:"bytes,11,rep,name=disabled,proto3" json:"disabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -136,6 +140,20 @@ func (x *Set) GetProblems() []string {
 	return nil
 }
 
+func (x *Set) GetTokens() int32 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
+}
+
+func (x *Set) GetDisabled() []string {
+	if x != nil {
+		return x.Disabled
+	}
+	return nil
+}
+
 // Tool assigned to a placement and its provenance.
 type Reached struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -211,7 +229,9 @@ type Place struct {
 	// Resolved tools available in this placement with their provenance.
 	Tools []*Reached `protobuf:"bytes,11,rep,name=tools,proto3" json:"tools,omitempty"`
 	// Configuration validation errors, such as unknown references or cyclic toolsets.
-	Problems      []string `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
+	Problems []string `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Estimated tokens the resolved tools' definitions add to every request in this placement.
+	Tokens        int32 `protobuf:"varint,13,opt,name=tokens,proto3" json:"tokens,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -328,6 +348,13 @@ func (x *Place) GetProblems() []string {
 		return x.Problems
 	}
 	return nil
+}
+
+func (x *Place) GetTokens() int32 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
 }
 
 type ArrangeRequest struct {
@@ -485,7 +512,9 @@ type Tool struct {
 	// Shared call renderer identifier (e.g., for MCP tools), or empty to use the tool's own view.
 	View string `protobuf:"bytes,12,opt,name=view,proto3" json:"view,omitempty"`
 	// Human-readable reason the tool is loaded via tool_search rather than every request, or empty if always included.
-	Search        string `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
+	Search string `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
+	// Estimated tokens the tool's definition adds to every request that includes it.
+	Tokens        int32 `protobuf:"varint,14,opt,name=tokens,proto3" json:"tokens,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -609,6 +638,13 @@ func (x *Tool) GetSearch() string {
 		return x.Search
 	}
 	return ""
+}
+
+func (x *Tool) GetTokens() int32 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
 }
 
 // Tool search status for a new session under a profile.
@@ -888,7 +924,9 @@ func (x *Group) GetOn() int32 {
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session placement (such as "cli" or "telegram") whose offered tools fill ListResponse.offered; unset leaves it empty.
+	Place         *string `protobuf:"bytes,2,opt,name=place,proto3,oneof" json:"place,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -930,6 +968,13 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
+func (x *ListRequest) GetPlace() string {
+	if x != nil && x.Place != nil {
+		return *x.Place
+	}
+	return ""
+}
+
 type ListResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Tools     []*Tool                `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
@@ -939,7 +984,9 @@ type ListResponse struct {
 	Sets   []*Set   `protobuf:"bytes,4,rep,name=sets,proto3" json:"sets,omitempty"`
 	Places []*Place `protobuf:"bytes,5,rep,name=places,proto3" json:"places,omitempty"`
 	// Toolset configuration errors, one sentence per item.
-	Problems      []string `protobuf:"bytes,6,rep,name=problems,proto3" json:"problems,omitempty"`
+	Problems []string `protobuf:"bytes,6,rep,name=problems,proto3" json:"problems,omitempty"`
+	// Names of the tools a new session in the requested placement is offered (enabled, permitted there, and runnable), sorted by name.
+	Offered       []string `protobuf:"bytes,7,rep,name=offered,proto3" json:"offered,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1012,6 +1059,13 @@ func (x *ListResponse) GetPlaces() []*Place {
 func (x *ListResponse) GetProblems() []string {
 	if x != nil {
 		return x.Problems
+	}
+	return nil
+}
+
+func (x *ListResponse) GetOffered() []string {
+	if x != nil {
+		return x.Offered
 	}
 	return nil
 }
@@ -1382,7 +1436,7 @@ var File_icebath_tools_v1_tools_proto protoreflect.FileDescriptor
 
 const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\n" +
-	"\x1cicebath/tools/v1/tools.proto\x12\x10icebath.tools.v1\"\xcb\x01\n" +
+	"\x1cicebath/tools/v1/tools.proto\x12\x10icebath.tools.v1\"\xff\x01\n" +
 	"\x03Set\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1392,10 +1446,13 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\x03off\x18\x06 \x01(\bR\x03off\x12\x10\n" +
 	"\x03own\x18\a \x01(\bR\x03own\x12\x14\n" +
 	"\x05loose\x18\b \x01(\bR\x05loose\x12\x1a\n" +
-	"\bproblems\x18\t \x03(\tR\bproblems\"1\n" +
+	"\bproblems\x18\t \x03(\tR\bproblems\x12\x16\n" +
+	"\x06tokens\x18\n" +
+	" \x01(\x05R\x06tokens\x12\x1a\n" +
+	"\bdisabled\x18\v \x03(\tR\bdisabled\"1\n" +
 	"\aReached\x12\x12\n" +
 	"\x04tool\x18\x01 \x01(\tR\x04tool\x12\x12\n" +
-	"\x04from\x18\x02 \x01(\tR\x04from\"\xa2\x02\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\"\xba\x02\n" +
 	"\x05Place\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1409,7 +1466,8 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\x03off\x18\n" +
 	" \x03(\tR\x03off\x12/\n" +
 	"\x05tools\x18\v \x03(\v2\x19.icebath.tools.v1.ReachedR\x05tools\x12\x1a\n" +
-	"\bproblems\x18\f \x03(\tR\bproblems\"\x9c\x01\n" +
+	"\bproblems\x18\f \x03(\tR\bproblems\x12\x16\n" +
+	"\x06tokens\x18\r \x01(\x05R\x06tokens\"\x9c\x01\n" +
 	"\x0eArrangeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
 	"\x05place\x18\x02 \x01(\tR\x05place\x12\x17\n" +
@@ -1419,7 +1477,7 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\x05reset\x18\x06 \x01(\bR\x05resetB\a\n" +
 	"\x05_base\"%\n" +
 	"\x0fArrangeResponse\x12\x12\n" +
-	"\x04said\x18\x01 \x01(\tR\x04said\"\xc2\x02\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said\"\xda\x02\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\atoolset\x18\x02 \x01(\tR\atoolset\x12 \n" +
@@ -1434,7 +1492,8 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	" \x01(\tR\x05group\x12\x14\n" +
 	"\x05lacks\x18\v \x01(\tR\x05lacks\x12\x12\n" +
 	"\x04view\x18\f \x01(\tR\x04view\x12\x16\n" +
-	"\x06search\x18\r \x01(\tR\x06search\"\xab\x01\n" +
+	"\x06search\x18\r \x01(\tR\x06search\x12\x16\n" +
+	"\x06tokens\x18\x0e \x01(\x05R\x06tokens\"\xab\x01\n" +
 	"\tSearching\x12\x12\n" +
 	"\x04when\x18\x01 \x01(\tR\x04when\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\x12\x14\n" +
@@ -1457,16 +1516,19 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\telsewhere\x18\b \x01(\bR\telsewhere\x12\x14\n" +
 	"\x05total\x18\t \x01(\x05R\x05total\x12\x0e\n" +
 	"\x02on\x18\n" +
-	" \x01(\x05R\x02on\"'\n" +
+	" \x01(\x05R\x02on\"L\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa0\x02\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x19\n" +
+	"\x05place\x18\x02 \x01(\tH\x00R\x05place\x88\x01\x01B\b\n" +
+	"\x06_place\"\xba\x02\n" +
 	"\fListResponse\x12,\n" +
 	"\x05tools\x18\x01 \x03(\v2\x16.icebath.tools.v1.ToolR\x05tools\x12/\n" +
 	"\x06groups\x18\x02 \x03(\v2\x17.icebath.tools.v1.GroupR\x06groups\x129\n" +
 	"\tsearching\x18\x03 \x01(\v2\x1b.icebath.tools.v1.SearchingR\tsearching\x12)\n" +
 	"\x04sets\x18\x04 \x03(\v2\x15.icebath.tools.v1.SetR\x04sets\x12/\n" +
 	"\x06places\x18\x05 \x03(\v2\x17.icebath.tools.v1.PlaceR\x06places\x12\x1a\n" +
-	"\bproblems\x18\x06 \x03(\tR\bproblems\"Y\n" +
+	"\bproblems\x18\x06 \x03(\tR\bproblems\x12\x18\n" +
+	"\aoffered\x18\a \x03(\tR\aoffered\"Y\n" +
 	"\rSearchRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aqueries\x18\x02 \x03(\tR\aqueries\x12\x14\n" +
@@ -1561,6 +1623,7 @@ func file_icebath_tools_v1_tools_proto_init() {
 		return
 	}
 	file_icebath_tools_v1_tools_proto_msgTypes[3].OneofWrappers = []any{}
+	file_icebath_tools_v1_tools_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

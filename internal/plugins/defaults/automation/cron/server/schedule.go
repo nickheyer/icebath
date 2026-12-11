@@ -263,6 +263,43 @@ func NextRun(s Schedule, last, now time.Time, zone *time.Location, completed int
 	return time.Time{}, nil
 }
 
+// slotsMost bounds the walk that counts missed occurrences: a once-a-minute job stopped for a month stops counting here.
+const slotsMost = 1000
+
+// slots counts the occurrences of a recurring schedule from first up to now inclusive, walking the schedule slot by slot. capped reports
+// that the count stopped at slotsMost, so it is a floor rather than exact.
+func slots(s Schedule, first, now time.Time, zone *time.Location) (count int, capped bool) {
+	var expr *crontab.Expr
+	if s.Kind == KindCron {
+		e, err := crontab.Parse(s.Expr, cmp.Or(s.Hash, unmade))
+		if err != nil {
+			return 0, false
+		}
+		expr = e
+	}
+	for cursor := first; !cursor.IsZero() && !cursor.After(now); {
+		if count++; count >= slotsMost {
+			return count, true
+		}
+		var next time.Time
+		switch {
+		case expr != nil:
+			following, err := expr.After(cursor, zone)
+			if err != nil {
+				return count, false
+			}
+			next = following
+		case s.Kind == KindInterval && s.Every > 0:
+			next = cursor.Add(s.Every)
+		}
+		if !next.After(cursor) {
+			break
+		}
+		cursor = next
+	}
+	return count, false
+}
+
 // cadence returns the approximate period between consecutive runs of a recurring schedule, or zero.
 func cadence(s Schedule, zone *time.Location) time.Duration {
 	switch s.Kind {

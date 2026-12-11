@@ -89,8 +89,7 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 		running := r.live(member.Profile, origin)
 		for try := 0; running && try < stopTries && !r.stopping(); try++ {
 			r.host.CancelOf(member.Profile, room.Source, origin, stopWhy)
-			time.Sleep(activePoll)
-			if !w.renew(ctx) {
+			if !rest(ctx, activePoll) || !w.renew(ctx) {
 				return did
 			}
 			running = r.live(member.Profile, origin)

@@ -38,6 +38,10 @@ const (
 	BotLoopEvents   = Key + ".bot_loop_max_events"
 	BotLoopWindow   = Key + ".bot_loop_window"
 	BotLoopCooldown = Key + ".bot_loop_cooldown"
+	// BotLoopHops caps the bot messages a chat answers in a row before a person writes there again.
+	BotLoopHops = Key + ".bot_loop_max_hops"
+	// BotReplies answers a bot that replies to the reply this bot delivered to it, which otherwise ends the exchange.
+	BotReplies = Key + ".bot_replies_expect_reply"
 )
 
 // Per-app access setting keys stored under each chat app's configuration section.
@@ -77,12 +81,16 @@ const (
 	ThreadMention = "thread_require_mention"
 	// MentionWords defines custom text patterns treated as bot mentions.
 	MentionWords = "mention_patterns"
+	// VoiceMentions admits a group voice note that requires a mention when a mention word is spoken in it.
+	VoiceMentions = "voice_mentions"
 	// Guests allows replies to mentions even in chats outside the allowlist.
 	Guests = "guest_mode"
 	// ExclusiveMentions ignores messages that mention other bots without mentioning this bot.
 	ExclusiveMentions = "exclusive_bot_mentions"
 	// AllowBots controls handling of other bots' messages: None, Mentions, or All.
 	AllowBots = "allow_bots"
+	// BotUsers lists senders that are other bots on an app whose messages carry no bot flag, so the bot rules apply to them.
+	BotUsers = "bot_users"
 	// AllowedRoles lists chat roles granted access.
 	AllowedRoles = "allowed_roles"
 	// CommandAdmins, UserCommands, GroupCommandAdmins, and GroupUserCommands restrict slash commands
@@ -174,6 +182,7 @@ const (
 	DefaultLoopEvents   = 20
 	DefaultLoopWindow   = 5 * time.Minute
 	DefaultLoopCooldown = 10 * time.Minute
+	DefaultLoopHops     = 4
 )
 
 // Full config key for an app-scoped access setting under section.

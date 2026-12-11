@@ -2,11 +2,41 @@ syntax = "proto3";
 
 package icebath.server.v1;
 
+import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
 
 service ServerService {
   // Checks whether the server is listening and all required services are healthy.
   rpc Health(HealthRequest) returns (HealthResponse);
+  // Cheapest liveness probe. It answers without consulting any subsystem, even while every session is busy.
+  rpc Ping(PingRequest) returns (PingResponse);
+  // Reports what this server enforces and serves, so a client uses a feature only when the server offers it.
+  rpc Capabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
+  // Records what the calling client handles for the life of its window and returns what this server may send it.
+  rpc Declare(DeclareRequest) returns (DeclareResponse);
+  // Applies the client's declaration and answers the canonical state a connecting client needs in one response.
+  rpc Hello(HelloRequest) returns (HelloResponse);
+  // Reports whether the user is at the calling client for the sessions it shows. Each report replaces the last one.
+  rpc Activity(ActivityRequest) returns (ActivityResponse);
+  // Lists the clients showing a session right now and how recently the user used each of them.
+  rpc Viewers(ViewersRequest) returns (ViewersResponse);
+  // Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
+  // hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
+  // process that is gone.
+  rpc Hosting(HostingRequest) returns (stream HostingEvent);
+}
+
+message HostingRequest {}
+
+message HostingEvent {
+  // A terminal window hosts the settings folder's sessions in its own process. False for a server.
+  bool window = 1;
+  // Process ID of the host.
+  int64 pid = 2;
+  // Set on the last event: the host stops serving the settings folder.
+  bool leaving = 3;
+  // Set on the last event when a server of the settings folder took the folder over from the window that hosted it.
+  bool replaced = 4;
 }
 
 message HealthRequest {}
@@ -28,4 +58,153 @@ message Problem {
   string title = 2;
   // Sentence explaining the failure.
   string why = 3;
+}
+
+message PingRequest {}
+
+message PingResponse {
+  bool pong = 1;
+}
+
+message CapabilitiesRequest {}
+
+message CapabilitiesResponse {
+  // Named features this server enforces or accepts, contributed by its services, sorted.
+  repeated string features = 1;
+  // This server answers Hello.
+  bool resumed_handshake = 2;
+  // Server-to-client request kinds this server may send to a client that answers them, sorted.
+  repeated string requests = 3;
+  // This server keeps Activity reports for the calling window.
+  bool client_activity = 4;
+}
+
+// A client naming itself. Attribution only: it grants nothing.
+message Client {
+  // 1-64 characters of a-z, 0-9, ".", "_" or "-", starting with a letter or digit.
+  string name = 1;
+  // 1-64 printable ASCII characters without spaces, or empty.
+  string version = 2;
+  // desktop, webapp, tui or mobile. Another kind is kept off the label rather than refused.
+  string kind = 3;
+}
+
+// The user's own computer that a desktop client on another machine offers for execution. Mode off withdraws it and carries only
+// device_id.
+message Device {
+  // Stable per-install ID of 8-64 characters of A-Z, a-z, 0-9, "_" or "-".
+  string device_id = 1;
+  // ask, always or off.
+  string mode = 2;
+  // windows, macos or linux.
+  string os = 3;
+  // Human-readable OS name and version.
+  string os_version = 4;
+  string arch = 5;
+  string hostname = 6;
+  string username = 7;
+  // Native home folder.
+  string home = 8;
+  // The shell device commands run with.
+  string shell = 9;
+  // False when no POSIX shell was found on the device.
+  bool shell_available = 10;
+  // Default working folder and temporary folder, in the form the device shell understands.
+  string cwd = 11;
+  string temp_dir = 12;
+  // The device can drive its own desktop apps.
+  bool computer_use = 13;
+  string app_version = 14;
+}
+
+message DeclareRequest {
+  // The client answers server-to-client requests such as approvals and questions. Absent keeps the last declaration.
+  optional bool server_requests = 1;
+  // The client is the desktop app on this machine. It counts only on a connection that redeemed a ticket minted over this machine's
+  // private control channel.
+  optional bool desktop_local = 2;
+  // Which client this window is, kept for the window's life. A malformed client refuses the whole call before anything applies.
+  optional Client client = 3;
+  // The user's computer this window can act on. Absent keeps the last declaration; mode off withdraws it.
+  optional Device device = 4;
+}
+
+message DeclareResponse {
+  // Server-to-client request kinds this server may send, sorted.
+  repeated string requests = 1;
+  // Named features this server enforces or accepts, sorted.
+  repeated string features = 2;
+  // This server keeps Activity reports for the calling window.
+  bool client_activity = 3;
+  // The desktop_local declaration counted for this window.
+  bool desktop_local = 4;
+}
+
+message HelloRequest {
+  // The client's declaration, applied exactly as Declare applies it.
+  DeclareRequest declare = 1;
+  // Session ID to the last event sequence this client observed. At most 256 entries.
+  map<string, int64> watermarks = 2;
+  // Session ID to that session's own epoch when the client holds one. At most 256 entries.
+  map<string, string> epochs = 3;
+  // Session ID to the owning profile when the session belongs to another profile than the window's. At most 256 entries.
+  map<string, string> profiles = 4;
+}
+
+message HelloResponse {
+  // The answer Declare gives for the same declaration.
+  DeclareResponse declared = 1;
+  CapabilitiesResponse capabilities = 2;
+  HealthResponse health = 3;
+  // Canonical state contributed by the server's services, one typed part per contributor.
+  repeated google.protobuf.Any parts = 4;
+  // Contributors that could not answer. One refusal never costs the other parts their answer.
+  repeated Refusal refused = 5;
+}
+
+// A hello contributor that could not answer.
+message Refusal {
+  // Contributor name.
+  string part = 1;
+  // Sentence explaining the failure.
+  string why = 2;
+}
+
+message ActivityRequest {
+  // Every session this client shows right now: the window's whole statement. At most 16 IDs of at most 256 characters each.
+  repeated string sessions = 1;
+  // Seconds since the user's last input, by the client's clock source.
+  double idle_seconds = 2;
+  // system for the OS idle clock, page for input inside the client window only.
+  string basis = 3;
+  // The client can get the user's attention for these sessions itself. Absent means true.
+  optional bool can_alert = 4;
+  // The user is gone now (screen locked, machine suspending). It clears the window's reports.
+  bool away = 5;
+}
+
+message ActivityResponse {}
+
+message ViewersRequest {
+  // Profile owning the session; empty uses the window's profile.
+  string profile = 1;
+  string session_id = 2;
+}
+
+message ViewersResponse {
+  // One entry per window showing the session right now.
+  repeated Viewer viewers = 1;
+}
+
+// A window showing a session.
+message Viewer {
+  // Client name and kind the window declared, empty when it declared none.
+  string name = 1;
+  string kind = 2;
+  // Seconds since the user's last input there, absent when none was seen for this session.
+  optional double idle_seconds = 3;
+  // input for input this server saw, system or page for a client report, empty when none was seen.
+  string basis = 4;
+  // Whether that client can get the user's attention itself, absent while no report of that window counts for this session.
+  optional bool can_alert = 5;
 }

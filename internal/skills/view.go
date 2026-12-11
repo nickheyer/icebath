@@ -1,15 +1,18 @@
 package skills
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -495,13 +498,27 @@ func (s *Scope) serveFile(ctx context.Context, dir, file, label, hint string, li
 		}
 		return failure(fmt.Sprintf("File '%s' not found in skill '%s'.", file, label), listing)
 	}
-	content, err := readText(target)
-	if err != nil {
+	unread := func(err error) Result {
 		if readPrefix {
 			return failure(fmt.Sprintf("Failed to read '%s': %s", file, pathError(err)), nil)
 		}
 		return failure(pathError(err), nil)
 	}
+	// A binary file is described from its first bytes and its size rather than read whole and decoded, so the model never receives
+	// mangled bytes and a large asset is never loaded into memory.
+	size, binary, err := sniffFile(target)
+	if err != nil {
+		return unread(err)
+	}
+	if binary {
+		return Result{"success": true, "name": label, "file": file, "is_binary": true,
+			"content": fmt.Sprintf("[Binary file: %s, size: %d bytes]", filepath.Base(target), size)}
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return unread(err)
+	}
+	content := decodeText(data)
 	if !readPrefix {
 		markRead(ctx, target)
 	}
@@ -510,6 +527,56 @@ func (s *Scope) serveFile(ctx context.Context, dir, file, label, hint string, li
 		ext = ""
 	}
 	return Result{"success": true, "name": label, "file": file, "content": content, "file_type": ext}
+}
+
+// sniffSize is how many leading bytes of a skill file decide whether it is binary.
+const sniffSize = 8 << 10
+
+// sniffFile returns the size of the file at path and whether its leading bytes are binary: they hold a NUL byte, which text never
+// does, or more than one invalid UTF-8 sequence in eight characters. Text with a few stray bytes stays text and is decoded with
+// replacement characters.
+func sniffFile(path string) (int64, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, false, err
+	}
+	sample := make([]byte, min(info.Size(), sniffSize))
+	n, err := io.ReadFull(f, sample)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return 0, false, err
+	}
+	sample = sample[:n]
+	if bytes.IndexByte(sample, 0) >= 0 {
+		return info.Size(), true, nil
+	}
+	// A character cut off by the end of a partial sample is not invalid.
+	if int64(n) < info.Size() {
+		for cut := 1; cut < utf8.UTFMax && cut <= len(sample); cut++ {
+			if tail := sample[len(sample)-cut:]; utf8.RuneStart(tail[0]) {
+				if !utf8.FullRune(tail) {
+					sample = sample[:len(sample)-cut]
+				}
+				break
+			}
+		}
+	}
+	if utf8.Valid(sample) {
+		return info.Size(), false, nil
+	}
+	runes, invalid := 0, 0
+	for at := 0; at < len(sample); runes++ {
+		r, width := utf8.DecodeRune(sample[at:])
+		if r == utf8.RuneError && width == 1 {
+			invalid++
+		}
+		at += width
+	}
+	return info.Size(), invalid*8 > runes, nil
 }
 
 // viewPlugin handles namespaced plugin skill lookups, falling back to local category/skill lookups if unmatched.
@@ -826,20 +893,9 @@ func (s *Scope) readiness(ctx context.Context, fm Frontmatter, skill string) Res
 		}
 		return out
 	}
-	skipped := false
-	if absent := missing(); len(absent) > 0 && s.Ask != nil {
-		for _, v := range required {
-			if !slices.Contains(absent, v.Name) {
-				continue
-			}
-			value, err := s.Ask(ctx, skill, v)
-			if err == nil && value != "" {
-				err = s.Config.Set(variableKey(v.Name), value)
-			}
-			if err != nil || value == "" {
-				skipped = true
-			}
-		}
+	skipped, hint := false, ""
+	if absent := missing(); len(absent) > 0 {
+		skipped, hint = s.collect(ctx, skill, required, absent)
 	}
 	remaining := missing()
 	var present []string
@@ -874,8 +930,10 @@ func (s *Scope) readiness(ctx context.Context, fm Frontmatter, skill string) Res
 	}
 	out := Result{
 		"required_environment_variables":         required,
+		"required_commands":                      []string{},
 		"missing_required_environment_variables": strs.List(remaining),
 		"missing_credential_files":               strs.List(missingFiles),
+		"missing_required_commands":              []string{},
 		"setup_needed":                           needed,
 		"setup_skipped":                          skipped,
 		"readiness_status":                       status,
@@ -893,6 +951,17 @@ func (s *Scope) readiness(ctx context.Context, fm Frontmatter, skill string) Res
 	}
 	if help != "" {
 		out["setup_help"] = help
+	}
+	if hint != "" && len(remaining) > 0 {
+		out["setup_hint"] = hint
+	}
+	if refused := s.withheld(present); len(refused) > 0 {
+		managed := " is an icebath-managed credential and is"
+		if len(refused) > 1 {
+			managed = " are icebath-managed credentials and are"
+		}
+		out["env_passthrough_refused"] = strings.Join(refused, ", ") + managed + " never passed to the terminal or code execution, so " +
+			"commands in this skill that need them will not see them."
 	}
 	if needed {
 		var items []string
@@ -912,4 +981,64 @@ func (s *Scope) readiness(ctx context.Context, fm Frontmatter, skill string) Res
 		out["setup_note"] = note
 	}
 	return out
+}
+
+// collect asks for each absent required variable through Ask and stores every answer in the profile, returning whether any prompt
+// went unanswered and, when nobody could be asked, a hint telling the person where to enter the values instead. Scopes without Ask,
+// silent scopes, and background reviews never prompt.
+func (s *Scope) collect(ctx context.Context, skill string, required []Variable, absent []string) (bool, string) {
+	switch {
+	case s.Ask == nil:
+		return false, ""
+	case s.Silent || Reviewing(ctx):
+		return true, ""
+	}
+	skipped := false
+	for _, v := range required {
+		if !slices.Contains(absent, v.Name) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return true, ""
+		}
+		value, err := s.Ask(ctx, skill, v)
+		if errors.Is(err, ErrSecretUnheard) {
+			return true, "Secure secret entry is not available here because no icebath app is open for this profile. Add " +
+				strings.Join(absent, ", ") + " under the skill secrets in /skills, or open icebath to be asked, then load the skill again."
+		}
+		if err == nil && value != "" {
+			if err = s.Config.Set(variableKey(v.Name), value); err != nil {
+				log.Warn().Str("skill", skill).Str("variable", v.Name).Err(err).Msg("skills: failed to save a skill secret")
+			}
+		}
+		if err != nil || value == "" {
+			skipped = true
+		}
+	}
+	return skipped, ""
+}
+
+// AskListening returns an Ask callback that prompts the profile's listening clients for skill secrets on behalf of session.
+func (r *Registry) AskListening(cfg *config.Config, session string) func(ctx context.Context, skill string, variable Variable) (string, error) {
+	return func(ctx context.Context, skill string, variable Variable) (string, error) {
+		return r.AskSecret(ctx, cfg, session, skill, variable)
+	}
+}
+
+// Withholder reports which environment variable names commands never receive because icebath manages them.
+type Withholder interface {
+	// Withheld returns the names in names that skill commands for cfg cannot see.
+	Withheld(cfg *config.Config, names []string) []string
+}
+
+// withheld returns the available required variables that icebath keeps from skill commands, or nil without a Withholder.
+func (s *Scope) withheld(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	withholder, ok := capability[Withholder](s.registry)
+	if !ok {
+		return nil
+	}
+	return withholder.Withheld(s.Config, names)
 }

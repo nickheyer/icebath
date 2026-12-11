@@ -9,6 +9,7 @@ package statusv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -522,11 +523,677 @@ func (x *DumpResponse) GetText() string {
 	return ""
 }
 
+type HealthRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Return only what an unauthenticated caller may read, the same cut served at /api/status.
+	Public        bool `protobuf:"varint,1,opt,name=public,proto3" json:"public,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HealthRequest) Reset() {
+	*x = HealthRequest{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthRequest) ProtoMessage() {}
+
+func (x *HealthRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthRequest.ProtoReflect.Descriptor instead.
+func (*HealthRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *HealthRequest) GetPublic() bool {
+	if x != nil {
+		return x.Public
+	}
+	return false
+}
+
+// One chat app connection.
+type PlatformHealth struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The platform name, or profile:platform for a chat app served for another profile.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Lifecycle state: connected, connecting, retrying, fatal, paused, disabled, or unknown.
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// Bounded snake_case failure code, or empty.
+	ErrorCode string `protobuf:"bytes,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	// Whether the connection waits for the owner to act, such as installing a program or turning on a setting.
+	NeedsAttention bool                   `protobuf:"varint,4,opt,name=needs_attention,json=needsAttention,proto3" json:"needs_attention,omitempty"`
+	RetryingSince  *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=retrying_since,json=retryingSince,proto3" json:"retrying_since,omitempty"`
+	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Failure text; always empty in a public answer.
+	ErrorMessage  string `protobuf:"bytes,7,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlatformHealth) Reset() {
+	*x = PlatformHealth{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlatformHealth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlatformHealth) ProtoMessage() {}
+
+func (x *PlatformHealth) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlatformHealth.ProtoReflect.Descriptor instead.
+func (*PlatformHealth) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PlatformHealth) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *PlatformHealth) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *PlatformHealth) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+func (x *PlatformHealth) GetNeedsAttention() bool {
+	if x != nil {
+		return x.NeedsAttention
+	}
+	return false
+}
+
+func (x *PlatformHealth) GetRetryingSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RetryingSince
+	}
+	return nil
+}
+
+func (x *PlatformHealth) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *PlatformHealth) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
+// Linux pressure stall percentages for one resource.
+type PressureStall struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SomeAvg10     float64                `protobuf:"fixed64,1,opt,name=some_avg10,json=someAvg10,proto3" json:"some_avg10,omitempty"`
+	SomeAvg60     float64                `protobuf:"fixed64,2,opt,name=some_avg60,json=someAvg60,proto3" json:"some_avg60,omitempty"`
+	FullAvg10     float64                `protobuf:"fixed64,3,opt,name=full_avg10,json=fullAvg10,proto3" json:"full_avg10,omitempty"`
+	FullAvg60     float64                `protobuf:"fixed64,4,opt,name=full_avg60,json=fullAvg60,proto3" json:"full_avg60,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PressureStall) Reset() {
+	*x = PressureStall{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PressureStall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PressureStall) ProtoMessage() {}
+
+func (x *PressureStall) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PressureStall.ProtoReflect.Descriptor instead.
+func (*PressureStall) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PressureStall) GetSomeAvg10() float64 {
+	if x != nil {
+		return x.SomeAvg10
+	}
+	return 0
+}
+
+func (x *PressureStall) GetSomeAvg60() float64 {
+	if x != nil {
+		return x.SomeAvg60
+	}
+	return 0
+}
+
+func (x *PressureStall) GetFullAvg10() float64 {
+	if x != nil {
+		return x.FullAvg10
+	}
+	return 0
+}
+
+func (x *PressureStall) GetFullAvg60() float64 {
+	if x != nil {
+		return x.FullAvg60
+	}
+	return 0
+}
+
+type MemoryHealth struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Host memory pressure: ok, elevated, critical, or unknown.
+	Pressure string `protobuf:"bytes,1,opt,name=pressure,proto3" json:"pressure,omitempty"`
+	// Whole megabytes, unset when unknown.
+	ResidentMb        *int64                 `protobuf:"varint,2,opt,name=resident_mb,json=residentMb,proto3,oneof" json:"resident_mb,omitempty"`
+	SystemTotalMb     *int64                 `protobuf:"varint,3,opt,name=system_total_mb,json=systemTotalMb,proto3,oneof" json:"system_total_mb,omitempty"`
+	SystemAvailableMb *int64                 `protobuf:"varint,4,opt,name=system_available_mb,json=systemAvailableMb,proto3,oneof" json:"system_available_mb,omitempty"`
+	SwapUsedMb        *int64                 `protobuf:"varint,5,opt,name=swap_used_mb,json=swapUsedMb,proto3,oneof" json:"swap_used_mb,omitempty"`
+	SampledAt         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=sampled_at,json=sampledAt,proto3" json:"sampled_at,omitempty"`
+	// How the previous server life on this computer ended.
+	LastBootUnclean       bool `protobuf:"varint,7,opt,name=last_boot_unclean,json=lastBootUnclean,proto3" json:"last_boot_unclean,omitempty"`
+	LastBootSuspectedOom  bool `protobuf:"varint,8,opt,name=last_boot_suspected_oom,json=lastBootSuspectedOom,proto3" json:"last_boot_suspected_oom,omitempty"`
+	LastBootWatchdogExit  bool `protobuf:"varint,9,opt,name=last_boot_watchdog_exit,json=lastBootWatchdogExit,proto3" json:"last_boot_watchdog_exit,omitempty"`
+	LastBootMemoryStarved bool `protobuf:"varint,10,opt,name=last_boot_memory_starved,json=lastBootMemoryStarved,proto3" json:"last_boot_memory_starved,omitempty"`
+	// cgroup or host when the kernel killed a process for memory as the previous server died, otherwise empty.
+	LastBootOomKill string `protobuf:"bytes,11,opt,name=last_boot_oom_kill,json=lastBootOomKill,proto3" json:"last_boot_oom_kill,omitempty"`
+	// When this server life started, for comparison only.
+	BootId string `protobuf:"bytes,12,opt,name=boot_id,json=bootId,proto3" json:"boot_id,omitempty"`
+	// Memory and disk stall percentages, unset where the system does not report them.
+	MemoryStall   *PressureStall `protobuf:"bytes,13,opt,name=memory_stall,json=memoryStall,proto3" json:"memory_stall,omitempty"`
+	IoStall       *PressureStall `protobuf:"bytes,14,opt,name=io_stall,json=ioStall,proto3" json:"io_stall,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MemoryHealth) Reset() {
+	*x = MemoryHealth{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MemoryHealth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MemoryHealth) ProtoMessage() {}
+
+func (x *MemoryHealth) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MemoryHealth.ProtoReflect.Descriptor instead.
+func (*MemoryHealth) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *MemoryHealth) GetPressure() string {
+	if x != nil {
+		return x.Pressure
+	}
+	return ""
+}
+
+func (x *MemoryHealth) GetResidentMb() int64 {
+	if x != nil && x.ResidentMb != nil {
+		return *x.ResidentMb
+	}
+	return 0
+}
+
+func (x *MemoryHealth) GetSystemTotalMb() int64 {
+	if x != nil && x.SystemTotalMb != nil {
+		return *x.SystemTotalMb
+	}
+	return 0
+}
+
+func (x *MemoryHealth) GetSystemAvailableMb() int64 {
+	if x != nil && x.SystemAvailableMb != nil {
+		return *x.SystemAvailableMb
+	}
+	return 0
+}
+
+func (x *MemoryHealth) GetSwapUsedMb() int64 {
+	if x != nil && x.SwapUsedMb != nil {
+		return *x.SwapUsedMb
+	}
+	return 0
+}
+
+func (x *MemoryHealth) GetSampledAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SampledAt
+	}
+	return nil
+}
+
+func (x *MemoryHealth) GetLastBootUnclean() bool {
+	if x != nil {
+		return x.LastBootUnclean
+	}
+	return false
+}
+
+func (x *MemoryHealth) GetLastBootSuspectedOom() bool {
+	if x != nil {
+		return x.LastBootSuspectedOom
+	}
+	return false
+}
+
+func (x *MemoryHealth) GetLastBootWatchdogExit() bool {
+	if x != nil {
+		return x.LastBootWatchdogExit
+	}
+	return false
+}
+
+func (x *MemoryHealth) GetLastBootMemoryStarved() bool {
+	if x != nil {
+		return x.LastBootMemoryStarved
+	}
+	return false
+}
+
+func (x *MemoryHealth) GetLastBootOomKill() string {
+	if x != nil {
+		return x.LastBootOomKill
+	}
+	return ""
+}
+
+func (x *MemoryHealth) GetBootId() string {
+	if x != nil {
+		return x.BootId
+	}
+	return ""
+}
+
+func (x *MemoryHealth) GetMemoryStall() *PressureStall {
+	if x != nil {
+		return x.MemoryStall
+	}
+	return nil
+}
+
+func (x *MemoryHealth) GetIoStall() *PressureStall {
+	if x != nil {
+		return x.IoStall
+	}
+	return nil
+}
+
+type DiskHealth struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Pressure on the volume holding the settings folder: ok, elevated, critical, or unknown.
+	Pressure      string   `protobuf:"bytes,1,opt,name=pressure,proto3" json:"pressure,omitempty"`
+	TotalMb       *int64   `protobuf:"varint,2,opt,name=total_mb,json=totalMb,proto3,oneof" json:"total_mb,omitempty"`
+	FreeMb        *int64   `protobuf:"varint,3,opt,name=free_mb,json=freeMb,proto3,oneof" json:"free_mb,omitempty"`
+	UsedPercent   *float64 `protobuf:"fixed64,4,opt,name=used_percent,json=usedPercent,proto3,oneof" json:"used_percent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiskHealth) Reset() {
+	*x = DiskHealth{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiskHealth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiskHealth) ProtoMessage() {}
+
+func (x *DiskHealth) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiskHealth.ProtoReflect.Descriptor instead.
+func (*DiskHealth) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *DiskHealth) GetPressure() string {
+	if x != nil {
+		return x.Pressure
+	}
+	return ""
+}
+
+func (x *DiskHealth) GetTotalMb() int64 {
+	if x != nil && x.TotalMb != nil {
+		return *x.TotalMb
+	}
+	return 0
+}
+
+func (x *DiskHealth) GetFreeMb() int64 {
+	if x != nil && x.FreeMb != nil {
+		return *x.FreeMb
+	}
+	return 0
+}
+
+func (x *DiskHealth) GetUsedPercent() float64 {
+	if x != nil && x.UsedPercent != nil {
+		return *x.UsedPercent
+	}
+	return 0
+}
+
+// Outbound status report delivery to the address the hosting deployment set.
+type ReportDelivery struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether a valid report address is set.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Whether this process holds the one-sender lock for the address.
+	Sender bool `protobuf:"varint,2,opt,name=sender,proto3" json:"sender,omitempty"`
+	// Outcome of the last report: stored, throttled, rejected, failed, or refused; empty before the first.
+	Outcome string `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// HTTP status of the last reply, or zero when none came back.
+	StatusCode int32                  `protobuf:"varint,4,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
+	LastAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_at,json=lastAt,proto3" json:"last_at,omitempty"`
+	// When the next beat is due.
+	NextAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=next_at,json=nextAt,proto3" json:"next_at,omitempty"`
+	// Report interval in force.
+	Interval *durationpb.Duration `protobuf:"bytes,7,opt,name=interval,proto3" json:"interval,omitempty"`
+	// Random identity of this process in its reports.
+	BootId string `protobuf:"bytes,8,opt,name=boot_id,json=bootId,proto3" json:"boot_id,omitempty"`
+	// Sequence number of the last report built.
+	Seq int64 `protobuf:"varint,9,opt,name=seq,proto3" json:"seq,omitempty"`
+	// Why reports are off, held, or standing by, when they are.
+	Note          string `protobuf:"bytes,10,opt,name=note,proto3" json:"note,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReportDelivery) Reset() {
+	*x = ReportDelivery{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportDelivery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportDelivery) ProtoMessage() {}
+
+func (x *ReportDelivery) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportDelivery.ProtoReflect.Descriptor instead.
+func (*ReportDelivery) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ReportDelivery) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *ReportDelivery) GetSender() bool {
+	if x != nil {
+		return x.Sender
+	}
+	return false
+}
+
+func (x *ReportDelivery) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *ReportDelivery) GetStatusCode() int32 {
+	if x != nil {
+		return x.StatusCode
+	}
+	return 0
+}
+
+func (x *ReportDelivery) GetLastAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastAt
+	}
+	return nil
+}
+
+func (x *ReportDelivery) GetNextAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NextAt
+	}
+	return nil
+}
+
+func (x *ReportDelivery) GetInterval() *durationpb.Duration {
+	if x != nil {
+		return x.Interval
+	}
+	return nil
+}
+
+func (x *ReportDelivery) GetBootId() string {
+	if x != nil {
+		return x.BootId
+	}
+	return ""
+}
+
+func (x *ReportDelivery) GetSeq() int64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *ReportDelivery) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+type HealthResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True while this process answers.
+	Running bool `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
+	// Lifecycle state: starting, running, or draining.
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// Bounded code for why the previous server life ended, or empty.
+	ExitReason string            `protobuf:"bytes,3,opt,name=exit_reason,json=exitReason,proto3" json:"exit_reason,omitempty"`
+	Platforms  []*PlatformHealth `protobuf:"bytes,4,rep,name=platforms,proto3" json:"platforms,omitempty"`
+	// Release version, or empty for a development build.
+	Version string        `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	Memory  *MemoryHealth `protobuf:"bytes,6,opt,name=memory,proto3" json:"memory,omitempty"`
+	Disk    *DiskHealth   `protobuf:"bytes,7,opt,name=disk,proto3" json:"disk,omitempty"`
+	// Unset in a public answer.
+	Report        *ReportDelivery `protobuf:"bytes,8,opt,name=report,proto3" json:"report,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HealthResponse) Reset() {
+	*x = HealthResponse{}
+	mi := &file_icebath_status_v1_status_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthResponse) ProtoMessage() {}
+
+func (x *HealthResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_status_v1_status_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthResponse.ProtoReflect.Descriptor instead.
+func (*HealthResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *HealthResponse) GetRunning() bool {
+	if x != nil {
+		return x.Running
+	}
+	return false
+}
+
+func (x *HealthResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *HealthResponse) GetExitReason() string {
+	if x != nil {
+		return x.ExitReason
+	}
+	return ""
+}
+
+func (x *HealthResponse) GetPlatforms() []*PlatformHealth {
+	if x != nil {
+		return x.Platforms
+	}
+	return nil
+}
+
+func (x *HealthResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *HealthResponse) GetMemory() *MemoryHealth {
+	if x != nil {
+		return x.Memory
+	}
+	return nil
+}
+
+func (x *HealthResponse) GetDisk() *DiskHealth {
+	if x != nil {
+		return x.Disk
+	}
+	return nil
+}
+
+func (x *HealthResponse) GetReport() *ReportDelivery {
+	if x != nil {
+		return x.Report
+	}
+	return nil
+}
+
 var File_icebath_status_v1_status_proto protoreflect.FileDescriptor
 
 const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/status/v1/status.proto\x12\x11icebath.status.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa0\x01\n" +
+	"\x1eicebath/status/v1/status.proto\x12\x11icebath.status.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa0\x01\n" +
 	"\x03Row\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12+\n" +
@@ -552,7 +1219,84 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04keys\x18\x02 \x01(\bR\x04keys\"\"\n" +
 	"\fDumpResponse\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text*>\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"'\n" +
+	"\rHealthRequest\x12\x16\n" +
+	"\x06public\x18\x01 \x01(\bR\x06public\"\xa3\x02\n" +
+	"\x0ePlatformHealth\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x03 \x01(\tR\terrorCode\x12'\n" +
+	"\x0fneeds_attention\x18\x04 \x01(\bR\x0eneedsAttention\x12A\n" +
+	"\x0eretrying_since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rretryingSince\x129\n" +
+	"\n" +
+	"updated_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12#\n" +
+	"\rerror_message\x18\a \x01(\tR\ferrorMessage\"\x8b\x01\n" +
+	"\rPressureStall\x12\x1d\n" +
+	"\n" +
+	"some_avg10\x18\x01 \x01(\x01R\tsomeAvg10\x12\x1d\n" +
+	"\n" +
+	"some_avg60\x18\x02 \x01(\x01R\tsomeAvg60\x12\x1d\n" +
+	"\n" +
+	"full_avg10\x18\x03 \x01(\x01R\tfullAvg10\x12\x1d\n" +
+	"\n" +
+	"full_avg60\x18\x04 \x01(\x01R\tfullAvg60\"\xfc\x05\n" +
+	"\fMemoryHealth\x12\x1a\n" +
+	"\bpressure\x18\x01 \x01(\tR\bpressure\x12$\n" +
+	"\vresident_mb\x18\x02 \x01(\x03H\x00R\n" +
+	"residentMb\x88\x01\x01\x12+\n" +
+	"\x0fsystem_total_mb\x18\x03 \x01(\x03H\x01R\rsystemTotalMb\x88\x01\x01\x123\n" +
+	"\x13system_available_mb\x18\x04 \x01(\x03H\x02R\x11systemAvailableMb\x88\x01\x01\x12%\n" +
+	"\fswap_used_mb\x18\x05 \x01(\x03H\x03R\n" +
+	"swapUsedMb\x88\x01\x01\x129\n" +
+	"\n" +
+	"sampled_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tsampledAt\x12*\n" +
+	"\x11last_boot_unclean\x18\a \x01(\bR\x0flastBootUnclean\x125\n" +
+	"\x17last_boot_suspected_oom\x18\b \x01(\bR\x14lastBootSuspectedOom\x125\n" +
+	"\x17last_boot_watchdog_exit\x18\t \x01(\bR\x14lastBootWatchdogExit\x127\n" +
+	"\x18last_boot_memory_starved\x18\n" +
+	" \x01(\bR\x15lastBootMemoryStarved\x12+\n" +
+	"\x12last_boot_oom_kill\x18\v \x01(\tR\x0flastBootOomKill\x12\x17\n" +
+	"\aboot_id\x18\f \x01(\tR\x06bootId\x12C\n" +
+	"\fmemory_stall\x18\r \x01(\v2 .icebath.status.v1.PressureStallR\vmemoryStall\x12;\n" +
+	"\bio_stall\x18\x0e \x01(\v2 .icebath.status.v1.PressureStallR\aioStallB\x0e\n" +
+	"\f_resident_mbB\x12\n" +
+	"\x10_system_total_mbB\x16\n" +
+	"\x14_system_available_mbB\x0f\n" +
+	"\r_swap_used_mb\"\xb8\x01\n" +
+	"\n" +
+	"DiskHealth\x12\x1a\n" +
+	"\bpressure\x18\x01 \x01(\tR\bpressure\x12\x1e\n" +
+	"\btotal_mb\x18\x02 \x01(\x03H\x00R\atotalMb\x88\x01\x01\x12\x1c\n" +
+	"\afree_mb\x18\x03 \x01(\x03H\x01R\x06freeMb\x88\x01\x01\x12&\n" +
+	"\fused_percent\x18\x04 \x01(\x01H\x02R\vusedPercent\x88\x01\x01B\v\n" +
+	"\t_total_mbB\n" +
+	"\n" +
+	"\b_free_mbB\x0f\n" +
+	"\r_used_percent\"\xdd\x02\n" +
+	"\x0eReportDelivery\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
+	"\x06sender\x18\x02 \x01(\bR\x06sender\x12\x18\n" +
+	"\aoutcome\x18\x03 \x01(\tR\aoutcome\x12\x1f\n" +
+	"\vstatus_code\x18\x04 \x01(\x05R\n" +
+	"statusCode\x123\n" +
+	"\alast_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x06lastAt\x123\n" +
+	"\anext_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x06nextAt\x125\n" +
+	"\binterval\x18\a \x01(\v2\x19.google.protobuf.DurationR\binterval\x12\x17\n" +
+	"\aboot_id\x18\b \x01(\tR\x06bootId\x12\x10\n" +
+	"\x03seq\x18\t \x01(\x03R\x03seq\x12\x12\n" +
+	"\x04note\x18\n" +
+	" \x01(\tR\x04note\"\xe3\x02\n" +
+	"\x0eHealthResponse\x12\x18\n" +
+	"\arunning\x18\x01 \x01(\bR\arunning\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x1f\n" +
+	"\vexit_reason\x18\x03 \x01(\tR\n" +
+	"exitReason\x12?\n" +
+	"\tplatforms\x18\x04 \x03(\v2!.icebath.status.v1.PlatformHealthR\tplatforms\x12\x18\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\x127\n" +
+	"\x06memory\x18\x06 \x01(\v2\x1f.icebath.status.v1.MemoryHealthR\x06memory\x121\n" +
+	"\x04disk\x18\a \x01(\v2\x1d.icebath.status.v1.DiskHealthR\x04disk\x129\n" +
+	"\x06report\x18\b \x01(\v2!.icebath.status.v1.ReportDeliveryR\x06report*>\n" +
 	"\x05Depth\x12\x15\n" +
 	"\x11DEPTH_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -564,10 +1308,11 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\tMARK_GOOD\x10\x01\x12\f\n" +
 	"\bMARK_OFF\x10\x02\x12\r\n" +
 	"\tMARK_WARN\x10\x03\x12\f\n" +
-	"\bMARK_BAD\x10\x042\xa7\x01\n" +
+	"\bMARK_BAD\x10\x042\xf6\x01\n" +
 	"\rStatusService\x12M\n" +
 	"\x06Report\x12 .icebath.status.v1.ReportRequest\x1a!.icebath.status.v1.ReportResponse\x12G\n" +
-	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponseB\xce\x01\n" +
+	"\x04Dump\x12\x1e.icebath.status.v1.DumpRequest\x1a\x1f.icebath.status.v1.DumpResponse\x12M\n" +
+	"\x06Health\x12 .icebath.status.v1.HealthRequest\x1a!.icebath.status.v1.HealthResponseB\xce\x01\n" +
 	"\x15com.icebath.status.v1B\vStatusProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
 
 var (
@@ -583,7 +1328,7 @@ func file_icebath_status_v1_status_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_status_v1_status_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_status_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_icebath_status_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_icebath_status_v1_status_proto_goTypes = []any{
 	(Depth)(0),                    // 0: icebath.status.v1.Depth
 	(Mark)(0),                     // 1: icebath.status.v1.Mark
@@ -593,24 +1338,46 @@ var file_icebath_status_v1_status_proto_goTypes = []any{
 	(*ReportResponse)(nil),        // 5: icebath.status.v1.ReportResponse
 	(*DumpRequest)(nil),           // 6: icebath.status.v1.DumpRequest
 	(*DumpResponse)(nil),          // 7: icebath.status.v1.DumpResponse
-	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
+	(*HealthRequest)(nil),         // 8: icebath.status.v1.HealthRequest
+	(*PlatformHealth)(nil),        // 9: icebath.status.v1.PlatformHealth
+	(*PressureStall)(nil),         // 10: icebath.status.v1.PressureStall
+	(*MemoryHealth)(nil),          // 11: icebath.status.v1.MemoryHealth
+	(*DiskHealth)(nil),            // 12: icebath.status.v1.DiskHealth
+	(*ReportDelivery)(nil),        // 13: icebath.status.v1.ReportDelivery
+	(*HealthResponse)(nil),        // 14: icebath.status.v1.HealthResponse
+	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 16: google.protobuf.Duration
 }
 var file_icebath_status_v1_status_proto_depIdxs = []int32{
-	1, // 0: icebath.status.v1.Row.mark:type_name -> icebath.status.v1.Mark
-	2, // 1: icebath.status.v1.Row.rows:type_name -> icebath.status.v1.Row
-	2, // 2: icebath.status.v1.Section.rows:type_name -> icebath.status.v1.Row
-	0, // 3: icebath.status.v1.ReportRequest.depth:type_name -> icebath.status.v1.Depth
-	3, // 4: icebath.status.v1.ReportResponse.sections:type_name -> icebath.status.v1.Section
-	8, // 5: icebath.status.v1.ReportResponse.read:type_name -> google.protobuf.Timestamp
-	4, // 6: icebath.status.v1.StatusService.Report:input_type -> icebath.status.v1.ReportRequest
-	6, // 7: icebath.status.v1.StatusService.Dump:input_type -> icebath.status.v1.DumpRequest
-	5, // 8: icebath.status.v1.StatusService.Report:output_type -> icebath.status.v1.ReportResponse
-	7, // 9: icebath.status.v1.StatusService.Dump:output_type -> icebath.status.v1.DumpResponse
-	8, // [8:10] is the sub-list for method output_type
-	6, // [6:8] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	1,  // 0: icebath.status.v1.Row.mark:type_name -> icebath.status.v1.Mark
+	2,  // 1: icebath.status.v1.Row.rows:type_name -> icebath.status.v1.Row
+	2,  // 2: icebath.status.v1.Section.rows:type_name -> icebath.status.v1.Row
+	0,  // 3: icebath.status.v1.ReportRequest.depth:type_name -> icebath.status.v1.Depth
+	3,  // 4: icebath.status.v1.ReportResponse.sections:type_name -> icebath.status.v1.Section
+	15, // 5: icebath.status.v1.ReportResponse.read:type_name -> google.protobuf.Timestamp
+	15, // 6: icebath.status.v1.PlatformHealth.retrying_since:type_name -> google.protobuf.Timestamp
+	15, // 7: icebath.status.v1.PlatformHealth.updated_at:type_name -> google.protobuf.Timestamp
+	15, // 8: icebath.status.v1.MemoryHealth.sampled_at:type_name -> google.protobuf.Timestamp
+	10, // 9: icebath.status.v1.MemoryHealth.memory_stall:type_name -> icebath.status.v1.PressureStall
+	10, // 10: icebath.status.v1.MemoryHealth.io_stall:type_name -> icebath.status.v1.PressureStall
+	15, // 11: icebath.status.v1.ReportDelivery.last_at:type_name -> google.protobuf.Timestamp
+	15, // 12: icebath.status.v1.ReportDelivery.next_at:type_name -> google.protobuf.Timestamp
+	16, // 13: icebath.status.v1.ReportDelivery.interval:type_name -> google.protobuf.Duration
+	9,  // 14: icebath.status.v1.HealthResponse.platforms:type_name -> icebath.status.v1.PlatformHealth
+	11, // 15: icebath.status.v1.HealthResponse.memory:type_name -> icebath.status.v1.MemoryHealth
+	12, // 16: icebath.status.v1.HealthResponse.disk:type_name -> icebath.status.v1.DiskHealth
+	13, // 17: icebath.status.v1.HealthResponse.report:type_name -> icebath.status.v1.ReportDelivery
+	4,  // 18: icebath.status.v1.StatusService.Report:input_type -> icebath.status.v1.ReportRequest
+	6,  // 19: icebath.status.v1.StatusService.Dump:input_type -> icebath.status.v1.DumpRequest
+	8,  // 20: icebath.status.v1.StatusService.Health:input_type -> icebath.status.v1.HealthRequest
+	5,  // 21: icebath.status.v1.StatusService.Report:output_type -> icebath.status.v1.ReportResponse
+	7,  // 22: icebath.status.v1.StatusService.Dump:output_type -> icebath.status.v1.DumpResponse
+	14, // 23: icebath.status.v1.StatusService.Health:output_type -> icebath.status.v1.HealthResponse
+	21, // [21:24] is the sub-list for method output_type
+	18, // [18:21] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_icebath_status_v1_status_proto_init() }
@@ -618,13 +1385,15 @@ func file_icebath_status_v1_status_proto_init() {
 	if File_icebath_status_v1_status_proto != nil {
 		return
 	}
+	file_icebath_status_v1_status_proto_msgTypes[9].OneofWrappers = []any{}
+	file_icebath_status_v1_status_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_status_v1_status_proto_rawDesc), len(file_icebath_status_v1_status_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   6,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

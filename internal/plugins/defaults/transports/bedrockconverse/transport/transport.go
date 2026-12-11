@@ -47,7 +47,6 @@ type registrant struct {
 	providers *provider.Registry
 	models    *models.Models
 	pool      transport.Pool
-	profiles  aws.Profiles
 	// Routes where IAM denied streaming.
 	unstreamed sync.Map
 }
@@ -119,6 +118,20 @@ func (p *prepared) masked(text string) string {
 	return terminal.RedactReply(p.call.Config, text)
 }
 
+// foundation returns the hook that finds the model serving the route's model: the route's own kind's, or else the one of the kind that
+// claims the route's address.
+func (c *client) foundation(spec provider.Spec) func(ctx context.Context, client *http.Client, route provider.Route, model string) string {
+	if spec.Foundation != nil || c.r.models == nil {
+		return spec.Foundation
+	}
+	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" && claimed != spec.Name {
+		if hosted, ok := c.r.providers.Spec(claimed); ok {
+			return hosted.Foundation
+		}
+	}
+	return nil
+}
+
 // kind returns the resolved provider spec for the route.
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
@@ -143,17 +156,10 @@ func (c *client) shape(ctx context.Context, request *provider.Request, known *tr
 		known = transport.Know(ctx, c.r.models, cfg, c.route, model)
 	}
 	p := &prepared{request: request, spec: spec, settings: settings, model: model, knowledge: known}
-	region := cmp.Or(c.route.Region, aws.EndpointRegion(c.route.BaseURL))
-	bearer := ""
-	if c.route.Sign == nil {
-		bearer = strings.TrimSpace(c.route.APIKey)
+	p.foundation = model
+	if foundation := c.foundation(spec); foundation != nil {
+		p.foundation = foundation(ctx, c.r.pool.Client(settings, transport.Seconds(30), true), c.route, model)
 	}
-	var control func(region string) (string, error)
-	if c.route.Endpoint != nil {
-		control = func(region string) (string, error) { return c.route.Endpoint(aws.BedrockControl.ID, region) }
-	}
-	p.foundation = c.r.profiles.Resolve(ctx, c.r.pool.Client(settings, transport.Seconds(30), true), model, cmp.Or(region, "us-east-1"),
-		control, c.route.Sign, bearer)
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Ask: request.Reasoning.Ask(), UserTurn: request.UserTurn,
 		Kind: c.r.providers.Spec, Facts: known.Facts, Fresh: request.Fresh, DataUse: request.DataUse}
@@ -207,7 +213,8 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	p.tokens = known.Tokens(p.body)
 	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline,
 		Floor: known.Floor()}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: p.body, Known: known}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Kinds: c.r.providers, Classify: request.Classify, Sent: p.body,
+		Known: known}
 	return p, nil
 }
 

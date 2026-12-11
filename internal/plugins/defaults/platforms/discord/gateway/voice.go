@@ -540,7 +540,7 @@ func (b *bot) speaker(server, id string, member *discordgo.Member) gateway.Perso
 	if member == nil || member.User == nil {
 		return gateway.Person{ID: id}
 	}
-	return b.person(member.User, member, false)
+	return b.person(member.User, member, false, false)
 }
 
 // describe builds a gateway.Room snapshot with sorted participants and speaking indicators.

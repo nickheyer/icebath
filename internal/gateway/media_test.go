@@ -99,9 +99,9 @@ func TestFilesPeopleSendAreKept(t *testing.T) {
 	// Verify wording includes cache paths, sender filenames, and small text file contents.
 	told := wording(Message{Chat: Chat{Kind: Direct}, Text: "look"}, kept, problems, nil, func(path string) string { return "/box" + path }, true)
 	for _, want := range []string{"look\n\n[The user sent an image, kept at /box" + kept[0].Path + "]",
-		"[The user sent a video, kept at /box" + kept[2].Path + "]",
+		"kept at /box" + kept[2].Path + ". Its content is not inlined here. If the request involves what the video contains",
 		"[The user sent the file notes.md, kept at /box" + kept[3].Path + ", which says what follows] for monday\n# Plan\n- ship",
-		"[The user sent an audio file, kept at /box" + kept[4].Path + "]", "\n\n[gone.jpg was skipped: Received content is not a valid image.]"} {
+		"kept at /box" + kept[4].Path + ". Its content is not inlined here. If the request involves what the audio contains", "\n\n[gone.jpg was skipped: Received content is not a valid image.]"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("missing expected substring %q in %q", want, told)
 		}
@@ -519,7 +519,7 @@ func TestFilesOfASandboxAreSentToChats(t *testing.T) {
 		{"/workspace/a.png", "", "", false}, {"/srv/app/.aws/credentials", "", "", true}, {"/home/agent/.config/x", "/home/agent", "", true},
 		{"/home/agent/config/x", "/home/agent", "", false}, {"relative.png", "/home/agent", "", true}, {"/var/lib/x", "/home/agent", "", true},
 		{"/var/lib/app/home/out.png", "/var/lib/app/home", "", false}, {"/proc/self/environ", "/root", "", true}} {
-		if got := terminal.Withheld(c.path, c.home, c.profile); got != c.denied {
+		if got := terminal.Withheld(config.Secrets{}, c.path, c.home, c.profile); got != c.denied {
 			t.Errorf("terminal.Withheld(%q, %q, %q) = %v", c.path, c.home, c.profile, got)
 		}
 	}

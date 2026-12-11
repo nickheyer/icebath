@@ -63,7 +63,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	error) {
 	p := c.shape(ctx, &provider.Request{Model: model, Config: c.r.config, DataUse: sent.DataUse}, known)
 	p.body = body
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Sent: body, Known: known}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Kinds: c.r.providers, Sent: body, Known: known}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build provider request: %w", err)

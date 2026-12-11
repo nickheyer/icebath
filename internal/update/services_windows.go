@@ -17,7 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// restart restarts a Windows service via PowerShell for self-restart or SCM for other servers.
+// restart restarts a Windows service via PowerShell for self-restart or SCM for other servers. A scheduled task has no restart of its
+// own, so the updater restarts a server a task runs itself (restartTask, restartSelf).
 func restart(ctx context.Context, sup install.Supervisor, self bool, _ func(ctx context.Context, argv []string) ([]string, string,
 	error)) error {
 	if sup.Kind != install.Service || sup.Name == "" {

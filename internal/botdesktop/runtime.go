@@ -741,7 +741,7 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 		if err := seed(profile); err != nil {
 			return Status{}, fmt.Errorf("Failed to write quiet browser preferences to %s: %w", profile, err)
 		}
-		env["ICEBATH_BD_BROWSER_EXEC"], env["ICEBATH_BD_BROWSER_EXEC_LINE"] = exe, execLine(exe, profile, browser.Bypass())
+		env["ICEBATH_BD_BROWSER_EXEC"], env["ICEBATH_BD_BROWSER_EXEC_LINE"] = exe, execLine(exe, profile, d.browser.Bypass())
 	}
 	// Capture launcher output in a rotated log file.
 	logPath := filepath.Join(dir, LauncherLog)
@@ -842,7 +842,10 @@ func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait t
 	}
 	var b strings.Builder
 	for _, k := range slices.Sorted(maps.Keys(published)) {
-		b.WriteString(k + "=" + published[k] + "\n")
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(published[k])
+		b.WriteByte('\n')
 	}
 	if err := fsx.Write(filepath.Join(dir, "env"), []byte(b.String()), 0o600); err != nil {
 		return Status{}, err

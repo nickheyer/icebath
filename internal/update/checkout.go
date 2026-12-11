@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Timeouts for git commands and source builds.
@@ -31,19 +33,34 @@ var gitUnderWay = []struct{ file, what string }{
 }
 
 // personal lists user environment variables preserved for git fetches and Go builds.
-var personal = []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "HTTPS_PROXY",
+var personal = []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "GIT_SSL_CAINFO", "HTTPS_PROXY",
 	"HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "GOPATH",
 	"GOROOT", "GOCACHE", "GOMODCACHE", "GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOSUMDB", "GOFLAGS", "GOTOOLCHAIN", "GOMEMLIMIT",
 	"GOTMPDIR", "CC", "CXX", "PKG_CONFIG_PATH"}
 
-// gitEnv builds a non-interactive environment for running git in a user checkout.
+// gitEnv builds a non-interactive environment for running git in a user checkout. git's libcurl ignores SSL_CERT_FILE, so behind a
+// TLS-inspecting proxy whose root lives only there the release check would succeed and the fetch fail; the bundle is handed to git as
+// GIT_SSL_CAINFO unless that variable or http.sslCAInfo already names one.
 func gitEnv() map[string]string {
 	env := proc.Machine(personal...)
 	env["GIT_TERMINAL_PROMPT"] = "0"
 	env["GIT_EDITOR"] = "true"
 	env["GIT_MERGE_AUTOEDIT"] = "no"
+	if bundle := env["SSL_CERT_FILE"]; bundle != "" && env["GIT_SSL_CAINFO"] == "" && !configuredCA() {
+		env["GIT_SSL_CAINFO"] = bundle
+	}
 	return env
 }
+
+// configuredCA reports whether git's global or system settings name a certificate bundle, asked once per process.
+var configuredCA = sync.OnceValue(func() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	env := proc.Machine(personal...)
+	env["GIT_TERMINAL_PROMPT"] = "0"
+	result, err := git.Run(ctx, "", env, 10*time.Second, nil, "config", "--get", "http.sslCAInfo")
+	return err == nil && result.Code == 0 && strings.TrimSpace(result.Stdout) != ""
+})
 
 // gitIn runs git in root and returns trimmed stdout or a formatted error.
 func gitIn(ctx context.Context, root string, args ...string) (string, error) {
@@ -56,6 +73,15 @@ func gitIn(ctx context.Context, root string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s failed in %s: %s", strings.Join(args, " "), root, tail(said, 6))
 	}
 	return strings.TrimSpace(result.Stdout), nil
+}
+
+// ancestor reports whether commit a is an ancestor of b in root, and whether git could answer at all.
+func ancestor(ctx context.Context, root, a, b string) (bool, bool) {
+	result, err := git.Run(ctx, root, gitEnv(), gitTimeout, nil, "merge-base", "--is-ancestor", a, b)
+	if err != nil || result.Code != 0 && result.Code != 1 {
+		return false, false
+	}
+	return result.Code == 0, true
 }
 
 // tail returns up to the last n lines of text.
@@ -116,6 +142,8 @@ func (u *Updater) planCheckout(ctx context.Context, p *Plan, gh *github, branch 
 // checkoutState records the pre-update git state so failed updates can revert it.
 type checkoutState struct {
 	root, head, branch string
+	// remote is the remote the release repository is fetched from.
+	remote string
 	// moved is the updated branch, from is its prior commit, and stash is the stashed commit.
 	moved, from, stash string
 	// made is true if moved was created by the update and should be deleted on undo.
@@ -126,6 +154,9 @@ type checkoutState struct {
 func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error) {
 	p := r.plan
 	root := p.Install.Checkout
+	if err := enclosed(ctx, root); err != nil {
+		return "", nil, err
+	}
 	gitDir, err := gitIn(ctx, root, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", nil, err
@@ -135,13 +166,25 @@ func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error)
 			return "", nil, fmt.Errorf("A git %s is in progress in %s. Finish or abort it before updating.", under.what, root)
 		}
 	}
+	// A treeless partial clone lazily fetches a tree batch per commit any walk touches, so it becomes a blob-less one first.
+	if _, err := git.ConvertTreeless(ctx, root, gitEnv()); err != nil {
+		r.say("The treeless partial clone in " + root + " could not be converted, so this update uses it as it is and the next one " +
+			"tries again: " + strs.Full(err.Error()))
+	}
+	git.SettlePartial(ctx, root)
 	st := &checkoutState{root: root}
 	if st.head, err = gitIn(ctx, root, "rev-parse", "HEAD"); err != nil {
 		return "", nil, err
 	}
 	st.branch, _ = gitIn(ctx, root, "symbolic-ref", "--short", "-q", "HEAD")
+	if st.remote, err = r.remote(ctx, root); err != nil {
+		return "", nil, err
+	}
 	r.say("Fetching " + p.Target.Version + " into checkout " + root + "...")
-	if err := r.fetchCheckout(ctx, root); err != nil {
+	if err := r.fetchCheckout(ctx, st); err != nil {
+		return "", nil, err
+	}
+	if err := r.parkDetached(ctx, st); err != nil {
 		return "", nil, err
 	}
 	changes, err := gitIn(ctx, root, "status", "--porcelain")
@@ -156,6 +199,11 @@ func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error)
 	if err := r.move(ctx, st); err != nil {
 		return "", nil, errors.Join(err, r.undo(ctx, st))
 	}
+	if err := r.landed(ctx, st); err != nil {
+		return "", nil, errors.Join(err, r.undo(ctx, st))
+	}
+	git.PruneShallow(ctx, root)
+	r.tags(ctx, st)
 	staged, err := r.build(ctx, root)
 	if err != nil {
 		return "", nil, errors.Join(err, r.undo(ctx, st))
@@ -163,27 +211,63 @@ func (r *run) buildCheckout(ctx context.Context) (string, *checkoutState, error)
 	return staged, st, nil
 }
 
-// fetchCheckout fetches the target branch, tag, or commit from origin.
-func (r *run) fetchCheckout(ctx context.Context, root string) error {
-	p := r.plan
+// tags refreshes the release tags of the checkout before the build. Go stamps the binary's version from those tags, and a clone made
+// without tags, or fetched with --no-tags since, would give the new binary an unknown version. A failure only costs the version label,
+// so it is reported and the update goes on.
+func (r *run) tags(ctx context.Context, st *checkoutState) {
+	var err error
+	if st.remote == "origin" {
+		_, err = git.FetchGraph(ctx, st.root, gitEnv())
+	} else {
+		_, err = gitIn(ctx, st.root, "fetch", "--quiet", "--no-tags", st.remote, "refs/tags/v*:refs/tags/v*")
+	}
+	if err != nil {
+		r.say("Could not refresh the release tags of " + st.root + ", so the new build's version label may be stale or unknown until " +
+			"the next update: " + strs.Full(err.Error()))
+	}
+}
+
+// fetchCheckout fetches the target branch, tag, or commit from the release remote. Locks and temporary packs left by a killed git or a
+// killed update go first, and a stale shallow history is healed so the bounded fetch can finish.
+func (r *run) fetchCheckout(ctx context.Context, st *checkoutState) error {
+	p, root := r.plan, st.root
 	var refspec string
 	switch {
 	case p.Target.Branch != "":
-		refspec = "+refs/heads/" + p.Target.Branch + ":refs/remotes/origin/" + p.Target.Branch
+		refspec = "+refs/heads/" + p.Target.Branch + ":refs/remotes/" + st.remote + "/" + p.Target.Branch
 	case p.Target.Tag != "":
 		refspec = "+refs/tags/" + p.Target.Tag + ":refs/tags/" + p.Target.Tag
 	default:
 		refspec = p.Target.Commit
 	}
-	if _, err := gitIn(ctx, root, "fetch", "--no-tags", "origin", refspec); err != nil {
-		return err
+	git.SweepLocks(root, 0)
+	git.SweepTemp(root, git.StaleAge)
+	if git.ReleaseDeadIndex(root, r.killedRun) {
+		r.say("Removed the index lock a killed update left in " + root + ".")
+	}
+	if released := git.ReleaseDeadFetch(root, r.killedRun); len(released) > 0 {
+		r.say("Removed " + strs.Count(len(released), "fetch lock") + " a killed update left in " + root + ".")
+	}
+	if st.remote == "origin" {
+		if _, err := git.HealShallow(ctx, root, gitEnv(), refspec); err != nil {
+			return fmt.Errorf("Failed to fill the shallow history of %s before fetching: %w", root, err)
+		}
+	}
+	result, err := git.FetchRecovering(root, func() (*git.Result, error) {
+		return git.Run(ctx, root, gitEnv(), gitTimeout, nil, "fetch", "--no-tags", st.remote, refspec)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to run git fetch in %s: %w", root, err)
+	}
+	if result.Code != 0 {
+		return fetchFailure(root, st.remote, result.Stderr+"\n"+result.Stdout)
 	}
 	if p.Target.Commit == "" {
 		return nil
 	}
 	if _, err := gitIn(ctx, root, "cat-file", "-e", p.Target.Commit+"^{commit}"); err != nil {
-		return fmt.Errorf("Origin in checkout is missing commit %s for %s, so checkout was not modified.", p.Target.Commit,
-			p.Channel)
+		return fmt.Errorf("The release repository in checkout %s is missing commit %s for %s, so the checkout was not modified.", root,
+			p.Target.Commit, p.Channel)
 	}
 	return nil
 }
@@ -237,19 +321,28 @@ func (r *run) move(ctx context.Context, st *checkoutState) error {
 			made := err != nil
 			args := []string{"checkout", "-q", target}
 			if made {
-				args = []string{"checkout", "-q", "-b", target, "--track", "origin/" + target}
+				args = []string{"checkout", "-q", "-b", target, "--track", st.remote + "/" + target}
+			}
+			// Commits on the branch being left stay on it; the count tells the user that work is still there.
+			kept := ""
+			if st.branch != "" {
+				kept, _ = gitIn(ctx, st.root, "rev-list", "--count", st.remote+"/"+target+".."+st.branch)
 			}
 			if _, err := gitIn(ctx, st.root, args...); err != nil {
 				return err
 			}
 			st.moved, st.from, st.made = target, from, made
-			r.step("checkout", true, "Switched checkout from "+cmp.Or(st.branch, "a detached commit")+" to "+target+".")
+			said := "Switched checkout from " + cmp.Or(st.branch, "a detached commit") + " to " + target + "."
+			if kept != "" && kept != "0" {
+				said += " " + strs.Capital(commitsSaid(kept)) + " not on " + target + " stay on " + st.branch + "."
+			}
+			r.step("checkout", true, said)
 		case updatesconfig.InPlace:
 			if st.branch == "" {
 				return errors.New("Checkout is on a detached commit and cannot be merged in place. Check out a branch first.")
 			}
 			st.moved, st.from = st.branch, st.head
-			if _, err := gitIn(ctx, st.root, "merge", "--no-edit", "-q", "origin/"+target); err != nil {
+			if _, err := gitIn(ctx, st.root, "merge", "--no-edit", "-q", st.remote+"/"+target); err != nil {
 				gitIn(ctx, st.root, "merge", "--abort")
 				return fmt.Errorf("Commits from %s conflict with %s, so the checkout was not modified: %w", target,
 					st.branch, err)
@@ -262,10 +355,51 @@ func (r *run) move(ctx context.Context, st *checkoutState) error {
 		st.moved, st.from = target, st.head
 	}
 	if _, err := gitIn(ctx, st.root, "merge", "--ff-only", "-q", p.Target.Commit); err != nil {
-		return fmt.Errorf("Branch %s has local commits not on %s, so fast-forward failed: %w", target, p.Channel, err)
+		if git.RepairShallow(ctx, st.root) > 0 {
+			if _, again := gitIn(ctx, st.root, "merge", "--ff-only", "-q", p.Target.Commit); again == nil {
+				r.step("checkout", true, "Repaired the shallow history of "+st.root+" and fast-forwarded "+target+" to "+p.Target.Commit[:7]+".")
+				r.forked(st, target)
+				return nil
+			}
+		}
+		// Only a target that provably does not contain HEAD reaches the reset; any other failure leaves the branch alone.
+		if contains, known := ancestor(ctx, st.root, "HEAD", p.Target.Commit); known && !contains {
+			if err := r.reconcile(ctx, st, target, p.Target.Commit); err != nil {
+				return err
+			}
+			r.forked(st, target)
+			return nil
+		}
+		return fmt.Errorf("Fast-forwarding %s to %s failed: %w", target, p.Channel, err)
 	}
 	r.step("checkout", true, "Fast-forwarded "+target+" to "+p.Target.Commit[:7]+".")
+	r.forked(st, target)
 	return nil
+}
+
+// landed refuses a checkout that ended on another commit than the selected one, such as when a ref moved during the update. A merge
+// into the user's branch lands on a commit that contains the target, which counts.
+func (r *run) landed(ctx context.Context, st *checkoutState) error {
+	target := r.plan.Target.Commit
+	head, err := gitIn(ctx, st.root, "rev-parse", "-q", "--verify", "HEAD")
+	if err != nil || target == "" || head == target {
+		return err
+	}
+	if contains, known := ancestor(ctx, st.root, target, head); known && contains && st.moved != "" && st.moved == st.branch {
+		return nil
+	}
+	return fmt.Errorf("The checkout in %s landed on %s, not the selected commit %s, because a ref moved during the update.", st.root,
+		head[:min(10, len(head))], target[:min(10, len(target))])
+}
+
+// forked asks the user to bring origin up to date when the branch moved from the release remote while origin is a fork, since the
+// update never pushes to someone's remote on its own.
+func (r *run) forked(st *checkoutState, branch string) {
+	if st.remote == "origin" {
+		return
+	}
+	r.receipt.ask("remote", "origin in "+st.root+" is not the release repository, so its "+branch+" branch is behind. Run git push origin "+
+		branch+" there to bring it up to date.")
 }
 
 // undo reverts the checkout to its pre-update branch, commit, and stashed changes.

@@ -5,7 +5,6 @@ import (
 	"context"
 	"strings"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -30,13 +29,8 @@ func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Ch
 	word, rest := command(message.Text)
 	several := chat.Kind == Group || chat.Kind == Channel
 	if several {
-		if !link.Config.GetBool(gatewayconfig.AutoThread(name)) {
+		if !AutoThreads(link.Config, name, chat) {
 			return chat, ""
-		}
-		for _, kept := range link.Config.GetStringSlice(gatewayconfig.NoThread(name)) {
-			if kept = strings.TrimSpace(kept); kept == chat.ID || kept != "" && strings.EqualFold(strings.TrimPrefix(kept, "#"), strings.TrimPrefix(chat.Title, "#")) {
-				return chat, ""
-			}
 		}
 	} else if direct, ok := conn.(DirectThreader); !ok || word != "" || !direct.ThreadsDirect(chat) {
 		return chat, ""

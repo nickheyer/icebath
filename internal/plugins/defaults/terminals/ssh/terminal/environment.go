@@ -32,11 +32,6 @@ import (
 // Windows OpenSSH does not support Unix socket ControlMaster, so multiplexing is disabled.
 var multiplex = runtime.GOOS != "windows"
 
-// SocketDir returns the shared temporary directory for SSH ControlMaster sockets.
-func SocketDir() string {
-	return filepath.Join(os.TempDir(), "icebath-ssh")
-}
-
 // environment executes remote commands over a shared SSH ControlMaster connection.
 type environment struct {
 	*terminal.Shell
@@ -72,7 +67,13 @@ type runner struct {
 	// Detected remote home directory and active file syncer.
 	home string
 	sync *terminal.FileSync
+	// Remote kills still in flight, awaited before the connection closes.
+	kills terminal.RemoteKills
 }
+
+// ProcessesOutlive reports that background processes on the remote host outlive Cleanup and stay reachable when the connection reopens,
+// so their pollers keep collecting the real result.
+func (e *environment) ProcessesOutlive() bool { return true }
 
 // create connects to the SSH host, prepares the remote .icebath directory, syncs profile files, and initializes the shell.
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
@@ -88,8 +89,8 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	if err != nil {
 		return nil, err
 	}
-	dir := SocketDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err := socketDir()
+	if err != nil {
 		return nil, err
 	}
 	// Key the ControlMaster socket by credentials and agent so distinct identities do not share a connection.
@@ -261,7 +262,9 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 	if login {
 		shell = []string{"bash", "-l", "-c"}
 	}
-	argv := append(append(r.command(slices.Collect(maps.Keys(values))), shell...), strs.Quote(terminal.Unset(script, unset)))
+	pidfile := terminal.ExecPidfile(r.shell.TempDir())
+	argv := append(append(r.command(slices.Collect(maps.Keys(values))), shell...),
+		strs.Quote(terminal.RecordExecGroup(terminal.Unset(script, unset), pidfile)))
 	cmd := exec.Command(argv[0], argv[1:]...)
 	env := maps.Clone(r.env)
 	maps.Copy(env, values)
@@ -271,16 +274,43 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 	if err != nil {
 		return nil, err
 	}
+	p.Recorded(pidfile)
 	p.Own(r.spec.Terminal.Supervisor)
 	return p, nil
 }
 
-// Cleanup syncs remote file changes back to the host and closes all ControlMaster sockets.
+// Kill stops the remote command's process group over a separate ssh (the ControlMaster when one is up), then the local client: killing
+// only the client closes the channel, and sshd does not signal a session without a pty, so the command would keep running on the host.
+// It never waits for the round trip.
+func (r *runner) Kill(p terminal.Proc) {
+	r.killRemote(p)
+	r.HostProcs.Kill(p)
+}
+
+// ForceKill stops the remote command and kills the client without grace, since icebath exits next.
+func (r *runner) ForceKill(p terminal.Proc) {
+	r.killRemote(p)
+	r.HostProcs.ForceKill(p)
+}
+
+// killRemote launches the kill of a command's recorded process group on the remote host.
+func (r *runner) killRemote(p terminal.Proc) {
+	host, ok := p.(*terminal.HostProc)
+	if !ok || host.Pidfile() == "" {
+		return
+	}
+	argv := append(r.command(nil), strs.Quote("bash", "-c", terminal.ExecGroupKill(host.Pidfile())))
+	r.kills.Add(terminal.LaunchRemoteKill(argv, proc.Environ(r.env), terminal.RemoteKillTimeout, "ssh-remote-kill"))
+}
+
+// Cleanup syncs remote file changes back to the host and closes all ControlMaster sockets. Kills still in flight may ride the
+// ControlMaster the sockets close, so they get to land first, bounded once for all of them.
 func (r *runner) Cleanup(bool) error {
 	if r.sync != nil {
 		log.Info().Msg("SSH: syncing files from sandbox...")
 		r.sync.SyncBack()
 	}
+	r.kills.Wait(terminal.RemoteKillTimeout)
 	for _, socket := range r.sockets() {
 		if !fsx.Exists(socket) {
 			continue

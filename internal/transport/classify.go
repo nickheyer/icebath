@@ -152,6 +152,8 @@ type classing struct {
 	// Lowercase message text and error code used by pattern matchers.
 	message string
 	code    string
+	// Error wording the registered provider kinds declare.
+	heard heard
 }
 
 func (r Refused) classify(status int, body string, header http.Header, err error, raw string, whole bool) *provider.APIError {
@@ -165,7 +167,8 @@ func (r Refused) classify(status int, body string, header http.Header, err error
 		said = fmt.Sprintf("HTTP %d: %s", given, strings.TrimSpace(body))
 	}
 	c := &classing{status: status, given: given, body: payload, header: header, err: err, route: r.Route, spec: r.Spec, known: r.Known,
-		model: r.Model, sent: r.Sent, message: messageOf(strings.ToLower(said), payload, body), code: strings.ToLower(errorCode(payload))}
+		model: r.Model, sent: r.Sent, message: messageOf(strings.ToLower(said), payload, body), code: strings.ToLower(errorCode(payload)),
+		heard: hear(r.Kinds)}
 	v := c.verdict()
 	words := extracted(raw, payload)
 	own := watched(err)
@@ -246,7 +249,7 @@ func (c *classing) shape(failure *provider.APIError) {
 	}
 	if c.status == 0 || c.status == http.StatusBadRequest {
 		failure.RouteRejects = (reason == provider.ReasonFormat || reason == provider.ReasonUnknown) && c.has(routeModelRejection) &&
-			!c.has(wallWords)
+			!c.walled(c.message, wallWords)
 	}
 }
 
@@ -309,13 +312,13 @@ func (c *classing) special() (verdict, bool) {
 	switch {
 	case c.code == "data_policy_denied":
 		return verdictOf(provider.ReasonDataPolicy), true
-	case c.has(contentPolicyBlocked), c.promptBlocked():
+	case c.says(provider.ReasonContentPolicy, contentPolicyBlocked), c.promptBlocked():
 		return vContentBlocked, true
-	case c.has(promptInjection):
+	case c.says(provider.ReasonGuardrail, nil):
 		return vGuardrail, true
 	case strings.Contains(msg, "bad-credentials") && (status == http.StatusForbidden || status == 0 || strings.Contains(msg, "unauthenticated")):
 		return vAuthRotate, true
-	case c.has(accountPolicyBlock):
+	case c.says(provider.ReasonPolicyBlocked, nil):
 		return vPolicyBlocked, true
 	case status == http.StatusBadRequest && (c.code == "thinking_signature_invalid" || strings.Contains(msg, "thinking_signature_invalid")):
 		return vEncrypted, true
@@ -344,19 +347,18 @@ func (c *classing) promptBlocked() bool {
 // grammar reports whether the server failed to compile a JSON schema into a grammar.
 func (c *classing) grammar() bool {
 	msg := c.message
-	return strings.Contains(msg, "error parsing grammar") || strings.Contains(msg, "json-schema-to-grammar") ||
-		strings.Contains(msg, "unable to generate parser") && strings.Contains(msg, "template") ||
+	return c.says(provider.ReasonGrammar, nil) || strings.Contains(msg, "unable to generate parser") && strings.Contains(msg, "template") ||
 		strings.Contains(msg, "invalid json schema") && strings.Contains(msg, "regex lookaround") && strings.Contains(msg, "not supported")
 }
 
 // imageTool classifies image and tool-part media errors.
 func (c *classing) imageTool() (verdict, bool) {
 	switch {
-	case c.has(multimodalTool):
+	case c.says(provider.ReasonToolMedia, multimodalTool):
 		return vToolMedia, true
-	case c.has(imageCorrupt):
+	case c.says(provider.ReasonImageCorrupt, imageCorrupt):
 		return vImageCorrupt, true
-	case c.has(imageTooLarge):
+	case c.says(provider.ReasonImageTooLarge, imageTooLarge):
 		return vImageTooLarge, true
 	}
 	return verdict{}, false
@@ -403,15 +405,9 @@ func (c *classing) upstream() string {
 	return strings.TrimSpace(Text(metadata["provider_name"]))
 }
 
-// keyInvalid reports whether Google ErrorInfo details mark the API key as invalid.
+// keyInvalid reports whether the error body's details give a reason a registered kind declares for an invalid key.
 func (c *classing) keyInvalid() bool {
-	details, _ := errorObject(c.body)["details"].([]any)
-	for _, detail := range details {
-		if entry, ok := detail.(map[string]any); ok && keyInvalidReasons[Text(entry["reason"])] {
-			return true
-		}
-	}
-	return false
+	return c.detailed(provider.ReasonAuth)
 }
 
 // connectRefusal reports whether an auth error message actually describes an upstream proxy connection failure.
@@ -459,10 +455,10 @@ func (c *classing) usageVerdict() verdict {
 	return vBilling
 }
 
-// billingVerdict returns a billing verdict, marked unverified when text matches known content-filter overlaps.
+// billingVerdict returns a billing verdict, marked unverified when the text is wording a kind declares also arrives with other refusals.
 func (c *classing) billingVerdict() verdict {
 	v := vBilling
-	v.unverified = c.has(unverifiedBilling)
+	v.unverified = c.has(c.heard.unverified)
 	return v
 }
 
@@ -473,15 +469,15 @@ func (c *classing) byCode() (verdict, bool) {
 		return verdict{}, false
 	case code == CodeNotJSON && strings.Contains(c.message, "request validation failed:"):
 		return vFormat, true
-	case rateLimitCodes[code]:
+	case c.coded(provider.ReasonRateLimit, rateLimitCodes):
 		return vRateLimitCode, true
-	case billingCodes[code]:
+	case c.coded(provider.ReasonBilling, billingCodes):
 		return vBilling, true
-	case modelNotFoundCodes[code]:
+	case c.coded(provider.ReasonModelNotFound, modelNotFoundCodes):
 		return vModelNotFound, true
-	case overflowCodes[code], code == "max_tokens_exceeded":
+	case c.coded(provider.ReasonContextOverflow, overflowCodes), code == "max_tokens_exceeded":
 		return vOverflow, true
-	case memoryCodes[code]:
+	case c.coded(provider.ReasonOverloaded, nil):
 		return vOverloaded, true
 	case code == "invalid_encrypted_content":
 		return vEncrypted, true
@@ -499,7 +495,7 @@ func (c *classing) byCode() (verdict, bool) {
 
 func (c *classing) byMessage() (verdict, bool) {
 	switch {
-	case c.has(memoryCeiling):
+	case c.says(provider.ReasonOverloaded, memoryCeiling):
 		return vOverloaded, true
 	case c.has(payloadTooLarge):
 		return vPayload, true
@@ -525,26 +521,24 @@ func (c *classing) byMessage() (verdict, bool) {
 		return vEntitlement, true
 	case c.has(usageLimit):
 		return c.usageVerdict(), true
-	case c.has(overloaded):
+	case c.says(provider.ReasonOverloaded, overloaded):
 		return vOverloaded, true
-	case c.has(accountWall):
+	case c.walled(c.message, accountWall):
 		return c.billingVerdict(), true
-	case c.has(rateLimit):
+	case c.says(provider.ReasonRateLimit, rateLimit):
 		return vRateLimit, true
 	case c.has(emptyResponse):
 		return vServer, true
-	case c.has(contextOverflow):
+	case c.says(provider.ReasonContextOverflow, contextOverflow):
 		return vOverflow, true
-	case c.has(auth):
+	case c.says(provider.ReasonAuth, auth):
 		return vAuthRotate, true
-	case c.has(policyBlocked):
-		return vPolicyBlocked, true
-	case c.has(modelNotFound):
+	case c.says(provider.ReasonModelNotFound, modelNotFound):
 		return vModelNotFound, true
 	case c.has(timeoutMessages), c.has(connectionMessages):
 		return vTimeout, true
 	}
-	return verdict{}, false
+	return c.declared()
 }
 
 func (c *classing) byTransport() (verdict, bool) {
@@ -701,7 +695,7 @@ const (
 	unifiedReset  = "anthropic-ratelimit-unified-reset"
 )
 
-// OpenRouter rate-limit reset header.
+// Rate-limit reset header that routing gateways send.
 const rateLimitReset = "x-ratelimit-reset"
 
 // reset determines the retry wait duration from explicit reset fields, rate-limit headers, or message text.

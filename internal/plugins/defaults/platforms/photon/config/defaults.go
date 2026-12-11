@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
@@ -13,6 +14,7 @@ import (
 var Shape = access.Shape{Env: "PHOTON", Groups: true, Mentions: true, ID: "a phone number with a plus sign and its country code"}
 
 func Register(cfg *config.Config) {
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/photon/project.json"}}})
 	settings := []config.Setting{
 		{Key: Phone, Title: "Phone number", About: "Your phone number, including + and the country code.",
 			Help: "Grants this number access in Photon and icebath. Leave empty to add your number manually in the Photon dashboard.", Default: "", Starts: []string{"+"}, Env: []string{"PHOTON_PHONE_NUMBER"}},
@@ -63,12 +65,24 @@ func Register(cfg *config.Config) {
 			Default: DefaultDashboardHost, Starts: []string{"https://", "http://"}, Env: []string{"PHOTON_DASHBOARD_HOST"}, Advanced: true},
 		config.Setting{Key: SpectrumHost, Title: "Service address", About: "Photon messaging service URL.",
 			Default: DefaultSpectrumHost, Starts: []string{"https://", "http://"}, Env: []string{"PHOTON_SPECTRUM_HOST"}, Advanced: true})
+	rules := access.Settings(Key, Shape)
+	for i := range rules {
+		if rules[i].Key == accessconfig.Of(Key, accessconfig.MentionWords) {
+			rules[i].Default = wakeWords()
+		}
+	}
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "iMessage by Photon",
 		About:    "iMessage through a Photon line",
 		Order:    75,
-		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
+		Settings: gatewayconfig.Private(slices.Concat(settings, rules)),
 	}})
+}
+
+// wakeWords returns the mention patterns Photon uses until others are configured: iMessage has no bot mention of its own, so a group
+// message or a spoken voice note names the bot by these words.
+func wakeWords() []string {
+	return []string{`(^|[^\w@])@?icebath\s+agent\b[,:\-]?`, `(^|[^\w@])@?icebath\b[,:\-]?`}
 }

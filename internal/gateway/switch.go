@@ -20,9 +20,6 @@ import (
 // earlierShown is the maximum number of recent sessions listed by /resume.
 const earlierShown = 20
 
-// everySession is the /resume argument that lists all profile sessions for approvers.
-const everySession = "all"
-
 // whole reports whether a direct chat shares sessions across all threads on platforms with SharedThreads.
 func whole(link *Link, r *route) bool {
 	return link.Platform.SharedThreads && cmp.Or(r.chat().Kind, Direct) == Direct
@@ -111,28 +108,71 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 	if err != nil {
 		return err
 	}
-	every := false
-	if first, rest, _ := strings.Cut(argument, " "); strings.EqualFold(first, everySession) {
-		if !g.approver(link, r, from) {
-			g.brief(ctx, link, r, "Only an approver can list all sessions, and only in a direct chat. Use /resume to view this chat's sessions.")
-			return nil
-		}
-		every, argument = true, strings.TrimSpace(rest)
-	}
-	listed, err := g.earlier(ctx, link, store, r, every)
-	if err != nil {
-		return err
+	ask := sessions.ParsePick(argument)
+	notice := ""
+	if ask.All && !g.approver(link, r, from) {
+		ask.All = false
+		notice = "Only an approver can list all sessions, and only in a direct chat, so this lists the sessions of this chat."
 	}
 	r.mu.Lock()
 	current := r.Session
+	peer := g.peer(r)
 	r.mu.Unlock()
-	if argument == "" {
-		g.brief(ctx, link, r, listing(listed, current, every, func(session string) bool { return g.held(session, r) }))
+	var listed []*sessionsv1.Session
+	if ask.Searching {
+		// A search stays inside this chat's sessions unless all widened it, like the plain listing.
+		filter := sessions.PickFilter(link.Config, r.Profile, r.Platform, ask, earlierShown)
+		if !ask.All {
+			filter.ChatId, filter.UserId = peer.GetChatId(), peer.GetUserId()
+		}
+		found, _, err := sessions.ListBare(ctx, store, filter)
+		if err != nil {
+			return err
+		}
+		threads := !ask.All && !whole(link, r)
+		for _, session := range found {
+			if session.GetEndReason() != sessions.EndCompression && (!threads || session.GetPeer().GetThreadId() == peer.GetThreadId()) {
+				listed = append(listed, session)
+			}
+		}
+	} else if listed, err = g.earlier(ctx, link, store, r, ask.All); err != nil {
+		return err
+	}
+	rows := sessions.Pickable(listed, current, ask, true, earlierShown)
+	if ask.Target == "" {
+		command := "/resume"
+		if ask.All {
+			command += " all"
+		}
+		if ask.Full {
+			command += " full"
+		}
+		// Numbers cannot run a search again, so a search listing offers titles and IDs instead.
+		if ask.Searching {
+			command = ""
+		}
+		title := "Sessions for this chat"
+		if ask.All {
+			title = "Your sessions"
+		}
+		g.brief(ctx, link, r, sessions.FormatPicks(rows, sessions.PickFormat{Title: title, Sources: ask.All, Notice: notice, Command: command}))
 		return nil
 	}
-	target, refusal := g.pick(ctx, link, store, r, from, listed, argument)
+	// Numbers count the listed sessions other than the current one, as the listing numbers them.
+	var numbered []*sessionsv1.Session
+	for _, row := range rows {
+		if !row.Current {
+			numbered = append(numbered, row.Session)
+		}
+	}
+	target, refusal := g.pick(ctx, link, store, r, from, numbered, ask.Target)
 	if refusal != "" {
 		g.brief(ctx, link, r, refusal)
+		return nil
+	}
+	// A session a kanban task owns is resumed from its board, never into a chat.
+	if owned, err := sessions.KanbanOwned(ctx, store, target.GetId()); err == nil && owned {
+		g.brief(ctx, link, r, sessions.KanbanRefusal(target.GetId()).Error())
 		return nil
 	}
 	if target.GetId() == current {
@@ -159,12 +199,21 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 	if err := chatOwned(ctx, store, target); err != nil {
 		return err
 	}
+	// A protection that was off in the resumed session does not come along into a chat this person may not turn it off in, and it is
+	// back on before the chat reaches the session (principal.go).
+	tightened, err := g.tighten(ctx, link, r, target.GetId(), from)
+	if err != nil {
+		return err
+	}
 	if err := g.bind(ctx, link, r, store, target.GetId()); err != nil {
 		return err
 	}
 	// Update session peer metadata so peer recovery and handoffs stay consistent.
 	if err := g.stampPeer(ctx, link, r, store, target.GetId()); err != nil {
 		return err
+	}
+	if tightened != "" {
+		g.tell(ctx, link, r, tightened)
 	}
 	// Bind direct-chat topics as restored when resuming an earlier session.
 	if err := g.topicBound(ctx, link.Config, r, sessions.TopicRestored); err != nil && !errors.Is(err, sessions.ErrNotFound) {
@@ -229,31 +278,6 @@ func (g *Gateway) held(session string, but *route) bool {
 		}
 	}
 	return false
-}
-
-// listing formats resumable sessions into a numbered list.
-func listing(listed []*sessionsv1.Session, current string, every bool, held func(session string) bool) string {
-	if len(listed) == 0 {
-		return "No earlier sessions found for this chat."
-	}
-	var b strings.Builder
-	if every {
-		b.WriteString("Your sessions, most recent first:\n")
-	} else {
-		b.WriteString("Sessions for this chat, most recent first:\n")
-	}
-	for i, session := range listed {
-		fmt.Fprintf(&b, "%d. %s, %s", i+1, titled(session), strs.Count(int(session.GetMessages()), "message"))
-		switch {
-		case session.GetId() == current:
-			b.WriteString(", current")
-		case held(session.GetId()):
-			b.WriteString(", in use in another chat")
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("Use /resume <number> to switch sessions.")
-	return b.String()
 }
 
 // recap returns the agent's most recent reply in session, or empty if none exists.

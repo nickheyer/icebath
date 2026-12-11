@@ -201,7 +201,10 @@ func (a *account) chose(ctx context.Context, room id.RoomID, person id.UserID) {
 }
 
 // entered records join timestamps for newly joined rooms so earlier timeline events are treated as history.
-func (a *account) entered(_ context.Context, told *mautrix.RespSync, _ string) bool {
+func (a *account) entered(ctx context.Context, told *mautrix.RespSync, since string) bool {
+	// Report startup drops counted while the previous batch was dispatched.
+	a.report()
+	defer a.caughtUp(ctx, told, since)
 	for room, data := range told.Rooms.Join {
 		if data == nil {
 			continue
@@ -226,14 +229,25 @@ func (a *account) entered(_ context.Context, told *mautrix.RespSync, _ string) b
 	return true
 }
 
-// history reports whether evt predates the current connection (when skipping missed backlog) or our join timestamp.
+// history reports whether evt predates our join, or belongs to the first sync batch of this connection and predates startup without
+// being selected for catch-up replay. Startup drops are counted for the skip report.
 func (a *account) history(ctx context.Context, evt *event.Event) bool {
 	at := time.UnixMilli(evt.Timestamp)
 	a.mu.Lock()
 	joined := a.joined[evt.RoomID]
 	a.mu.Unlock()
+	if at.Before(joined) {
+		return true
+	}
+	a.catch.mu.Lock()
+	first := a.first
+	a.catch.mu.Unlock()
 	batch, synced := ctx.Value(mautrix.SyncTokenContextKey).(string)
-	return a.missed && synced && batch == a.first && at.Before(a.since) || at.Before(joined)
+	if !synced || batch != first || !at.Before(a.since) || a.catch.take(evt.ID) {
+		return false
+	}
+	a.catch.skip(time.Since(at))
+	return true
 }
 
 // engaged reports whether this account has participated in the thread rooted at root.

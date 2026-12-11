@@ -47,6 +47,8 @@ type Store struct {
 	closed bool
 	// warned prevents repeating the delete-journal fallback warning.
 	warned bool
+	// feed reports database changes to Changes and Others waiters, started on first use and stopped by Close and Unload.
+	feed *feed
 }
 
 func New(cfg *config.Config, host *runner.Runner) *Store {
@@ -76,8 +78,11 @@ func (s *Store) self() string {
 // Close checkpoints the write-ahead log and closes the store permanently.
 func (s *Store) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
+	s.mu.Unlock()
+	s.unfeed()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.db == nil {
 		return nil
 	}
@@ -123,6 +128,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 			return begun.Commit()
 		}()
 		if err == nil {
+			s.touched()
 			return nil
 		}
 		if !contended(err) {
@@ -290,7 +296,8 @@ func (s *Store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
+	// One connection beyond the four for reads and writes stays with the change feed while anyone waits on it.
+	db.SetMaxOpenConns(5)
 	if err := s.prepare(ctx, db, path); err != nil {
 		db.Close()
 		return nil, err

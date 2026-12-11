@@ -55,6 +55,10 @@ service RoomsService {
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
   // Replaces the member list of a locally hosted room while idle.
   rpc EditMembers(EditMembersRequest) returns (EditMembersResponse);
+  // Hands a locally hosted room to another icebath observed hosting it at a newer epoch, so nothing more commits here.
+  rpc Demote(DemoteRequest) returns (DemoteResponse);
+  // Streams a notice whenever a watched room's log, revision, or live work changes.
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
 }
 
 // Participant seat in a room, backed by a local or remote profile.
@@ -180,7 +184,8 @@ message EvidenceRun {
 // Outbound mutation queued on a replica for delivery to the authoritative host.
 message Queued {
   string id = 1;
-  // Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", or "fetch".
+  // Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", "fetch", "configure", or
+  // "members".
   string op = 2;
   google.protobuf.Timestamp queued = 3;
   // Rejection error from the host, or empty while pending.
@@ -213,6 +218,12 @@ message Task {
   string error = 16;
   // True if the user can retry this task.
   bool retryable = 17;
+  // Discussion round the reply belongs to (0-based).
+  int32 round = 18;
+  // Tool the member is running now, or empty; known only on the icebath running the reply.
+  string tool = 19;
+  // Time of the reply's latest progress, unset until it reports any.
+  google.protobuf.Timestamp progressed = 20;
 }
 
 // Pending approval prompt blocking a member's reply.
@@ -491,6 +502,26 @@ message Assignment {
   bool fallback = 6;
 }
 
+// One tool call a member made while writing a reply, shown to the people reading the room and never to a model.
+message ToolUse {
+  // Tool name, with an MCP server name reduced to the tool name.
+  string name = 1;
+  // True if the tool call returned an error.
+  bool failed = 2;
+  // Call duration in seconds, when known.
+  optional double seconds = 3;
+}
+
+// Tool record event payload for a posted reply (turn.tools).
+message Tools {
+  string member = 1;
+  // Event ID of the reply the tool calls produced.
+  string reply = 2;
+  repeated ToolUse tools = 3;
+  // Number of further tool calls left out of the record.
+  int32 omitted = 4;
+}
+
 // Single event in a room's append-only log.
 message Event {
   string room = 1;
@@ -524,12 +555,29 @@ message Event {
     MembersChanged membership = 27;
     Routed routed = 28;
     Assignment assignment = 29;
+    Tools tools = 30;
   }
 }
 
 message CapabilitiesRequest {
   // Target profile. Defaults to the active profile when empty.
   string profile = 1;
+}
+
+// Whether rooms on other icebaths can seat the requested profile of this icebath as a member.
+message RoomLink {
+  // True when the profile has an address other icebaths can reach and runs commands behind approvals.
+  bool enabled = 1;
+  // Profile the answer is for.
+  string profile = 2;
+  // Address other icebaths reach the profile at, set when enabled.
+  string url = 3;
+  // Transport security of url: "tls" or "loopback".
+  string security = 4;
+  // Why the profile cannot be seated elsewhere, set when not enabled: "not_configured", "invalid_configuration", or "approvals_off".
+  string reason = 5;
+  // What to change so the profile can be seated elsewhere, set when not enabled.
+  string advice = 6;
 }
 
 message CapabilitiesResponse {
@@ -552,6 +600,14 @@ message CapabilitiesResponse {
   repeated string profiles = 11;
   // Maximum length of a room name in characters.
   int32 name_chars = 12;
+  // Routing modes accepted for unaddressed messages: "everyone", "lead", and "auto".
+  repeated string routing = 13;
+  // True while this icebath runs member replies for the rooms it hosts, with or without a client connected.
+  bool driver = 14;
+  // True if rooms here can seat members from peer icebaths.
+  bool peers = 15;
+  // Whether rooms on other icebaths can seat the requested profile as a member.
+  RoomLink link = 16;
 }
 
 message ListRequest {
@@ -578,6 +634,8 @@ message StateRequest {
 
 message StateResponse {
   Room room = 1;
+  // Purpose, notes, and routing in force for the next message; unset for a disbanded room.
+  ContextSet settings = 2;
 }
 
 message LogRequest {
@@ -917,4 +975,41 @@ message EditMembersResponse {
   Room room = 1;
   // True if this edit was already applied under the same ID.
   bool existed = 2;
+}
+
+message DemoteRequest {
+  string profile = 1;
+  string room = 2;
+  // Installation ID of the icebath observed hosting the room, and the newer epoch it hosts it at.
+  string authority = 3;
+  int64 epoch = 4;
+}
+
+message DemoteResponse {
+  Room room = 1;
+  // True if the room was already fenced against this authority and epoch.
+  bool existed = 2;
+}
+
+message WatchRequest {
+  string profile = 1;
+  // Room to watch, or empty to watch every room the caller can list.
+  string room = 2;
+  // Includes disbanded rooms with retained logs.
+  bool disbanded = 3;
+}
+
+// Room whose log, revision, or live work changed.
+message Change {
+  string room = 1;
+  // Sequence number of the latest log event and the room revision after the change.
+  int64 latest = 2;
+  int64 revision = 3;
+  // True once the room is disbanded or no longer readable here.
+  bool gone = 4;
+}
+
+message WatchResponse {
+  // Rooms that changed since the previous message; the first message lists every watched room.
+  repeated Change changes = 1;
 }

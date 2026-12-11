@@ -3,8 +3,11 @@ package doctor
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -201,7 +205,9 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 	return out
 }
 
-// answers verifies connectivity by requesting the provider's model list when supported.
+// answers verifies connectivity by requesting the provider's model list when supported, or, for a Messages-protocol route at an address
+// other than its kind's own host, by sending the smallest Messages request. A key failure whose provider has a working signed-in account is
+// a note, since requests fall back to that account.
 func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]doctor.Finding, error) {
 	instance, ok := c.providers.Instance(cfg, id)
 	if !ok || instance.Disabled {
@@ -212,6 +218,9 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 		return nil, nil
 	}
 	route, name := viewed.Route, instance.Label()
+	if c.gateway(instance, route) {
+		return c.fallen(ctx, cfg, instance, viewed, c.messages(ctx, cfg, instance, route)), nil
+	}
 	// Skip model listing when the provider's listing endpoint rejects valid keys.
 	if listingRefuses(instance, route) {
 		return []doctor.Finding{{Status: doctor.Good, Text: name + " has a key",
@@ -219,28 +228,149 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 	}
 	catalog := c.models.Catalog(ctx, cfg, route, true)
 	unlisted := catalog.Unlisted
+	var finding doctor.Finding
 	switch {
 	case len(catalog.IDs) > 0 && !catalog.StandIn:
 		return []doctor.Finding{{Status: doctor.Good, Text: name + " accepts its key", Detail: "lists " + strs.Count(len(catalog.IDs), "model")}}, nil
 	case unlisted == nil:
 		return nil, nil
 	case unlisted.Status == http.StatusUnauthorized || unlisted.Status == http.StatusForbidden:
-		return []doctor.Finding{{Status: doctor.Fail, Text: name + " rejected its key", Detail: fmt.Sprintf("HTTP %d", unlisted.Status),
-			Fix: "Configure a valid key on the " + name + " page in /providers.", Key: "refused"}}, nil
+		finding = doctor.Finding{Status: doctor.Fail, Text: name + " rejected its key", Detail: fmt.Sprintf("HTTP %d", unlisted.Status),
+			Fix: "Configure a valid key on the " + name + " page in /providers.", Key: "refused"}
 	case unlisted.Status == http.StatusPaymentRequired:
-		return []doctor.Finding{{Status: doctor.Fail, Text: name + " reports insufficient credit", Detail: "HTTP 402",
-			Fix: "Add credit to your " + name + " account, or pick another provider with /model.", Key: "credit"}}, nil
+		finding = doctor.Finding{Status: doctor.Fail, Text: name + " reports insufficient credit", Detail: "HTTP 402",
+			Fix: "Add credit to your " + name + " account, or pick another provider with /model.", Key: "credit"}
 	case unlisted.Status == http.StatusTooManyRequests:
-		return []doctor.Finding{{Status: doctor.Warn, Text: name + " is rate-limiting requests", Detail: "HTTP 429",
-			Fix: "Wait and retry, or switch to another account or provider.", Key: "limited"}}, nil
+		finding = doctor.Finding{Status: doctor.Warn, Text: name + " is rate-limiting requests", Detail: "HTTP 429",
+			Fix: "Wait and retry, or switch to another account or provider.", Key: "limited"}
 	case unlisted.Status != 0:
-		return []doctor.Finding{{Status: doctor.Warn, Text: fmt.Sprintf("%s returned HTTP %d from model listing", name, unlisted.Status),
-			Key: "status"}}, nil
+		finding = doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("%s returned HTTP %d from model listing", name, unlisted.Status),
+			Key: "status"}
 	case unlisted.Err != nil:
-		return []doctor.Finding{{Status: doctor.Fail, Text: name + " is unreachable", Detail: doctor.Said(unlisted.Err), Key: "unreached",
-			Fix: "Check network connectivity and the " + name + " address: " + route.Shown() + "."}}, nil
+		finding = doctor.Finding{Status: doctor.Fail, Text: name + " is unreachable", Detail: doctor.Said(unlisted.Err), Key: "unreached",
+			Fix: "Check network connectivity and the " + name + " address: " + route.Shown() + "."}
+	default:
+		return nil, nil
 	}
-	return nil, nil
+	return c.fallen(ctx, cfg, instance, viewed, []doctor.Finding{finding}), nil
+}
+
+// fallen turns failed findings for a route that does not sign in into notes when another account of the same provider signs in and
+// answers, because requests then fall back to that account.
+func (c checks) fallen(ctx context.Context, cfg *config.Config, instance provider.Instance, viewed credentials.Viewed,
+	findings []doctor.Finding) []doctor.Finding {
+	if viewed.Route.Auth == provider.AuthOAuth || viewed.Route.Auth == provider.AuthGCPOAuth ||
+		!slices.ContainsFunc(findings, func(f doctor.Finding) bool { return f.Status == doctor.Fail || f.Status == doctor.Warn }) {
+		return findings
+	}
+	if !c.signedInWorks(ctx, cfg, instance, viewed.Account.Name) {
+		return findings
+	}
+	for i, f := range findings {
+		if f.Status == doctor.Fail || f.Status == doctor.Warn {
+			findings[i].Status, findings[i].Detail, findings[i].Fix = doctor.Note, "The signed-in account of this provider works, so requests fall back to it", ""
+		}
+	}
+	return findings
+}
+
+// signedInWorks reports whether an account of instance other than skip signs in, rather than using a key, and answers with a model list.
+func (c checks) signedInWorks(ctx context.Context, cfg *config.Config, instance provider.Instance, skip string) bool {
+	for _, name := range instance.Accounts {
+		if name == skip {
+			continue
+		}
+		viewed, err := c.credentials.View(instance, "", name, nil)
+		if err != nil || viewed.Account.Name != name || viewed.Route.Auth != provider.AuthOAuth && viewed.Route.Auth != provider.AuthGCPOAuth {
+			continue
+		}
+		if catalog := c.models.Catalog(ctx, cfg, viewed.Route, true); len(catalog.IDs) > 0 && !catalog.StandIn {
+			return true
+		}
+	}
+	return false
+}
+
+// gateway reports whether route speaks the Messages protocol at an address other than its kind's own host (a proxy or a cloud route),
+// where a model list is often missing even though requests work and the kind's own host would refuse the gateway's key.
+func (c checks) gateway(instance provider.Instance, route provider.Route) bool {
+	if route.Mode != provider.ModeAnthropicMessages || route.Sign != nil {
+		return false
+	}
+	registered, ok := c.providers.Spec(instance.Spec.Name)
+	own := ""
+	if ok {
+		own = httpx.BaseHost(registered.BaseURL)
+	}
+	host := httpx.BaseHost(route.BaseURL)
+	return host != "" && host != own
+}
+
+// messagesProbe is the smallest Messages request: one user message and a single output token.
+type messagesProbe struct {
+	Model     string           `json:"model"`
+	MaxTokens int              `json:"max_tokens"`
+	Messages  []messagesPrompt `json:"messages"`
+}
+
+type messagesPrompt struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// messages posts the smallest Messages request to route's address with the route's own key header, extra headers and api-version query,
+// and judges whether the route and its key work. It needs the configured model: no model name is ever assumed.
+func (c checks) messages(ctx context.Context, cfg *config.Config, instance provider.Instance, route provider.Route) []doctor.Finding {
+	name, host := instance.Label(), httpx.BaseHost(route.BaseURL)
+	model := strings.TrimSpace(route.Model)
+	if model == "" {
+		return []doctor.Finding{{Status: doctor.Note, Text: name + " at " + host + " was not checked because no model is set for it",
+			Key: "gateway-model", Fix: "Pick a model for " + name + " with /model so the route can be checked."}}
+	}
+	key, err := route.Key(ctx)
+	if err != nil || key == "" {
+		return []doctor.Finding{{Status: doctor.Fail, Text: name + " has no key configured for " + host, Detail: doctor.Said(err),
+			Key: "gateway-key", Fix: "Configure a key on the " + name + " page in /providers."}}
+	}
+	header := http.Header{}
+	for field, value := range route.KeyForm().Headers(key) {
+		header.Set(field, value)
+	}
+	for field, value := range route.Headers {
+		header.Set(field, value)
+	}
+	header.Set("Content-Type", "application/json")
+	if header.Get("anthropic-version") == "" {
+		header.Set("anthropic-version", provider.AnthropicVersion)
+	}
+	address := strings.TrimSuffix(strings.TrimRight(route.BaseURL, "/"), "/v1") + "/v1/messages"
+	if version := instance.Spec.MessagesAPIVersion; version != "" && !strings.Contains(route.BaseURL, "api-version") {
+		address += "?api-version=" + url.QueryEscape(version)
+	}
+	body, _ := json.Marshal(messagesProbe{Model: model, MaxTokens: 1, Messages: []messagesPrompt{{Role: "user", Content: "ping"}}})
+	status, answer, err := doctor.Probe(ctx, cfg, http.MethodPost, address, header, body)
+	switch {
+	case err != nil:
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Could not verify " + host + " for " + name, Detail: doctor.Said(err), Key: "gateway",
+			Fix: "Check network connectivity and the " + name + " address: " + route.Shown() + "."}}
+	case status == http.StatusOK || status == http.StatusBadRequest && protocolRefusal(answer):
+		return []doctor.Finding{{Status: doctor.Good, Text: name + " accepts its key at " + host, Detail: fmt.Sprintf("HTTP %d from a Messages request", status)}}
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return []doctor.Finding{{Status: doctor.Fail, Text: host + " rejected the key for " + name, Detail: fmt.Sprintf("HTTP %d", status),
+			Key: "gateway-refused", Fix: "Configure a valid key on the " + name + " page in /providers."}}
+	}
+	return []doctor.Finding{{Status: doctor.Warn, Text: "Could not verify " + host + " for " + name, Detail: fmt.Sprintf("HTTP %d", status),
+		Key: "gateway"}}
+}
+
+// protocolRefusal reports whether body is the Messages protocol's own error object ({"type": "error", "error": {...}}), which proves the
+// request reached the API with a working key; a proxy's HTML error page is not.
+func protocolRefusal(body []byte) bool {
+	var answer struct {
+		Type  string         `json:"type"`
+		Error map[string]any `json:"error"`
+	}
+	return json.Unmarshal(body, &answer) == nil && answer.Type == "error" && answer.Error != nil
 }
 
 // listingRefuses reports whether the route has a credential for a kind with a model listing endpoint that rejects valid keys.

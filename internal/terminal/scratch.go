@@ -1,6 +1,9 @@
 package terminal
 
 import (
+	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,8 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Idle duration after which scratch entries are pruned.
-const scratchIdle = 24 * time.Hour
+// ScratchIdle is how long a scratch entry stays untouched before the prune removes it.
+const ScratchIdle = 24 * time.Hour
 
 // Timestamp file tracking the last hourly scratch prune.
 const scratchStamp = ".last_prune"
@@ -27,7 +30,7 @@ func Scratch(dir string) string {
 		return scratch
 	}
 	if touch(stamp) == nil {
-		go PruneIdle(scratch, scratchIdle, map[string]bool{scratchStamp: true})
+		go PruneIdle(scratch, ScratchIdle, map[string]bool{scratchStamp: true})
 	}
 	return scratch
 }
@@ -63,6 +66,80 @@ func PruneIdle(root string, idle time.Duration, skip map[string]bool) int {
 		}
 	}
 	return removed
+}
+
+// Usage returns the bytes the files under root take, counting a link as itself, or what it counted when ctx ended. An unreadable part
+// counts as nothing.
+func Usage(ctx context.Context, root string) int64 {
+	var total int64
+	filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return fs.SkipAll
+		}
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+// StuckEntry is a scratch entry the idle prune cannot remove as this user.
+type StuckEntry struct {
+	Name string
+	// The folder inside it that refuses the removal, and why.
+	Why string
+}
+
+// Stuck returns the entries of the scratch folder root that are idle enough to prune but hold a folder this user cannot empty or read,
+// usually root-owned output a container left in a bind mount, so every prune leaves them in place.
+func Stuck(ctx context.Context, root string) []StuckEntry {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	cutoff := time.Now().Add(-ScratchIdle)
+	var stuck []StuckEntry
+	for _, entry := range entries {
+		path := filepath.Join(root, entry.Name())
+		if entry.Name() == scratchStamp || !entry.IsDir() || touchedSince(path, cutoff) {
+			continue
+		}
+		if why := blocker(ctx, path); why != "" {
+			stuck = append(stuck, StuckEntry{Name: entry.Name(), Why: why})
+		}
+	}
+	return stuck
+}
+
+// blocker returns why this user cannot remove the folder at root, naming the first folder inside it that refuses, or "".
+func blocker(ctx context.Context, root string) string {
+	why := ""
+	filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return fs.SkipAll
+		case err != nil && errors.Is(err, fs.ErrPermission):
+			why = path + " cannot be read by this user"
+			return fs.SkipAll
+		case err != nil || !entry.IsDir():
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !lockedDir(info) {
+			return nil
+		}
+		// An empty folder of another user still goes, since removing it only takes the right to change its parent.
+		if held, err := os.ReadDir(path); err == nil && len(held) == 0 {
+			return fs.SkipDir
+		}
+		why = path + " belongs to another user, so what it holds cannot be deleted"
+		return fs.SkipAll
+	})
+	return why
 }
 
 // touchedSince reports whether path or any entry under it has a modification time at or after cutoff.

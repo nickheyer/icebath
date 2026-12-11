@@ -181,6 +181,7 @@ func (s *Store) Remove(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	s.dropThumbs(name)
 	if fetched {
 		if err := s.forget(name); err != nil {
 			return true, err
@@ -211,6 +212,8 @@ func (s *Store) Rename(name, title string) (string, error) {
 		want = name
 	} else if err := shelf.Move(name, shelf, want); err != nil {
 		return "", err
+	} else {
+		s.dropThumbs(name)
 	}
 	// Preserve the custom name and title in the download record for re-fetches.
 	if found.Downloaded {

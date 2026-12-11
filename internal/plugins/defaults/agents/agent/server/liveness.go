@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -37,6 +38,12 @@ type progress struct {
 	at      time.Time
 	moves   uint64
 	running int
+	// The idle time the watchdog counted at countedAt for the counter value countedMoves, read by a chat waiting behind the reply
+	// (stalled.go).
+	counted      bool
+	idle         time.Duration
+	countedMoves uint64
+	countedAt    time.Time
 }
 
 // stamp records a progress event such as a stream chunk.
@@ -70,6 +77,8 @@ type watchdog struct {
 	seen uint64
 	// Turn goroutine ID, or 0 if unknown.
 	turn uint64
+	// When the turn began: a stalled turn takes the background commands started since then with it.
+	began time.Time
 }
 
 // watchTurn starts a background liveness watchdog for a root turn and returns a stop function.
@@ -80,7 +89,7 @@ func (a *Agent) watchTurn(r *run, lease *turnLease, root bool) func() {
 		return func() {}
 	}
 	poll := max(min(settings.GetDuration(agentconfig.TurnLivenessPoll), limit/4), leastLivenessPoll)
-	w := &watchdog{a: a, r: r, lease: lease, limit: limit, clock: newAwake(poll), turn: goroutineID()}
+	w := &watchdog{a: a, r: r, lease: lease, limit: limit, clock: newAwake(poll), turn: goroutineID(), began: time.Now()}
 	// Reset progress timestamp at turn start so prior turn idle time is not counted.
 	r.progress.stamp()
 	r.progress.mu.Lock()
@@ -103,7 +112,12 @@ func (a *Agent) watchTurn(r *run, lease *turnLease, root bool) func() {
 			}
 		}
 	})
-	return sync.OnceFunc(func() { close(done) })
+	return sync.OnceFunc(func() {
+		close(done)
+		r.progress.mu.Lock()
+		r.progress.uncount()
+		r.progress.mu.Unlock()
+	})
 }
 
 // tick checks progress at now and cancels the turn if idle time exceeds the limit.
@@ -114,10 +128,13 @@ func (w *watchdog) tick(now time.Time) bool {
 	r.progress.mu.Lock()
 	if waiting || r.progress.running > 0 || r.progress.moves != w.seen {
 		w.seen, w.idle = r.progress.moves, 0
+		r.progress.count(0, w.seen, now)
 		r.progress.mu.Unlock()
 		return false
 	}
-	if w.idle += ran; w.idle < w.limit {
+	w.idle += ran
+	r.progress.count(w.idle, w.seen, now)
+	if w.idle < w.limit {
 		r.progress.mu.Unlock()
 		return false
 	}
@@ -126,13 +143,33 @@ func (w *watchdog) tick(now time.Time) bool {
 	doing := r.doing
 	w.a.notify(r, fmt.Sprintf(stalledNote, strs.About(idle)))
 	r.halts(hooks.StopStalled)
+	stopped := time.Now()
 	r.mu.Unlock()
 	w.lease.abandon()
 	r.progress.mu.Unlock()
+	// The background commands the stalled turn started go with it, and those of the reply that follows are its own.
+	w.reap(stopped)
 	// Capture stacks after halting so in-flight work is not delayed.
 	log.Error().Str("session", r.sessionID()).Dur("idle", idle).Str("last", doing).Str("stacks", stacksOf(w.turn)).
 		Msg("Liveness watchdog stopped stalled turn and stopped renewing lease")
 	return true
+}
+
+// reap stops the background commands the stalled turn started between its start and stopped, when it was halted. A command left
+// running would report into a session whose reply was given up and start the work again. The commands of the turn's subagents end
+// with their own sessions, and nothing another session started is touched. The kill waits for each process tree, so it runs off the
+// watchdog's goroutine.
+func (w *watchdog) reap(stopped time.Time) {
+	a, r := w.a, w.r
+	if a.terminal == nil || a.terminal.Jobs == nil {
+		return
+	}
+	jobs, settings, session, began := a.terminal.Jobs, a.settings(r), r.sessionID(), w.began
+	a.aside(func() {
+		if killed := jobs.KillSince(a.ctx, settings, session, began, stopped, terminal.TurnStalled); killed > 0 {
+			log.Warn().Str("session", session).Int("commands", killed).Msg("Stopped the background commands a stalled reply started")
+		}
+	})
 }
 
 // goroutineID returns the current goroutine ID, or 0 if unavailable.

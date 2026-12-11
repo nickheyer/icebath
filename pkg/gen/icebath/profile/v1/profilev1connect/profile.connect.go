@@ -56,6 +56,27 @@ const (
 	ProfileServiceSwitchProcedure = "/icebath.profile.v1.ProfileService/Switch"
 	// ProfileServiceSetOpeningProcedure is the procedure name of the ProfileService's SetOpening RPC.
 	ProfileServiceSetOpeningProcedure = "/icebath.profile.v1.ProfileService/SetOpening"
+	// ProfileServiceDescribeProcedure is the procedure name of the ProfileService's Describe RPC.
+	ProfileServiceDescribeProcedure = "/icebath.profile.v1.ProfileService/Describe"
+	// ProfileServiceSetAssetProcedure is the procedure name of the ProfileService's SetAsset RPC.
+	ProfileServiceSetAssetProcedure = "/icebath.profile.v1.ProfileService/SetAsset"
+	// ProfileServiceAssetProcedure is the procedure name of the ProfileService's Asset RPC.
+	ProfileServiceAssetProcedure = "/icebath.profile.v1.ProfileService/Asset"
+	// ProfileServiceCollapsePasteProcedure is the procedure name of the ProfileService's CollapsePaste
+	// RPC.
+	ProfileServiceCollapsePasteProcedure = "/icebath.profile.v1.ProfileService/CollapsePaste"
+	// ProfileServiceAliasProcedure is the procedure name of the ProfileService's Alias RPC.
+	ProfileServiceAliasProcedure = "/icebath.profile.v1.ProfileService/Alias"
+	// ProfileServiceAliasesProcedure is the procedure name of the ProfileService's Aliases RPC.
+	ProfileServiceAliasesProcedure = "/icebath.profile.v1.ProfileService/Aliases"
+	// ProfileServiceSettleProcedure is the procedure name of the ProfileService's Settle RPC.
+	ProfileServiceSettleProcedure = "/icebath.profile.v1.ProfileService/Settle"
+	// ProfileServiceElsewhereProcedure is the procedure name of the ProfileService's Elsewhere RPC.
+	ProfileServiceElsewhereProcedure = "/icebath.profile.v1.ProfileService/Elsewhere"
+	// ProfileServicePersonaProcedure is the procedure name of the ProfileService's Persona RPC.
+	ProfileServicePersonaProcedure = "/icebath.profile.v1.ProfileService/Persona"
+	// ProfileServiceSetUiMetaProcedure is the procedure name of the ProfileService's SetUiMeta RPC.
+	ProfileServiceSetUiMetaProcedure = "/icebath.profile.v1.ProfileService/SetUiMeta"
 )
 
 var (
@@ -171,6 +192,76 @@ var (
 			Procedure:  ProfileServiceSetOpeningProcedure,
 		}
 	})
+	profileServiceDescribeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Describe"),
+			Procedure:  ProfileServiceDescribeProcedure,
+		}
+	})
+	profileServiceSetAssetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetAsset"),
+			Procedure:  ProfileServiceSetAssetProcedure,
+		}
+	})
+	profileServiceAssetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Asset"),
+			Procedure:  ProfileServiceAssetProcedure,
+		}
+	})
+	profileServiceCollapsePasteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("CollapsePaste"),
+			Procedure:  ProfileServiceCollapsePasteProcedure,
+		}
+	})
+	profileServiceAliasSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Alias"),
+			Procedure:  ProfileServiceAliasProcedure,
+		}
+	})
+	profileServiceAliasesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Aliases"),
+			Procedure:  ProfileServiceAliasesProcedure,
+		}
+	})
+	profileServiceSettleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Settle"),
+			Procedure:  ProfileServiceSettleProcedure,
+		}
+	})
+	profileServiceElsewhereSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Elsewhere"),
+			Procedure:  ProfileServiceElsewhereProcedure,
+		}
+	})
+	profileServicePersonaSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("Persona"),
+			Procedure:  ProfileServicePersonaProcedure,
+		}
+	})
+	profileServiceSetUiMetaSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_profile_v1_profile_proto.Services().ByName("ProfileService").Methods().ByName("SetUiMeta"),
+			Procedure:  ProfileServiceSetUiMetaProcedure,
+		}
+	})
 )
 
 // ProfileServiceClient is a client for the icebath.profile.v1.ProfileService service.
@@ -201,6 +292,25 @@ type ProfileServiceClient interface {
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
 	// Sets the default profile opened by new terminals.
 	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
+	// Shows, writes, generates, or clears profile descriptions.
+	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
+	// Stores or clears a profile image asset such as the avatar.
+	SetAsset(context.Context, *v1.SetAssetRequest) (*v1.SetAssetResponse, error)
+	Asset(context.Context, *v1.AssetRequest) (*v1.AssetResponse, error)
+	// Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it.
+	CollapsePaste(context.Context, *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error)
+	// Creates or removes a shell command that opens a profile.
+	Alias(context.Context, *v1.AliasRequest) (*v1.AliasResponse, error)
+	// Lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
+	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
+	// Runs unfinished delete or rename cleanup for a profile name again.
+	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
+	// Marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
+	Elsewhere(context.Context, *v1.ElsewhereRequest) (*v1.ElsewhereResponse, error)
+	// Reads or replaces the profile's persona file, SOUL.md.
+	Persona(context.Context, *v1.PersonaRequest) (*v1.PersonaResponse, error)
+	// Writes client display metadata on a profile key by key, refusing the whole write when any expected revision is stale.
+	SetUiMeta(context.Context, *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error)
 }
 
 // NewProfileServiceClient constructs a client for the icebath.profile.v1.ProfileService service.
@@ -257,6 +367,25 @@ type ProfileServiceHandler interface {
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
 	// Sets the default profile opened by new terminals.
 	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
+	// Shows, writes, generates, or clears profile descriptions.
+	Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error)
+	// Stores or clears a profile image asset such as the avatar.
+	SetAsset(context.Context, *v1.SetAssetRequest) (*v1.SetAssetResponse, error)
+	Asset(context.Context, *v1.AssetRequest) (*v1.AssetResponse, error)
+	// Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it.
+	CollapsePaste(context.Context, *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error)
+	// Creates or removes a shell command that opens a profile.
+	Alias(context.Context, *v1.AliasRequest) (*v1.AliasResponse, error)
+	// Lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
+	Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error)
+	// Runs unfinished delete or rename cleanup for a profile name again.
+	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
+	// Marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
+	Elsewhere(context.Context, *v1.ElsewhereRequest) (*v1.ElsewhereResponse, error)
+	// Reads or replaces the profile's persona file, SOUL.md.
+	Persona(context.Context, *v1.PersonaRequest) (*v1.PersonaResponse, error)
+	// Writes client display metadata on a profile key by key, refusing the whole write when any expected revision is stale.
+	SetUiMeta(context.Context, *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error)
 }
 
 // RegisterProfileServiceHandler registers svc as the icebath.profile.v1.ProfileService
@@ -280,6 +409,16 @@ func RegisterProfileServiceHandler(server *connect.Server, svc ProfileServiceHan
 		connect.Method{Spec: profileServiceAttendSpec(), Handler: adapter.attend},
 		connect.Method{Spec: profileServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: profileServiceSetOpeningSpec(), Handler: adapter.setOpening},
+		connect.Method{Spec: profileServiceDescribeSpec(), Handler: adapter.describe},
+		connect.Method{Spec: profileServiceSetAssetSpec(), Handler: adapter.setAsset},
+		connect.Method{Spec: profileServiceAssetSpec(), Handler: adapter.asset},
+		connect.Method{Spec: profileServiceCollapsePasteSpec(), Handler: adapter.collapsePaste},
+		connect.Method{Spec: profileServiceAliasSpec(), Handler: adapter.alias},
+		connect.Method{Spec: profileServiceAliasesSpec(), Handler: adapter.aliases},
+		connect.Method{Spec: profileServiceSettleSpec(), Handler: adapter.settle},
+		connect.Method{Spec: profileServiceElsewhereSpec(), Handler: adapter.elsewhere},
+		connect.Method{Spec: profileServicePersonaSpec(), Handler: adapter.persona},
+		connect.Method{Spec: profileServiceSetUiMetaSpec(), Handler: adapter.setUiMeta},
 	)
 }
 
@@ -363,6 +502,46 @@ func (UnimplementedProfileServiceHandler) Switch(context.Context, *v1.SwitchRequ
 
 func (UnimplementedProfileServiceHandler) SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.SetOpening is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Describe(context.Context, *v1.DescribeRequest) (*v1.DescribeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Describe is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) SetAsset(context.Context, *v1.SetAssetRequest) (*v1.SetAssetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.SetAsset is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Asset(context.Context, *v1.AssetRequest) (*v1.AssetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Asset is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) CollapsePaste(context.Context, *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.CollapsePaste is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Alias(context.Context, *v1.AliasRequest) (*v1.AliasResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Alias is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Aliases(context.Context, *v1.AliasesRequest) (*v1.AliasesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Aliases is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Settle is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Elsewhere(context.Context, *v1.ElsewhereRequest) (*v1.ElsewhereResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Elsewhere is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) Persona(context.Context, *v1.PersonaRequest) (*v1.PersonaResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.Persona is not implemented")
+}
+
+func (UnimplementedProfileServiceHandler) SetUiMeta(context.Context, *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.profile.v1.ProfileService.SetUiMeta is not implemented")
 }
 
 type profileServiceClient struct {
@@ -492,6 +671,86 @@ func (c *profileServiceClient) Switch(ctx context.Context, req *v1.SwitchRequest
 func (c *profileServiceClient) SetOpening(ctx context.Context, req *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error) {
 	var res v1.SetOpeningResponse
 	if err := c.client.CallUnary(ctx, profileServiceSetOpeningSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Describe(ctx context.Context, req *v1.DescribeRequest) (*v1.DescribeResponse, error) {
+	var res v1.DescribeResponse
+	if err := c.client.CallUnary(ctx, profileServiceDescribeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) SetAsset(ctx context.Context, req *v1.SetAssetRequest) (*v1.SetAssetResponse, error) {
+	var res v1.SetAssetResponse
+	if err := c.client.CallUnary(ctx, profileServiceSetAssetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Asset(ctx context.Context, req *v1.AssetRequest) (*v1.AssetResponse, error) {
+	var res v1.AssetResponse
+	if err := c.client.CallUnary(ctx, profileServiceAssetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) CollapsePaste(ctx context.Context, req *v1.CollapsePasteRequest) (*v1.CollapsePasteResponse, error) {
+	var res v1.CollapsePasteResponse
+	if err := c.client.CallUnary(ctx, profileServiceCollapsePasteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Alias(ctx context.Context, req *v1.AliasRequest) (*v1.AliasResponse, error) {
+	var res v1.AliasResponse
+	if err := c.client.CallUnary(ctx, profileServiceAliasSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Aliases(ctx context.Context, req *v1.AliasesRequest) (*v1.AliasesResponse, error) {
+	var res v1.AliasesResponse
+	if err := c.client.CallUnary(ctx, profileServiceAliasesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Settle(ctx context.Context, req *v1.SettleRequest) (*v1.SettleResponse, error) {
+	var res v1.SettleResponse
+	if err := c.client.CallUnary(ctx, profileServiceSettleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Elsewhere(ctx context.Context, req *v1.ElsewhereRequest) (*v1.ElsewhereResponse, error) {
+	var res v1.ElsewhereResponse
+	if err := c.client.CallUnary(ctx, profileServiceElsewhereSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) Persona(ctx context.Context, req *v1.PersonaRequest) (*v1.PersonaResponse, error) {
+	var res v1.PersonaResponse
+	if err := c.client.CallUnary(ctx, profileServicePersonaSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *profileServiceClient) SetUiMeta(ctx context.Context, req *v1.SetUiMetaRequest) (*v1.SetUiMetaResponse, error) {
+	var res v1.SetUiMetaResponse
+	if err := c.client.CallUnary(ctx, profileServiceSetUiMetaSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -681,6 +940,126 @@ func (h profileServiceHandler) setOpening(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.SetOpening(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) describe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DescribeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Describe(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) setAsset(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetAssetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAsset(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) asset(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AssetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Asset(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) collapsePaste(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CollapsePasteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CollapsePaste(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) alias(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AliasRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Alias(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) aliases(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AliasesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Aliases(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) settle(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SettleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Settle(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) elsewhere(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ElsewhereRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Elsewhere(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) persona(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PersonaRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Persona(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h profileServiceHandler) setUiMeta(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetUiMetaRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetUiMeta(ctx, &req)
 	if err != nil {
 		return err
 	}

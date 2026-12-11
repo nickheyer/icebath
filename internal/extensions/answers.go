@@ -143,6 +143,8 @@ type Asker struct {
 	Config *config.Config
 	host   *Extensions
 	guest  *Guest
+	// Session the extension's current call serves, or empty for a request from its own background work.
+	session string
 }
 
 // Readable resolves path if the extension's manifest and profile file guards permit reading it.
@@ -197,6 +199,21 @@ func capability[T any](r *Registry) (T, bool) {
 	}
 	var zero T
 	return zero, false
+}
+
+// capabilities returns every registrant implementing T, searching nested registries depth-first.
+func capabilities[T any](r *Registry) []T {
+	var out []T
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			out = append(out, capabilities[T](nested)...)
+			continue
+		}
+		if found, ok := registrant.(T); ok {
+			out = append(out, found)
+		}
+	}
+	return out
 }
 
 // Request outcome constants reported to monitoring.
@@ -380,7 +397,8 @@ func (g *Guest) answered(ctx context.Context, cfg *config.Config, asked *anypb.A
 	limit := answer.limit(requested(request), e.Manifest)
 	bounded, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	result, err := answer.Serve(bounded, Asker{Extension: e, Config: cfg, host: g.host, guest: g}, request)
+	asker := Asker{Extension: e, Config: cfg, host: g.host, guest: g, session: SessionServed(wire.Cause(ctx))}
+	result, err := answer.Serve(bounded, asker, request)
 	switch {
 	case err == nil:
 		told.Outcome = AnswerServed

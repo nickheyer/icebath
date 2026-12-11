@@ -122,7 +122,7 @@ flowchart TB
 | **Cron Occurrence, Hold & Execution Guards** | `cron/{dispatch_hold,fire_claim_loss,executions,delivery_outcome,extra_fire}.py`, `plugins/cron_providers/*` | `PARTIAL` / `MISSING` | [internal/plugins/defaults/automation/cron](file:///home/nick/code/icebath/internal/plugins/defaults/automation/cron) implements `executions.db`, incidents, and pause/estop, but lacks `dispatch_held` holds, detached worker `fire_claim_loss` recovery, and plugin-extensible `cron_providers`. |
 | **ACP Standalone Stdio Server & PM R2 Fallback** | `acp_adapter/entry.py`, `acp_adapter/commands.py`, `pm/artifact_mirror.py`, `pm/native_build.py` | `PARTIAL` / `MISSING` | [internal/acp/server/server.go](file:///home/nick/code/icebath/internal/acp/server/server.go) serves HTTP/WS `/acp`, but lacks a standalone `icebath acp` stdio CLI entry; [internal/packages/sources.go](file:///home/nick/code/icebath/internal/packages/sources.go) omits R2 fallback CDN mirroring (`hermes-assets.nousresearch.com`) and Windows vcpkg/OpenSSL `native_build` provisioning. |
 
-### 2.5 Nous Portal / Cloud / Product-Telemetry Ecosystem (`Shards 02, 05, 06, 11`)
+### 2.5 [NOUS IS BANNED, I NEED YOU TO SPECIFICALLY OMIT THIS FROM ALL PORTING] Nous Portal / Cloud / Product-Telemetry Ecosystem (`Shards 02, 05, 06, 11`)
 
 These modules belong to Hermes's hosted Nous Research commercial/cloud stack and are **completely absent** from Icebath (evaluate explicitly whether to stay self-hosted/provider-agnostic or selectively adopt):
 - **Nous Portal OAuth & Free-Tier Guest Auth:** `hermes_cli/auth_nous.py`, `anon_auth.py`, `anon_challenge.py`, `anon_sign_in.py`, `anon_sign_in_cli.py`, `agent/nous_rate_guard.py`, `agent/nous_wire.py`, `hermes_cli/proxy/*` (`8` inbound OAuth proxy modules).

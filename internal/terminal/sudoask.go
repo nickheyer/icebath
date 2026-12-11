@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
@@ -128,12 +130,33 @@ func (a *sudoAsks) heard(profile string) bool {
 	return false
 }
 
-// SudoKnown returns the configured or session-cached sudo password, or "" if none is set.
+// SudoKnown returns the sudo password to send for session: the configured one when the profile configures one, else the session's
+// cached one, or "" when neither is known. A configured password, even the empty one, wins over the cache, so the cache is only ever
+// sent, and only ever cleared by SudoRefused, when nothing is configured.
 func (t *Terminal) SudoKnown(cfg *config.Config, session string) string {
-	if password := cfg.GetString(terminalconfig.SudoPassword); password != "" {
+	if password, configured := SudoConfigured(cfg); configured {
 		return password
 	}
 	return t.SudoPassword(cfg, session)
+}
+
+// SudoConfigured returns the sudo password the profile configures and whether one is configured. The Sudo setting left blank prompts,
+// but its variable exported empty configures the empty password: sudo then gets an empty line and nobody is asked, as for an account
+// whose sudo accepts one.
+func SudoConfigured(cfg *config.Config) (string, bool) {
+	if password := cfg.GetString(terminalconfig.SudoPassword); password != "" {
+		return password, true
+	}
+	_, setting, ok := cfg.Setting(terminalconfig.SudoPassword)
+	if !ok {
+		return "", false
+	}
+	for _, name := range setting.Env {
+		if value, set := cfg.LookupEnv(name); set && value == "" {
+			return "", true
+		}
+	}
+	return "", false
 }
 
 // AskSudo prompts for a sudo password via ask if provided, or via listening terminals for the profile, caching the result for the session.
@@ -247,9 +270,26 @@ func (t *Terminal) AnswerSudo(profile, id, password string) bool {
 	}
 }
 
-// SudoRefused clears a session-cached password if output indicates sudo rejected it, returning true if cleared.
+// NoteSudoSent logs once per backend that a sudo password was sent to env, a sandbox other than this computer, where programs running
+// in it can read the password. An environment on this computer's own files is this computer, so it gets no note. The message never
+// contains the password.
+func (t *Terminal) NoteSudoSent(backend Backend, env Environment) {
+	if env == nil || env.HostFiles() {
+		return
+	}
+	if _, noted := t.sudoNoted.LoadOrStore(backend.Name, true); noted {
+		return
+	}
+	log.Warn().Str("backend", backend.Name).Msgf("The sudo password is sent to the %s sandbox, where programs running in it can read it. "+
+		"Use a password that is only valid there, or passwordless sudo in that sandbox's image, rather than the password of this computer.",
+		cmp.Or(backend.Title, backend.Name))
+}
+
+// SudoRefused clears the session-cached password when output shows sudo rejected a password and nothing is configured, which makes the
+// cache the password that was sent, returning true if cleared. A configured password, even the empty one, is what every sender uses
+// instead, so a rejection then says nothing about the cache.
 func (t *Terminal) SudoRefused(cfg *config.Config, session, output string) bool {
-	if !SudoWrongPassword(output) || cfg.GetString(terminalconfig.SudoPassword) != "" || t.SudoPassword(cfg, session) == "" {
+	if _, configured := SudoConfigured(cfg); !SudoWrongPassword(output) || configured || t.SudoPassword(cfg, session) == "" {
 		return false
 	}
 	t.SetSudoPassword(cfg, session, "")
@@ -275,12 +315,16 @@ func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) 
 		return free, "", nil
 	}
 	for try := 1; ; try++ {
-		password, outcome := t.SudoKnown(cfg, session), sudoProvided
-		if password == "" {
-			password, outcome = t.askWindows(ctx, cfg, session, command, try > 1)
-		}
-		if password == "" {
-			return nil, "", sudoUnanswered(command, outcome)
+		password, configured := SudoConfigured(cfg)
+		outcome := sudoProvided
+		if !configured {
+			// Nobody configured a password, so the session cache answers before anyone is asked.
+			if password = t.SudoPassword(cfg, session); password == "" {
+				password, outcome = t.askWindows(ctx, cfg, session, command, try > 1)
+			}
+			if password == "" {
+				return nil, "", sudoUnanswered(command, outcome)
+			}
 		}
 		said, err := checkSudo(ctx, password)
 		switch {
@@ -294,9 +338,10 @@ func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) 
 		case !SudoWrongPassword(said):
 			return nil, "", fmt.Errorf("Sudo rejected the password for `%s`: %s", command,
 				strs.Sentence(cmp.Or(strings.TrimSpace(said), err.Error())))
-		case cfg.GetString(terminalconfig.SudoPassword) != "":
+		case configured:
 			return nil, "", errors.New("Sudo rejected the configured password, so `" + command + "` did not run. Update Sudo in /sandbox.")
 		}
+		// The rejected password came from the cache or a prompt, so it is never kept for the next try.
 		t.SetSudoPassword(cfg, session, "")
 		if try == sudoTries {
 			return nil, "", fmt.Errorf("Sudo rejected the password %d times, so `%s` did not run. Try again or set Sudo in /sandbox.",

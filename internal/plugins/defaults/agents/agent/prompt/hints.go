@@ -16,6 +16,10 @@ const hintChars = 32000
 
 // Hint returns the first non-empty instruction file in folder admitted by admit, along with its raw text and scanned/truncated display text. Returns false if no admitted instruction file contains text.
 func Hint(ctx context.Context, cfg *config.Config, folder string, admit func(path string) bool) (string, string, string, bool) {
+	// A hosted profile's folders are in its sandbox, so no hint is read from this machine.
+	if hosted(cfg) {
+		return "", "", "", false
+	}
 	env := &prompt.Env{Config: cfg}
 	var candidates []string
 	for kind, names := range InstructionFiles {

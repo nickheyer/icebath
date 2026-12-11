@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -229,8 +230,11 @@ func (a *Agent) editQueued(id string, p pick, text string) (string, []*agentv1.P
 				return "", fmt.Errorf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n)
 			}
 			a.settleAdmission(r, item.admission)
-			item.text, item.display, item.byline = text, "", byline{author: item.author}
+			// A hidden send, a live voice delegation and a quiet wakeup stay what they were; a title preview belonged to the text replaced.
+			item.text, item.display = text, ""
+			item.byline = byline{author: item.author, unshown: item.unshown, live: item.live, spoken: item.spoken, quietWake: item.quietWake}
 			item.admission = a.admit(r, text, item.byline)
+			*item = item.voiced()
 		}
 		r.publishQueue()
 		return fmt.Sprintf("Waiting message %d is now “%s”.", n, strs.Line(text)), nil
@@ -262,8 +266,12 @@ func (a *Agent) dropPending(r *run, id string) {
 	if at := r.queuedAt(id); at >= 0 {
 		a.settleAdmission(r, r.queue[at].admission)
 		r.queue[at].ticket.end(turnEnd{stopped: true})
-		if owed := r.queue[at].owed; owed != "" {
-			a.outside(func() { a.async.told(owed) })
+		if owed := r.queue[at].delegations(); len(owed) > 0 {
+			a.outside(func() {
+				for _, id := range owed {
+					a.async.told(id)
+				}
+			})
 		}
 		r.queue = slices.Delete(r.queue, at, at+1)
 	}
@@ -447,7 +455,7 @@ func (a *Agent) leave(r *run) {
 		}
 		// Return unconsumed background results to the coordination ledger.
 		if q.owed != "" {
-			owed = append(owed, q.owed)
+			owed = append(owed, q.delegations()...)
 			continue
 		}
 		// Notify callers waiting on user messages that their turns stopped before running.
@@ -529,6 +537,7 @@ func (s *service) ListQueue(ctx context.Context, request *agentv1.ListQueueReque
 }
 
 func (s *service) EditQueued(ctx context.Context, request *agentv1.EditQueuedRequest) (*agentv1.EditQueuedResponse, error) {
+	request.Text = pasted.Sanitize(request.GetText())
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}

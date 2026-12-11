@@ -378,6 +378,52 @@ func (a *Approvals) ResolveCard(session string, answer Answer, may func(Authorit
 	})
 }
 
+// ResolveCards answers the pending prompts ids names in session with answer when may allows every one of them, and none of them
+// otherwise: a deny-only prompt refuses any answer but a deny, and may sees each prompt's ID and recorded authority before anything
+// changes. It returns the IDs it resolved, in queue order, and false when it refused. may must not call back into Approvals.
+func (a *Approvals) ResolveCards(session string, ids []string, answer Answer, may func(id string, auth Authority) bool) ([]string, bool) {
+	choice := Canonical(answer.Choice)
+	if choice != Deny && !consent[choice] {
+		log.Warn().Str("session", session).Str("answer", strs.Head(answer.Choice, 40)).
+			Msg("Approval response outside once, session, always, or deny treated as no consent")
+	}
+	a.mu.Lock()
+	s := a.sessions[session]
+	if s == nil || len(s.queue) == 0 {
+		a.mu.Unlock()
+		return nil, true
+	}
+	var targets, rest []*prompt
+	for _, p := range s.queue {
+		if slices.Contains(ids, p.ID) {
+			targets = append(targets, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	for _, p := range targets {
+		if choice != Deny && p.denyOnly || may != nil && !may(p.ID, p.authority) {
+			a.mu.Unlock()
+			return nil, false
+		}
+	}
+	for _, p := range targets {
+		p.choice, p.reason, p.by = chosen(p.Choices, choice), answer.Reason, answer.By
+	}
+	s.queue = rest
+	notify := s.notify
+	a.mu.Unlock()
+	resolved := make([]string, len(targets))
+	for i, p := range targets {
+		p.finish()
+		resolved[i] = p.ID
+	}
+	if len(targets) > 0 {
+		a.tell(session, notify)
+	}
+	return resolved, true
+}
+
 // Restrict toggles whether chat card interactions on prompt id may only deny it.
 func (a *Approvals) Restrict(session, id string, restricted bool) {
 	a.mu.Lock()

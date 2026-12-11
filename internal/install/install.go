@@ -131,6 +131,10 @@ func ReadStamp(tree string) (Stamp, bool) {
 			stamp.Package = value
 		}
 	}
+	// A stamp that could not be read to its end is not trusted in part.
+	if lines.Err() != nil {
+		return Stamp{}, false
+	}
 	return stamp, true
 }
 
@@ -139,7 +143,10 @@ func WriteStamp(tree string, stamp Stamp) error {
 	var b strings.Builder
 	line := func(name, value string) {
 		if value != "" {
-			b.WriteString(name + "=" + value + "\n")
+			b.WriteString(name)
+			b.WriteByte('=')
+			b.WriteString(value)
+			b.WriteByte('\n')
 		}
 	}
 	line(stampMethod, string(stamp.Method))

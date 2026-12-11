@@ -18,7 +18,7 @@ type checks struct {
 	models *models.Models
 }
 
-// Register registers doctor checks for models.dev connectivity and model guard warnings.
+// Register registers doctor checks for models.dev connectivity, model guard warnings, and retired models.
 func Register(host *doctor.Doctor, m *models.Models) {
 	host.Register(checks{models: m})
 }
@@ -27,7 +27,11 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "models.dev", Title: "Model details from models.dev", Area: doctor.AreaModels, Order: 50, Reach: doctor.Online,
 		Limit: time.Minute, Run: c.dev},
 		{Name: "models.guards", Title: "Models with guard warnings", Area: doctor.AreaModels, Order: 55, Reach: doctor.Online, Limit: time.Minute,
-			Run: c.guards}}
+			Run: c.guards},
+		{Name: "models.catalog", Title: "Model catalogs", Area: doctor.AreaModels, Order: 52, Reach: doctor.Online, Limit: time.Minute,
+			Run: c.catalogs},
+		{Name: "models.retired", Title: "Retired or deprecated models", Area: doctor.AreaModels, Order: 56, Reach: doctor.Online,
+			Limit: time.Minute, Run: c.retired}}
 }
 
 // dev checks models.dev reachability and reports when details fetching is disabled.
@@ -46,4 +50,14 @@ func (c checks) dev(_ context.Context, cfg *config.Config) ([]doctor.Finding, er
 				"in /settings."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: "The models.dev registry is reachable"}}, nil
+}
+
+// catalogs fetches every configured model catalog again and reports any that cannot be read.
+func (c checks) catalogs(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	if err := c.models.RefreshCatalogs(ctx, cfg); err != nil {
+		return []doctor.Finding{{Status: doctor.Warn, Text: "A model catalog cannot be read, so model lists keep their last catalog order and " +
+			"descriptions", Detail: doctor.Said(err), Key: "unreadable",
+			Fix: "Check the Catalog address under Model list or on the provider's page in /settings, and that it serves a version 1 catalog."}}, nil
+	}
+	return nil, nil
 }

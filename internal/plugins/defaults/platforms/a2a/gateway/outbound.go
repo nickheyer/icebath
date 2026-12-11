@@ -20,6 +20,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/cardsig"
 	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -66,13 +67,46 @@ func (r records) path(talk string) string {
 	}, talk)+".jsonl")
 }
 
-// keep appends a conversation message to its JSONL transcript.
-func (r records) keep(talk, role, said, task string) {
+// keep appends a conversation message to its JSONL transcript. input is the admission ID of an accepted inbound request, recorded so a
+// resend of the same message is recognized after a restart.
+func (r records) keep(talk, role, said, task, input string) {
 	if said == "" {
 		return
 	}
-	line, _ := json.Marshal(object{"ts": stamp(time.Now()), "context_id": talk, "role": role, "text": said, "task_id": task})
+	entry := object{"ts": stamp(time.Now()), "context_id": talk, "role": role, "text": said, "task_id": task}
+	if input != "" {
+		entry["input_id"] = input
+	}
+	line, _ := json.Marshal(entry)
 	r.append(r.path(talk), line)
+}
+
+// admitted looks an inbound request up by its admission ID in talk's transcript. It reports whether the request was accepted, the task
+// that accepted it, and the agent's reply to that task when one was recorded.
+func (r records) admitted(talk, input string) (bool, string, string) {
+	raw, err := os.ReadFile(r.path(talk))
+	if err != nil {
+		return false, "", ""
+	}
+	accepted, task := false, ""
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+		var kept struct {
+			Role  string `json:"role"`
+			Text  string `json:"text"`
+			Task  string `json:"task_id"`
+			Input string `json:"input_id"`
+		}
+		if json.Unmarshal(line, &kept) != nil {
+			continue
+		}
+		switch {
+		case !accepted && kept.Input == input:
+			accepted, task = true, kept.Task
+		case accepted && kept.Role == "agent" && kept.Task == task:
+			return true, task, kept.Text
+		}
+	}
+	return accepted, task, ""
 }
 
 // append creates parent directories if needed and appends line to path.
@@ -254,6 +288,19 @@ func (p Peer) said(address string) string {
 
 // fetch performs a JSON HTTP request against address and returns the decoded response.
 func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address string, limit time.Duration, body any) (any, error) {
+	raw, err := p.request(ctx, cfg, method, address, limit, body)
+	if err != nil {
+		return nil, err
+	}
+	var answer any
+	if err := json.Unmarshal(raw, &answer); err != nil {
+		return nil, fmt.Errorf("peer response is not JSON: %w", err)
+	}
+	return answer, nil
+}
+
+// request performs a JSON HTTP request against address and returns the raw response body, checked to be UTF-8 text.
+func (p Peer) request(ctx context.Context, cfg *config.Config, method, address string, limit time.Duration, body any) ([]byte, error) {
 	var sent io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -301,26 +348,42 @@ func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address str
 	if !utf8.Valid(raw) {
 		return nil, errors.New("peer response is not text")
 	}
-	var answer any
-	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, fmt.Errorf("peer response is not JSON: %w", err)
-	}
-	return answer, nil
+	return raw, nil
 }
 
-// Card fetches the remote peer's A2A Agent Card, falling back to the legacy .well-known/agent.json path.
+// CardRefused reports a peer Agent Card that failed signature verification, so its endpoints and skills must not be used.
+type CardRefused struct {
+	Reason string
+}
+
+func (e *CardRefused) Error() string { return "Agent Card rejected: " + e.Reason }
+
+// trustCard checks a peer's card as served (nil when it could not be fetched) against the profile's trusted signers.
+func trustCard(cfg *config.Config, raw []byte) (bool, string) {
+	signers, err := cardsig.Load(cfg.GetString(a2aconfig.TrustedSigners))
+	if err != nil {
+		log.Warn().Str("profile", cfg.Profile()).Err(err).Msg("A2A trusted signers are unusable, so no card signature can be verified")
+	}
+	return cardsig.Check(raw, signers, cfg.GetBool(a2aconfig.RequireSignature))
+}
+
+// Card fetches the remote peer's A2A Agent Card, falling back to the legacy .well-known/agent.json path, and refuses it with a
+// *CardRefused when its signature does not verify against the profile's trusted signers.
 func (p Peer) Card(ctx context.Context, cfg *config.Config, limit time.Duration) (map[string]any, error) {
 	base := strings.TrimRight(p.URL, "/")
-	found, err := p.fetch(ctx, cfg, http.MethodGet, base+"/.well-known/agent-card.json", limit, nil)
+	raw, err := p.request(ctx, cfg, http.MethodGet, base+"/.well-known/agent-card.json", limit, nil)
 	if status, answered := errors.AsType[*Status](err); answered && status.Code == http.StatusNotFound {
-		found, err = p.fetch(ctx, cfg, http.MethodGet, base+"/.well-known/agent.json", limit, nil)
+		raw, err = p.request(ctx, cfg, http.MethodGet, base+"/.well-known/agent.json", limit, nil)
 	}
 	if err != nil {
 		return nil, err
 	}
-	card, ok := found.(map[string]any)
-	if !ok {
+	var card map[string]any
+	if err := json.Unmarshal(raw, &card); err != nil || card == nil {
 		return nil, errors.New("agent card must be a JSON object")
+	}
+	if trusted, reason := trustCard(cfg, raw); !trusted {
+		return nil, &CardRefused{Reason: reason}
 	}
 	return card, nil
 }
@@ -379,8 +442,18 @@ func replied(payload any) string {
 // Ask sends a task to peer after redacting secrets, persisting both request and reply under talk.
 func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, talk string) (Reply, error) {
 	kept, counted := recordsOf(cfg), s.counted(cfg)
-	// Discover endpoint from card if available; fall back to the configured URL on error.
-	card, _ := p.Card(ctx, cfg, min(p.Timeout, cardLimit))
+	// Discover the endpoint from the card when it is available, falling back to the configured URL. A card that fails signature
+	// verification blocks the call, and so does a card that cannot be fetched when signed cards are required: the configured URL is not
+	// an authenticated fallback.
+	card, err := p.Card(ctx, cfg, min(p.Timeout, cardLimit))
+	if refused, ok := errors.AsType[*CardRefused](err); ok {
+		return Reply{}, fmt.Errorf("Peer %q %w", p.Name, refused)
+	}
+	if err != nil {
+		if trusted, reason := trustCard(cfg, nil); !trusted {
+			return Reply{}, fmt.Errorf("Peer %q %w", p.Name, &CardRefused{Reason: reason})
+		}
+	}
 	if talk == "" {
 		talk = fresh("ctx")
 	}
@@ -397,7 +470,7 @@ func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, t
 	}
 	id := fresh("task")
 	kept.audit("outbound", p.Name, id, safe)
-	kept.keep(talk, "user", safe, id)
+	kept.keep(talk, "user", safe, id, "")
 	counted.outbound.Add(1)
 	answer, err := p.fetch(ctx, cfg, http.MethodPost, Endpoint(p.URL, card), p.Timeout, object{"jsonrpc": "2.0", "id": id, "method": "SendMessage",
 		"params": params})
@@ -432,7 +505,7 @@ func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, t
 		status, _ := told["status"].(map[string]any)
 		reply.State = text(status["state"])
 	}
-	kept.keep(reply.Context, "agent", reply.Text, id)
+	kept.keep(reply.Context, "agent", reply.Text, id, "")
 	counted.inbound.Add(1)
 	return reply, nil
 }

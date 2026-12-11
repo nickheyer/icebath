@@ -71,7 +71,7 @@ func pickRegion(p *credentials.Prompter, chain *aws.Chain, lookup func(string) (
 	if region := chain.Region(); region != "" {
 		return region
 	}
-	return "us-east-1"
+	return bedrockconfig.DefaultRegion
 }
 
 // listDenied reports whether err is an IAM authorization refusal on ListFoundationModels rather than invalid/expired credentials
@@ -97,7 +97,7 @@ func verifyAndSign(p *credentials.Prompter, chain *aws.Chain, lookup func(string
 	if err != nil {
 		return credentials.Signed{}, fmt.Errorf("AWS credentials could not be loaded: %w", err)
 	}
-	count, verifyErr := aws.VerifyBedrock(p.Ctx, env, chain, region)
+	count, verifyErr := verify(p.Ctx, env, chain, region)
 	listRestricted := verifyErr != nil && listDenied(verifyErr)
 	if verifyErr != nil && !listRestricted {
 		return credentials.Signed{}, fmt.Errorf("AWS credentials do not have Bedrock access in %s: %w", region, verifyErr)

@@ -377,8 +377,11 @@ func (v voice) ask(ctx context.Context, search speech.Search) (speech.Page, erro
 }
 
 // warm preloads the voice model when speech is enabled, starting the extension if needed.
-func (v voice) warm(ctx context.Context, _ *speech.Job) error {
-	return v.guest.Call(ctx, voiceKind, v.key, &protocolv1.VoiceWarm{}, nil, voiceWarm)
+func (v voice) warm(ctx context.Context, _ *speech.Job) (speech.Warmth, error) {
+	if err := v.guest.Call(ctx, voiceKind, v.key, &protocolv1.VoiceWarm{}, nil, voiceWarm); err != nil {
+		return speech.WarmFailed, err
+	}
+	return speech.WarmLoaded, nil
 }
 
 // release unloads the voice model when speech is disabled while the extension is running.

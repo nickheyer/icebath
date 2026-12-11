@@ -256,7 +256,7 @@ func (a *account) latch(id string, state *channel, event map[string]any) {
 	a.mu.Lock()
 	state.Direct = true
 	a.mu.Unlock()
-	a.link.Log().Info().Str("channel", id).Msg("Marked Buzz channel as DM")
+	a.link.Log().Info().Str("channel", a.link.Hashed(id)).Msg("Marked Buzz channel as DM")
 }
 
 // name resolves and caches a user's display name or profile name, falling back to npub or hex pubkey.

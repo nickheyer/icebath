@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dlclark/regexp2/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -31,11 +33,23 @@ func (s sampleSecret) left() string {
 	return s.text
 }
 
-// Representative secret fixtures by category.
+// declaredKey matches the made-up key that stands in for what a plugin declares for the service it speaks to. It belongs to no real
+// service and has the structure of a key no fixed prefix marks: an account number, an exclamation mark and a secret.
+var declaredKey = regexp2.MustCompile(`(?<![A-Za-z_\d])(\d{8,})!([-A-Za-z0-9_]{30,})`, regexp2.None)
+
+// maskDeclared masks the secret of every made-up declared key in text and keeps its number, the way a plugin's own mask does.
+func maskDeclared(text string, _ func(string) string) string {
+	if !strings.Contains(text, "!") {
+		return text
+	}
+	return redact.Replace(declaredKey, text, func(m *regexp2.Match) string { return m.GroupByNumber(1).String() + "!***" })
+}
+
+// Representative secret fixtures by category. The masker knows the declared key only from the declaration redacting hands it.
 var sampleSecrets = map[string]sampleSecret{
 	"an API key":          {text: "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0", body: "a1B2c3D4e5F6g7H8i9J0"},
 	"a GitHub token":      {text: "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"},
-	"a Telegram bot":      {text: "bot1234567890:" + strings.Repeat("AAH", 13) + "x"},
+	"a declared key":      {text: "1234567890!" + strings.Repeat("AAH", 13) + "x", body: strings.Repeat("AAH", 13) + "x"},
 	"an opaque bearer":    {text: "Bearer " + "Zq8Xw7Vu6Ts5Rq4Po3Nm2Lk1Ji0Hg9Fe8Dc7", body: "Zq8Xw7Vu6Ts5Rq4Po3Nm", chatOnly: true},
 	"a JWT":               {text: "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + strings.Repeat("Sfl", 12)},
 	"a database password": {text: "postgres://admin:" + strings.Repeat("Hunter2Pw", 3) + "@db.example.invalid:5432/app", body: "Hunter2PwHunter2Pw"},
@@ -44,7 +58,9 @@ var sampleSecrets = map[string]sampleSecret{
 		body: "IBAAKCAQEAIBAAKCAQEA"},
 }
 
-// redacting returns a default-profile config with the given tools settings and cleans up vault fills on exit.
+// redacting returns a default-profile config with the given tools settings, on which a credentials declaration holds the made-up
+// declared key the way a plugin's does. The masker takes that declaration the way the kernel hands it over. When the test ends the
+// masker goes back to the built-in shapes and the vault fills are cleaned up.
 func redacting(t *testing.T, tools ...string) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -53,6 +69,11 @@ func redacting(t *testing.T, tools ...string) *config.Config {
 	t.Setenv("ICEBATH_REDACT_SECRETS", "")
 	cfg := config.New(dir)
 	toolsconfig.Register(cfg, func() []config.Option { return nil }, nil, nil)
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{{Title: "Made-up declared key", Loose: true, Mask: maskDeclared}}})
+	masks := redact.New()
+	masks.Declaring(cfg.CredentialShapes)
+	masks.Refresh()
+	t.Cleanup(func() { redact.New().Refresh() })
 	if len(tools) > 0 {
 		path := filepath.Join(cfg.ProfileDir("default"), "config.yaml")
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

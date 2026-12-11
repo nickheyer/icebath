@@ -34,7 +34,7 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	gh := newGithub(repo, httpx.Env(r.u.config.Getenv))
+	gh := r.u.github(repo)
 	body, err := gh.get(ctx, sums.URL, false, checksumsLimit)
 	if err != nil {
 		return "", err

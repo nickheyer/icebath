@@ -8,6 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
 const (
@@ -77,6 +78,36 @@ var Headers = []provider.HeaderSource{
 // which does not accept ChatGPT OAuth tokens.
 func IsAPIHost(base string) bool {
 	return httpx.BaseHostMatches(base, Host)
+}
+
+// codexOrigin is the origin of OpenAI's Codex backend.
+var codexOrigin = httpx.Origin{Scheme: "https", Host: "chatgpt.com", Port: 443}
+
+// IsCodexBackend reports whether base points directly at OpenAI's Codex backend (https://chatgpt.com:443/backend-api/codex...) rather than
+// a proxy, following Python urlparse normalization rules.
+func IsCodexBackend(base string) bool {
+	text := strings.NewReplacer("\t", "", "\r", "", "\n", "").Replace(strings.TrimLeftFunc(base, func(r rune) bool { return r <= ' ' }))
+	const scheme = "https://"
+	if len(text) < len(scheme) || !strings.EqualFold(text[:len(scheme)], scheme) {
+		return false
+	}
+	netloc, path := text[len(scheme):], ""
+	if end := strings.IndexAny(netloc, "/?#"); end >= 0 {
+		netloc, path = netloc[:end], netloc[end:]
+	}
+	host, _, _ := strings.Cut(netloc[strings.LastIndexByte(netloc, '@')+1:], ":")
+	if !strings.EqualFold(host, codexOrigin.Host) || jsonx.PyStrip(netloc) != netloc || httpx.BaseOrigin(scheme+netloc) != codexOrigin {
+		return false
+	}
+	path, _, _ = strings.Cut(path, "#")
+	path, _, _ = strings.Cut(path, "?")
+	if slash := strings.LastIndexByte(path, '/'); slash >= 0 {
+		if semicolon := strings.IndexByte(path[slash:], ';'); semicolon >= 0 {
+			path = path[:slash+semicolon]
+		}
+	}
+	path = strings.TrimRight(path, "/")
+	return path == "/backend-api/codex" || strings.HasPrefix(path, "/backend-api/codex/")
 }
 
 // CodexBase resolves a Codex backend base URL for an OpenAI OAuth route.

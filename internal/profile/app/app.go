@@ -343,12 +343,21 @@ func (p *profiles) point(name string) {
 	}
 }
 
-// details returns the lines under the row about a profile: why it can't be used.
+// details returns the lines under the row about a profile: why it can't be used, and chat app credentials it shares with the default
+// profile.
 func (p *profiles) details(row *profilev1.Profile) []string {
 	if unusable := row.GetUnusable(); unusable != "" {
 		return []string{render.Warm(unusable, p.kit.Env.Theme)}
 	}
+	if shared := row.GetShared(); len(shared) > 0 {
+		return []string{render.Warm(shares(row.GetName(), shared), p.kit.Env.Theme)}
+	}
 	return nil
+}
+
+// shares returns the warning for a profile whose chat app credentials are identical to the default profile's.
+func shares(name string, shared []string) string {
+	return profile.SharedWarning(name, profile.Default, shared)
 }
 
 // listFacts returns a profile's labeled values under the list: its model, skills, folder, shell command, distribution and former names.

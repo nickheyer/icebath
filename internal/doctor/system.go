@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -23,6 +25,7 @@ func (system) Checks(*config.Config) []Check {
 		{Name: "system.temp", Title: "Temporary folder", Area: AreaSystem, Order: 20, Run: temp},
 		{Name: "system.certificates", Title: "Certificates", Area: AreaSystem, Order: 30, Run: certificates},
 		{Name: "system.filesystem", Title: "File system", Area: AreaSystem, Order: 40, Run: filesystem},
+		{Name: "system.service", Title: "Background service", Area: AreaSystem, Order: 45, Run: service},
 		{Name: "system.platform", Title: platformTitle, Area: AreaSystem, Order: 50, Run: platform},
 	}
 }
@@ -164,4 +167,33 @@ func filesystem(_ context.Context, cfg *config.Config) ([]Finding, error) {
 		out = append(out, Finding{Status: Good, Text: "icebath folder is on a local persistent filesystem"})
 	}
 	return out, nil
+}
+
+// service warns when two service definitions start the icebath server for this settings folder, which starts it twice at sign-in or
+// boot, and offers to remove the one icebath wrote that is not running this process so a single one is left.
+func service(ctx context.Context, cfg *config.Config) ([]Finding, error) {
+	unit, has, err := install.UnitOf(ctx, cfg.Dir())
+	refusal, refused := errors.AsType[*install.Refusal](err)
+	switch {
+	case !has:
+		return nil, nil
+	case err == nil:
+		return []Finding{{Status: Good, Text: "One background service starts the icebath server", Detail: unit.Said()}}, nil
+	case !refused || !refusal.Conflict:
+		return []Finding{{Status: Warn, Text: "The background service of this settings folder cannot be used", Key: "unusable",
+			Fix: strs.Full(strings.TrimSpace(err.Error()))}}, nil
+	}
+	finding := Finding{Status: Warn, Text: "Two background services start the icebath server for this settings folder", Key: "twice",
+		Detail: refusal.Said, Fix: "Remove one of them so the server starts once."}
+	if self := install.Supervised(); unit.Owned && (unit.Kind != self.Kind || unit.Name != self.Name) {
+		finding.Fix = "Remove one of them so the server starts once, or let /doctor remove " + unit.Said() + "."
+		finding.Repair = func(ctx context.Context) (string, error) {
+			lines, err := unit.Remove(ctx)
+			if err != nil {
+				return "", err
+			}
+			return strings.Join(lines, " "), nil
+		}
+	}
+	return []Finding{finding}, nil
 }

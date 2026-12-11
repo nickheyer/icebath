@@ -19,7 +19,7 @@ import (
 )
 
 // endSQL records the end timestamp and reason only if the session has not already ended.
-const endSQL = `UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ? AND ended_at IS NULL`
+const endSQL = `UPDATE sessions SET ended_at = ?, end_reason = ?, abandoned_by = '' WHERE id = ? AND ended_at IS NULL`
 
 // retireQueuedSQL deactivates active user rows still marked with sessions.QueuedPromptKey, preserving them as rewound rows.
 const retireQueuedSQL = `UPDATE messages SET active = 0 WHERE session_id = ? AND role = 'user' AND active = 1

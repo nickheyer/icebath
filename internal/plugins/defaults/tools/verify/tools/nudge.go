@@ -66,8 +66,8 @@ func folders(paths []string) []string {
 }
 
 // snapshot returns the status and project for the first unverified changed workspace, or the first workspace found.
-func (l *Ledger) snapshot(ctx context.Context, cfg *config.Config, session string, paths []string) (*status, *tools.Project, error) {
-	var first *status
+func (l *Ledger) snapshot(ctx context.Context, cfg *config.Config, session string, paths []string) (*Status, *tools.Project, error) {
+	var first *Status
 	var firstProject *tools.Project
 	for _, dir := range folders(paths) {
 		project, ok := tools.ProjectOf(dir)
@@ -98,7 +98,7 @@ func runnable(root string) bool {
 }
 
 // detail formats a workspace's verification status, last command, and output excerpt.
-func detail(st *status) string {
+func detail(st *Status) string {
 	if st.Event == nil {
 		return st.State
 	}

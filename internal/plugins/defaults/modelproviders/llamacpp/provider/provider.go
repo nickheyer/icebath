@@ -24,15 +24,18 @@ func Register(registry *provider.Registry, e *engine.Engine) {
 // Specs registers the llama.cpp provider supporting icebath's managed server and external servers.
 func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
-		Name:               llamacppconfig.Name,
-		Rank:               8,
-		DisplayName:        llamacppconfig.Title,
-		Description:        "Run by icebath with llama.cpp",
-		BaseURL:            fmt.Sprintf("http://127.0.0.1:%d/v1", llamacppconfig.DefaultPort),
-		Mode:               provider.ModeChatCompletions,
-		Auth:               provider.AuthNone,
-		Aliases:            []string{"llama.cpp", "llama-cpp"},
-		Local:              true,
+		Name:        llamacppconfig.Name,
+		Wording:     wording,
+		Rank:        8,
+		DisplayName: llamacppconfig.Title,
+		Description: "Run by icebath with llama.cpp",
+		BaseURL:     fmt.Sprintf("http://127.0.0.1:%d/v1", llamacppconfig.DefaultPort),
+		Mode:        provider.ModeChatCompletions,
+		Auth:        provider.AuthNone,
+		Aliases:     []string{"llama.cpp", "llama-cpp"},
+		Local:       true,
+		// A custom provider pointed at the managed server's address is served by it, so its image formats and listing apply.
+		Claims:             s.engine.Managed,
 		VisionToolMessages: true,
 		Carriers:           []string{"reasoning_content"},
 		Shape:              shape,
@@ -104,3 +107,7 @@ func hint(status int, _, message string) []string {
 	}
 	return nil
 }
+
+// wording declares the error text llama.cpp's server sends: a prompt over the slot context, and a schema its grammar cannot compile.
+var wording = []provider.Wording{{Reason: provider.ReasonContextOverflow, Phrases: []string{"slot context", "n_ctx_slot"}},
+	{Reason: provider.ReasonGrammar, Phrases: []string{"error parsing grammar", "json-schema-to-grammar"}}}

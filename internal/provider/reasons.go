@@ -118,3 +118,27 @@ func DataPolicy(err error) bool {
 	failure, ok := errors.AsType[*APIError](err)
 	return ok && failure.Reason == ReasonDataPolicy
 }
+
+// Wording declares the error text a provider kind's servers send for one failure. The transport classifier folds the Wording of every
+// registered kind into the matchers for Reason, because relays and gateways forward the same text from their own addresses.
+type Wording struct {
+	// Reason is the failure the text reports.
+	Reason Reason
+	// Phrases are lowercase substrings of the error message.
+	Phrases []string
+	// Codes are lowercase values of the error body's code field.
+	Codes []string
+	// Details are values of the reason field of the entries in the error body's details list.
+	Details []string
+	// Unverified reports that the phrases also arrive with failures of another kind, so a verdict resting on them is hedged.
+	Unverified bool
+}
+
+// Wording returns the error wording every registered kind declares.
+func (r *Registry) Wording() []Wording {
+	var out []Wording
+	for _, spec := range r.Specs() {
+		out = append(out, spec.Wording...)
+	}
+	return out
+}

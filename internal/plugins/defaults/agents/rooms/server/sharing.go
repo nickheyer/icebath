@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -18,7 +19,7 @@ func (v *Verbs) peered(c *call) (string, error) {
 		}
 		id = found.ID
 	}
-	listed, shares, reached, err := v.Peers(c.ctx, c.from, id)
+	listed, shares, _, err := v.Peers(c.ctx, c.from, id)
 	if err != nil {
 		return "", err
 	}
@@ -48,8 +49,12 @@ func (v *Verbs) peered(c *call) (string, error) {
 			}
 		}
 	}
-	if reached == "" {
-		lines = append(lines, "", "Other icebath instances cannot add your profiles until Public address is set in /settings server.")
+	authority, err := v.store.Authority(c.ctx)
+	if err != nil {
+		return "", err
+	}
+	if told := advice(link.CatalogOf(v.config.In(c.from.Profile), authority)); told != "" {
+		lines = append(lines, "", told)
 	}
 	return strings.Join(lines, "\n"), nil
 }

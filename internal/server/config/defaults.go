@@ -33,6 +33,9 @@ func Register(cfg *config.Config) {
 				Help:    "Applies to glibc allocations. MALLOC_ARENA_MAX set at startup overrides this value.",
 				Default: 4, Empty: true, Counts: "arenas", Least: config.Num(1), Most: config.Num(1024),
 				Apply: config.Restart, Advanced: true},
+			{Key: ServiceWatchdog, Title: "Service watchdog", About: "Tells systemd the server is alive so a hung server is restarted.",
+				Help: "Applies when systemd starts icebath with WatchdogSec set in the unit.", Default: true, Apply: config.Restart, Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: APIKeyVariable}}})
 }

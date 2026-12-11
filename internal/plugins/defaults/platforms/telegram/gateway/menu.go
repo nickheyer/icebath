@@ -21,6 +21,8 @@ const (
 	commandAbout = 256
 	inlinePage   = 50
 	inlineKept   = 10
+	// skillAbout caps a skill command's description, so a full menu of skills stays within the size Telegram accepts in one request.
+	skillAbout = 40
 )
 
 // Patterns for sanitizing Telegram slash command names (lowercase ASCII letters, digits, single underscores).
@@ -41,8 +43,8 @@ type listing struct {
 	Description string `json:"description"`
 }
 
-// menuName normalizes a command name to Telegram's [a-z0-9_] format up to commandName chars,
-// returning empty if non-ASCII letters/digits would be lost or the name exceeds the length limit.
+// menuName normalizes a command name to Telegram's [a-z0-9_] format, returning empty if non-ASCII letters/digits would be lost. A name
+// longer than commandName is fitted by clamped.
 func menuName(raw string) string {
 	name := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(raw)), "-", "_")
 	for _, found := range unnamed.FindAllString(name, -1) {
@@ -50,45 +52,75 @@ func menuName(raw string) string {
 			return ""
 		}
 	}
-	name = strings.Trim(doubled.ReplaceAllString(unnamed.ReplaceAllString(name, ""), "_"), "_")
+	return strings.Trim(doubled.ReplaceAllString(unnamed.ReplaceAllString(name, ""), "_"), "_")
+}
+
+// clamped fits name to Telegram's commandName characters: a longer name is cut, and when the cut collides with a name already in used
+// the first commandName-1 characters plus a digit 0 to 9 are tried. It returns empty when the name, or every candidate, is taken.
+func clamped(name string, used map[string]string) string {
 	if len(name) > commandName {
+		cut := name[:commandName]
+		for digit := byte('0'); digit <= '9'; digit++ {
+			if _, taken := used[cut]; !taken {
+				break
+			}
+			cut = name[:commandName-1] + string(digit)
+		}
+		name = cut
+	}
+	if _, taken := used[name]; taken {
 		return ""
 	}
 	return name
 }
 
-// listed builds the prioritized Telegram command menu up to MenuSize along with a map back to original command names.
-func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string) {
+// listed builds the prioritized Telegram command menu up to MenuSize along with a map back to original command names, and returns how
+// many commands the size limit left out.
+func (b *bot) listed(commands []gateway.Command) ([]listing, map[string]string, int) {
 	cfg := b.link.Config
 	first := cfg.GetStringSlice(telegramconfig.MenuFirst)
+	out := []listing{}
+	spelled := map[string]string{}
+	// rank orders a menu entry by where its command appears in the preferred list, compared before any clamping.
 	rank := func(name string) int {
 		for i, wanted := range first {
-			if menuName(wanted) == name {
+			if menuName(wanted) == menuName(spelled[name]) {
 				return i
 			}
 		}
 		return len(first)
 	}
-	out := []listing{}
-	spelled := map[string]string{}
 	for _, command := range commands {
 		name := menuName(command.Name)
-		if _, taken := spelled[name]; name == "" || taken {
+		if name == "" {
+			continue
+		}
+		// A name over Telegram's limit is cut; the menu name maps back to the command, so pressing it runs the command.
+		if name = clamped(name, spelled); name == "" {
 			continue
 		}
 		spelled[name] = command.Name
-		// Truncate descriptions to Telegram's 256-character limit.
-		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), commandAbout, "...")
+		// Truncate descriptions to Telegram's 256-character limit, and a skill's to skillAbout.
+		limit := commandAbout
+		if command.Skill {
+			limit = skillAbout
+		}
+		about := strs.Fit(strs.Line(dashes.Replace(strs.Filled(command.Help, command.Usage, "/"+command.Name))), limit, "...")
 		out = append(out, listing{Command: name, Description: about})
 	}
 	slices.SortStableFunc(out, func(x, y listing) int { return cmp.Compare(rank(x.Command), rank(y.Command)) })
-	return out[:min(len(out), cfg.GetInt(telegramconfig.MenuSize))], spelled
+	size := max(cfg.GetInt(telegramconfig.MenuSize), 0)
+	return out[:min(len(out), size)], spelled, max(len(out)-size, 0)
 }
 
 // Menu registers the bot's slash-command menu across default, private, and group scopes.
 // Forum supergroups receive per-chat menu registration lazily on their first incoming message.
 func (b *bot) Menu(ctx context.Context, commands []gateway.Command) error {
-	menu, spelled := b.listed(commands)
+	menu, spelled, hidden := b.listed(commands)
+	if hidden > 0 {
+		b.link.Log().Info().Int("listed", len(menu)).Int("hidden", hidden).Int("limit", b.link.Config.GetInt(telegramconfig.MenuSize)).
+			Msg("The Telegram command menu is full, so some commands are hidden from it. They still run when typed, and /help lists them all.")
+	}
 	b.mu.Lock()
 	b.commands, b.menu, b.spelled, b.forums = slices.Clone(commands), menu, spelled, map[int64]bool{}
 	b.mu.Unlock()

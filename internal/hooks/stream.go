@@ -82,8 +82,10 @@ func (h *Hooks) Stream(ctx context.Context, cfg *config.Config, event Event) boo
 // Maximum time Close waits for stream observers to drain queued events.
 const streamDrain = 2 * time.Second
 
-// Close drains stream observer queues up to streamDrain and closes registered closers on shutdown.
+// Close cancels session callbacks still running in the background, drains stream observer queues up to streamDrain and closes registered
+// closers on shutdown.
 func (h *Hooks) Close() error {
+	h.end()
 	h.streams.mu.Lock()
 	workers := slices.Collect(maps.Values(h.streams.workers))
 	h.streams.workers = map[slot]*worker{}

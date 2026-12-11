@@ -9,7 +9,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -36,16 +35,16 @@ func route(r provider.Route, settings config.View) provider.Route {
 
 // responses routes Codex Responses requests to Mantle on standard endpoints, or /openai/v1 on FIPS or custom endpoints.
 func responses(r provider.Route, settings config.View) provider.Route {
-	region, variant, published := aws.BedrockRuntime.Owns(r.BaseURL)
+	region, variant, published := bedrockconfig.Runtime.Owns(r.BaseURL)
 	if strings.TrimSpace(r.BaseURL) == "" || published && !variant.FIPS {
-		r.Region = cmp.Or(r.Region, region, aws.EndpointRegion(r.BaseURL), "us-east-1")
-		r.BaseURL = aws.MantleURL(r.Region)
+		r.Region = cmp.Or(r.Region, region, bedrockconfig.RegionOf(r.BaseURL), bedrockconfig.DefaultRegion)
+		r.BaseURL = bedrockconfig.MantleURL(r.Region)
 		if path := mantlePath(settings.Config(), r.Region, r.Model); path != "" {
 			r.BaseURL = MantleHost(r.Region) + path
 		}
 		return r
 	}
-	r.Region = cmp.Or(r.Region, region, aws.EndpointRegion(r.BaseURL))
+	r.Region = cmp.Or(r.Region, region, bedrockconfig.RegionOf(r.BaseURL))
 	if !strings.HasSuffix(strings.TrimRight(r.BaseURL, "/"), "/openai/v1") {
 		r.BaseURL = strings.TrimRight(r.BaseURL, "/") + "/openai/v1"
 	}
@@ -54,7 +53,7 @@ func responses(r provider.Route, settings config.View) provider.Route {
 
 // MantleHost returns the Bedrock Mantle base host URL for region.
 func MantleHost(region string) string {
-	return strings.TrimSuffix(strings.TrimRight(aws.MantleURL(region), "/"), "/openai/v1")
+	return strings.TrimSuffix(strings.TrimRight(bedrockconfig.MantleURL(region), "/"), "/openai/v1")
 }
 
 // mantleCache is the cache filename storing per-region Mantle model paths.
@@ -90,7 +89,7 @@ func mantlePath(cfg *config.Config, region, model string) string {
 
 // MantleListed reports whether Mantle serves models for the given runtime URL.
 func MantleListed(runtime string) bool {
-	_, variant, published := aws.BedrockRuntime.Owns(runtime)
+	_, variant, published := bedrockconfig.Runtime.Owns(runtime)
 	return strings.TrimSpace(runtime) == "" || published && !variant.FIPS
 }
 

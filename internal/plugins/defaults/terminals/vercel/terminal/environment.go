@@ -159,12 +159,14 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		home:       workspace,
 	}
 	r.shell = terminal.NewShell(spec, r, terminal.ShellOptions{
-		Backend:    "vercel_sandbox",
-		Cwd:        r.requested,
-		Timeout:    spec.Timeout,
-		Persist:    true,
-		Persistent: r.persistent,
-		Forwarded:  r.forwarded,
+		// The askpass prologue checks sudo inside each command, so no probe has to run and be cancelled in the sandbox.
+		AskpassChecked: true,
+		Backend:        "vercel_sandbox",
+		Cwd:            r.requested,
+		Timeout:        spec.Timeout,
+		Persist:        true,
+		Persistent:     r.persistent,
+		Forwarded:      r.forwarded,
 	})
 	if err := r.attach(ctx, r.requested); err != nil {
 		return nil, err

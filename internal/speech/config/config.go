@@ -20,6 +20,8 @@ const (
 	SilenceThreshold   = Voice + ".silence_threshold"
 	StopPhrases        = Voice + ".stop_phrases"
 	ThinkingSound      = Voice + ".thinking_sound"
+	ClientDirect       = Voice + ".client_direct"
+	ChatMode           = Voice + ".chat_mode"
 	DebugEnv           = "ICEBATH_VOICE_DEBUG"
 	SubmitDirect       = "direct"
 	SubmitDraft        = "draft"
@@ -28,6 +30,29 @@ const (
 	DefaultSilence     = 200
 	DefaultSilenceSecs = 3.0
 	DefaultBeepVolume  = 0.3
+	// ChainedChat records, transcribes, replies, and speaks one step after another.
+	ChainedChat = "chained"
+	// LiveChat lets a live voice model talk with the user and hand each request to the agent.
+	LiveChat = "live"
+)
+
+// Values of ClientDirect: which apps may receive the profile's own API keys to call online speech services themselves.
+const (
+	// DirectOff relays every speech request through icebath, so no API key leaves the server.
+	DirectOff = "off"
+	// DirectHere hands keys only to apps on the computer running icebath.
+	DirectHere = "local"
+	// DirectAnywhere also hands keys to apps on other computers.
+	DirectAnywhere = "all"
+)
+
+// Live voice
+const (
+	Live             = Voice + ".live"
+	LiveService      = Live + ".service"
+	LiveInstructions = Live + ".instructions"
+	// AutoLive picks the first live voice service that is ready.
+	AutoLive = "auto"
 )
 
 // Text to speech
@@ -83,10 +108,12 @@ const (
 	WakeConfirmationFrames = Wake + ".confirmation_frames"
 	WakeNewSession         = Wake + ".start_new_session"
 	WakeProfileRouting     = Wake + ".profile_routing"
+	WakeCapture            = Wake + ".capture"
 	DefaultPhrase          = "hey icebath"
 	AutoWake               = "auto"
-	// AccessKeyEnv is the environment variable for the Picovoice Porcupine access key.
-	AccessKeyEnv = "PORCUPINE_ACCESS_KEY"
+	// CaptureLocal reads the microphone of the computer running icebath; CaptureClient reads PCM a remote app streams in.
+	CaptureLocal  = "local"
+	CaptureClient = "client"
 )
 
 // Speech setting picker identifiers.

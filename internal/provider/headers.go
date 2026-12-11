@@ -16,15 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// HeaderSource maps an environment variable or provider setting to an HTTP header (for example, OpenAI-Project from OPENAI_PROJECT_ID).
+// HeaderSource maps an environment variable or provider setting to an HTTP header (for example, a project header from a project variable).
 type HeaderSource struct {
-	// Header is the target header name, or empty when the variable contains multiple Name: Value lines (such as ANTHROPIC_CUSTOM_HEADERS).
+	// Header is the target header name, or empty when the variable contains multiple Name: Value lines.
 	Header string
 	// Variable is the source environment variable, and Setting is an optional provider setting checked before Variable.
 	Variable, Setting string
 	// Hosts restricts the environment variable to matching hosts; empty allows all hosts. Provider setting values apply to all requests.
 	Hosts []string
-	// APIKeyOnly omits this header on OAuth routes and on addresses that OfficialCodex matches, even when the provider sets it.
+	// APIKeyOnly omits this header on OAuth routes and on addresses the kind declares as its sign-in backend, even when the provider sets it.
 	APIKeyOnly bool
 }
 
@@ -225,13 +225,12 @@ func reaches(hosts []string, base string) bool {
 }
 
 // sourced resolves headers from s.HeaderSources using provider settings and environment variables for base, skipping APIKeyOnly sources on
-// OAuth or OfficialCodex routes.
+// OAuth routes and at the kind's sign-in backend.
 func (s Spec) sourced(settings config.View, base string, oauth bool) ([]Added, []string, error) {
 	var out []Added
 	var unsent []string
-	skipAPIKeyOnly := oauth || OfficialCodex(base)
 	for _, source := range s.HeaderSources {
-		if source.APIKeyOnly && skipAPIKeyOnly {
+		if source.APIKeyOnly && oauth {
 			continue
 		}
 		value, from, managed := "", "", false
@@ -296,12 +295,12 @@ func entries(settings config.View, key, title string, header bool) ([]Added, err
 // Additional resolves extra headers and query parameters for a provider request to base, omitting controlled, admin-overridden, or conflicting
 // credential headers and omitting query parameters on signed AWS requests.
 func (s Spec) Additional(settings config.View, base string, keyed, signed bool) (Additions, error) {
-	return s.additional(settings, base, keyed, signed, s.Auth == AuthOAuth || OfficialCodex(base))
+	return s.additional(settings, base, keyed, signed, s.Auth == AuthOAuth || s.signIn(base))
 }
 
 // AdditionalForAuth returns the provider's additions like Additional, for a route that authenticates with auth.
 func (s Spec) AdditionalForAuth(settings config.View, base string, auth AuthKind, keyed, signed bool) (Additions, error) {
-	return s.additional(settings, base, keyed, signed, auth == AuthOAuth || s.Auth == AuthOAuth || OfficialCodex(base))
+	return s.additional(settings, base, keyed, signed, auth == AuthOAuth || s.Auth == AuthOAuth || s.signIn(base))
 }
 
 func (s Spec) additional(settings config.View, base string, keyed, signed, oauth bool) (Additions, error) {

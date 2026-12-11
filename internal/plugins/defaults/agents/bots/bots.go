@@ -24,6 +24,7 @@ func Register(registries *plugins.Registries) {
 	bots := roster.New(registries.Config, registries.Peers.Host(), store)
 	messages := relay.New(registries.Config, store, bots, host, registries.Peers.Host(), registries.Sessions, registries.Prompt)
 	registerRunner(registries.Runner, messages)
+	registerHooks(registries.Hooks, messages)
 	registerPeers(registries.Peers, store)
 	tools.Register(registries.Tools, messages, bots)
 	registerPrompt(registries.Prompt, bots, messages)

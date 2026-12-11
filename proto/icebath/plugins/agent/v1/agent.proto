@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package icebath.plugins.agent.v1;
 
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "icebath/sessions/v1/sessions.proto";
 
@@ -15,6 +16,12 @@ service AgentService {
   rpc Shut(ShutRequest) returns (ShutResponse);
   // Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
   rpc End(EndRequest) returns (EndResponse);
+  // Ends a session and starts the one that replaces it, in the same folder and with the profile's settings, as /new does. Clients
+  // watching the ended session receive the new session ID before their stream closes.
+  rpc Renew(RenewRequest) returns (RenewResponse);
+  // Tells the server a client is done with a session: the session is ended when no other client watches it and nothing in it is
+  // running or waiting. A later message to the session opens it again.
+  rpc Leave(LeaveRequest) returns (LeaveResponse);
   // Rewinds a user message and all subsequent messages, then submits replacement text.
   rpc Edit(EditRequest) returns (EditResponse);
   // Grants an approval prompt once, for the session, or permanently.
@@ -79,6 +86,9 @@ service AgentService {
   rpc AddSubgoal(AddSubgoalRequest) returns (AddSubgoalResponse);
   rpc RemoveSubgoal(RemoveSubgoalRequest) returns (RemoveSubgoalResponse);
   rpc ClearSubgoals(ClearSubgoalsRequest) returns (ClearSubgoalsResponse);
+  // Checks every fallback model of a profile: whether it resolves and has a credential, and with live, whether it answers as the
+  // model it names.
+  rpc CheckFallbacks(CheckFallbacksRequest) returns (CheckFallbacksResponse);
   // Adds, removes, or clears shell command verification gates on a session's standing goal.
   rpc AddGate(AddGateRequest) returns (AddGateResponse);
   rpc RemoveGate(RemoveGateRequest) returns (RemoveGateResponse);
@@ -105,6 +115,58 @@ service AgentService {
   rpc ContextView(ContextViewRequest) returns (ContextViewResponse);
   // Lists Git worktrees used by the session and its subagents.
   rpc Worktrees(WorktreesRequest) returns (WorktreesResponse);
+  // Stages an image, PDF pages, or a file on the server so the session's next message carries it.
+  rpc Attach(AttachRequest) returns (AttachResponse);
+  // Removes one staged attachment, or all of them, before the message is sent.
+  rpc Detach(DetachRequest) returns (DetachResponse);
+  // Lists the attachments staged for the session's next message.
+  rpc Attached(AttachedRequest) returns (AttachedResponse);
+  // Recognizes file paths dropped at the start of typed text and stages the images among them.
+  rpc DetectDrop(DetectDropRequest) returns (DetectDropResponse);
+  // Sets or clears one author's emoji reaction on a session message.
+  rpc React(ReactRequest) returns (ReactResponse);
+  // Corrects the running reply in one step: restarts the active model call with the correction, or queues it when the reply cannot take it yet.
+  rpc Redirect(RedirectRequest) returns (RedirectResponse);
+  // Records the watching terminal's size so commands run for the session format their output for it.
+  rpc Resize(ResizeRequest) returns (ResizeResponse);
+  // Returns session events after a sequence cursor together with the prompts still waiting for an answer.
+  rpc Events(EventsRequest) returns (EventsResponse);
+  // Reports occupancy and limits of the event replay buffers.
+  rpc EventStats(EventStatsRequest) returns (EventStatsResponse);
+  // Returns the session's goal and automations as one revisioned snapshot.
+  rpc Controls(ControlsRequest) returns (ControlsResponse);
+  // Applies one control action to the session and returns the resulting snapshot.
+  rpc Control(ControlRequest) returns (ControlResponse);
+  // Confirms that a client received a prompt and reports whether it is still waiting for an answer.
+  rpc Acknowledge(AcknowledgeRequest) returns (AcknowledgeResponse);
+  // Lists the profile's sessions that still have subagents or background commands running, whether or not a client has them open.
+  rpc Roster(RosterRequest) returns (RosterResponse);
+  // Runs one registered slash command for a session and returns what it said instead of posting it to the session.
+  rpc Command(CommandRequest) returns (CommandResponse);
+  // Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt.
+  rpc Inject(InjectRequest) returns (InjectResponse);
+  // Lists the methods running extensions registered for clients to call.
+  rpc Methods(MethodsRequest) returns (MethodsResponse);
+  // Calls a method an extension registered and returns the JSON value it answered.
+  rpc Call(CallRequest) returns (CallResponse);
+  // Streams a signal each time something a client lists changed, so the client fetches it again instead of polling.
+  rpc Changes(ChangesRequest) returns (stream Change);
+  // Returns the session's task list as the agent last wrote it.
+  rpc Todos(TodosRequest) returns (TodosResponse);
+  // Reports the battery of the machine the server runs on.
+  rpc Battery(BatteryRequest) returns (BatteryResponse);
+  // Reads the profile's .env file again and reports the names of the variables it sets.
+  rpc ReloadEnv(ReloadEnvRequest) returns (ReloadEnvResponse);
+  // Sets or clears the session's file edit approval policy, refusing a change made against a stale session revision.
+  rpc SetEdits(SetEditsRequest) returns (SetEditsResponse);
+  // Reports the session's working directory on its terminal backend, and repairs one that is gone or left behind.
+  rpc Workdir(WorkdirRequest) returns (WorkdirResponse);
+  // Asks a side question about the session without adding it to the conversation or waiting behind its reply. It answers at once
+  // with a task ID; the answer arrives on Watch as a side event with that ID.
+  rpc Btw(BtwRequest) returns (BtwResponse);
+  // Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
+  // task ID; the result arrives on Watch as a side event with that ID.
+  rpc Background(BackgroundRequest) returns (BackgroundResponse);
 }
 
 // Persistent session goal pursued across turns until a judge model verifies completion.
@@ -138,6 +200,8 @@ message GoalGate {
   optional int32 exit_code = 2;
   int32 attempts = 3;
   int32 max_retries = 4;
+  // Paths, relative to the session folder, whose content is fixed: any change to one fails the gate without running it.
+  repeated string frozen = 5;
 }
 
 message GoalTerm {
@@ -259,6 +323,8 @@ message AddGateRequest {
   string command = 2;
   // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
+  // Files or folders, relative to the session folder, fixed as they are now: a later change to any of them fails the gate.
+  repeated string freeze = 4;
 }
 
 message AddGateResponse {
@@ -563,6 +629,356 @@ message ObserveRequest {
 
 message ObserveResponse {}
 
+// Attachment staged on the server for a session's next message.
+message Staged {
+  // Stable identifier while staged, referenced by Detach and SendRequest.staged.
+  string id = 1;
+  // Attachment kind: "image" (sent to the model as a picture) or "file" (referenced from the message text).
+  string kind = 2;
+  // File name shown to the user.
+  string name = 3;
+  // Path of the staged copy on the server host.
+  string path = 4;
+  string mime_type = 5;
+  int64 size = 6;
+  // Pixel dimensions of an image; 0 when unknown.
+  int32 width = 7;
+  int32 height = 8;
+  // Page number for an image rendered from a PDF; 0 otherwise.
+  int32 page = 9;
+  // Reference to place in the message text for a file, such as "@file:notes/plan.md"; empty for images.
+  string reference = 10;
+  // True if the bytes were copied into server storage rather than referenced where they already were.
+  bool uploaded = 11;
+  // File name of the PDF an image page was rendered from; empty otherwise.
+  string document = 12;
+}
+
+message AttachRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // What to stage: "image", "pdf", "file", or empty to decide from the content and file name.
+  string kind = 3;
+  // Path on the server host, written as typed or dropped (quotes, escapes, file:// URLs, and ~ are understood).
+  string path = 4;
+  // Attachment bytes for a file the server cannot read by path; a base64 data URL is accepted in data_url instead.
+  bytes data = 5;
+  string data_url = 6;
+  // File name hint for sent bytes.
+  string name = 7;
+  // Reads the image from the server host's clipboard instead of path or bytes.
+  bool clipboard = 8;
+  // Page range of a PDF, such as "3" or "2-5"; empty renders from the first page up to the page limit.
+  string pages = 9;
+}
+
+message AttachResponse {
+  // Attachments staged by this call: one image, one file, or one image per rendered PDF page.
+  repeated Staged staged = 1;
+  // Number of attachments staged for the session after this call.
+  int32 count = 2;
+  // Text to place in the message for the attachment, such as "[User attached image: chart.png]" or a file reference.
+  string text = 3;
+  // Text that followed the path in the request and was not part of it.
+  string rest = 4;
+  // Total pages of the PDF, and the first and last page rendered; 0 when the attachment is not a PDF.
+  int32 pages = 5;
+  int32 first_page = 6;
+  int32 last_page = 7;
+  // Explanation when a PDF was staged as a text reference because pages could not be rendered; empty otherwise.
+  string note = 8;
+}
+
+message DetachRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Staged attachment ID or staged path to remove; ignored when all is true.
+  string id = 3;
+  // Removes every staged attachment of the session.
+  bool all = 4;
+}
+
+message DetachResponse {
+  // True if an attachment was removed.
+  bool detached = 1;
+  // Number of attachments still staged for the session.
+  int32 count = 2;
+}
+
+message AttachedRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+}
+
+message AttachedResponse {
+  // Staged attachments in the order they were attached.
+  repeated Staged staged = 1;
+}
+
+message DetectDropRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Typed or pasted text that may begin with one or more file paths.
+  string text = 3;
+}
+
+// File recognized at the start of dropped text.
+message Dropped {
+  string path = 1;
+  string name = 2;
+  bool image = 3;
+  int64 size = 4;
+  // Staged attachment for an image; unset for other files.
+  Staged staged = 5;
+}
+
+// Path recognized in dropped text that cannot be attached.
+message DropRefusal {
+  string path = 1;
+  // Why the path cannot be attached.
+  string reason = 2;
+}
+
+message DetectDropResponse {
+  // True if the text began with a file path.
+  bool matched = 1;
+  repeated Dropped files = 2;
+  repeated DropRefusal refused = 3;
+  // Text to send in place of the dropped paths: the remaining text, or a line naming the attached files.
+  string text = 4;
+  // Number of attachments staged for the session after this call.
+  int32 count = 5;
+}
+
+message ReactRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Message row ID to react to; 0 targets the newest message of newest_role.
+  int64 message_id = 3;
+  // Role of the newest message to react to when message_id is 0: "user" or "assistant".
+  string newest_role = 4;
+  // Emoji to set. Sending the emoji the author already set removes it; unset clears the author's reaction.
+  optional string emoji = 5;
+  // Reacting author: "user" (default) or "agent".
+  string author = 6;
+}
+
+message ReactResponse {
+  // Message row ID the reaction applies to.
+  int64 message_id = 1;
+  // Reactions on the message after the change, one per author in reaction order.
+  repeated icebath.sessions.v1.Reaction reactions = 2;
+}
+
+message RedirectRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Correction for the running reply.
+  string text = 3;
+}
+
+message RedirectResponse {
+  // Outcome: "redirected" (the active model call restarts with the correction), "steered" (the reply reads it at its next step),
+  // "queued" (stored for the next reply because the running one cannot take it), or "rejected" (no reply is running; send it as a message).
+  string status = 1;
+  string text = 2;
+}
+
+message ResizeRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Terminal width in columns and height in rows; values below 1 keep the previous size.
+  int32 columns = 3;
+  int32 rows = 4;
+}
+
+message ResizeResponse {
+  // Size recorded for the session after the call.
+  int32 columns = 1;
+  int32 rows = 2;
+}
+
+// Position in a session's event sequence, sent on every Watch stream before any state or message.
+message Cursor {
+  // Token naming this numbering of the session's events; a different token means every earlier sequence number is void.
+  string epoch = 1;
+  // Sequence number of the newest event at the time the stream opened.
+  uint64 sequence = 2;
+  // True if the stream continues from the requested cursor; false if a full snapshot follows and earlier client state must be dropped.
+  bool resumed = 3;
+}
+
+// Prompt that stopped waiting for an answer, sent once so every client closes its card the same way.
+message Withdrawn {
+  // Prompt ID: an approval ID or a question batch ID.
+  string id = 1;
+  // Prompt kind: "approval" or "questions".
+  string kind = 2;
+  // Why it ended: "answered", "timeout", "cancelled", "replaced", or the approval host's settlement reason.
+  string reason = 3;
+}
+
+message EventsRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Sequence number of the last event the client processed; 0 returns everything retained.
+  uint64 after = 3;
+  // Epoch token from the Cursor the client last received; empty skips the epoch check.
+  string epoch = 4;
+}
+
+message EventsResponse {
+  // Retained events with a sequence number above after, oldest first.
+  repeated WatchResponse events = 1;
+  // Sequence number of the newest event of the session; 0 when the session is not active in this process.
+  uint64 latest = 2;
+  // True if events after the requested cursor are no longer retained, so the client must reload the session instead of trusting events.
+  bool truncated = 3;
+  // Token naming the current numbering; the client drops its cursor when it differs from the one it holds.
+  string epoch = 4;
+  // Approval prompts and the question batch still waiting for an answer.
+  Approvals approvals = 5;
+  Questions questions = 6;
+  // True while a reply is running.
+  bool busy = 7;
+}
+
+message EventStatsRequest {}
+
+message EventStatsResponse {
+  // Sessions holding retained events, retained events across them, and their serialized size in bytes.
+  int32 sessions = 1;
+  int64 events = 2;
+  int64 bytes = 3;
+  // Limits: events and bytes retained per session, and bytes retained across the process.
+  int32 max_per_session = 4;
+  int64 max_bytes_per_session = 5;
+  int64 max_bytes_process = 6;
+}
+
+// Condition a parked goal waits on.
+message WaitBarrier {
+  // Barrier type: "until" (a time) or "process" (a process exiting).
+  string type = 1;
+  // Wake time for an "until" barrier.
+  google.protobuf.Timestamp until = 2;
+  // Process ID or background process name the goal waits on.
+  string target = 3;
+  string reason = 4;
+}
+
+// Automation other than the goal that a session carries, such as a loop or a heartbeat.
+message Automation {
+  // Automation kind, such as "loop" or "heartbeat".
+  string kind = 1;
+  string prompt = 2;
+  // Lifecycle state: "active", "paused", or "done".
+  string status = 3;
+  // Human-readable recurrence, and the interval in seconds (0 when the agent paces itself).
+  string cadence = 4;
+  double interval_seconds = 5;
+  // Completed wakeups and the wakeup limit (0 for unlimited).
+  int32 runs = 6;
+  int32 times = 7;
+  // Stop condition evaluated after each wakeup.
+  string until = 8;
+  google.protobuf.Timestamp created = 9;
+  google.protobuf.Timestamp last = 10;
+  // Next scheduled wakeup; unset while waiting for the session to go idle or while inactive.
+  google.protobuf.Timestamp next = 11;
+  // Reason for a pause or a stop.
+  string reason = 12;
+  // True while a wakeup is running.
+  bool running = 13;
+  // True if wakeups are held back because the session's goal is still being pursued.
+  bool deferred_by_goal = 14;
+  // Actions Control accepts for this automation, such as "pause", "resume", and "stop".
+  repeated string actions = 15;
+  // Loop schedule, "interval" or "paced"; empty for kinds without one.
+  string mode = 16;
+  // Seconds the automation waits after a wakeup ends before the next one. A loop that paces itself grows it while its replies stay
+  // unchanged.
+  double delay_seconds = 17;
+  // True when times is the profile's default run limit, which pauses the automation, rather than a run count asked for, which ends it.
+  bool budget = 18;
+  // True when wakeups deliver only their final reply to a linked chat.
+  bool quiet = 19;
+}
+
+// Goal and automations of one session as a single revisioned snapshot.
+message SessionControl {
+  // Standing goal, or unset when the session has none.
+  Goal goal = 1;
+  // Barrier a parked goal waits on, or unset.
+  WaitBarrier wait = 2;
+  repeated Automation automations = 3;
+  // Hash of the visible state: equal snapshots have equal revisions, and it is empty when the session carries nothing.
+  string revision = 4;
+  // Latest stored change time across the goal and automations; unset when none is recorded.
+  google.protobuf.Timestamp updated = 5;
+}
+
+message ControlsRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+}
+
+message ControlsResponse {
+  SessionControl control = 1;
+}
+
+message ControlRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Action: "goal.pause", "goal.resume", "goal.clear", "goal.unwait", "subgoal.add", "subgoal.remove", "subgoal.clear", or
+  // "<kind>.<action>" for an automation, such as "loop.pause", "loop.resume", "loop.stop", "heartbeat.pause", "heartbeat.resume", and "heartbeat.clear".
+  string action = 3;
+  // Subgoal text for "subgoal.add".
+  string text = 4;
+  // 1-based subgoal position for "subgoal.remove".
+  int32 index = 5;
+  // Revision the client last saw; when set and stale the action is refused so it cannot act on a snapshot that changed.
+  string expected_revision = 6;
+}
+
+message ControlResponse {
+  // Snapshot after the action.
+  SessionControl control = 1;
+  // Human-readable confirmation of what the action did.
+  string said = 2;
+}
+
+message AcknowledgeRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Approval prompt ID or question batch ID the client received.
+  string id = 3;
+}
+
+message AcknowledgeResponse {
+  // True while the prompt is still waiting for an answer.
+  bool pending = 1;
+}
+
+// Files the rewound replies changed, with a pointer to the checkpoints that can restore them.
+message UndoHint {
+  // Changed paths relative to the session's working directory.
+  repeated string files = 1;
+  // Rendered line naming the files and the command that restores a checkpoint.
+  string text = 2;
+}
+
 enum ApprovalScope {
   APPROVAL_SCOPE_UNSPECIFIED = 0;
   APPROVAL_SCOPE_ONCE = 1;
@@ -740,6 +1156,9 @@ message State {
   string context_source = 41;
   // Context window source marker: "pinned", "fallback", or empty.
   string context_marker = 42;
+  // Terminal size the holding client reported with Resize; 0 until one is reported.
+  int32 columns = 43;
+  int32 rows = 44;
 }
 
 // Observed provider prompt cache lifetime tracking for a session.
@@ -800,6 +1219,25 @@ message SendRequest {
   bool launched = 16;
   // Original sender metadata when submitted on behalf of another user (e.g., via a relay); unset for direct client input.
   icebath.sessions.v1.Author author = 17;
+  // Staged attachment IDs to send with this message. When empty, every attachment staged for the session is sent with it.
+  repeated string staged = 18;
+  // Sends the message without any staged attachment and leaves them staged.
+  bool keep_staged = 19;
+  // Idempotency key for a message a client may send again after a lost response. A message whose key the session already took
+  // is accepted without being queued a second time. Empty sends without deduplication.
+  string request_id = 20;
+  // Recent spoken exchange a live voice delegation refers to, newest last. It is read only when surface is "voice-live" and is sent
+  // to the model only: the stored message stays the words the user said. At most 6000 characters are kept.
+  string voice_context = 21;
+  // Model-facing text no client shows as a user message, such as a goal control or a first-run kickoff. The admission keeps it, so a
+  // retried, queued or resumed send stays hidden. Slash commands are never hidden.
+  bool hidden = 22;
+  // Text the session titler reads instead of the message, for a large paste. At most 1000 characters are kept, and only this
+  // message's turn uses it.
+  string title_preview = 23;
+  // Approves every prompt of this one turn, as a single command-line run nobody watches does. It needs finite, and only this
+  // machine's own client may ask it, for a command-line session it holds. Nothing carries over to the session's later turns.
+  bool unattended = 24;
 }
 
 // CLI launch overrides layered on top of profile settings for a session.
@@ -828,9 +1266,15 @@ message StopRequest {
   string session_id = 1;
   // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 2;
+  // Turn the stop is meant for, as WatchResponse.turn_started named it. When set, a reply that already ended, or a later turn that
+  // started meanwhile, is not stopped and the request fails. Empty stops whatever runs.
+  string turn_id = 3;
 }
 
-message StopResponse {}
+message StopResponse {
+  // ID of the turn that was stopped, or empty when nothing was running.
+  string turn_id = 1;
+}
 
 message ApproveRequest {
   string session_id = 1;
@@ -895,6 +1339,9 @@ message AnswerRequest {
 message AnswerResponse {
   // Question IDs in the batch still awaiting answers.
   repeated string remaining = 1;
+  // True when the batch had already stopped waiting (answered, timed out or withdrawn), so the answer was not recorded. This is not
+  // an error: the client closes its card.
+  bool expired = 2;
 }
 
 message DismissRequest {
@@ -907,13 +1354,67 @@ message DismissRequest {
 
 message DismissResponse {}
 
+message CheckFallbacksRequest {
+  // Target profile name; defaults to the active profile if empty.
+  string profile = 1;
+  // Sends one short request to every entry that is ready on paper, in parallel, to prove it answers as the model it names.
+  bool live = 2;
+}
+
+// One fallback model's verdict, in chain order.
+message FallbackCheck {
+  // The entry as configured, in "<provider id>:<model>" form.
+  string entry = 1;
+  string provider = 2;
+  string model = 3;
+  // Address requests go to, with credentials removed.
+  string base_url = 4;
+  // Request format the route uses.
+  string mode = 5;
+  // Where the credential comes from: its kind and account.
+  string auth_source = 6;
+  // The provider exists in the profile and the entry resolves to a route.
+  bool configured = 7;
+  // The route has a usable credential.
+  bool auth_ready = 8;
+  // Whether the live request got a usable answer from the requested model; unset when no live request was sent.
+  optional bool answered = 9;
+  // Time the live request took, unset when none was sent.
+  optional int64 latency_ms = 10;
+  // Model the provider reported as the one that answered, when that report proves which model ran.
+  string model_returned = 11;
+  // Why the entry is not ready: config, auth, model_mismatch, live_response, or live_<reason> for a provider failure.
+  string error_class = 12;
+  string error = 13;
+  bool ready = 14;
+  // "ready", "ready (static)" before a live check, or the error class.
+  string status = 15;
+}
+
+message CheckFallbacksResponse {
+  string profile = 1;
+  bool live = 2;
+  // Every checked entry is ready.
+  bool ready = 3;
+  google.protobuf.Timestamp checked = 4;
+  repeated FallbackCheck results = 5;
+  // Configured entries the chain ignores because they are not in "<provider id>:<model>" form, each with the reason.
+  repeated string dropped = 6;
+}
+
 message WatchRequest {
   string session_id = 1;
   // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
   string profile = 3;
+  // Sequence number of the last event the client processed on an earlier stream, with the epoch token of that stream's Cursor.
+  // When both still match retained events, the stream continues after that event instead of replaying the session.
+  uint64 after_sequence = 4;
+  string epoch = 5;
 }
 
 message WatchResponse {
+  // Position of this event in the session's event sequence; 0 for events that are part of an opening snapshot.
+  uint64 sequence = 20;
   oneof event {
     icebath.sessions.v1.Message message = 1;
     Delta delta = 2;
@@ -944,7 +1445,82 @@ message WatchResponse {
     TurnBoundary turn = 18;
     // Structured turn failure details sent alongside the failed message.
     Failure failure = 19;
+    // Position in the event sequence, sent first on every stream.
+    Cursor cursor = 21;
+    // Prompt that stopped waiting for an answer.
+    Withdrawn withdrawn = 22;
+    // Goal and automation snapshot, sent when its revision changes.
+    SessionControl control = 23;
+    // Attachments staged for the session's next message, sent on any change.
+    AttachedResponse attached = 24;
+    // Finding on a tool's output, sent with the tool result it belongs to.
+    ToolRisk tool_risk = 25;
+    // Progress of a mixture-of-agents step.
+    Mixture mixture = 26;
+    // Task list of the session, sent when the agent writes it and when a stream opens on a session that has one.
+    Todos todos = 27;
+    // Session that replaced the watched one when it was ended for a new session (/new). It is the last event of the stream.
+    string renewed = 28;
+    // Event an extension published to the session's watchers. It is kept in the session's event sequence, so a watcher that
+    // reconnects receives it again.
+    ExtensionEvent extension_event = 29;
+    // Turn that just started. A Stop naming its ID stops only that turn.
+    TurnStart turn_started = 30;
+    // Reply that was stopped before it finished, with what stopped it. It is sent in place of the stop notice.
+    TurnStopped stopped = 31;
+    // Answer of a side question or result of a background task the session asked for. It is kept in the session's event sequence.
+    SideResult side = 32;
   }
+}
+
+// Reply that was stopped before it finished. It takes the place of a notice: clients show its words where they show notices.
+message TurnStopped {
+  // What stopped the reply.
+  StopCause cause = 1;
+  // Words that tell people the reply was stopped and what to do next.
+  string notice = 2;
+}
+
+// What stopped a reply.
+enum StopCause {
+  STOP_CAUSE_UNSPECIFIED = 0;
+  // A person or the caller stopped it: a stop command, a newer message, a new or closed session, or a cancelled run.
+  STOP_CAUSE_ASKED = 1;
+  // icebath paused every active reply.
+  STOP_CAUSE_PAUSED = 2;
+  // icebath shut down. The reply is kept, and /continue resumes it once icebath is back.
+  STOP_CAUSE_SHUTDOWN = 3;
+  // icebath restarted, for an update or because someone asked. The reply is kept, and /continue resumes it after the restart.
+  STOP_CAUSE_RESTART = 4;
+  // Another icebath took over the conversation, or its lease could not be renewed in time.
+  STOP_CAUSE_LEASE_LOST = 5;
+  // The reply made no progress for longer than the liveness limit.
+  STOP_CAUSE_STALLED = 6;
+  // The reply asked for an answer in a run nobody attends.
+  STOP_CAUSE_UNATTENDED = 7;
+}
+
+// Start of a session turn.
+message TurnStart {
+  string turn_id = 1;
+  // True for a proactive wakeup, such as a heartbeat, whose linked chats show only its final reply: no typing, progress, drafts,
+  // reasoning or activity notices. Approvals, questions and failures still show.
+  bool quiet = 2;
+  // Chat app ID of the message the turn answers, for a message a chat app delivered with one. A linked chat holds the reply to what
+  // that message asked for: which message its posts answer, whether it may stay silent and whether it is read aloud.
+  string answers = 3;
+  // True for a turn nobody's message started: icebath began it by itself, for a finished background command, a delegation result,
+  // a wakeup or the next step of a goal. Its reply answers no message of a linked chat.
+  bool unasked = 4;
+}
+
+// Event an extension sent to the viewers of a session.
+message ExtensionEvent {
+  // Name of the extension that sent it.
+  string extension = 1;
+  // Full event name, "<extension>.<event>".
+  string name = 2;
+  google.protobuf.Struct payload = 3;
 }
 
 // Completed session turn boundary metadata.
@@ -1076,6 +1652,12 @@ message AccountExhausted {
 message LiveRequest {
   // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Keeps only sessions whose folder lies in this workspace (a repository root or a folder below it). Empty lists every folder.
+  string workspace = 2;
+  // Most sessions to return, newest first; 0 returns all of them.
+  int32 limit = 3;
+  // Fills the picker fields of each session: preview, last reply, pinned, last active time and workspace.
+  bool picker = 4;
 }
 
 // Active server-managed session summary.
@@ -1119,6 +1701,19 @@ message LiveSession {
   string project = 21;
   // Active git branch when inside a repository.
   string git_branch = 22;
+  // What the session waits on while waiting is true: "approval", "questions", or "account" (an exhausted provider account needs a
+  // choice); empty otherwise.
+  string waiting_on = 23;
+  // Start of the first user message of the session's current segment, filled when LiveRequest.picker is set.
+  string preview = 24;
+  // Start of the newest reply, filled when LiveRequest.picker is set.
+  string last_reply = 25;
+  // True if the session is pinned in the session list, filled when LiveRequest.picker is set.
+  bool pinned = 26;
+  // Time of the newest message, filled when LiveRequest.picker is set.
+  google.protobuf.Timestamp last_active = 27;
+  // Workspace the session's folder belongs to (its repository root, or the folder itself), filled when LiveRequest.picker is set.
+  string workspace = 28;
 }
 
 message LiveResponse {
@@ -1161,6 +1756,8 @@ message EditRequest {
 message EditResponse {
   // Number of messages removed by the rewind.
   uint32 removed = 1;
+  // Files the rewound replies changed that a checkpoint can restore; unset when checkpoints are off or nothing changed.
+  UndoHint undo_hint = 2;
 }
 
 message SubagentsRequest {
@@ -1498,4 +2095,419 @@ message SessionWorktree {
 
 message WorktreesResponse {
   repeated SessionWorktree worktrees = 1;
+}
+
+message RosterRequest {
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are never listed.
+  string profile = 1;
+}
+
+// Running subagent started by a session, as the roster names it.
+message RosterTask {
+  string subagent_id = 1;
+  // Start of the subagent's goal, shortened for a list row.
+  string goal = 2;
+  // Execution status: "queued" or "running".
+  string status = 3;
+  google.protobuf.Timestamp started = 4;
+}
+
+// Session of the profile that still has work running in this process.
+message RosterSession {
+  // Stored session that owns the work, after following context compaction to the session that continues it.
+  string session_id = 1;
+  string title = 2;
+  // Running top-level subagents and running background commands.
+  int32 subagents = 3;
+  int32 background = 4;
+  // Running top-level subagents, oldest first.
+  repeated RosterTask tasks = 5;
+}
+
+message RosterResponse {
+  repeated RosterSession sessions = 1;
+}
+
+message CommandRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Command line as typed, with or without the leading slash, such as "/compact keep the API notes".
+  string line = 3;
+  // Client-handled slash commands used to suggest nearest matches for a mistyped command.
+  repeated string known = 4;
+  // Client surface identifier, such as "tui"; claims the session for that surface the same way a sent message does.
+  string surface = 5;
+}
+
+message CommandResponse {
+  // Outcome: "ran" (the command ran and output holds what it said), "failed" (the command refused or failed and output explains why),
+  // "blocked" (a pre_command hook stopped or handled it and output holds the hook's note), or "unknown" (no such command and output
+  // suggests the nearest ones).
+  string outcome = 1;
+  // Canonical name of the command that ran, without the slash; empty for "unknown".
+  string command = 2;
+  // Argument text the command received.
+  string argument = 3;
+  // What the command said. It is returned here and is not posted to the session as a notice.
+  string output = 4;
+  // True if the command queued a message for the model, as a skill or prompt command does.
+  bool queued = 5;
+  // True if the command handed the session to another owner, so this process no longer runs it.
+  bool released = 6;
+  // Session that replaced this one when the command ended it and started a new session, as /new does; empty otherwise.
+  string renewed = 7;
+}
+
+message InjectRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Message for the model.
+  string text = 3;
+  // Name of the sender, such as an extension or integration; required. The model reads the message under this name, never as the user's.
+  string from = 4;
+  // Text shown in the transcript in place of text; empty shows text.
+  string display = 5;
+}
+
+message InjectResponse {
+  // Outcome: "started" (the session was idle and a reply began), "queued" (a reply is running and the message waits behind it without
+  // stopping it), or "absent" (the session is not running in this process, so nothing was queued and no other session took the message).
+  string outcome = 1;
+  // Session that took the message, which differs from the requested one after context compaction continued it.
+  string session_id = 2;
+}
+
+// Method an extension registers for clients to call by name. The registration key is the method name.
+message Method {
+  // One-sentence description of what the method does.
+  string about = 1;
+}
+
+// Call of a registered method, sent to the extension that registered it.
+message MethodCall {
+  // Session the call acts in, or empty when it acts in none.
+  string session_id = 1;
+  google.protobuf.Struct params = 2;
+}
+
+// Result of a registered method.
+message MethodResult {
+  google.protobuf.Value result = 1;
+}
+
+message MethodsRequest {
+  // Target profile name; defaults to the active profile if empty.
+  string profile = 1;
+}
+
+// Method a running extension registered.
+message ExtensionMethod {
+  // Extension name and display title.
+  string extension = 1;
+  string title = 2;
+  // Method name within the extension.
+  string name = 3;
+  string about = 4;
+}
+
+message MethodsResponse {
+  repeated ExtensionMethod methods = 1;
+}
+
+message CallRequest {
+  // Target profile name; defaults to the active profile if empty.
+  string profile = 1;
+  // Extension that registered the method, and the method name.
+  string extension = 2;
+  string method = 3;
+  // Session the call acts in. When set, the session must belong to the profile and the caller must be allowed to write it.
+  string session_id = 4;
+  // Arguments passed to the method as the extension defines them.
+  google.protobuf.Struct params = 5;
+}
+
+message CallResponse {
+  // JSON value the method returned.
+  google.protobuf.Value result = 1;
+}
+
+message ChangesRequest {
+  // Profile whose changes to send; empty sends the changes of every profile.
+  string profile = 1;
+  // Topics to send, such as "cron", "projects", "skills", "platforms", "pairing", and "pet"; empty sends every topic.
+  repeated string topics = 2;
+}
+
+// Signal that something a client lists changed, so the client fetches it again.
+message Change {
+  // What changed: "cron", "projects", "skills", "platforms", "pairing", "pet", or another topic a feature raises.
+  string topic = 1;
+  // Profile the change belongs to; empty when it is not tied to one profile.
+  string profile = 2;
+  // IDs of the changed items when the feature names them; empty means fetch the whole list again.
+  repeated string ids = 3;
+  // Count of signals sent on this stream, starting at 1. The first message of a stream has an empty topic and sequence 0: it marks
+  // that the stream is open, so anything fetched after it is covered by later signals.
+  uint64 sequence = 4;
+}
+
+// Item of a session's task list.
+message Todo {
+  string id = 1;
+  string content = 2;
+  // Status: "pending", "in_progress", "completed", or "cancelled".
+  string status = 3;
+  // Parent item ID for a nested subtask; empty for a top-level item.
+  string parent = 4;
+}
+
+// Whole task list of a session as the agent last wrote it.
+message Todos {
+  repeated Todo todos = 1;
+  // Number that grows with every write of the list; a client keeps the snapshot with the highest revision.
+  int32 revision = 2;
+}
+
+message TodosRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+}
+
+message TodosResponse {
+  // Task list of the session, or unset when the agent has not written one.
+  Todos todos = 1;
+}
+
+// Finding on the output of a tool that reads content from outside, sent when the output is classified as risky.
+message ToolRisk {
+  string tool_call_id = 1;
+  // Tool name.
+  string name = 2;
+  // Risk level: "high" when the output matched a threat pattern.
+  string risk = 3;
+  // Matched pattern IDs, such as "prompt_injection".
+  repeated string findings = 4;
+  // True if the matching content was removed from what the model received instead of being fenced as untrusted.
+  bool redacted = 5;
+}
+
+// Progress of a mixture-of-agents step: the advisers answer, then the acting model replies with their advice.
+message Mixture {
+  // Event kind: "asking" (the advisers were asked), "reference" (one adviser answered or failed), "progress" (how many advisers are
+  // done), or "acting" (every adviser is done and the acting model takes over).
+  string kind = 1;
+  // Mixture preset name.
+  string preset = 2;
+  // Adviser label for "reference"; acting model for "asking" and "acting".
+  string label = 3;
+  // Adviser's answer with secrets masked, or why it gave none when failed is true.
+  string text = 4;
+  // 1-based position of the adviser among those asked, and how many were asked.
+  int32 index = 5;
+  int32 count = 6;
+  // Advisers done so far.
+  int32 done = 7;
+  bool failed = 8;
+}
+
+message BatteryRequest {}
+
+message BatteryResponse {
+  // False when the server's machine has no battery or it could not be read; the other fields are then unset.
+  bool available = 1;
+  // Charge from 0 to 100.
+  int32 percent = 2;
+  // True when connected to external power, and true while charging.
+  bool plugged = 3;
+  bool charging = 4;
+  // True when the system's power saving mode is on.
+  bool saver = 5;
+  // Estimated seconds of charge left while on battery; 0 when unknown.
+  int64 seconds_left = 6;
+  // Display bucket: "good", "warn", "bad", "critical", or "dim" when unknown.
+  string category = 7;
+}
+
+message ReloadEnvRequest {
+  // Target profile name; defaults to the active profile if empty.
+  string profile = 1;
+  // Session whose profile to reload; when set it must belong to the profile.
+  string session_id = 2;
+}
+
+message ReloadEnvResponse {
+  // Path of the profile's .env file.
+  string path = 1;
+  // Names of the variables the file sets, sorted. Values are never returned.
+  repeated string names = 2;
+  // Number of variables whose value changed, appeared, or disappeared since the server last reported this profile's file; 0 the first time.
+  int32 updated = 3;
+  // Human-readable confirmation.
+  string said = 4;
+}
+
+message SetEditsRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Edit approval policy: "ask" (confirm every edit), "workspace_session" (confirm edits outside the session's writable folders),
+  // or "session" (confirm none for the rest of the session).
+  string policy = 3;
+  // Clears the session's policy so the profile's setting applies again.
+  bool clear = 4;
+  // Session revision the client last saw; when set and stale the change is refused so it cannot overwrite a newer one.
+  optional int64 expected_revision = 5;
+  // Idempotency key: a request repeated with the same key returns the first result instead of applying twice.
+  string request_id = 6;
+}
+
+message SetEditsResponse {
+  // Policy in effect for the session after the call.
+  string policy = 1;
+  // True if the policy is the session's own rather than the profile's setting.
+  bool own = 2;
+  // Session revision after the change.
+  int64 revision = 3;
+  // True if this answer repeats the result of an earlier request with the same key.
+  bool replayed = 4;
+  string said = 5;
+}
+
+message WorkdirRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Repairs a working directory that no longer exists by moving the session to the nearest folder that does.
+  bool heal = 3;
+  // Moves the session to the folder its terminal settled in when that is another worktree of the same repository.
+  bool follow = 4;
+}
+
+message WorkdirResponse {
+  // Working directory stored for the session.
+  string directory = 1;
+  // Directory commands run in on the session's terminal backend: a path inside the container or on the remote host when it is not local.
+  string terminal_directory = 2;
+  // Directory the session's shell is in now; empty before its first command.
+  string shell_directory = 3;
+  // Terminal backend name, and where it runs: "local", "container", or "remote".
+  string backend = 4;
+  string place = 5;
+  // False if the stored directory does not exist where the backend looks for it. Always true for a remote backend, which this
+  // machine cannot check.
+  bool exists = 6;
+  // True if this call moved the session, and the directory it was in before.
+  bool moved = 7;
+  string previous = 8;
+  // Human-readable account of what this call found or changed.
+  string said = 9;
+}
+
+// Catch-up for one session a connecting client named in its hello.
+message SessionReplay {
+  string session_id = 1;
+  // Events after the client's watermark, oldest first; empty when truncated is true or error is set.
+  repeated WatchResponse events = 2;
+  // Sequence number of the session's newest event, and the token naming the current numbering.
+  uint64 latest = 3;
+  string epoch = 4;
+  // True if events after the watermark are no longer retained, so the client must open the session again instead of trusting events.
+  bool truncated = 5;
+  // True while a reply is running.
+  bool busy = 6;
+  // Why the session was not replayed: "not_found" (drop the cursor), or "permission_denied", "profile_mismatch", or
+  // "invalid_params" (keep it); empty when it was replayed.
+  string error = 7;
+}
+
+// Prompt still waiting for an answer in a replayed session.
+message OpenRequest {
+  string session_id = 1;
+  // Prompt kind: "approval" or "questions".
+  string kind = 2;
+  Approval approval = 3;
+  Questions questions = 4;
+}
+
+// The agent's part of the answer to a client hello.
+message HelloPart {
+  repeated SessionReplay sessions = 1;
+  // Prompts waiting in the replayed sessions, oldest first, each listed once.
+  repeated OpenRequest open_requests = 2;
+}
+
+message RenewRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Title for the new session; empty leaves it untitled.
+  string title = 3;
+}
+
+message RenewResponse {
+  // Session that replaced the ended one. It has the same folder and surface, and no messages.
+  string session_id = 1;
+  // User-facing messages emitted by session end hooks.
+  repeated string messages = 2;
+}
+
+message LeaveRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // Why the client is done with the session, such as "client_close"; stored as the session's end reason. An editor session always
+  // records "acp_disconnect".
+  string reason = 3;
+}
+
+message LeaveResponse {
+  // True if the session was ended: no other client was watching it and it had no reply running, queued, or waiting on an answer.
+  bool ended = 1;
+  // True if the session was still busy, so it ends once the reply running and the messages queued in it finish, unless a client
+  // opens it again first. The pending end is kept across a server restart.
+  bool pending = 2;
+}
+
+message BtwRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // The side question.
+  string text = 3;
+}
+
+message BtwResponse {
+  // Identifies the side question in the side event that carries its answer.
+  string task_id = 1;
+}
+
+message BackgroundRequest {
+  string session_id = 1;
+  // Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+  string profile = 2;
+  // What the background task should do.
+  string text = 3;
+}
+
+message BackgroundResponse {
+  // ID of the run that carries the task, also used by the side event that carries its result. Runs lists it while it works.
+  string task_id = 1;
+}
+
+// Answer of a side question or result of a background task, sent to the watchers of the session that asked for it. The answer is
+// also noted in the session, and nothing is added to its conversation.
+message SideResult {
+  string task_id = 1;
+  // "btw" for a side question, "background" for a background task.
+  string kind = 2;
+  // The question or task text as it was asked.
+  string question = 3;
+  string text = 4;
+  // True if no answer came: the text then says why.
+  bool failed = 5;
+  // Session the background task ran in, which /resume opens; empty for a side question.
+  string session_id = 6;
 }

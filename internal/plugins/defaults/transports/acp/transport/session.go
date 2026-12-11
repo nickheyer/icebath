@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -117,6 +118,7 @@ func start(_ context.Context, l launch) (*process, error) {
 	go func() {
 		defer close(read)
 		defer errR.Close()
+		defer transport.Recovered("reading an ACP provider's error output")
 		lines := bufio.NewScanner(errR)
 		lines.Buffer(make([]byte, 64<<10), 1<<20)
 		for lines.Scan() {
@@ -128,6 +130,9 @@ func start(_ context.Context, l launch) (*process, error) {
 		}
 	}()
 	go func() {
+		defer close(p.done)
+		defer outR.Close()
+		defer transport.Recovered("waiting for an ACP provider process to exit")
 		err := cmd.Wait()
 		// Drain stderr briefly after exit without blocking forever on grandchild processes.
 		select {
@@ -140,8 +145,6 @@ func start(_ context.Context, l launch) (*process, error) {
 			p.code = proc.ExitCode(exited.ProcessState)
 		}
 		p.mu.Unlock()
-		outR.Close()
-		close(p.done)
 	}()
 	p.kill = func() { cmd.Process.Kill() }
 	var once sync.Once
@@ -150,6 +153,7 @@ func start(_ context.Context, l launch) (*process, error) {
 			inW.Close()
 			// Terminate asynchronously so the caller does not wait on process exit.
 			go func() {
+				defer transport.Recovered("stopping an ACP provider process")
 				select {
 				case <-p.done:
 					return
@@ -218,6 +222,8 @@ type session struct {
 	// Streamed byte offset and completion flag.
 	told int
 	over bool
+	// Panic recovered while handling the provider's updates, which ended the connection and fails the request.
+	crash *transport.CrashError
 }
 
 // askedEdits lists edit-approval modes that require interactive confirmation via icebath tools.
@@ -304,6 +310,9 @@ func (s *session) call(ctx context.Context, method string, params, result any) e
 		s.conn.Settle(ctx)
 		return nil
 	}
+	if crash := s.crashed(err); crash != nil {
+		return transport.Refused{Route: s.route, Model: s.route.Model}.Transport(ctx, crash)
+	}
 	if ended := ctx.Err(); ended != nil {
 		if errors.Is(ended, context.DeadlineExceeded) {
 			return s.failed(provider.ErrNetwork, "%s timed out waiting for %s.", s.label, method)
@@ -334,6 +343,16 @@ func (s *session) call(ctx context.Context, method string, params, result any) e
 	return s.failed(provider.ErrServer, "%s exited before answering %s. Output: %s", s.label, method, said)
 }
 
+// crashed returns the panic that ended the connection to the provider, whether reading its messages or handling one, or nil.
+func (s *session) crashed(err error) *transport.CrashError {
+	if panicked, ok := errors.AsType[*acp.Panic](err); ok {
+		return &transport.CrashError{Doing: "reading " + s.label + "'s reply", Value: panicked.Value}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.crash
+}
+
 // close shuts down the ACP connection and subprocess.
 func (s *session) close() {
 	if s.conn != nil {
@@ -346,6 +365,17 @@ func (s *session) close() {
 
 // Notification handles streaming message and thought chunks until the prompt completes.
 func (s *session) Notification(_ context.Context, method string, params json.RawMessage) {
+	// A panic while handling the provider's update, such as in the consumer's stream callback, closes the connection so the waiting
+	// prompt fails with a *transport.CrashError instead of the process ending.
+	defer func() {
+		if p := recover(); p != nil {
+			crash := transport.Crashed("reading "+s.label+"'s reply", p)
+			s.mu.Lock()
+			s.crash = crash
+			s.mu.Unlock()
+			s.conn.Close()
+		}
+	}()
 	if method != acp.MethodSessionUpdate {
 		return
 	}

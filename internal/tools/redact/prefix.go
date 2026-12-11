@@ -18,42 +18,65 @@ import (
 // Word slugs of this pattern are exempted by the URL guard.
 const genericSK = `sk-[A-Za-z0-9_-](?:\.?[A-Za-z0-9_-]){9,}`
 
-// Built-in vendor token regexes, each beginning with a literal prefix used as a fast prefilter.
+// prefixPatterns are the token shapes the masker knows without any plugin, each beginning with a literal prefix used as a fast
+// prefilter: formats many services share, and the keys of the code hosts, package registries, cloud accounts and other developer
+// services that no plugin of icebath speaks to, which turn up in command output and files whatever a profile is set up for. What the
+// keys of a service a plugin speaks to look like is declared by that plugin (Shape) and joins these when the masker is refreshed.
 var prefixPatterns = []string{
 	genericSK,
-	// Context7: prefix ctx7sk- prevents generic sk- from matching inside it.
+	// A key of the sk- family whose own prefix keeps the generic sk- shape from matching inside it.
 	`ctx7sk-[A-Za-z0-9_-]{10,}`,
+	// Code host tokens: personal, fine-grained, OAuth, user-to-server, server-to-server and refresh tokens.
 	`ghp_[A-Za-z0-9]{10,}`, `github_pat_[A-Za-z0-9_]{10,}`, `gho_[A-Za-z0-9]{10,}`, `ghu_[A-Za-z0-9]{10,}`, `ghs_[A-Za-z0-9]{10,}`,
 	`ghr_[A-Za-z0-9]{10,}`,
-	// Slack app-level, bot, app, and user tokens; \p{Nd} matches any decimal digit like Python \d.
-	`xapp-\p{Nd}+-[A-Za-z0-9-]{10,}`, `xox[baprs]-[A-Za-z0-9-]{10,}`,
-	// Google API keys, OAuth client secrets, user/service-account/STS access tokens, Gemini keys, and OAuth refresh tokens.
-	`AIza[A-Za-z0-9_-]{30,}`, `GOCSPX-[A-Za-z0-9_-]{8,}`, `ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}`, `AQ\.[A-Za-z0-9_-]{40,}`,
-	`1//0[A-Za-z0-9_-]{20,}`,
-	`pplx-[A-Za-z0-9]{10,}`, `fal_[A-Za-z0-9_-]{10,}`, `fc-[A-Za-z0-9]{10,}`, `bb_live_[A-Za-z0-9_-]{10,}`, `gAAAA[A-Za-z0-9_=-]{20,}`,
+	// Fernet token.
+	`gAAAA[A-Za-z0-9_=-]{20,}`,
+	// Cloud access key ID, and payment keys: live, test and restricted.
 	`AKIA[A-Z0-9]{16}`, `sk_live_[A-Za-z0-9]{10,}`, `sk_test_[A-Za-z0-9]{10,}`, `rk_live_[A-Za-z0-9]{10,}`,
-	// SendGrid: SG.<22+ id>.<10+ secret> or bare SG.<22+ id>, excluding snake_case/UPPER_SNAKE identifiers and calls like SG.foo(.
+	// Mail delivery key: SG.<22+ id>.<10+ secret> or bare SG.<22+ id>, excluding snake_case/UPPER_SNAKE identifiers and calls like
+	// SG.foo(.
 	`SG\.(?:[A-Za-z0-9_-]{22,}\.[A-Za-z0-9_-]{10,}|(?![a-z0-9_]{22,}(?![A-Za-z0-9_-]))(?![A-Z0-9_]{22,}(?![A-Za-z0-9_-]))[A-Za-z0-9_-]{22,}(?!\())`,
-	`hf_[A-Za-z0-9]{10,}`, `r8_[A-Za-z0-9]{10,}`, `npm_[A-Za-z0-9]{10,}`, `pypi-[A-Za-z0-9_-]{10,}`, `dop_v1_[A-Za-z0-9]{10,}`,
-	`doo_v1_[A-Za-z0-9]{10,}`,
-	// AgentMail: alphanumeric body without '_' or '-' to exclude identifiers like am_example_identifier_123.
+	// Model hosting, package registry and cloud host tokens.
+	`r8_[A-Za-z0-9]{10,}`, `npm_[A-Za-z0-9]{10,}`, `pypi-[A-Za-z0-9_-]{10,}`, `dop_v1_[A-Za-z0-9]{10,}`, `doo_v1_[A-Za-z0-9]{10,}`,
+	// Mailbox service key: alphanumeric body without '_' or '-' to exclude identifiers like am_example_identifier_123.
 	`am_(?:org_)?[A-Za-z0-9]{20,}`,
-	// ElevenLabs
-	`sk_[A-Za-z0-9_]{10,}`,
-	// Tavily: up to 3 short segments followed by a long body.
-	`tvly-(?:[A-Za-z0-9]{1,8}-){0,3}[A-Za-z0-9]{10,}`,
-	`exa_[A-Za-z0-9]{10,}`, `gsk_[A-Za-z0-9]{10,}`, `syt_[A-Za-z0-9]{10,}`, `retaindb_[A-Za-z0-9]{10,}`, `hsk-[A-Za-z0-9]{10,}`,
-	`mem0_[A-Za-z0-9]{10,}`, `brv_[A-Za-z0-9]{10,}`, `xai-[A-Za-z0-9]{30,}`, `ntn_[A-Za-z0-9]{10,}`, `fw-[A-Za-z0-9]{30,}`,
-	`fw_[A-Za-z0-9]{30,}`, `fpk_[A-Za-z0-9]{30,}`,
-	// GitLab token families (runner tokens allow dots when routable).
+	// Memory service and workspace integration keys.
+	`hsk-[A-Za-z0-9]{10,}`, `mem0_[A-Za-z0-9]{10,}`, `ntn_[A-Za-z0-9]{10,}`,
+	// Code host token families of a second host (runner tokens allow dots when routable).
 	`glpat-[A-Za-z0-9_\-]{10,}`, `gloas-[A-Za-z0-9_\-]{10,}`, `gldt-[A-Za-z0-9_\-]{10,}`, `glrt-[A-Za-z0-9_.\-]{10,}`,
 	`glrtr-[A-Za-z0-9_.\-]{10,}`, `glcbt-[A-Za-z0-9_\-]{10,}`, `glptt-[A-Za-z0-9_\-]{10,}`, `glft-[A-Za-z0-9_\-]{10,}`,
 	`glimt-[A-Za-z0-9_\-]{10,}`, `glagent-[A-Za-z0-9_\-]{10,}`, `glsoat-[A-Za-z0-9_\-]{10,}`, `glffct-[A-Za-z0-9_\-]{10,}`,
 	`glwt-[A-Za-z0-9_\-]{10,}`, `GR1348941[A-Za-z0-9_\-]{10,}`,
-	// Grafana service account tokens (optional hex checksum) and Grafana Cloud tokens (base64 JSON).
+	// Dashboard service account tokens (optional hex checksum) and its cloud tokens (base64 JSON).
 	`glsa_[A-Za-z0-9]{10,}(?:_[A-Fa-f0-9]{8})?`, `glc_eyJ[A-Za-z0-9+/]{29,}={0,3}`,
-	// Langfuse public keys (secret keys use sk-lf-, handled by genericSK).
-	`pk-lf-[A-Za-z0-9\-]{8,}`,
+}
+
+// Shape is what one kind of key or token of a service looks like, as the plugin that speaks to that service declares it. A shape
+// sets one of Expr, Address and Mask. Declared shapes are masked by the same rules as the built-in ones.
+type Shape struct {
+	// Expr is a regular expression in Go syntax for one whole token, starting with at least two fixed characters.
+	Expr string
+	// Glued masks a token Expr describes even where it directly follows - or _ in a longer name, for a prefix no ordinary name
+	// contains.
+	Glued bool
+	// Address is a regular expression for a URL that is itself a credential, such as an incoming webhook address. Its first group is
+	// the part that stays readable and its second the secret that ends it. Letter case is ignored.
+	Address string
+	// Mask is for a key no fixed prefix marks, such as an account number, a colon and a secret. It returns text with every such key
+	// replaced by with(key), or by a mask of its own that keeps the parts that are no secret, and returns text that holds none as it
+	// is.
+	Mask func(text string, with func(string) string) string
+	// Title names what Mask finds in the pattern list.
+	Title string
+	// Loose is set for a Mask whose keys an ordinary labelled value can look like, so they are looked for only once headers,
+	// assignments and other labelled values are masked.
+	Loose bool
+	// Begins reports, for a Mask, whether the end of a text that is still arriving may be the start of such a key, so a streamed
+	// reply holds it back until the key is whole. A stream also tries likely continuations on Mask itself, so most shapes need none.
+	Begins func(tail string) bool
+	// Opens lists, for a Mask, the fixed runs that start such a key even in the middle of a word, which a streamed reply holds back
+	// from their first character.
+	Opens []string
 }
 
 // Query and form parameter names for opaque credentials, OAuth codes, or signatures.
@@ -75,16 +98,25 @@ const (
 	longestAdded  = 512
 )
 
-// Google OAuth prefixes distinct enough to mask even when glued to identifiers.
-var oauthHeads = []string{"GOCSPX-", "ya29.", "1//0"}
-
-// Compiled prefix matcher combining built-in and extension-added token patterns.
+// Compiled prefix matcher combining built-in, plugin-declared and extension-added token patterns, in that order.
 type prefixes struct {
 	patterns []string
 	// Count of trailing patterns added by extensions.
 	added int
 	// Leading literal prefix per pattern for fast prefiltering and nonreusable redaction labels.
 	literals []string
+	// Leading literal prefixes of the declared shapes that mask even when glued to a longer name.
+	heads []string
+	// tokens and values are the declared maskers for keys no fixed prefix marks: tokens run with the prefixed tokens, values once
+	// labelled values are masked.
+	tokens, values []Shape
+	// addresses matches the declared URL forms that are themselves credentials, nil when none is declared. Of the two groups of each
+	// alternative the first stays readable and the second is the secret.
+	addresses *regexp2.Regexp
+	// opens are the fixed runs that start a declared key even mid-word, and begins the declared hints for the start of one, which a
+	// streamed reply holds back.
+	opens  []string
+	begins []func(tail string) bool
 	// Non-glued token matchers (unanchored and full-string).
 	plain, whole *regexp2.Regexp
 	// Token matcher allowing '-' or '_' before the token (filtered by gluedIdentifier).
@@ -99,7 +131,7 @@ var inForceMatcher atomic.Pointer[prefixes]
 
 // Built-in prefix matcher active before any Refresh call.
 var carriedMatcher = func() *prefixes {
-	p, err := buildPrefixes(prefixPatterns, 0)
+	p, err := buildPrefixes(prefixPatterns, 0, nil)
 	if err != nil {
 		panic("redact: built-in token patterns failed to compile: " + err.Error())
 	}
@@ -114,37 +146,149 @@ func inForce() *prefixes {
 	return carriedMatcher
 }
 
-// joinPrefixes compiles built-in plus accepted added patterns into the active matcher
-// and returns per-pattern rejection reasons (empty if accepted). Duplicates are included once.
-func joinPrefixes(added []string) []string {
-	refused := make([]string, len(added))
-	patterns := slices.Clone(prefixPatterns)
+// joinPrefixes compiles the built-in patterns, the shapes plugins declare and the accepted added patterns into the active matcher,
+// and returns why each declared shape and each added pattern was refused (empty if accepted). Duplicates are included once.
+func joinPrefixes(declared []Shape, added []string) (undeclared, refused []string) {
+	undeclared, refused = make([]string, len(declared)), make([]string, len(added))
+	// base holds the built-in patterns followed by the declared shapes taken so far, and heads the prefixes that mask when glued.
+	base := slices.Clone(prefixPatterns)
+	var heads []string
+	take := func(shape Shape) {
+		if shape.Glued {
+			heads = append(heads, literal(shape.Expr))
+		}
+		if !slices.Contains(base, shape.Expr) {
+			base = append(base, shape.Expr)
+		}
+	}
+	// The shapes no prefix describes are kept beside the matcher: maskers by where they run, and the URL forms as one alternation.
+	var tokens, values []Shape
+	var forms []string
+	for i, shape := range declared {
+		switch {
+		case shape.Mask != nil:
+			if shape.Loose {
+				values = append(values, shape)
+			} else {
+				tokens = append(tokens, shape)
+			}
+		case shape.Address != "":
+			if undeclared[i] = addressable(shape.Address); undeclared[i] == "" && !slices.Contains(forms, shape.Address) {
+				forms = append(forms, shape.Address)
+			}
+		default:
+			if undeclared[i] = joinable(shape.Expr); undeclared[i] == "" {
+				take(shape)
+			}
+		}
+	}
+	prefixed := func(shape Shape) bool { return shape.Mask == nil && shape.Address == "" }
+	if _, err := buildPrefixes(base, 0, heads); err != nil {
+		// The declared shapes do not compile together: each is tried beside the ones before it, so one bad shape costs only itself.
+		base, heads = slices.Clone(prefixPatterns), nil
+		for i, shape := range declared {
+			if undeclared[i] != "" || !prefixed(shape) {
+				continue
+			}
+			kept, keptHeads := slices.Clone(base), slices.Clone(heads)
+			take(shape)
+			if _, err := buildPrefixes(base, 0, heads); err != nil {
+				undeclared[i] = "Failed to compile alongside existing patterns: " + err.Error() + "."
+				base, heads = kept, keptHeads
+			}
+		}
+	}
+	patterns := slices.Clone(base)
 	for i, expr := range added {
 		if refused[i] = joinable(expr); refused[i] == "" && !slices.Contains(patterns, expr) {
 			patterns = append(patterns, expr)
 		}
 	}
-	p, err := buildPrefixes(patterns, len(patterns)-len(prefixPatterns))
+	p, err := buildPrefixes(patterns, len(patterns)-len(base), heads)
 	if err != nil {
 		// Combined compilation failed; validate each added pattern incrementally so one bad pattern does not block others.
-		patterns = slices.Clone(prefixPatterns)
+		patterns = slices.Clone(base)
 		for i, expr := range added {
 			if refused[i] != "" || slices.Contains(patterns, expr) {
 				continue
 			}
 			with := append(slices.Clone(patterns), expr)
-			if _, err := buildPrefixes(with, len(with)-len(prefixPatterns)); err != nil {
+			if _, err := buildPrefixes(with, len(with)-len(base), heads); err != nil {
 				refused[i] = "Failed to compile alongside existing patterns: " + err.Error() + "."
 				continue
 			}
 			patterns = with
 		}
-		if p, err = buildPrefixes(patterns, len(patterns)-len(prefixPatterns)); err != nil {
-			p = carriedMatcher
+		if p, err = buildPrefixes(patterns, len(patterns)-len(base), heads); err != nil {
+			if p, err = buildPrefixes(base, 0, heads); err != nil {
+				p = carriedMatcher
+			}
 		}
 	}
-	inForceMatcher.Store(p)
-	return refused
+	// The matcher in force is a copy, so the built-in one stays as it is.
+	held := *p
+	held.tokens, held.values = tokens, values
+	for _, shape := range slices.Concat(tokens, values) {
+		held.opens = append(held.opens, shape.Opens...)
+		if shape.Begins != nil {
+			held.begins = append(held.begins, shape.Begins)
+		}
+	}
+	if len(forms) > 0 {
+		if held.addresses, err = regexp2.Compile(pyCase(strings.Join(forms, "|")), regexp2.IgnoreCase); err != nil {
+			// Forms that each compile do not compile together: none is in force, and each is listed as refused.
+			held.addresses = nil
+			for i, shape := range declared {
+				if shape.Address != "" && undeclared[i] == "" {
+					undeclared[i] = "Failed to compile alongside the other addresses: " + err.Error() + "."
+				}
+			}
+		}
+	}
+	inForceMatcher.Store(&held)
+	return undeclared, refused
+}
+
+// addressable validates a declared URL form: it compiles the way the forms are matched, and has exactly the two groups the mask
+// reads, the part that stays and the secret.
+func addressable(expr string) string {
+	alone, err := regexp2.Compile(pyCase(expr), regexp2.IgnoreCase)
+	if err != nil {
+		return "Invalid regular expression: " + err.Error() + "."
+	}
+	if groups := len(alone.GetGroupNumbers()) - 1; groups != 2 {
+		return fmt.Sprintf("Has %d groups; an address has two, the part that stays readable and the secret.", groups)
+	}
+	return ""
+}
+
+// shaped runs the declared maskers of one stage over text.
+func (p *prefixes) shaped(maskers []Shape, text string, with func(string) string) string {
+	for _, shape := range maskers {
+		text = shape.Mask(text, with)
+	}
+	return text
+}
+
+// addressed masks the secret of every declared URL form in text, keeping the part of the address that names where it goes.
+func (p *prefixes) addressed(text string, with func(string) string) string {
+	if p.addresses == nil {
+		return text
+	}
+	return sub(p.addresses, text, func(m *regexp2.Match) string {
+		for i := 1; i+1 < m.GroupCount(); i += 2 {
+			if kept := nth(m, i); kept != "" {
+				return kept + with(nth(m, i+1))
+			}
+		}
+		return m.String()
+	})
+}
+
+// Replace returns text with each match of re replaced by with(match), for a declared Mask. A match that with returns unchanged
+// stays as it is.
+func Replace(re *regexp2.Regexp, text string, with func(m *regexp2.Match) string) string {
+	return sub(re, text, with)
 }
 
 // Sentinel group appended after a pattern to verify it does not leave an unclosed class, comment, or free-spacing mode.
@@ -176,9 +320,10 @@ func joinable(expr string) string {
 	return ""
 }
 
-// buildPrefixes compiles all prefix matcher variants from built-in patterns followed by added extension patterns.
-func buildPrefixes(patterns []string, added int) (*prefixes, error) {
-	p := &prefixes{patterns: patterns, added: added, alone: map[rune][]*regexp2.Regexp{}}
+// buildPrefixes compiles all prefix matcher variants from the built-in and declared patterns followed by added extension patterns.
+// heads are the leading literals of the declared shapes that mask even when glued to a longer name.
+func buildPrefixes(patterns []string, added int, heads []string) (*prefixes, error) {
+	p := &prefixes{patterns: patterns, added: added, heads: heads, alone: map[rune][]*regexp2.Regexp{}}
 	carried := len(patterns) - added
 	var branches, strict []string
 	for i, pattern := range patterns {
@@ -451,12 +596,12 @@ func (p *prefixes) token(r []rune) bool {
 }
 
 // gluedIdentifier reports whether a glued match preceded by '-' or '_' should be skipped as a non-opaque identifier
-// (e.g., backup-sk-learn). Google OAuth prefixes always mask even when glued.
-func gluedIdentifier(s []rune, start int, token string) bool {
+// (e.g., backup-sk-learn). A shape declared as glued always masks.
+func (p *prefixes) gluedIdentifier(s []rune, start int, token string) bool {
 	if start == 0 || s[start-1] != '-' && s[start-1] != '_' {
 		return false
 	}
-	return !slices.ContainsFunc(oauthHeads, func(head string) bool { return strings.HasPrefix(token, head) }) && !opaqueRun(token)
+	return !slices.ContainsFunc(p.heads, func(head string) bool { return strings.HasPrefix(token, head) }) && !opaqueRun(token)
 }
 
 // opaqueRun reports whether token contains a >=16-char alphanumeric run mixing at least two character classes.
@@ -485,7 +630,7 @@ func opaqueRun(token string) bool {
 	return false
 }
 
-// prefixPass masks vendor tokens (both noise-split and contiguous/opaque-glued) using with.
+// prefixPass masks prefixed tokens (both noise-split and contiguous/opaque-glued) using with.
 func prefixPass(text string, with func(string) string) string {
 	p := inForce()
 	if !p.has(text) {

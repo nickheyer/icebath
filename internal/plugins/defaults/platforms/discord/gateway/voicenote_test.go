@@ -223,7 +223,7 @@ func TestVoiceMessages(t *testing.T) {
 	if made = api.taken(); len(made) != 1 || strings.Contains(made[0]["payload_json"], "8192") || made[0]["files[1]"] != string(data) {
 		t.Errorf("multi-file voice payload sent %d requests", len(made))
 	}
-	if platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) }); platform.VoiceFormat != "ogg" {
+	if platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, nil, nil, nil) }); platform.VoiceFormat != "ogg" {
 		t.Errorf("unexpected platform VoiceFormat %q", platform.VoiceFormat)
 	}
 }

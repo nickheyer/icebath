@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
@@ -166,10 +167,17 @@ type Browser struct {
 	Registry
 	config   *config.Config
 	packages *packages.Packages
+	// Kernel verdict on user namespaces for Chromium's sandbox, kept once a standing answer is known.
+	userns struct {
+		sync.Mutex
+		known, blocked bool
+	}
+	// One-time code requests from the browser vault and the prompts that collect them.
+	codes *Codes
 }
 
 func New(cfg *config.Config, pm *packages.Packages) *Browser {
-	b := &Browser{config: cfg, packages: pm}
+	b := &Browser{config: cfg, packages: pm, codes: newCodes()}
 	b.Registry.host = b
 	browserconfig.Register(cfg, b.options)
 	return b

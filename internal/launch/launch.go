@@ -172,6 +172,8 @@ type Launch struct {
 	config *config.Config
 	// cleaning is true once shutdown cleanup starts, transferring watchdog responsibility.
 	cleaning atomic.Bool
+	// backstop returns when another watchdog has ended the process at the latest after a stop begins, nil when none guards it.
+	backstop atomic.Pointer[func() time.Duration]
 }
 
 func New(cfg *config.Config) *Launch {
@@ -190,9 +192,20 @@ func (l *Launch) Cleaning(kill func()) {
 	l.watchdog(l.config.GetDuration(launchconfig.ExitWatchdog), false, kill)
 }
 
+// Backstopped makes the exit watchdog wait at least as long as backstop returns, so it never cuts short a watchdog that records why a
+// stop hung, such as a server's shutdown watchdog.
+func (l *Launch) Backstopped(backstop func() time.Duration) {
+	l.backstop.Store(&backstop)
+}
+
+// watchdog ends the process after after unless it is zero: a stop whose cleanup step is wedged still exits. A signal-armed watchdog
+// yields to the one cleanup arms, and neither fires before the backstop handed over by Backstopped.
 func (l *Launch) watchdog(after time.Duration, signaled bool, kill func()) {
 	if after <= 0 {
 		return
+	}
+	if backstop := l.backstop.Load(); backstop != nil {
+		after = max(after, (*backstop)())
 	}
 	time.AfterFunc(after, func() {
 		if signaled && l.cleaning.Load() {

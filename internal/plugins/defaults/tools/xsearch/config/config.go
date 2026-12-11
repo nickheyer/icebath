@@ -9,3 +9,6 @@ const (
 	Retries         = Key + ".retries"
 	TimeoutSeconds  = Key + ".timeout_seconds"
 )
+
+// Lender is the provider kind whose credential X search borrows.
+const Lender = "xai"

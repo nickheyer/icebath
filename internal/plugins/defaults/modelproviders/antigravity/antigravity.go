@@ -2,12 +2,14 @@ package antigravity
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
+	antigravityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/credentials"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/provider"
 )
 
 func Register(registries *plugins.Registries) {
+	antigravityconfig.Register(registries.Config)
 	provider.Register(registries.Provider)
 	credentials.Register(registries.Credentials)
 	models.Register(registries.Models)

@@ -28,6 +28,11 @@ const (
 	ReferencesServiceCompleteProcedure = "/icebath.references.v1.ReferencesService/Complete"
 	// ReferencesServicePrefixesProcedure is the procedure name of the ReferencesService's Prefixes RPC.
 	ReferencesServicePrefixesProcedure = "/icebath.references.v1.ReferencesService/Prefixes"
+	// ReferencesServicePullRequestProcedure is the procedure name of the ReferencesService's
+	// PullRequest RPC.
+	ReferencesServicePullRequestProcedure = "/icebath.references.v1.ReferencesService/PullRequest"
+	// ReferencesServiceIssueProcedure is the procedure name of the ReferencesService's Issue RPC.
+	ReferencesServiceIssueProcedure = "/icebath.references.v1.ReferencesService/Issue"
 )
 
 var (
@@ -45,6 +50,20 @@ var (
 			Procedure:  ReferencesServicePrefixesProcedure,
 		}
 	})
+	referencesServicePullRequestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("PullRequest"),
+			Procedure:  ReferencesServicePullRequestProcedure,
+		}
+	})
+	referencesServiceIssueSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_references_v1_references_proto.Services().ByName("ReferencesService").Methods().ByName("Issue"),
+			Procedure:  ReferencesServiceIssueProcedure,
+		}
+	})
 )
 
 // ReferencesServiceClient is a client for the icebath.references.v1.ReferencesService service.
@@ -53,6 +72,10 @@ type ReferencesServiceClient interface {
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
 	// Lists supported @-reference prefixes for a profile in display order along with descriptions.
 	Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error)
+	// Previews a GitHub pull request for a link card: title, state, branches, author, change counts and a short excerpt.
+	PullRequest(context.Context, *v1.PullRequestRequest) (*v1.PullRequestResponse, error)
+	// Previews a Linear issue for a link card: title, state, priority, team, assignee, labels and a short excerpt.
+	Issue(context.Context, *v1.IssueRequest) (*v1.IssueResponse, error)
 }
 
 // NewReferencesServiceClient constructs a client for the icebath.references.v1.ReferencesService
@@ -68,6 +91,10 @@ type ReferencesServiceHandler interface {
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
 	// Lists supported @-reference prefixes for a profile in display order along with descriptions.
 	Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error)
+	// Previews a GitHub pull request for a link card: title, state, branches, author, change counts and a short excerpt.
+	PullRequest(context.Context, *v1.PullRequestRequest) (*v1.PullRequestResponse, error)
+	// Previews a Linear issue for a link card: title, state, priority, team, assignee, labels and a short excerpt.
+	Issue(context.Context, *v1.IssueRequest) (*v1.IssueResponse, error)
 }
 
 // RegisterReferencesServiceHandler registers svc as the icebath.references.v1.ReferencesService
@@ -77,6 +104,8 @@ func RegisterReferencesServiceHandler(server *connect.Server, svc ReferencesServ
 	server.Register(
 		connect.Method{Spec: referencesServiceCompleteSpec(), Handler: adapter.complete},
 		connect.Method{Spec: referencesServicePrefixesSpec(), Handler: adapter.prefixes},
+		connect.Method{Spec: referencesServicePullRequestSpec(), Handler: adapter.pullRequest},
+		connect.Method{Spec: referencesServiceIssueSpec(), Handler: adapter.issue},
 	)
 }
 
@@ -89,6 +118,14 @@ func (UnimplementedReferencesServiceHandler) Complete(context.Context, *v1.Compl
 
 func (UnimplementedReferencesServiceHandler) Prefixes(context.Context, *v1.PrefixesRequest) (*v1.PrefixesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.references.v1.ReferencesService.Prefixes is not implemented")
+}
+
+func (UnimplementedReferencesServiceHandler) PullRequest(context.Context, *v1.PullRequestRequest) (*v1.PullRequestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.references.v1.ReferencesService.PullRequest is not implemented")
+}
+
+func (UnimplementedReferencesServiceHandler) Issue(context.Context, *v1.IssueRequest) (*v1.IssueResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.references.v1.ReferencesService.Issue is not implemented")
 }
 
 type referencesServiceClient struct {
@@ -106,6 +143,22 @@ func (c *referencesServiceClient) Complete(ctx context.Context, req *v1.Complete
 func (c *referencesServiceClient) Prefixes(ctx context.Context, req *v1.PrefixesRequest) (*v1.PrefixesResponse, error) {
 	var res v1.PrefixesResponse
 	if err := c.client.CallUnary(ctx, referencesServicePrefixesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *referencesServiceClient) PullRequest(ctx context.Context, req *v1.PullRequestRequest) (*v1.PullRequestResponse, error) {
+	var res v1.PullRequestResponse
+	if err := c.client.CallUnary(ctx, referencesServicePullRequestSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *referencesServiceClient) Issue(ctx context.Context, req *v1.IssueRequest) (*v1.IssueResponse, error) {
+	var res v1.IssueResponse
+	if err := c.client.CallUnary(ctx, referencesServiceIssueSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -131,6 +184,30 @@ func (h referencesServiceHandler) prefixes(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.Prefixes(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h referencesServiceHandler) pullRequest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PullRequestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PullRequest(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h referencesServiceHandler) issue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.IssueRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Issue(ctx, &req)
 	if err != nil {
 		return err
 	}

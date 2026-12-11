@@ -2,6 +2,7 @@ package tools
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -182,7 +183,9 @@ func place(group Group) int {
 
 // Turned reports the result of enabling or disabling tools or groups for a profile.
 type Turned struct {
-	Tools     []Def
+	Tools []Def
+	// Words a Targeter registrant turned on or off while their tools are not listed, such as "server:tool" on a stopped MCP server.
+	Targeted  []string
 	Unknown   []string
 	Elsewhere []string
 	Said      string
@@ -200,12 +203,13 @@ func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error
 	}
 	var out Turned
 	var names []string
+	var failures []error
 	for _, word := range words {
 		found := false
 		for _, def := range defs {
 			group := titles[def.Toolset]
 			if !strings.EqualFold(word, def.Name) && !strings.EqualFold(word, def.Label()) && !strings.EqualFold(word, def.Toolset) &&
-				!strings.EqualFold(word, group) {
+				!strings.EqualFold(word, group) && !serverTool(word, def) {
 				continue
 			}
 			found = true
@@ -220,7 +224,17 @@ func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error
 			}
 			names, out.Tools = append(names, def.Name), append(out.Tools, def)
 		}
-		if !found {
+		if found {
+			continue
+		}
+		// A tool that is not listed (an MCP server that is not connected) may still be addressed by the registrant that owns it.
+		handled, err := t.root().target(cfg, word, on)
+		switch {
+		case err != nil:
+			failures = append(failures, err)
+		case handled:
+			out.Targeted = append(out.Targeted, word)
+		default:
 			out.Unknown = append(out.Unknown, word)
 		}
 	}
@@ -230,11 +244,53 @@ func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error
 			disabled = append(disabled, names...)
 		}
 		if err := Keep(cfg, disabled); err != nil {
-			return out, err
+			failures = append(failures, err)
 		}
 	}
 	out.Said = said(out, on)
-	return out, nil
+	return out, errors.Join(failures...)
+}
+
+// target asks the Targeter registrants, nested registries included, to turn word on or off, reporting whether one of them owns it.
+func (r *Registry) target(cfg *config.Config, word string, on bool) (bool, error) {
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			if handled, err := nested.target(cfg, word, on); handled || err != nil {
+				return handled, err
+			}
+			continue
+		}
+		if targeter, ok := registrant.(Targeter); ok {
+			if handled, err := targeter.Target(cfg, word, on); handled || err != nil {
+				return handled, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// serverTool reports whether word addresses def as "server:tool", the MCP server name followed by the tool's name on that server.
+func serverTool(word string, def Def) bool {
+	server, tool, ok := strings.Cut(word, ":")
+	if !ok || def.MCP == "" || !strings.EqualFold(server, def.MCP) || tool == "" {
+		return false
+	}
+	name := strings.ToLower(def.Name)
+	tool = strings.ToLower(tool)
+	return name == tool || strings.HasSuffix(name, "__"+tool)
+}
+
+// Weights returns the estimated tokens each tool's definition adds to a request for the profile in cfg, keyed by tool name.
+func (t *Tools) Weights(cfg *config.Config) map[string]int {
+	defs := t.Of(cfg)
+	env := &Env{Config: cfg}
+	weights := make(map[string]int, len(defs))
+	for _, def := range defs {
+		if def.Schema != nil {
+			weights[def.Name] = env.tokens("", Definitions([]Def{def}, env))
+		}
+	}
+	return weights
 }
 
 // said formats a user-facing summary of a Turn result.
@@ -261,6 +317,9 @@ func said(out Turned, on bool) string {
 		parts = append(parts, "Tools from "+out.Elsewhere[0]+" are managed on that server's settings page.")
 	default:
 		parts = append(parts, "Tools from "+strs.And(out.Elsewhere)+" are managed on their server settings pages.")
+	}
+	if len(out.Targeted) > 0 {
+		parts = append(parts, "Turned "+state+" "+strs.And(out.Targeted)+", which applies when its server connects.")
 	}
 	if len(out.Unknown) > 0 {
 		parts = append(parts, "Unknown tool or group: "+strs.Or(out.Unknown)+".")

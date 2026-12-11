@@ -29,6 +29,12 @@ func routes() []config.Option {
 }
 
 func Register(cfg *config.Config) {
+	// The browser profile that holds the Meet sign-in, and what the client secret and tokens of a Google sign-in look like.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "meet/browser"}},
+		Shapes: []config.CredentialShape{
+			{Pattern: `GOCSPX-[A-Za-z0-9_-]{8,}`, Glued: true}, {Pattern: `ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}`, Glued: true},
+			{Pattern: `1//0[A-Za-z0-9_-]{20,}`, Glued: true},
+		}})
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Google Meet",

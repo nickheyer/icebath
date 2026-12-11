@@ -1,17 +1,22 @@
 package doctor
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/profile/home"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -31,7 +36,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "profile.folder", Title: "Profile folder", Area: doctor.AreaStorage, Order: 1, Run: folder},
 		{Name: "profile.access", Title: "Access to icebath folder", Area: doctor.AreaStorage, Order: 2, Limit: accessLimit, Run: access},
-		{Name: "profile.others", Title: "Other profiles", Area: doctor.AreaProfiles, Order: 10, Run: others},
+		{Name: "profile.others", Title: "Other profiles", Area: doctor.AreaProfiles, Order: 10, Run: c.others},
 		{Name: "profile.image", Title: "Container image startup", Area: doctor.AreaSystem, Order: 30, Run: c.image},
 	}
 }
@@ -138,7 +143,67 @@ func folder(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	probe.Close()
 	os.Remove(probe.Name())
 	out := []doctor.Finding{{Status: doctor.Good, Text: "The profile folder is writable", Detail: dir}}
+	out = append(out, persona(dir)...)
+	out = append(out, memories(cfg)...)
 	return append(out, homeFindings(ctx, cfg)...), nil
+}
+
+// persona reports whether SOUL.md gives the profile a persona, and offers to write the starter persona when it is missing.
+func persona(dir string) []doctor.Finding {
+	path := filepath.Join(dir, "SOUL.md")
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return []doctor.Finding{{Status: doctor.Warn, Text: "SOUL.md is missing", Detail: path, Key: "soul",
+			Fix: "Create SOUL.md in the profile folder to give the agent a persona, or run repair to write the starter persona.",
+			Repair: func(context.Context) (string, error) {
+				if fsx.Lexists(path) {
+					return "SOUL.md already exists.", nil
+				}
+				if err := fsx.Write(path, []byte(profile.StarterSoul), 0o644); err != nil {
+					return "", err
+				}
+				return "Wrote the starter persona to SOUL.md.", nil
+			}}}
+	case err != nil:
+		return []doctor.Finding{{Status: doctor.Warn, Text: "SOUL.md cannot be read", Detail: doctor.Said(err), Key: "soul",
+			Fix: "Grant the user running icebath read permission on " + path + "."}}
+	}
+	for line := range strings.Lines(strings.TrimPrefix(string(data), "\ufeff")) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "<!--") && !strings.HasPrefix(line, "-->") {
+			return []doctor.Finding{{Status: doctor.Good, Text: "SOUL.md sets a persona", Detail: path, Key: "soul"}}
+		}
+	}
+	return []doctor.Finding{{Status: doctor.Note, Text: "SOUL.md holds only headings and comments", Detail: path, Key: "soul",
+		Fix: "Describe in SOUL.md how the agent should communicate, or the agent uses no persona."}}
+}
+
+// memories reports the size of each built-in memory file the profile's settings turn on.
+func memories(cfg *config.Config) []doctor.Finding {
+	store := memory.StoreOf(cfg)
+	on := store.On()
+	if len(on) == 0 {
+		return []doctor.Finding{{Status: doctor.Note, Text: "Built-in memory files are off", Key: "memory"}}
+	}
+	var out []doctor.Finding
+	for _, target := range on {
+		path := store.Path(target)
+		name := filepath.Base(path)
+		data, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + " is not written yet", Key: "memory:" + target,
+				Detail: "The agent writes it when it first saves a memory"})
+		case err != nil:
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " cannot be read", Detail: doctor.Said(err), Key: "memory:" + target,
+				Fix: "Grant the user running icebath read permission on " + path + "."})
+		default:
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: name + " holds " +
+				strs.Count(utf8.RuneCount(bytes.TrimSpace(data)), "character"), Detail: path, Key: "memory:" + target})
+		}
+	}
+	return out
 }
 
 // unsettledMost caps the number of folders with mismatched permissions listed by the check.
@@ -235,8 +300,8 @@ func homeFindings(ctx context.Context, cfg *config.Config) []doctor.Finding {
 	return out
 }
 
-// others verifies that every other profile's settings and keys can be loaded.
-func others(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+// others verifies that every other profile's settings and keys can be loaded, and finds shell commands left by deleted profiles.
+func (c checks) others(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	names, err := profile.Names(cfg)
 	if err != nil {
 		return nil, err
@@ -256,6 +321,26 @@ func others(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	}
 	if fine > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(fine, "other profile", "loads", "load") + " cleanly"})
+	}
+	aliases, _, _, err := c.profiles.ShellAliases()
+	if err != nil {
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The shell command folder cannot be read", Detail: doctor.Said(err),
+			Key: "aliases", Fix: "Grant the user running icebath read permission on the shell command folder."})
+	}
+	for _, alias := range aliases {
+		if !alias.Orphan {
+			continue
+		}
+		path, name := alias.Path, alias.Alias
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Shell command " + name + " opens profile " + alias.Profile +
+			", which no longer exists", Detail: path, Key: "orphan:" + name, Fix: "Run repair to remove the shell command, or create " +
+			"profile " + alias.Profile + " again.",
+			Repair: func(context.Context) (string, error) {
+				if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return "", err
+				}
+				return "Removed the shell command " + name + ".", nil
+			}})
 	}
 	return out, nil
 }

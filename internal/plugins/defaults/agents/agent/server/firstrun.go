@@ -88,7 +88,8 @@ const contactOffer = "[System note: This is the user's very first message ever. 
 // firstContact returns the onboarding system note for the install's very first user message, or empty for subsequent or automated messages.
 func (a *Agent) firstContact(ctx context.Context, store sessions.Store, r *run, q queued, session *sessionsv1.Session,
 	history []*sessionsv1.Message) string {
-	if len(history) > 0 || q.text == "" || q.notice || q.auto || q.hidden || r.subagent() != nil || r.oneshot || r.finite.Load() {
+	// A message an integration sent is nobody's first contact.
+	if len(history) > 0 || q.text == "" || q.notice || q.auto || q.hidden || q.waiting || r.subagent() != nil || r.oneshot || r.finite.Load() {
 		return ""
 	}
 	if chat := session.GetPeer().GetChatType(); chat != "" && chat != gateway.Direct {

@@ -334,7 +334,7 @@ func takes(hook *webhooksv1.Hook) string {
 func state(hook *webhooksv1.Hook, t theme.Theme) string {
 	switch {
 	case hook.GetProblem() != "":
-		return render.Bad("Unreadable", t)
+		return render.Bad("Invalid", t)
 	case !hook.GetEnabled():
 		return render.Dim("Off", t)
 	case hook.GetUnsigned():
@@ -369,13 +369,16 @@ func (p *page) detail(r row) []string {
 		}
 		lines := []string{r.hook.GetUrl(), render.Dim(facts, t)}
 		if problem := r.hook.GetProblem(); problem != "" {
-			lines = append(lines, render.Bad("Events are rejected until settings are valid: "+problem, t))
+			lines = append(lines, render.Bad("Events are rejected until this is fixed: "+problem, t))
 		}
 		if r.hook.GetDeclared() {
 			lines = append(lines, render.Dim("Declared in settings at "+r.hook.GetSetting()+".", t))
 		}
 		if managed := r.hook.GetManaged(); managed != "" {
 			lines = append(lines, render.Dim(managed, t))
+		}
+		if agent := r.hook.GetAgent(); agent != "" {
+			lines = append(lines, render.Warm("Made by the agent in session "+agent+". The agent may change, test, or remove it.", t))
 		}
 		if r.hook.GetDescription() != "" {
 			lines = append(lines, r.hook.GetDescription())
@@ -649,6 +652,8 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 			Adding: "Add a folder", Help: "Folders where runs may write."},
 		{ID: "deliver_only", Label: "Relay", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetDeliverOnly()), More: true,
 			Help: "Deliver the prompt directly, without running the agent."},
+		{ID: "mirror", Label: "Mirror to chat", Kind: cards.FieldBool, Value: strconv.FormatBool(hook.GetMirror()), More: true,
+			Help: "Also add each delivered message to the receiving chat's history, so a reply there continues from it."},
 		{ID: "cron_job", Label: "Job", Kind: cards.FieldChoice, Value: hook.GetCronJob(), Choices: p.jobChoices(hook.GetCronJob()), Unset: true,
 			More: true,
 			Help: "Pass each event to this scheduled job instead of starting a separate run."},
@@ -666,7 +671,12 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 			More: true, Adding: "Add a toolset", Help: "The only toolsets runs may use."},
 	}...)
 	if posted {
-		fields = append(fields, cards.Field{ID: "scheme", Label: "Signature", Kind: cards.FieldChoice, Value: cmp.Or(hook.GetScheme(), "auto"),
+		// New webhooks default to timestamped generic signatures; an existing webhook keeps the scheme it has.
+		scheme := cmp.Or(hook.GetScheme(), "auto")
+		if creating {
+			scheme = cmp.Or(hook.GetScheme(), "generic")
+		}
+		fields = append(fields, cards.Field{ID: "scheme", Label: "Signature", Kind: cards.FieldChoice, Value: scheme,
 			Choices: p.schemeChoices(), More: true,
 			Help: "How the sender signs each event. Any accepts all schemes; a specific scheme requires that scheme. " +
 				"For custom senders, use Generic (see How to sign for header details)."},
@@ -700,6 +710,8 @@ func (p *page) form(hook *webhooksv1.Hook, kindName string, skills, toolsets []c
 			if problem != "" {
 				return p.hub.Fail(problem)
 			}
+			// Carry the loaded revision so the save is refused if someone changed the webhook since it was opened.
+			changed.Revision = hook.GetRevision()
 			return p.save(f, changed, hook.GetName(), strings.TrimSpace(values["secret"]))
 		},
 	})
@@ -743,9 +755,9 @@ func made(values map[string]string, kind string) (*webhooksv1.Hook, string) {
 	}
 	hook := &webhooksv1.Hook{Name: value("name"), Description: value("description"), Events: cards.ItemsOf(value("events")),
 		Prompt: value("prompt"), Deliver: value("deliver"), Enabled: value("enabled") == "true", Skills: cards.ItemsOf(value("skills")),
-		DeliverOnly: value("deliver_only") == "true", CronJob: value("cron_job"), Script: value("script"), Filters: value("filters"),
-		CoalesceKey: value("coalesce_key"), CoalesceWindow: window, CoalesceMaxWait: longest, Unsigned: value("unsigned") == "true",
-		Kind: kind, Resources: cards.ItemsOf(value("resources")), Changes: cards.ItemsOf(value("changes")),
+		DeliverOnly: value("deliver_only") == "true", Mirror: value("mirror") == "true", CronJob: value("cron_job"), Script: value("script"),
+		Filters: value("filters"), CoalesceKey: value("coalesce_key"), CoalesceWindow: window, CoalesceMaxWait: longest,
+		Unsigned: value("unsigned") == "true", Kind: kind, Resources: cards.ItemsOf(value("resources")), Changes: cards.ItemsOf(value("changes")),
 		ResourceData: value("resource_data") == "true", Scheme: value("scheme"), Writable: cards.ItemsOf(value("writable"))}
 	if hook.Unsigned {
 		hook.Scheme = ""
@@ -764,7 +776,8 @@ func made(values map[string]string, kind string) (*webhooksv1.Hook, string) {
 func (p *page) save(form *cards.Form, hook *webhooksv1.Hook, original, secret string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return send(p.hub, form, func() (*webhooksv1.SaveResponse, error) {
-		return p.service.Save(p.kit.Env.Ctx, &webhooksv1.SaveRequest{Profile: p.profile, Original: original, Hook: hook, Secret: secret})
+		return p.service.Save(p.kit.Env.Ctx, &webhooksv1.SaveRequest{Profile: p.profile, Original: original, Hook: hook, Secret: secret,
+			Revision: hook.GetRevision()})
 	}, func(saved *webhooksv1.SaveResponse) tea.Cmd {
 		cmds := []tea.Cmd{p.hub.PopTo(p.list), p.load(nil)}
 		if saved.GetSecret() != "" {

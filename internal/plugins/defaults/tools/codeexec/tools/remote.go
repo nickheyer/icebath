@@ -121,7 +121,10 @@ func shipLaunch(ctx context.Context, call *tools.Call, env terminal.Environment,
 	}
 	var lines strings.Builder
 	for _, kv := range pairs {
-		lines.WriteString(kv[0] + "=" + strs.Quote(kv[1]) + "\n")
+		lines.WriteString(kv[0])
+		lines.WriteByte('=')
+		lines.WriteString(strs.Quote(kv[1]))
+		lines.WriteByte('\n')
 	}
 	if err := ship(ctx, env, dir+"/"+name, lines.String(), false); err != nil {
 		return "", err
@@ -349,7 +352,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	if got.Stderr != "" || got.Traceback != "" {
 		output = withStderr(output, got.Stderr+got.Traceback)
 	}
-	res.Output, res.stdout = r.truncate(cfg, call.Env, clean(cfg, output))
+	res.Output, res.stdout = r.truncate(ctx, cfg, call.Env, clean(cfg, output))
 	res.Duration = rounded(time.Since(start).Seconds())
 	switch status {
 	case "timeout", "interrupted", "protocol-error", "no-result":
@@ -386,6 +389,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 		info.Note = "The previous remote kernel was gone (transport drop, container restart, or idle self-exit). State from earlier calls was lost " +
 			"and a fresh kernel was started."
 	}
+	res.Warning = joined(res.Warning, staleWarning(cfg, got.Stale))
 	if trace := strings.TrimSpace(got.Traceback); status == "error" && trace != "" {
 		lines := strings.Split(trace, "\n")
 		res.Error = clean(cfg, lines[len(lines)-1])
@@ -485,7 +489,7 @@ func (r *registrant) script(ctx context.Context, call *tools.Call, lease *termin
 		status = "interrupted"
 	}
 	out := &result{Status: status, ExitCode: res.Code, ToolCallsMade: b.count(), ToolErrors: b.failures(0)}
-	out.Output, out.stdout = r.truncate(cfg, call.Env, clean(cfg, res.Output))
+	out.Output, out.stdout = r.truncate(ctx, cfg, call.Env, clean(cfg, res.Output))
 	out.Duration = rounded(time.Since(start).Seconds())
 	switch {
 	case status == "timeout":

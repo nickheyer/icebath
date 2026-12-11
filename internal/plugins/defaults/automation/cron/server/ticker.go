@@ -41,6 +41,7 @@ func (s *Scheduler) ticking(ctx context.Context) {
 			timer, next = t.C, time.Now().Add(wait)
 		}
 		s.pulse.planned(next)
+		s.planned(next)
 		select {
 		case <-ctx.Done():
 		case <-s.wake:
@@ -97,11 +98,24 @@ func (s *Scheduler) idle(failures int) time.Duration {
 			return period
 		}
 		holds := s.Holds(cfg)
+		// Due runs of an unwritable store wait for its next probe instead of waking the loop every second (health.go).
+		probe := s.probeAt(cfg)
 		for _, job := range jobs {
-			if at := lookAt(cfg, store, holds, job, now, !clock.Inside); !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
+			if !s.dispatchable(job) {
+				continue
+			}
+			at := lookAt(cfg, store, holds, job, now, !clock.Inside)
+			if !probe.IsZero() && !at.IsZero() && at.Before(probe) {
+				at = probe
+			}
+			if !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
 				earliest = at
 			}
 		}
+	}
+	// An open dispatch hold is stamped at least every holdSlack so a restart can tell how long it lasted (dispatch.go).
+	if s.holds() {
+		capped, period = true, min(period, holdSlack)
 	}
 	switch {
 	case earliest.IsZero() && !capped:
@@ -116,13 +130,36 @@ func (s *Scheduler) idle(failures int) time.Duration {
 	return wait
 }
 
-// lookAt returns when job next requires scheduler attention, or zero if none is needed.
+// lookAt returns when job next requires scheduler attention, or zero if none is needed. A run-now queued behind a run that ended needs it
+// at once, or when a provider limit delaying the job lifts (extra.go).
 func lookAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside bool) time.Time {
+	at := scheduledAt(cfg, store, holds, job, now, outside)
+	if !job.Queued.IsZero() && !store.busy(job.ID) {
+		queued := now
+		if hold := holdOf(holds, cfg, job, now); hold != nil {
+			queued = hold.Until
+		}
+		if at.IsZero() || queued.Before(at) {
+			at = queued
+		}
+	}
+	return at
+}
+
+// scheduledAt returns when job's schedule, pause, or retention next requires scheduler attention, or zero if none is needed.
+func scheduledAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside bool) time.Time {
 	switch {
 	case job.State == Paused:
 		return job.ResumeAt
 	case job.State == Completed && !job.LastRunAt.IsZero():
-		return job.LastRunAt.Add(cfg.GetDuration(cronconfig.Retention))
+		// A zero retention keeps finished jobs, so they never need attention.
+		if retention := cfg.GetDuration(cronconfig.Retention); retention > 0 {
+			return job.LastRunAt.Add(retention)
+		}
+		return time.Time{}
+	case job.Runnable() && job.Schedule.Recurring() && job.NextRunAt.IsZero() && !store.busy(job.ID), offZone(job, zone(cfg)):
+		// A recurring job without a next run, or with one computed in a time zone it no longer follows, is put right at once (due).
+		return now
 	case !job.Runnable() || job.NextRunAt.IsZero():
 		return time.Time{}
 	}

@@ -85,7 +85,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	if err != nil {
 		return nil, err
 	}
-	env, err := uvBase(h.spawned(cfg))
+	env, err := uvBase(h.spawned(cfg), python)
 	if err != nil {
 		return nil, err
 	}
@@ -191,13 +191,13 @@ func (h *Packages) resetExtra(name string) (bool, error) {
 // extraProject generates a temporary pyproject.toml for multi-platform uv lock.
 func extraProject(name, short string, e *Extra, environments []releaseEnvironment) string {
 	var b strings.Builder
-	b.WriteString("[project]\nname = " + tomlQuote("icebath-extra-"+name) + "\nversion = \"0\"\nrequires-python = " + tomlQuote("=="+short+".*") + "\ndependencies = [\n")
+	fmt.Fprintf(&b, "[project]\nname = %s\nversion = \"0\"\nrequires-python = %s\ndependencies = [\n", tomlQuote("icebath-extra-"+name), tomlQuote("=="+short+".*"))
 	for _, req := range e.Requires {
-		b.WriteString("  " + tomlQuote(req) + ",\n")
+		fmt.Fprintf(&b, "  %s,\n", tomlQuote(req))
 	}
 	b.WriteString("]\n\n[tool.uv]\npackage = false\nenvironments = [\n")
 	for _, env := range environments {
-		b.WriteString("  " + tomlQuote(env.marker) + ",\n")
+		fmt.Fprintf(&b, "  %s,\n", tomlQuote(env.marker))
 	}
 	b.WriteString("]\n")
 	indexes := map[string]string{}
@@ -207,15 +207,15 @@ func extraProject(name, short string, e *Extra, environments []releaseEnvironmen
 	}
 	for i, index := range slices.Sorted(maps.Keys(urls)) {
 		indexes[index] = fmt.Sprintf("extra-index-%d", i)
-		b.WriteString("\n[[tool.uv.index]]\nname = " + tomlQuote(indexes[index]) + "\nurl = " + tomlQuote(index) + "\nexplicit = true\n")
+		fmt.Fprintf(&b, "\n[[tool.uv.index]]\nname = %s\nurl = %s\nexplicit = true\n", tomlQuote(indexes[index]), tomlQuote(index))
 	}
 	if len(e.Sources) > 0 {
 		b.WriteString("\n[tool.uv.sources]\n")
 		for _, pkg := range slices.Sorted(maps.Keys(e.Sources)) {
 			s := e.Sources[pkg]
-			b.WriteString(tomlQuote(pkg) + " = [{ index = " + tomlQuote(indexes[s.Index]))
+			fmt.Fprintf(&b, "%s = [{ index = %s", tomlQuote(pkg), tomlQuote(indexes[s.Index]))
 			if s.Marker != "" {
-				b.WriteString(", marker = " + tomlQuote(s.Marker))
+				fmt.Fprintf(&b, ", marker = %s", tomlQuote(s.Marker))
 			}
 			b.WriteString(" }]\n")
 		}

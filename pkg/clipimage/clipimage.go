@@ -61,13 +61,24 @@ type System struct {
 func Here() System {
 	return System{
 		OS:        runtime.GOOS,
-		WSL:       os.Getenv("WSL_INTEROP") != "" || os.Getenv("WSL_DISTRO_NAME") != "",
+		WSL:       underWSL(),
 		Wayland:   os.Getenv("WAYLAND_DISPLAY") != "",
 		X11:       os.Getenv("DISPLAY") != "",
-		Remote:    os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "",
+		Remote:    Remote(os.Getenv),
 		Contained: proc.Contained(),
 		Termux:    proc.Termux(),
 	}
+}
+
+// underWSL reports whether this process runs under the Windows Subsystem for Linux.
+func underWSL() bool {
+	return os.Getenv("WSL_INTEROP") != "" || os.Getenv("WSL_DISTRO_NAME") != ""
+}
+
+// Remote reports whether getenv describes an SSH session, where the clipboard tools of this machine reach the remote host's
+// clipboard rather than the one in front of the person.
+func Remote(getenv func(string) string) bool {
+	return getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" || getenv("SSH_CLIENT") != ""
 }
 
 // Output stores stdout and exit code from a clipboard helper command.
@@ -97,14 +108,19 @@ func (c *capped) Write(p []byte) (int, error) {
 	return c.Buffer.Write(p)
 }
 
-// Run executes argv as a clean helper process with desktop environment variables.
+// Run executes argv as a clean helper process with desktop environment variables. The program is looked up with Find, so only a
+// copy in a PATH folder nobody else can change ever runs.
 func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error) {
+	program, err := Find(argv[0])
+	if err != nil {
+		return Output{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := proc.Helper(ctx, desktop, argv...)
+	cmd := proc.Helper(ctx, desktop, append([]string{program}, argv[1:]...)...)
 	out := &capped{}
 	cmd.Stdout = out
-	err := cmd.Run()
+	err = cmd.Run()
 	switch exit, exited := errors.AsType[*exec.ExitError](err); {
 	case out.over:
 		return Output{}, fmt.Errorf("%s output exceeds clipboard image size limit", argv[0])
@@ -118,9 +134,9 @@ func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error
 	return Output{Stdout: out.Bytes()}, nil
 }
 
-// Installed reports whether program is available on PATH.
+// Installed reports whether program is available in a PATH folder Find trusts.
 func Installed(program string) bool {
-	_, err := exec.LookPath(program)
+	_, err := Find(program)
 	return err == nil
 }
 
@@ -271,6 +287,88 @@ func Read(ctx context.Context, sys System, run Runner) (Image, error) {
 	return Image{}, ErrNone
 }
 
+// ErrUnread reports a clipboard that holds an image no source could extract.
+var ErrUnread = errors.New("The clipboard holds an image, but it could not be read. Copy the image again or save it to a file and attach the file.")
+
+// Has reports quickly whether the clipboard holds an image, or a copied image file, without extracting it. It asks the same sources
+// Read uses, in the same order.
+func Has(ctx context.Context, sys System, run Runner) bool {
+	for _, source := range Sources(sys) {
+		switch source {
+		case "osascript":
+			info := applescript(ctx, run, "clipboard info", 3*time.Second)
+			if bitmap(info) || strings.Contains(info, "«class furl»") && copiedImage(ctx, run) != "" {
+				return true
+			}
+		case "powershell":
+			if exe := powershellOf(ctx, run); exe != "" && powershellHas(ctx, run, exe, 5*time.Second) {
+				return true
+			}
+		case "powershell.exe":
+			if powershellHas(ctx, run, source, 8*time.Second) {
+				return true
+			}
+		case "wl-paste":
+			if out, err := run(ctx, []string{"wl-paste", "--list-types"}, 3*time.Second); err == nil && out.Code == 0 &&
+				slices.ContainsFunc(strings.Fields(string(out.Stdout)), func(mime string) bool { return strings.HasPrefix(mime, "image/") }) {
+				return true
+			}
+		case "xclip":
+			if out, err := run(ctx, []string{"xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"}, 3*time.Second); err == nil &&
+				out.Code == 0 && Preferred(string(out.Stdout)) != "" {
+				return true
+			}
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+	}
+	return false
+}
+
+// copiedImage returns the path of an image file copied in Finder, or "" when the clipboard does not name one.
+func copiedImage(ctx context.Context, run Runner) string {
+	path := strings.TrimSpace(applescript(ctx, run, "POSIX path of (the clipboard as «class furl»)", 3*time.Second))
+	if !slices.Contains(fileImages, strings.ToLower(filepath.Ext(path))) {
+		return ""
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
+}
+
+// powershellChecks are the PowerShell probes matching powershellScripts: a bitmap through Windows Forms, an image through
+// Get-Clipboard, and a copied image file. Each prints True when it finds one.
+func powershellChecks() []string {
+	quoted := make([]string, len(fileImages))
+	for i, ext := range fileImages {
+		quoted[i] = "'" + ext + "'"
+	}
+	return []string{
+		"Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.Clipboard]::ContainsImage()",
+		"try { $img = Get-Clipboard -Format Image -ErrorAction Stop; if ($null -ne $img) { 'True' } else { 'False' } } catch { 'False' }",
+		"try { $files = Get-Clipboard -Format FileDropList -ErrorAction Stop;" +
+			"$exts = @(" + strings.Join(quoted, ",") + ");" +
+			"$hit = $files | Where-Object { $exts -contains ([System.IO.Path]::GetExtension($_).ToLowerInvariant()) } | Select-Object -First 1;" +
+			"if ($null -ne $hit) { 'True' } else { 'False' } } catch { 'False' }",
+	}
+}
+
+// powershellHas runs the PowerShell probes in order and reports whether one found an image. A missing executable ends the chain.
+func powershellHas(ctx context.Context, run Runner, exe string, limit time.Duration) bool {
+	for _, check := range powershellChecks() {
+		out, err := run(ctx, append(append([]string{exe}, powershellFlags...), "-Command", check), limit)
+		switch {
+		case err != nil && errors.Is(err, exec.ErrNotFound):
+			return false
+		case err == nil && out.Code == 0 && strings.Contains(string(out.Stdout), "True"):
+			return true
+		}
+	}
+	return false
+}
+
 // written reads path and returns its bytes if non-empty.
 func written(path string) []byte {
 	data, err := os.ReadFile(path)
@@ -314,11 +412,8 @@ func osascript(ctx context.Context, run Runner, dir string) []byte {
 		if !strings.Contains(info, "«class furl»") {
 			return nil
 		}
-		path := strings.TrimSpace(applescript(ctx, run, "POSIX path of (the clipboard as «class furl»)", 3*time.Second))
-		if !slices.Contains(fileImages, strings.ToLower(filepath.Ext(path))) {
-			return nil
-		}
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		path := copiedImage(ctx, run)
+		if path == "" {
 			return nil
 		}
 		return written(path)
@@ -495,7 +590,8 @@ func toPNG(data []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// magick converts data to PNG via ImageMagick ("magick" or "convert").
+// magick converts data to PNG via ImageMagick: "magick", or the "convert" of older releases except on windows, where convert.exe is
+// the system's disk format converter.
 func magick(ctx context.Context, run Runner, data []byte) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "icebath-clipboard-")
 	if err != nil {
@@ -506,7 +602,11 @@ func magick(ctx context.Context, run Runner, data []byte) ([]byte, error) {
 	if err := os.WriteFile(in, data, 0o600); err != nil {
 		return nil, err
 	}
-	for _, argv := range [][]string{{"magick", in, "png:" + out}, {"convert", in, "png:" + out}} {
+	tries := [][]string{{"magick", in, "png:" + out}}
+	if runtime.GOOS != "windows" {
+		tries = append(tries, []string{"convert", in, "png:" + out})
+	}
+	for _, argv := range tries {
 		if result, err := run(ctx, argv, 10*time.Second); err == nil && result.Code == 0 {
 			if made := written(out); bytes.HasPrefix(made, signature) {
 				return made, nil

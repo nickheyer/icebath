@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -228,7 +229,8 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 	}
 	var request bytes.Buffer
 	for _, entry := range entries {
-		request.WriteString(entry.sha + "\n")
+		request.WriteString(entry.sha)
+		request.WriteByte('\n')
 	}
 	text, err := archiveOK(ctx, dest, env, 0, request.Bytes(), "cat-file", "--batch")
 	if err != nil {
@@ -652,8 +654,9 @@ type Restored struct {
 	Skipped  []Skipped
 }
 
-// Restore recreates an archived worktree at target (or its original path) with exact file contents and index state.
-func (w *Worktrees) Restore(ctx context.Context, repo, name, target string) (*Restored, error) {
+// Restore recreates an archived worktree at target (or its original path) with exact file contents and index state, recording the
+// repository in cfg's profile so that profile's periodic upkeep keeps its worktrees pruned.
+func (w *Worktrees) Restore(ctx context.Context, cfg *config.Config, repo, name, target string) (*Restored, error) {
 	archive := Find(repo, name)
 	if archive == nil {
 		return nil, &ArchiveError{"No worktree archive named " + name + ". Check /worktree for available archives."}
@@ -710,6 +713,7 @@ func (w *Worktrees) Restore(ctx context.Context, repo, name, target string) (*Re
 	if _, err := archiveRun(steps, dest, tree, 0, nil, "update-index", "-q", "--refresh"); err != nil {
 		return nil, err
 	}
+	w.Remember(cfg, repo)
 	w.Hooks().Recorded(ctx, repo)
 	return &Restored{Path: dest, Branch: archive.Meta.Branch, Detached: detached, Head: head, Ref: archive.Ref, Skipped: archive.Meta.Skipped}, nil
 }

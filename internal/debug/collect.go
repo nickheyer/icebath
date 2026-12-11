@@ -17,11 +17,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // keptFor is how long a collected bundle remains available to Share.
 const keptFor = 15 * time.Minute
+
+// maskedBanner heads every part of the full report so a reader of the paste knows secrets were masked before upload.
+const maskedBanner = "[icebath debug report: keys, tokens and passwords were masked before upload.]\n"
 
 // Part is one section of a debug report prepared for upload.
 type Part struct {
@@ -37,52 +41,76 @@ type Bundle struct {
 	Made  time.Time
 	// Target profile name for the report.
 	Profile string
+	// Full is set for the masked report with logs, and clear for the allowlisted public summary.
+	Full bool
 }
 
-// Collect builds a redacted debug report and optional full-log attachments for cfg, caching the bundle by token.
+// Collect builds a redacted debug report and optional full-log attachments for cfg, caching the bundle by token. It makes no network
+// call, so a report viewed on this computer never touches a paste service. Each log is read once and masked whole before the report
+// tail and the attachment are cut from it, so a cut never separates a secret from the name that marks it.
 func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alone bool) Bundle {
-	d.Sweep(ctx)
 	if lines <= 0 {
 		lines = d.config.GetInt(debugconfig.Lines)
 	}
 	whole := int64(d.config.GetInt(debugconfig.Whole))
-	secrets := status.Secrets(cfg)
+	secrets := known(cfg)
 	now := time.Now()
 	var report strings.Builder
+	report.WriteString(maskedBanner)
 	fmt.Fprintf(&report, "icebath debug report, generated %s, profile %s\n\n", now.Format(time.RFC3339), cfg.Profile())
-	report.WriteString(d.status.Dump(ctx, cfg, false))
+	dump := redact.Shared(d.status.Dump(ctx, cfg, false), secrets...)
+	report.WriteString(dump)
 	var parts []Part
 	for _, log := range d.status.Logs(cfg) {
-		count := log.Lines
-		if count <= 0 {
-			count = lines
+		if ctx.Err() != nil {
+			break
 		}
-		end, err := tail(log.Path, whole)
-		// Format structured icebath logs as readable lines; leave other logs raw.
-		end = logs.Readable(end)
-		fmt.Fprintf(&report, "\n--- %s (%s, last %s) ---\n", log.Title, filepath.Base(log.Path), strs.Count(count, "line"))
+		count := lines
+		if log.Lines > 0 {
+			count = min(log.Lines, lines)
+		}
+		snap, err := capture(log.Path, whole, count)
+		name := filepath.Base(snap.path)
+		fmt.Fprintf(&report, "\n--- %s (%s, last %s) ---\n", log.Title, name, strs.Count(count, "line"))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			report.WriteString("(not written yet)\n")
 			continue
 		case err != nil:
-			report.WriteString("(could not be read: " + err.Error() + ")\n")
+			report.WriteString("(could not be read: " + redact.Shared(err.Error(), secrets...) + ")\n")
 			continue
-		case len(end) == 0:
+		case snap.text == "":
 			report.WriteString("(empty)\n")
 			continue
 		}
-		report.WriteString(last(end, count))
-		if log.Whole && !alone {
-			parts = append(parts, Part{Title: log.Title, Text: fmt.Sprintf("icebath log %s for profile %s, generated %s, last %s\n\n%s",
-				filepath.Base(log.Path), cfg.Profile(), now.Format(time.RFC3339), strs.Size(float64(len(end))), end)})
+		masked := redact.Shared(logs.Readable(snap.text), secrets...)
+		report.WriteString(last(masked, count))
+		if !log.Whole || alone {
+			continue
 		}
+		end, capped := keepLast(masked, whole)
+		if snap.cut || capped {
+			end = "[... cut, showing the last " + strs.Size(float64(len(end))) + " ...]\n" + end
+		}
+		// Each full log carries the setup dump so it reads on its own when shared apart from the report.
+		parts = append(parts, Part{Title: log.Title, Text: fmt.Sprintf("%sicebath log %s for profile %s, generated %s, last %s\n\n%s"+
+			"\n--- full %s ---\n%s", maskedBanner, name, cfg.Profile(), now.Format(time.RFC3339), strs.Size(float64(len(end))), dump, name,
+			end)})
 	}
-	bundle := Bundle{Token: strs.Token(24), Made: now, Profile: cfg.Profile(),
+	bundle := Bundle{Token: strs.Token(24), Made: now, Profile: cfg.Profile(), Full: true,
 		Parts: append([]Part{{Title: "Report", Text: report.String()}}, parts...)}
-	for i := range bundle.Parts {
-		bundle.Parts[i].Text = redact.Shared(bundle.Parts[i].Text, secrets...)
-	}
+	d.keep(bundle)
+	return bundle
+}
+
+// known returns every secret value the full report is scrubbed of: settings marked secret, keys file values, provider headers, and the
+// keys, sign-in tokens and headers this process obtained at run time for the profile.
+func known(cfg *config.Config) []string {
+	return append(status.Secrets(cfg), redact.GotOf(cfg.Profile())...)
+}
+
+// keep stores bundle under its token for a later Share and forgets bundles older than keptFor.
+func (d *Debug) keep(bundle Bundle) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for token, kept := range d.bundles {
@@ -91,37 +119,81 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 		}
 	}
 	d.bundles[bundle.Token] = bundle
-	return bundle
 }
 
-// tail reads up to most trailing bytes from path starting on a line boundary, returning valid UTF-8.
-func tail(path string, most int64) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	start := max(info.Size()-most, 0)
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return "", err
-	}
-	data, err := io.ReadAll(io.LimitReader(f, most))
-	if err != nil {
-		return "", err
-	}
-	if start > 0 {
-		// Drop the partial leading line when seeking into the middle of the file.
-		if i := bytes.IndexByte(data, '\n'); i >= 0 {
-			data = data[i+1:]
-		} else {
-			data = nil
+// snapshot is one read of a log, from which the report tail and the full attachment are both cut, so a rotation between two reads
+// never makes the report look newer than the attachment.
+type snapshot struct {
+	// File read: the log, or its newest rotated copy when the log is missing or empty
+	path string
+	// Valid UTF-8 text from the end of the file, starting on a line boundary
+	text string
+	// Whether earlier lines of the file were left out
+	cut bool
+}
+
+// capture reads the end of the log at path, or of its newest rotated copy when the log is missing or empty. It reads most bytes, and up
+// to twice that while fewer than lines+1 line breaks arrived, so the line tail fills even when lines are long. An empty log with no
+// rotated copy gives an empty snapshot, and a missing one an error wrapping fs.ErrNotExist.
+func capture(path string, most int64, lines int) (snapshot, error) {
+	at, size := path, int64(0)
+	for _, candidate := range []string{path, path + ".1"} {
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			at, size = candidate, info.Size()
+			break
 		}
 	}
-	return strings.ToValidUTF8(string(data), "�"), nil
+	if size == 0 {
+		if _, err := os.Stat(path); err != nil {
+			return snapshot{path: path}, err
+		}
+		return snapshot{path: path}, nil
+	}
+	f, err := logx.Open(at)
+	if err != nil {
+		return snapshot{path: at}, err
+	}
+	defer f.Close()
+	start := max(size-most, 0)
+	data, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
+	if err != nil {
+		return snapshot{path: at}, err
+	}
+	if start > 0 && bytes.Count(data, []byte{'\n'}) <= lines+1 {
+		wider := max(size-2*most, 0)
+		more, err := io.ReadAll(io.NewSectionReader(f, wider, start-wider))
+		if err != nil {
+			return snapshot{path: at}, err
+		}
+		data, start = append(more, data...), wider
+	}
+	if start > 0 {
+		// Keep the first line only when the read began right after a line break.
+		before := make([]byte, 1)
+		if _, err := f.ReadAt(before, start-1); err != nil || before[0] != '\n' {
+			if i := bytes.IndexByte(data, '\n'); i >= 0 {
+				data = data[i+1:]
+			} else {
+				data = nil
+			}
+		}
+	}
+	return snapshot{path: at, text: strings.ToValidUTF8(string(data), "�"), cut: start > 0}, nil
+}
+
+// keepLast returns at most the last most bytes of text without a partial first line, and whether anything was left out.
+func keepLast(text string, most int64) (string, bool) {
+	if int64(len(text)) <= most {
+		return text, false
+	}
+	cut := len(text) - int(most)
+	if text[cut-1] == '\n' {
+		return text[cut:], true
+	}
+	if i := strings.IndexByte(text[cut:], '\n'); i >= 0 {
+		return text[cut+i+1:], true
+	}
+	return "", true
 }
 
 // last returns the final count lines of text with a trailing newline.

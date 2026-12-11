@@ -22,6 +22,10 @@ import (
 // Source identifies ACP editor sessions.
 const Source = "acp"
 
+// EndDisconnect is the end reason of an editor session whose last editor left it with nothing running or waiting. A later prompt
+// opens the session again.
+const EndDisconnect = "acp_disconnect"
+
 // Option categories displayed in dedicated editor UI controls.
 const (
 	Mode    = "mode"
@@ -40,6 +44,9 @@ type Option struct {
 	Value   string
 	// Starts is the initial value applied to new editor sessions when it differs from Value.
 	Starts string
+	// Off says why the option cannot be set at present, such as a model without the feature. An option with Off is not shown to
+	// the editor, and a pick of it is refused with this text.
+	Off string
 	// Set applies a chosen value to the session and returns an optional confirmation message.
 	Set func(ctx context.Context, value string) (string, error)
 }
@@ -113,6 +120,9 @@ type Event struct {
 	Asked     bool
 	// Continued contains the new session ID when compaction continues the session.
 	Continued string
+	// Renewed contains the ID of the session that replaced this one when it was ended for a new session. The window goes on with
+	// the new session.
+	Renewed string
 	// Notice is an informational message shown alongside the reply, such as command output.
 	Notice string
 	// Stopped and Failure report turn interruption or failure, and Sent indicates the message originated from this window.
@@ -172,6 +182,13 @@ type Question struct {
 	ID, Text string
 	Choices  []string
 	Multi    bool
+}
+
+// Actions names the commands an editor does with an action of its own, such as forking a session. They are left out of the
+// commands an editor is offered, because the agent answers them by pointing at the editor's action.
+type Actions interface {
+	// EditorActions returns the command names, without the leading slash.
+	EditorActions() []string
 }
 
 // Servers translates editor-provided MCP servers into session settings and managed connections.
@@ -307,6 +324,16 @@ func (a *ACP) Keep(ctx context.Context, session string, values map[string]any) e
 // store returns the session store for cfg.
 func (a *ACP) store(cfg *config.Config) (sessions.Store, error) {
 	return a.sessions.Of(cfg)
+}
+
+// Ready reports why an editor could not open a session for cfg: ErrNoAgent when no agent runs editor sessions, or the error of a
+// session store that does not open. It returns nil when an editor can be served.
+func (a *ACP) Ready(cfg *config.Config) error {
+	if _, err := a.agent(); err != nil {
+		return err
+	}
+	_, err := a.store(cfg)
+	return err
 }
 
 // Serve handles a single editor connection over the given stream until EOF or context cancellation, detaching all followed sessions on exit.

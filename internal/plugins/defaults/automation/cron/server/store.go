@@ -109,7 +109,12 @@ func (s *Store) save(jobs []*Job) error {
 		return err
 	}
 	defer jobFiles.forget(s.path())
-	return fsx.Replace(s.path(), append(data, '\n'), 0o600)
+	uid, gid, known := owner(s.path(), s.dir)
+	if err := fsx.Replace(s.path(), append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	keepOwner(s.path(), uid, gid, known)
+	return nil
 }
 
 // keptFiles caps the number of cached jobs.json entries before clearing the cache.
@@ -174,6 +179,41 @@ func cloned(jobs []*Job) []*Job {
 
 // Change locks, loads, mutates, and persists jobs.json when the job list changes.
 func (s *Store) Change(ctx context.Context, change func(jobs []*Job) ([]*Job, error)) error {
+	_, err := s.commit(ctx, change)
+	return err
+}
+
+// commit is Change that also reports whether a save landed.
+func (s *Store) commit(ctx context.Context, change func(jobs []*Job) ([]*Job, error)) (bool, error) {
+	release, err := s.lock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	jobs, err := s.fresh()
+	if err != nil {
+		return false, err
+	}
+	before, err := json.Marshal(jobs)
+	if err != nil {
+		return false, err
+	}
+	if jobs, err = change(jobs); err != nil {
+		return false, err
+	}
+	after, err := json.Marshal(jobs)
+	if err != nil {
+		return false, err
+	}
+	// Skip writing when nothing changed or when an empty job list has no file on disk yet.
+	if bytes.Equal(before, after) || len(jobs) == 0 && !fsx.Exists(s.path()) {
+		return false, nil
+	}
+	return true, s.save(jobs)
+}
+
+// rewrite saves jobs.json unchanged under the store lock, confirming that a real save lands.
+func (s *Store) rewrite(ctx context.Context) error {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return err
@@ -182,21 +222,6 @@ func (s *Store) Change(ctx context.Context, change func(jobs []*Job) ([]*Job, er
 	jobs, err := s.fresh()
 	if err != nil {
 		return err
-	}
-	before, err := json.Marshal(jobs)
-	if err != nil {
-		return err
-	}
-	if jobs, err = change(jobs); err != nil {
-		return err
-	}
-	after, err := json.Marshal(jobs)
-	if err != nil {
-		return err
-	}
-	// Skip writing when nothing changed or when an empty job list has no file on disk yet.
-	if bytes.Equal(before, after) || len(jobs) == 0 && !fsx.Exists(s.path()) {
-		return nil
 	}
 	return s.save(jobs)
 }
@@ -216,8 +241,15 @@ func (s *Store) Update(ctx context.Context, id string, change func(job *Job) err
 	return out, err
 }
 
+// missingJob reports that no job matches a reference.
+type missingJob struct{ ref string }
+
+func (m missingJob) Error() string {
+	return fmt.Sprintf("Job %q not found. Open the job list to see existing jobs.", m.ref)
+}
+
 func errGone(ref string) error {
-	return fmt.Errorf("Job %q not found. Open the job list to see existing jobs.", ref)
+	return missingJob{ref: ref}
 }
 
 // Find resolves a job by exact ID, unique case-insensitive name, or ID prefix (at least 4 characters).
@@ -318,30 +350,49 @@ const (
 	maxNotepad   = 64 << 10
 )
 
-// readNotes loads the notepad map for job id from disk.
-func (s *Store) readNotes(id string) (map[string]string, error) {
+// Note is one notepad entry: its value and when it was last set.
+type Note struct {
+	Value   string    `json:"value"`
+	Updated time.Time `json:"updated_at,omitzero"`
+}
+
+// readNotes loads the notepad entries for job id from disk.
+func (s *Store) readNotes(id string) (map[string]Note, error) {
 	data, err := os.ReadFile(s.notepad(id))
 	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
+		return map[string]Note{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	notes := map[string]string{}
+	notes := map[string]Note{}
 	if err := json.Unmarshal(data, &notes); err != nil {
 		return nil, fmt.Errorf("Failed to parse notepad %s: %w.", s.notepad(id), err)
 	}
 	return notes, nil
 }
 
-// Notes reads the job's notepad under the store lock.
-func (s *Store) Notes(ctx context.Context, id string) (map[string]string, error) {
+// Entries reads the job's notepad entries under the store lock.
+func (s *Store) Entries(ctx context.Context, id string) (map[string]Note, error) {
 	release, err := s.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	return s.readNotes(id)
+}
+
+// Notes reads the job's notepad values under the store lock.
+func (s *Store) Notes(ctx context.Context, id string) (map[string]string, error) {
+	entries, err := s.Entries(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	notes := make(map[string]string, len(entries))
+	for key, entry := range entries {
+		notes[key] = entry.Value
+	}
+	return notes, nil
 }
 
 // Note sets or deletes a notepad entry for job id under the store lock.
@@ -367,11 +418,11 @@ func (s *Store) Note(ctx context.Context, id, key, value string) error {
 	if value == "" {
 		delete(notes, key)
 	} else {
-		notes[key] = value
+		notes[key] = Note{Value: value, Updated: time.Now()}
 	}
 	total := 0
 	for k, v := range notes {
-		total += len(k) + len(v)
+		total += len(k) + len(v.Value)
 	}
 	if total > maxNotepad {
 		return fmt.Errorf("Job notepad would exceed %s. Remove unused notes first.", strs.Size(maxNotepad))

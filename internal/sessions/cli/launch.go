@@ -87,6 +87,10 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 			return true, fmt.Errorf("No session matches “%s”. Run icebath sessions list to see your sessions.", l.resume)
 		}
 		id = response.GetSession().GetId()
+		// A kanban worker's transcript belongs to the board's dispatcher; opening it here would make an unsupervised second writer.
+		if response.GetSession().GetSource() == sessions.SourceKanban {
+			return true, sessions.KanbanRefusal(id)
+		}
 	case l.continuing:
 		session, err := continued(ctx, conn, service, dir, l.name)
 		if err != nil {

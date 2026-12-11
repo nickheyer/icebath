@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/app"
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -27,13 +27,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-type screens struct{}
-
-func Register(host *app.App) {
-	host.Register(screens{})
+type screens struct {
+	host *app.App
 }
 
-func (screens) Screens(conn *connect.Client) []tui.Screen {
+func Register(host *app.App) {
+	host.Register(screens{host: host})
+}
+
+func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	settings := configv1connect.NewConfigServiceClient(conn)
 	return append([]tui.Screen{
 		{
@@ -53,43 +55,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		terminalSetupScreen(),
 		themeScreen(settings),
 		windowScreen(),
-		{
-			ID:    "style",
-			Group: tui.GroupApp,
-			Order: 70,
-			Title: "Style",
-			Short: "Change colors and borders",
-			Slash: []string{"style"},
-			Usage: "[name]",
-			Open: func(kit *tui.Kit, name string) tea.Cmd {
-				if name = strings.TrimSpace(name); name == "" {
-					return kit.Open(configapp.Edit, appconfig.Style)
-				}
-				look, known := kit.Env.Styles.Named(name)
-				if !known {
-					return kit.WM.Toast("Unknown style "+name+". Available styles: "+strs.And(kit.Env.Styles.Names())+".", wm.Warn,
-						wm.DefaultToastTTL)
-				}
-				return keep(kit, settings, appconfig.Style, strconv.Quote(look.Name))
-			},
-			// Values returns available styles for /style completion, marking the active one.
-			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
-				var out []cards.Offer
-				for _, name := range kit.Env.Styles.Names() {
-					about := "style"
-					if name == kit.Env.Theme.Name {
-						about = "current style"
-					}
-					out = append(out, cards.Offer{Text: name, Meta: about})
-				}
-				return out
-			},
-			Pickers: map[string]tui.Picker{
-				appconfig.PickStyle:   {Open: pickStyle, Shown: shownStyle},
-				appconfig.PickPicture: {Open: pickPicture, Shown: shownPicture},
-			},
-			Follows: themed(),
-		},
+		deviceScreen(s.host),
+		styleScreen(settings, appv1connect.NewAppServiceClient(conn)),
 		{
 			ID:      "keys",
 			Group:   tui.GroupApp,

@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -427,9 +428,34 @@ func happened(event room.Event, seated cast) (string, bool) {
 			names[i] = seated.name(id)
 		}
 		return "Lead " + seated.name(said.Lead) + " assigned the message to " + strs.And(names) + ".", true
+	case room.Tools:
+		return seated.name(said.Member) + " used " + toolsUsed(said) + ".", true
 	}
 	// Every payload kind in the room package has a case above.
 	return "", false
+}
+
+// toolsUsed lists the tool calls of a tool record with their outcome and duration, noting calls left out.
+func toolsUsed(said room.Tools) string {
+	calls := make([]string, 0, len(said.Tools)+1)
+	for _, use := range said.Tools {
+		call := use.Name
+		var notes []string
+		if use.Failed {
+			notes = append(notes, "failed")
+		}
+		if use.Seconds != nil {
+			notes = append(notes, strconv.FormatFloat(*use.Seconds, 'f', -1, 64)+"s")
+		}
+		if len(notes) > 0 {
+			call += " (" + strings.Join(notes, ", ") + ")"
+		}
+		calls = append(calls, call)
+	}
+	if said.Omitted > 0 {
+		calls = append(calls, strs.Count(said.Omitted, "more tool call"))
+	}
+	return strs.And(calls)
 }
 
 // configured formats a room settings event line.

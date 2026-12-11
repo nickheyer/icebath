@@ -23,7 +23,7 @@ type memoryStatus struct {
 	extendedVirtual uint64
 }
 
-// ReadMemory queries Windows GlobalMemoryStatusEx for total and available physical memory.
+// ReadMemory queries Windows GlobalMemoryStatusEx for total and available physical memory and the page file in use.
 func ReadMemory() (Memory, bool) {
 	if globalMemoryStatus.Find() != nil {
 		return Memory{}, false
@@ -33,5 +33,8 @@ func ReadMemory() (Memory, bool) {
 	if done, _, _ := globalMemoryStatus.Call(uintptr(unsafe.Pointer(&status))); done == 0 || status.total == 0 {
 		return Memory{}, false
 	}
-	return Memory{Total: int64(status.total), Available: int64(status.available)}, true
+	// The commit charge counts physical memory and the page file together, so the physical part is taken out.
+	committed := int64(status.pageFile - status.pageFileFree)
+	physical := int64(status.total - status.available)
+	return Memory{Total: int64(status.total), Available: int64(status.available), Swap: max(committed-physical, 0)}, true
 }

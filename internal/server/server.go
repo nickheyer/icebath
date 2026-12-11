@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -99,6 +100,30 @@ type Server struct {
 	// Language resolvers for window requests and HTTP API requests. Defaults to English when nil.
 	speak  func(profile, named string) *lang.Language
 	accept func(cfg *config.Config, accept string) *lang.Language
+	// Instance ID and lifecycle state reported on the local control channel.
+	control controlState
+	// Single-use tickets for local clients, set while serving.
+	tickets atomic.Pointer[Tickets]
+	// Extends systemd's start deadline until the server reports ready.
+	boot *booting
+	// The stretch of this process hosting its settings folder for other terminals, nil while it hosts nothing.
+	tenure atomic.Pointer[Tenure]
+	// The publication of this window's in-process server to the other terminals of its settings folder, nil unless a window hosts.
+	hosted atomic.Pointer[Hosted]
+	// The window publication whose terminals share this window's sessions: the one hosted holds, or one a server took over that still
+	// serves the terminals attached to it. Nil when no window shares its sessions.
+	sharing atomic.Pointer[Hosted]
+}
+
+// Close stops extending systemd's start deadline and closes every registrant in reverse order.
+func (s *Server) Close() error {
+	s.boot.end()
+	return s.Registry.Close()
+}
+
+// Config returns the configuration the server serves.
+func (s *Server) Config() *config.Config {
+	return s.config
 }
 
 // Serving returns the server's listening address and start time, or zero values when not serving.
@@ -133,6 +158,10 @@ func Routed(ctx context.Context) *config.Config {
 
 // keep initializes and validates the HTTP API key for cfg once per run, saving a generated key to .env unless already set in the environment.
 func (s *Server) keep(cfg *config.Config) {
+	// A profile a plugin runs elsewhere has its .env written by that backend, never by this host.
+	if cfg.Away() != nil {
+		return
+	}
 	if _, done := s.keys.LoadOrStore(cfg.Profile(), true); done {
 		return
 	}
@@ -190,6 +219,18 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 			}
 			cfg = found
 		}
+		if away := cfg.Away(); away != nil {
+			refuse(w, http.StatusConflict, "profile_runs_elsewhere", away.Error())
+			return
+		}
+		if grant, ok := Granted(r.Context()); ok && grant.Can("http:owner") && grant.Reaches(cfg.Profile()) {
+			ctx := context.WithValue(context.WithValue(r.Context(), routedKey{}, cfg), keyIDKey{}, keyID(cfg.Profile(), "ticket:"+grant.Subject))
+			if s.accept != nil {
+				ctx = lang.With(ctx, s.accept(cfg, r.Header.Get("Accept-Language")))
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
 		s.keep(cfg)
 		key := cfg.Getenv(serverconfig.APIKeyVariable)
 		if len(key) < serverconfig.APIKeyLength {
@@ -215,7 +256,19 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 
 func New(cfg *config.Config) *Server {
 	serverconfig.Register(cfg)
-	return &Server{config: cfg, Windows: newWindows(), Notices: newNotices()}
+	s := &Server{config: cfg, Windows: newWindows(), Notices: newNotices()}
+	s.control.instance = strs.Random(32)
+	s.control.set(StateStarting)
+	s.boot = s.startBoot()
+	// Tell device executors when a window that declared a device is gone.
+	s.Windows.withdrawn = func(id string) {
+		for _, registrant := range s.registrants {
+			if taker, ok := registrant.(DeviceTaker); ok {
+				taker.DeviceDeclared(id, nil)
+			}
+		}
+	}
+	return s
 }
 
 // Profile returns the config for name, falling back to the request window's profile or the server's active profile.
@@ -234,7 +287,8 @@ func Profile(ctx context.Context, cfg *config.Config, name string) (*config.Conf
 // Services builds and returns the Connect server on first call after all registrants are registered.
 func (s *Server) Services() *connect.Server {
 	s.servicesOnce.Do(func() {
-		s.services = connect.NewServer(s.spoken, public, windowed)
+		s.services = connect.NewServer(s.spoken, public, windowed, guarded(s.guards()), s.presenced(s.presenceRoles(), s.attenders()),
+			s.shared)
 		s.Mount(s.services)
 	})
 	return s.services
@@ -273,21 +327,67 @@ func (s *Server) handler(token string) http.Handler {
 			s.probe(w, r, token)
 			return
 		}
+		_, password, basic := r.BasicAuth()
+		authorized := basic && subtle.ConstantTimeCompare([]byte(password), []byte(token)) == 1
+		ticketed := false
+		if !authorized {
+			var err error
+			if r, ticketed, err = s.granted(r); err != nil {
+				http.Error(w, err.Error(), http.StatusUnauthorized)
+				return
+			}
+		}
 		if _, pattern := routes.Handler(r); pattern != "" {
 			routes.ServeHTTP(w, r)
 			return
 		}
-		if _, password, ok := r.BasicAuth(); !ok || subtle.ConstantTimeCompare([]byte(password), []byte(token)) != 1 {
+		if !authorized && !ticketed {
 			w.Header().Set("WWW-Authenticate", `Basic realm="icebath"`)
 			http.Error(w, "Invalid password. View the server password on the /server page.", http.StatusUnauthorized)
+			return
+		}
+		if grant, ok := Granted(r.Context()); ok && grant.RefuseDrain && s.control.get() == StateDraining {
+			http.Error(w, errDraining.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
-// Serve binds the configured address, serves HTTP and Connect endpoints until ctx is canceled, and disarms the startup watchdog.
+// Serve opens the local control channel, binds the configured address, serves HTTP and Connect endpoints until ctx is canceled,
+// disarms the startup watchdog and tells systemd when it is ready.
 func (s *Server) Serve(ctx context.Context) error {
+	s.control.set(StateStarting)
+	stopControl, err := s.startControl(ctx)
+	if errors.Is(err, ErrControlConflict) {
+		// A terminal window that hosts the folder hands it over to the server; another server keeps it.
+		stopControl, err = s.takeOver(ctx)
+	}
+	if err != nil {
+		if errors.Is(err, ErrControlConflict) {
+			return err
+		}
+		log.Warn().Err(err).Msg("The local control channel could not be opened, so local clients cannot ask this server for tickets")
+		stopControl = func() {}
+	}
+	defer stopControl()
+	tickets, err := NewTickets(s.control.instance, s.config.Exists)
+	if err != nil {
+		return err
+	}
+	s.tickets.Store(tickets)
+	defer func() {
+		s.tickets.Store(nil)
+		tickets.Revoke()
+	}()
+	tenure := newTenure(false)
+	s.tenure.Store(tenure)
+	defer s.tenure.CompareAndSwap(tenure, nil)
+	// Terminals attached to this server hear it is leaving the moment it starts to stop, so they attach to the next host.
+	context.AfterFunc(ctx, func() {
+		s.control.set(StateDraining)
+		tenure.end(false)
+	})
 	listener, err := net.Listen("tcp", s.config.GetString(serverconfig.Address))
 	if err != nil {
 		return fmt.Errorf("failed to listen on %s: %w. Stop the process using that address or update Address in /server.",
@@ -311,11 +411,16 @@ func (s *Server) Serve(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		// Cancel in-flight request contexts on shutdown so open streams do not block server exit.
 		BaseContext: func(net.Listener) context.Context { return ctx },
+		// Give each client connection its own link so a ticket redeemed on it authenticates the connection's later requests.
+		ConnContext: func(ctx context.Context, _ net.Conn) context.Context { return linked(ctx) },
 	}
 
 	shutdown := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
+		// The control channel answers draining before the listener closes, so a client that reads ready after it connected knows it
+		// reached this server and not something that took the port over.
+		s.control.set(StateDraining)
 		shutdown <- httpServer.Shutdown(context.Background())
 	}()
 	address, password := s.told(listener.Addr())
@@ -324,6 +429,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	s.mu.Unlock()
 	// Disarm the startup watchdog once the listener is bound.
 	launch.StartupOf(ctx).Disarm()
+	// A stop that began meanwhile keeps the channel draining.
+	s.control.ready()
+	s.notifyReady(ctx, listener.Addr())
 	defer func() {
 		s.mu.Lock()
 		s.at, s.since = "", time.Time{}

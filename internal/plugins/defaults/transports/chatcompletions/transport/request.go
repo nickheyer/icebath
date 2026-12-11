@@ -255,7 +255,8 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	p.header = header
 	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: request.Model, Local: p.local, Tokens: p.tokens, Deadline: request.Deadline,
 		Floor: known.Floor()}
-	p.refused = transport.Refused{Route: c.route, Model: request.Model, Spec: spec, Classify: request.Classify, Sent: body, Known: known}
+	p.refused = transport.Refused{Route: c.route, Model: request.Model, Spec: spec, Kinds: c.r.providers, Classify: request.Classify, Sent: body,
+		Known: known}
 	return p, nil
 }
 

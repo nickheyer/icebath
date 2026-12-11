@@ -33,6 +33,8 @@ const (
 	ComputerUseServicePermissionsProcedure = "/icebath.plugins.computeruse.v1.ComputerUseService/Permissions"
 	// ComputerUseServiceGrantProcedure is the procedure name of the ComputerUseService's Grant RPC.
 	ComputerUseServiceGrantProcedure = "/icebath.plugins.computeruse.v1.ComputerUseService/Grant"
+	// ComputerUseServiceDriversProcedure is the procedure name of the ComputerUseService's Drivers RPC.
+	ComputerUseServiceDriversProcedure = "/icebath.plugins.computeruse.v1.ComputerUseService/Drivers"
 )
 
 var (
@@ -64,6 +66,13 @@ var (
 			Procedure:  ComputerUseServiceGrantProcedure,
 		}
 	})
+	computerUseServiceDriversSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_computeruse_v1_computeruse_proto.Services().ByName("ComputerUseService").Methods().ByName("Drivers"),
+			Procedure:  ComputerUseServiceDriversProcedure,
+		}
+	})
 )
 
 // ComputerUseServiceClient is a client for the icebath.plugins.computeruse.v1.ComputerUseService
@@ -77,6 +86,8 @@ type ComputerUseServiceClient interface {
 	Permissions(context.Context, *v1.PermissionsRequest) (ComputerUseServicePermissionsClientStream, error)
 	// Requests missing macOS privacy permissions (attributed to CuaDriver).
 	Grant(context.Context, *v1.GrantRequest) (ComputerUseServiceGrantClientStream, error)
+	// Lists the computer use drivers a profile can select: the built-in cua-driver and drivers provided by extensions.
+	Drivers(context.Context, *v1.DriversRequest) (*v1.DriversResponse, error)
 }
 
 // NewComputerUseServiceClient constructs a client for the
@@ -180,6 +191,8 @@ type ComputerUseServiceHandler interface {
 	Permissions(context.Context, *v1.PermissionsRequest, ComputerUseServicePermissionsServerStream) error
 	// Requests missing macOS privacy permissions (attributed to CuaDriver).
 	Grant(context.Context, *v1.GrantRequest, ComputerUseServiceGrantServerStream) error
+	// Lists the computer use drivers a profile can select: the built-in cua-driver and drivers provided by extensions.
+	Drivers(context.Context, *v1.DriversRequest) (*v1.DriversResponse, error)
 }
 
 // RegisterComputerUseServiceHandler registers svc as the
@@ -191,6 +204,7 @@ func RegisterComputerUseServiceHandler(server *connect.Server, svc ComputerUseSe
 		connect.Method{Spec: computerUseServiceDoctorSpec(), Handler: adapter.doctor},
 		connect.Method{Spec: computerUseServicePermissionsSpec(), Handler: adapter.permissions},
 		connect.Method{Spec: computerUseServiceGrantSpec(), Handler: adapter.grant},
+		connect.Method{Spec: computerUseServiceDriversSpec(), Handler: adapter.drivers},
 	)
 }
 
@@ -276,6 +290,10 @@ func (UnimplementedComputerUseServiceHandler) Grant(context.Context, *v1.GrantRe
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Grant is not implemented")
 }
 
+func (UnimplementedComputerUseServiceHandler) Drivers(context.Context, *v1.DriversRequest) (*v1.DriversResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.computeruse.v1.ComputerUseService.Drivers is not implemented")
+}
+
 type computerUseServiceClient struct {
 	client *connect.Client
 }
@@ -312,6 +330,14 @@ func (c *computerUseServiceClient) Grant(ctx context.Context, req *v1.GrantReque
 	return ComputerUseServiceGrantClientStream{stream: stream}, nil
 }
 
+func (c *computerUseServiceClient) Drivers(ctx context.Context, req *v1.DriversRequest) (*v1.DriversResponse, error) {
+	var res v1.DriversResponse
+	if err := c.client.CallUnary(ctx, computerUseServiceDriversSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type computerUseServiceHandler struct{ svc ComputerUseServiceHandler }
 
 func (h computerUseServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -344,4 +370,16 @@ func (h computerUseServiceHandler) grant(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	return h.svc.Grant(ctx, &req, ComputerUseServiceGrantServerStream{stream: stream})
+}
+
+func (h computerUseServiceHandler) drivers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DriversRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Drivers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/workspace"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/worktrees"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/xsearch"
 )
@@ -52,5 +53,6 @@ func Register(registries *plugins.Registries) {
 	generate.Register(registries)
 	tts.Register(registries)
 	messaging.Register(registries)
+	workspace.Register(registries)
 	toolsets.Register(registries)
 }

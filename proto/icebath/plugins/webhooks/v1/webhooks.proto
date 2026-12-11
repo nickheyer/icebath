@@ -63,7 +63,8 @@ message Hook {
   bool resource_data = 24;
   // Kind-specific status lines such as active subscription IDs and expiration times.
   repeated string details = 25;
-  // Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme.
+  // Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme. Left empty on a save, an existing webhook
+  // keeps its scheme and a new signed webhook is pinned to "generic".
   string scheme = 26;
   // Expiration timestamp of the previous secret during rotation overlap; unset otherwise.
   google.protobuf.Timestamp previous_until = 27;
@@ -73,11 +74,19 @@ message Hook {
   bool declared = 29;
   // Human-readable reason an admin-declared webhook cannot be modified; empty when editable.
   string managed = 30;
-  // Configuration error for a declared route (referencing its setting key); inactive until resolved.
+  // Configuration error that keeps the route from accepting events until resolved: an invalid declared route (referencing its setting
+  // key), or a saved route whose delivery destination no longer exists.
   string problem = 31;
   string setting = 32;
   // Additional writable directories beyond the session working directory.
   repeated string writable = 33;
+  // Also adds each delivered message to the receiving chat's conversation, so a reply there continues from it.
+  bool mirror = 34;
+  // Version of the stored route; pass it back in SaveRequest.revision so a save made from a stale copy is refused.
+  string revision = 35;
+  // Session of the agent that created the webhook with its webhook tool; empty when a person or a plugin made it. The agent may change,
+  // test, or remove only the webhooks an agent made, and they deliver only to the session that made them.
+  string agent = 36;
 }
 
 // Supported webhook signature scheme.
@@ -144,6 +153,9 @@ message SaveRequest {
   Hook hook = 3;
   // Initial secret for a new webhook (auto-generated when empty); ignored on updates.
   string secret = 4;
+  // Revision of the route the caller edited (Hook.revision); when set and the stored route has changed since, the save is refused with
+  // ABORTED so a stale edit cannot recreate, re-enable, or overwrite a route someone else changed.
+  string revision = 5;
 }
 
 message SaveResponse {

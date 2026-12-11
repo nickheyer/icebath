@@ -74,6 +74,10 @@ const (
 	RoomsServiceConfigureProcedure = "/icebath.plugins.rooms.v1.RoomsService/Configure"
 	// RoomsServiceEditMembersProcedure is the procedure name of the RoomsService's EditMembers RPC.
 	RoomsServiceEditMembersProcedure = "/icebath.plugins.rooms.v1.RoomsService/EditMembers"
+	// RoomsServiceDemoteProcedure is the procedure name of the RoomsService's Demote RPC.
+	RoomsServiceDemoteProcedure = "/icebath.plugins.rooms.v1.RoomsService/Demote"
+	// RoomsServiceWatchProcedure is the procedure name of the RoomsService's Watch RPC.
+	RoomsServiceWatchProcedure = "/icebath.plugins.rooms.v1.RoomsService/Watch"
 )
 
 var (
@@ -252,6 +256,20 @@ var (
 			Procedure:  RoomsServiceEditMembersProcedure,
 		}
 	})
+	roomsServiceDemoteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Demote"),
+			Procedure:  RoomsServiceDemoteProcedure,
+		}
+	})
+	roomsServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Watch"),
+			Procedure:  RoomsServiceWatchProcedure,
+		}
+	})
 )
 
 // RoomsServiceClient is a client for the icebath.plugins.rooms.v1.RoomsService service.
@@ -306,12 +324,36 @@ type RoomsServiceClient interface {
 	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
 	// Replaces the member list of a locally hosted room while idle.
 	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
+	// Hands a locally hosted room to another icebath observed hosting it at a newer epoch, so nothing more commits here.
+	Demote(context.Context, *v1.DemoteRequest) (*v1.DemoteResponse, error)
+	// Streams a notice whenever a watched room's log, revision, or live work changes.
+	Watch(context.Context, *v1.WatchRequest) (RoomsServiceWatchClientStream, error)
 }
 
 // NewRoomsServiceClient constructs a client for the icebath.plugins.rooms.v1.RoomsService service.
 // Multiple service clients may share a single connect.Client.
 func NewRoomsServiceClient(client *connect.Client) RoomsServiceClient {
 	return &roomsServiceClient{client: client}
+}
+
+// RoomsServiceWatchClientStream is the client stream for the RoomsService's Watch RPC.
+type RoomsServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RoomsServiceWatchClientStream) Receive() (*v1.WatchResponse, error) {
+	var res v1.WatchResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RoomsServiceWatchClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // RoomsServiceHandler is an implementation of the icebath.plugins.rooms.v1.RoomsService service.
@@ -366,6 +408,10 @@ type RoomsServiceHandler interface {
 	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
 	// Replaces the member list of a locally hosted room while idle.
 	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
+	// Hands a locally hosted room to another icebath observed hosting it at a newer epoch, so nothing more commits here.
+	Demote(context.Context, *v1.DemoteRequest) (*v1.DemoteResponse, error)
+	// Streams a notice whenever a watched room's log, revision, or live work changes.
+	Watch(context.Context, *v1.WatchRequest, RoomsServiceWatchServerStream) error
 }
 
 // RegisterRoomsServiceHandler registers svc as the icebath.plugins.rooms.v1.RoomsService
@@ -398,7 +444,24 @@ func RegisterRoomsServiceHandler(server *connect.Server, svc RoomsServiceHandler
 		connect.Method{Spec: roomsServiceSettingsSpec(), Handler: adapter.settings},
 		connect.Method{Spec: roomsServiceConfigureSpec(), Handler: adapter.configure},
 		connect.Method{Spec: roomsServiceEditMembersSpec(), Handler: adapter.editMembers},
+		connect.Method{Spec: roomsServiceDemoteSpec(), Handler: adapter.demote},
+		connect.Method{Spec: roomsServiceWatchSpec(), Handler: adapter.watch},
 	)
+}
+
+// RoomsServiceWatchServerStream is the server stream for the RoomsService's Watch RPC.
+type RoomsServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RoomsServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RoomsServiceWatchServerStream) Send(res *v1.WatchResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedRoomsServiceHandler returns CodeUnimplemented from all methods.
@@ -502,6 +565,14 @@ func (UnimplementedRoomsServiceHandler) Configure(context.Context, *v1.Configure
 
 func (UnimplementedRoomsServiceHandler) EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.EditMembers is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) Demote(context.Context, *v1.DemoteRequest) (*v1.DemoteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Demote is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) Watch(context.Context, *v1.WatchRequest, RoomsServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Watch is not implemented")
 }
 
 type roomsServiceClient struct {
@@ -706,6 +777,22 @@ func (c *roomsServiceClient) EditMembers(ctx context.Context, req *v1.EditMember
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *roomsServiceClient) Demote(ctx context.Context, req *v1.DemoteRequest) (*v1.DemoteResponse, error) {
+	var res v1.DemoteResponse
+	if err := c.client.CallUnary(ctx, roomsServiceDemoteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *roomsServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (RoomsServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, roomsServiceWatchSpec(), req)
+	if err != nil {
+		return RoomsServiceWatchClientStream{}, err
+	}
+	return RoomsServiceWatchClientStream{stream: stream}, nil
 }
 
 type roomsServiceHandler struct{ svc RoomsServiceHandler }
@@ -1008,4 +1095,24 @@ func (h roomsServiceHandler) editMembers(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h roomsServiceHandler) demote(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DemoteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Demote(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h roomsServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, RoomsServiceWatchServerStream{stream: stream})
 }

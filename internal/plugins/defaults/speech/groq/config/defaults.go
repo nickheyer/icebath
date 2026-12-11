@@ -6,6 +6,10 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// What a Groq key looks like.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `gsk_[A-Za-z0-9]{10,}`},
+	}})
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.STT, Title: "Groq", About: "Transcription through Groq, with a free tier",
 		Order: 20, Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "Groq transcription model.", Help: "Leave empty to use the first model the service accepts.",

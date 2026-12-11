@@ -304,6 +304,10 @@ func (r *Registrant) wire(name string, wanted []Spec, complete bool) []Spec {
 func (r *Registrant) callback(cfg *config.Config, spec Spec) func(context.Context, hooks.Event) (*hooks.Result, error) {
 	point, _ := hooks.PointOf(spec.Event)
 	return func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
+		// A profile a plugin runs elsewhere has its hooks run by that backend, never by a process on this host.
+		if cfg.Away() != nil {
+			return nil, nil
+		}
 		fields := hooks.Payload(event)
 		if point.Tool {
 			tool, _ := fields["tool_name"].(string)

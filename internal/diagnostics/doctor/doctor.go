@@ -30,7 +30,41 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "diagnostics.memory", Title: "Memory use", Area: doctor.AreaSystem, Order: 50, Run: c.memory},
 		{Name: "diagnostics.dumps", Title: "Memory dumps", Area: doctor.AreaStorage, Order: 90, Run: c.dumps},
+		{Name: "diagnostics.stop", Title: "Service stop timeout", Area: doctor.AreaSystem, Order: 55, Run: c.stop},
+		{Name: "diagnostics.profile", Title: "CPU profile", Area: doctor.AreaSystem, Order: 56, Run: c.profile},
 	}
+}
+
+// profile reports where the continuous CPU profile from settings records, and offers to keep only the file name of a setting that names
+// a file outside the logs folder, which the profile writer moves into the profiles folder.
+func (c checks) profile(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	path, moved := c.diagnostics.ProfilePath()
+	switch {
+	case path == "":
+		return nil, nil
+	case !moved:
+		return []doctor.Finding{{Status: doctor.Good, Text: "CPU profile records while icebath runs", Detail: path}}, nil
+	}
+	name := filepath.Base(path)
+	finding := doctor.Finding{Status: doctor.Warn, Text: "The CPU profile setting names a file outside the logs folder", Detail: path,
+		Key: "outside"}
+	_, setting, _ := cfg.Setting(diagnosticsconfig.CPUProfile)
+	switch source, variable := cfg.Source(setting); source {
+	case config.FromEnvironment:
+		finding.Fix = "Set " + variable + " to a file name such as " + name + ", which is kept in the profiles folder under logs."
+	case config.FromManaged:
+		finding.Fix = "Ask your administrator to set CPU profile to a file name such as " + name + "."
+	default:
+		finding.Fix = "Set CPU profile in /settings to a file name such as " + name + ", which is kept in the profiles folder under logs, " +
+			"or let /doctor change it."
+		finding.Repair = func(context.Context) (string, error) {
+			if err := cfg.Set(diagnosticsconfig.CPUProfile, name); err != nil {
+				return "", err
+			}
+			return "Set CPU profile to " + name + ". It applies at the next start.", nil
+		}
+	}
+	return []doctor.Finding{finding}, nil
 }
 
 // memory reports high heap usage, misconfigured Cache limit or monitor settings, and recent OOM-prevention shutdowns.
@@ -129,4 +163,19 @@ func (c checks) dumps(context.Context, *config.Config) ([]doctor.Finding, error)
 			}
 			return "Deleted " + strs.Count(len(dumps), "memory dump") + ".", nil
 		}}}, nil
+}
+
+// stop warns when systemd's stop timeout for this unit is shorter than the time a shutdown may take before the watchdog ends it.
+func (c checks) stop(context.Context, *config.Config) ([]doctor.Finding, error) {
+	a, ok := c.diagnostics.Alignment()
+	if !ok {
+		return nil, nil
+	}
+	detail := a.Unit + ": " + strs.Rounded(a.Timeout) + " set, " + strs.Rounded(a.Needed) + " needed"
+	if !a.Short {
+		return []doctor.Finding{{Status: doctor.Good, Text: "The systemd stop timeout covers shutdown", Detail: detail}}, nil
+	}
+	return []doctor.Finding{{Status: doctor.Warn, Text: "The systemd stop timeout is shorter than shutdown", Detail: detail, Key: "short",
+		Fix: "Set TimeoutStopSec in " + a.Unit + " to at least " + strs.Rounded(a.Needed) + ", or lower Shutdown watchdog in /settings, " +
+			"so systemd does not kill icebath before it finishes stopping."}}, nil
 }

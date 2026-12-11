@@ -248,7 +248,11 @@ type Host interface {
 	//		host.Log(extensionsdk.LevelInfo, "This chat app does not support pins: "+err.Error())
 	//	}
 	PlatformAct(ctx context.Context, act PlatformAct) (PlatformActed, error)
-	// InjectMessage inserts a user message into an allowed chat session (requires the inject request grant).
+	// InjectMessage inserts a message into a session, which starts an agent reply there (requires the inject request grant). The
+	// place names an allowed chat ("slack:C0123ABC"), or a session of the extension's profile by its ID ("session:<id>"), which
+	// goes through the chat linked to that session when there is one. An empty place means the session the current call serves,
+	// or else the one local session a window has open. The agent reads the message under the extension's name, never as the
+	// person's own words.
 	//
 	//	place, err := host.InjectMessage(ctx, "slack:C0123ABC", "Nightly build failed. Check the log and report what broke.")
 	InjectMessage(ctx context.Context, place, text string) (PlatformPlace, error)
@@ -267,6 +271,21 @@ type Host interface {
 	//	}
 	//	return strings.Join(where.Lines, "\n"), nil
 	MoveSession(ctx context.Context, sessionID, folder string) (SessionWhere, error)
+	// PostCard posts a display-only card into a conversation without starting an agent reply (requires the cards request grant).
+	PostCard(ctx context.Context, card Card) CardResult
+	// PostMessage posts a message into the conversation of the session the current call serves, returning a handle that edits it.
+	PostMessage(ctx context.Context, text string) *PostedMessage
+	// EmitToSession pushes an event to the clients watching a session; Broadcast pushes one to every connected client.
+	EmitToSession(ctx context.Context, sessionID, event string, payload map[string]any) (bool, error)
+	Broadcast(ctx context.Context, event string, payload map[string]any) (int, error)
+	// AskChoice asks the session user to pick one option and returns the picked value (requires the questions request grant).
+	AskChoice(ctx context.Context, sessionID, question string, choices []Choice, timeout time.Duration) (string, bool, error)
+	// EnsureJob, JobDeliveries, and JobSchedulingAllowed reach the job scheduler (require the jobs request grant).
+	EnsureJob(ctx context.Context, spec JobSpec) (NamedJob, error)
+	JobDeliveries(ctx context.Context, job string) (apps []string, found bool, err error)
+	JobSchedulingAllowed(ctx context.Context) (bool, error)
+	// CurrentRun returns the unattended run, such as a scheduled job's run, that the call being handled acts for, or found false.
+	CurrentRun(ctx context.Context) (run ServedRun, found bool, err error)
 	// On reports whether another extension is installed and enabled in the active profile.
 	On(ctx context.Context, name string) (bool, error)
 	// Log writes a log entry to icebath.
@@ -323,6 +342,13 @@ type Request struct {
 	Body    []byte
 	// Timeout defaults to 30s when zero.
 	Timeout time.Duration
+	// SignIn names a sign-in whose credential icebath attaches: an OAuth client the manifest declares under oauth, or a provider it lists
+	// under requires_auth. The request goes only to that sign-in's hosts, a redirect comes back unfollowed, and the extension never sees
+	// the credential.
+	//
+	//	resp, err := host.Fetch(ctx, extensionsdk.Request{URL: "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+	//		SignIn: "google"})
+	SignIn string
 }
 
 // Response contains the HTTP response returned by Host.Fetch.

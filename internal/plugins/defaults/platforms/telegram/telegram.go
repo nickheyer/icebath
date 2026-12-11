@@ -9,6 +9,8 @@ import (
 // Register registers the Telegram config, gateway platform, and uninstall handler.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
-	gateway.Register(registries.Gateway, registries.Speech.Host())
+	gateway.Register(registries.Gateway, &gateway.Hosts{Speech: registries.Speech.Host(), Providers: registries.Provider,
+		Credentials: registries.Credentials, Models: registries.Models, Sessions: registries.Sessions, Slash: registries.Slash,
+		Terminal: registries.Terminal.Host()})
 	registerUninstall(registries.Uninstall)
 }

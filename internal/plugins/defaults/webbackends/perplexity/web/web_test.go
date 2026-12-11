@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	perplexityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/perplexity/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
@@ -50,6 +51,10 @@ func settings(t *testing.T, address string) *config.Config {
 	cfg := config.New(dir)
 	cfg.Register(config.Sections{{Key: webconfig.Key, Title: "Web"}})
 	perplexityconfig.Register(cfg)
+	// The masker learns what this service's keys look like the way the kernel hands the declaration over.
+	masks := redact.New()
+	masks.Declaring(cfg.CredentialShapes)
+	masks.Refresh()
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}

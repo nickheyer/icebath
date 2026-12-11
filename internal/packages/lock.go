@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -171,7 +172,9 @@ func writeJSON(path string, doc any) error {
 	return fsx.Write(path, buf.Bytes(), 0o600)
 }
 
-// fact records the installed store entry, version, environment, and tree digest for a package.
+// fact records the installed store entry, version, environment, and tree digest for a package. Every icebath installation on the
+// machine shares one store, so the top-level row is the last writer's selection and Previous holds the entries other installations
+// still pin; each row names the installations that pinned it.
 type fact struct {
 	Entry     string   `json:"entry"`
 	Version   string   `json:"version"`
@@ -179,17 +182,128 @@ type fact struct {
 	Target    string   `json:"target,omitempty"`
 	Artifacts []string `json:"artifacts,omitempty"`
 	Digest    string   `json:"digest,omitempty"`
+	// Installation IDs that pinned this row.
+	Owners []string `json:"owners,omitempty"`
+	// Rows other installations still pin, only on the selected row.
+	Previous []fact `json:"previous,omitempty"`
+}
+
+// row returns the fact without its history.
+func (f fact) row() fact {
+	f.Previous = nil
+	return f
+}
+
+// owner returns the ID of the icebath installation recording pins, and records that installation in the store (stateDir) so its pins
+// outlive this process.
+func owner(stateDir string) string {
+	in := installation()
+	if in.ID == "" {
+		return ""
+	}
+	path := filepath.Join(stateDir, ".installs", in.ID)
+	if data, err := os.ReadFile(path); err == nil && string(data) == in.Program {
+		now := time.Now()
+		_ = os.Chtimes(path, now, now)
+		return in.ID
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err == nil {
+		_ = fsx.Write(path, []byte(in.Program), 0o644)
+	}
+	return in.ID
+}
+
+// installRetention is how long an installation's record keeps its pins after this process last saw its binary. Another container or
+// mount sharing the store may run a binary this process cannot see, and it touches its record whenever it uses the store, so only a
+// record nobody has touched for this long and whose binary is gone proves the installation deleted.
+const installRetention = 30 * 24 * time.Hour
+
+// alive reports whether the installation id recorded under stateDir may still exist: its binary is where it was recorded, or its
+// record was touched within installRetention.
+func alive(stateDir, id string) bool {
+	path := filepath.Join(stateDir, ".installs", id)
+	st, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// A record that exists but cannot be read proves nothing, so its pins stay.
+		return true
+	}
+	program := strings.TrimSpace(string(data))
+	return program != "" && fsx.IsFile(program) || time.Since(st.ModTime()) < installRetention
+}
+
+// sweepInstalls deletes the records of installations proven gone (see alive), so their pins can be released and the records do not
+// pile up. It returns how many records it deleted.
+func sweepInstalls(stateDir string) int {
+	dir := filepath.Join(stateDir, ".installs")
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	swept := 0
+	for _, item := range items {
+		if item.IsDir() || alive(stateDir, item.Name()) {
+			continue
+		}
+		if os.Remove(filepath.Join(dir, item.Name())) == nil {
+			swept++
+		}
+	}
+	return swept
+}
+
+// withHistory keeps other installations' pins beside the new selection and drops this installation's superseded one, so its own
+// upgrade leaves no history behind. A row with no owners cannot prove any installation still pins it, so it is dropped.
+func withHistory(got fact, old *fact, self string) fact {
+	got = got.row()
+	got.Owners = nil
+	if self != "" {
+		got.Owners = []string{self}
+	}
+	var rows []fact
+	if old != nil && old.Entry != "" {
+		rows = append([]fact{old.row()}, old.Previous...)
+	}
+	var history []fact
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.Entry == "" {
+			continue
+		}
+		if row.Entry == got.Entry {
+			for _, o := range row.Owners {
+				if !slices.Contains(got.Owners, o) {
+					got.Owners = append(got.Owners, o)
+				}
+			}
+			continue
+		}
+		claims := slices.DeleteFunc(slices.Clone(row.Owners), func(o string) bool { return o == self })
+		if len(claims) == 0 || seen[row.Entry] {
+			continue
+		}
+		seen[row.Entry] = true
+		row.Owners = claims
+		history = append(history, row.row())
+	}
+	got.Previous = history
+	return got
 }
 
 // facts stores the persisted package installation records for a store.
 type facts struct {
 	path     string
 	packages map[string]fact
+	// Installation ID recorded as the owner of new pins, and the state directory holding installation records.
+	self, state string
 }
 
 // readFacts loads facts.json from root; when strict is true, corrupt files return an error.
 func readFacts(root string, strict bool) (*facts, error) {
-	f := &facts{path: filepath.Join(root, "facts.json")}
+	f := &facts{path: filepath.Join(root, "facts.json"), state: root}
 	return f, f.reload(strict)
 }
 
@@ -274,13 +388,104 @@ func (f *facts) env(name, root string) Env {
 	return f.packages[name].Env.replace(storeToken, root)
 }
 
-// record merges and writes a package fact to facts.json.
+// record merges a package fact into facts.json as the selection, keeping the pins other installations still claim.
 func (f *facts) record(name string, got fact, root string) error {
 	got.Env = got.Env.replace(root, storeToken)
 	if err := f.reload(true); err != nil {
 		return err
 	}
-	f.packages[name] = got
+	var old *fact
+	if previous, ok := f.packages[name]; ok {
+		old = &previous
+	}
+	self := f.self
+	if self == "" && f.state != "" {
+		self = owner(f.state)
+	}
+	f.packages[name] = withHistory(got, old, self)
+	return writeJSON(f.path, map[string]any{"schema": lockSchema, "packages": f.packages})
+}
+
+// variants returns the selected row for name followed by the rows other installations still pin.
+func (f *facts) variants(name string) []fact {
+	got, ok := f.packages[name]
+	if !ok || got.Entry == "" {
+		return nil
+	}
+	return append([]fact{got.row()}, got.Previous...)
+}
+
+// view returns facts in which row is name's selection, without changing the shared file.
+func (f *facts) view(name string, row fact) *facts {
+	out := &facts{path: f.path, packages: maps.Clone(f.packages), self: f.self, state: f.state}
+	row.Previous = f.packages[name].Previous
+	out.packages[name] = row
+	return out
+}
+
+// pinned returns facts whose selection for name is the row matching version and identity: the selection itself when it matches,
+// else the first row another installation keeps that does, else f unchanged.
+func (f *facts) pinned(name string, version *string, id *identity) *facts {
+	if f.matches(name, version, id) {
+		return f
+	}
+	rows := f.variants(name)
+	for _, row := range rows[min(1, len(rows)):] {
+		if candidate := f.view(name, row); candidate.matches(name, version, id) {
+			return candidate
+		}
+	}
+	return f
+}
+
+// release drops installation self's claim on name's rows; a row no other installation claims leaves, and the first remaining row
+// becomes the selection. Rows written without owners belong to nobody and leave too.
+func (f *facts) release(name, self string) error {
+	if err := f.reload(true); err != nil {
+		return err
+	}
+	var kept []fact
+	for _, row := range f.variants(name) {
+		row.Owners = slices.DeleteFunc(slices.Clone(row.Owners), func(o string) bool { return o == self })
+		if len(row.Owners) > 0 {
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) == 0 {
+		delete(f.packages, name)
+	} else {
+		selected := kept[0]
+		selected.Previous = kept[1:]
+		f.packages[name] = selected
+	}
+	return writeJSON(f.path, map[string]any{"schema": lockSchema, "packages": f.packages})
+}
+
+// dropDead forgets rows live rejects, so cleaning reclaims their entries. A dead selection gives way to the first live row in its
+// history, and a program left with no live row loses its fact.
+func (f *facts) dropDead(live func(name string, row fact) bool) error {
+	if err := f.reload(true); err != nil {
+		return err
+	}
+	changed := false
+	for name := range f.packages {
+		rows := f.variants(name)
+		kept := slices.DeleteFunc(slices.Clone(rows), func(row fact) bool { return !live(name, row) })
+		if len(kept) == len(rows) {
+			continue
+		}
+		changed = true
+		if len(kept) == 0 {
+			delete(f.packages, name)
+			continue
+		}
+		selected := kept[0]
+		selected.Previous = kept[1:]
+		f.packages[name] = selected
+	}
+	if !changed {
+		return nil
+	}
 	return writeJSON(f.path, map[string]any{"schema": lockSchema, "packages": f.packages})
 }
 
@@ -302,12 +507,12 @@ func (f *facts) forget(keep func(name string) bool) error {
 	return writeJSON(f.path, map[string]any{"schema": lockSchema, "packages": f.packages})
 }
 
-// entries returns the set of active store entry directory names referenced by facts.
+// entries returns the set of store entry directory names referenced by facts, including the pins other installations keep.
 func (f *facts) entries() map[string]bool {
 	out := map[string]bool{}
-	for _, got := range f.packages {
-		if got.Entry != "" {
-			out[got.Entry] = true
+	for name := range f.packages {
+		for _, row := range f.variants(name) {
+			out[row.Entry] = true
 		}
 	}
 	return out

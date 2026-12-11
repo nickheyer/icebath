@@ -20,6 +20,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
@@ -230,6 +231,13 @@ type Options struct {
 	// Layout restores windows from the previous run; Keep persists layout changes off the UI loop.
 	Layout *wm.Layout
 	Keep   func(layout wm.Layout)
+	// Presence receives the window's presence reports off the UI loop: at start, when the window gains or loses focus, and when the
+	// sessions it shows change.
+	Presence func(report Presence)
+	// ResumeToken is the pane's OSC 7577 token claimed before any child process started. Resume returns the command that brings this
+	// window back after the terminal restarts, showing session again when its ID is not empty, or nil when none can.
+	ResumeToken string
+	Resume      func(session Shown) []string
 }
 
 type Kit struct {
@@ -295,6 +303,8 @@ type shared struct {
 		tell func(report gfx.Report)
 		told string
 	}
+	// presence tracks input and focus for presence reports, the pane's resume record, and the server's tips.
+	presence presence
 }
 
 // mount records the hub receiving a mounted area page's first view until Open returns.
@@ -1090,6 +1100,9 @@ type model struct {
 	// keep persists layout changes; keeping indicates a pending debounced save.
 	keep    func(layout wm.Layout)
 	keeping bool
+	// present reports whether presence reports or the resume record follow the shown sessions, so window changes are watched even
+	// without layout persistence.
+	present bool
 	// followed batches startup setting-follower commands.
 	followed tea.Cmd
 	// frames drives the optional FPS readout and frame log.
@@ -1130,7 +1143,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	if values == nil {
 		values = map[string]string{}
 	}
-	m := &model{kept: options.Layout, keep: options.Keep, kit: &Kit{
+	m := &model{kept: options.Layout, keep: options.Keep, present: options.Presence != nil || options.Resume != nil, kit: &Kit{
 		shared: &shared{screens: screens, settings: map[string]string{}, saved: maps.Clone(options.Keys), values: values,
 			read: options.Read, shown: options.Shown, own: options.Own},
 		History: new(history),
@@ -1157,6 +1170,8 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	}
 	m.pictures = &stage{kit: m.kit}
 	m.kit.graphics.tell = options.Graphics
+	m.kit.presence = presence{tell: options.Presence, input: time.Now(), focused: true, resumer: tty.NewResumer(options.ResumeToken),
+		resume: options.Resume, folder: directory}
 	for _, screen := range screens {
 		if _, err := m.kit.ready(screen); err != nil {
 			return nil, err
@@ -1198,7 +1213,8 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 
 // Init starts screens, initial settings, and the terminal color/graphics probes.
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.kit.WM.Init(), m.followed, m.space(), m.startup(), m.kit.askLook(), m.kit.Env.Graphics.Probe())
+	return tea.Batch(m.kit.WM.Init(), m.followed, m.space(), m.startup(), m.kit.askLook(), m.kit.Env.Graphics.Probe(),
+		m.kit.reportPresence(true), m.kit.syncResume(false))
 }
 
 // layoutRest debounces layout saves after window changes.
@@ -1209,9 +1225,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, m.keepLayout())
 }
 
-// keepLayout debounces layout persistence off the UI loop.
+// keepLayout debounces layout persistence off the UI loop, and after windows change reports the shown sessions to the server and
+// to the terminal's resume record.
 func (m *model) keepLayout() tea.Cmd {
-	if m.keep == nil || m.keeping || m.ended || !m.kit.WM.Reshaped() {
+	if m.keep == nil && !m.present || m.keeping || m.ended || !m.kit.WM.Reshaped() {
 		return nil
 	}
 	m.keeping = true
@@ -1221,11 +1238,15 @@ func (m *model) keepLayout() tea.Cmd {
 			return nil
 		}
 		m.kit.WM.Reshaped()
+		shown := tea.Batch(m.kit.reshown(), m.kit.syncResume(false))
+		if m.keep == nil {
+			return shown
+		}
 		layout, keep := m.kit.WM.Layout(), m.keep
-		return Behind(func() func() tea.Cmd {
+		return tea.Batch(shown, Behind(func() func() tea.Cmd {
 			keep(layout)
 			return nil
-		})
+		}))
 	})
 }
 
@@ -1236,16 +1257,26 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.frames.stir()
+	switch typed := msg.(type) {
+	case tea.PasteMsg:
+		// Remove bracketed paste markers and corruption that leaked into the paste before any card sees it.
+		typed.Content = pasted.Sanitize(typed.Content)
+		msg = typed
+		m.kit.presence.touched()
+	case tea.KeyPressMsg, tea.MouseClickMsg, tea.MouseWheelMsg:
+		m.kit.presence.touched()
+	}
 	switch msg := msg.(type) {
 	case tty.TerminateMsg, tty.GoneMsg, endMsg:
-		return m, m.quit()
+		return m, m.leave()
 	case tty.SuspendRefusedMsg:
 		// Notify the user when job control is unavailable to suspend.
 		return m, m.kit.WM.Toast(suspendRefused(), wm.Warn, wm.DefaultToastTTL)
 	case tea.ResumeMsg:
-		// Re-query terminal background after resume in case the color scheme changed.
+		// Re-query terminal background after resume in case the color scheme changed, and report the resume command again in case
+		// the terminal lost it meanwhile.
 		_, cmd := m.kit.WM.Update(msg)
-		return m, tea.Batch(cmd, m.kit.askLook())
+		return m, tea.Batch(cmd, m.kit.askLook(), m.kit.syncResume(true))
 	case uv.KittyGraphicsEvent, uv.CellSizeEvent, uv.PixelSizeEvent, uv.PrimaryDeviceAttributesEvent, uv.UnknownCsiEvent:
 		// Repaint cards when terminal graphics capabilities change.
 		if m.kit.Env.Graphics.Update(msg) {
@@ -1279,7 +1310,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		// Re-query terminal background on focus in case the OS theme switched.
 		_, cmd := m.kit.WM.Update(msg)
-		return m, tea.Batch(cmd, m.kit.askLook())
+		return m, tea.Batch(cmd, m.kit.askLook(), m.kit.focus(true))
+	case tea.BlurMsg:
+		_, cmd := m.kit.WM.Update(msg)
+		return m, tea.Batch(cmd, m.kit.focus(false))
 	case tea.WindowSizeMsg:
 		m.kit.Env.Graphics.Update(msg)
 		cmd := m.kit.Env.Graphics.Measure()
@@ -1416,15 +1450,32 @@ func (m *model) reopen() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// quit ends the program because the person asked to, clearing the pane's resume record so the terminal does not bring it back.
 func (m *model) quit() tea.Cmd {
+	return m.end(m.kit.presence.resumer.Clear())
+}
+
+// leave ends the program for a signal, a lost terminal or a reconnect, keeping the pane's resume record so the terminal can bring
+// the window back.
+func (m *model) leave() tea.Cmd {
+	m.kit.presence.resumer.Keep()
+	return m.end("")
+}
+
+// end releases terminal state and quits, writing last first when it is not empty.
+func (m *model) end(last string) tea.Cmd {
 	m.ended = true
 	// Release terminal images and clear screen placements on exit.
 	m.pictures.close()
+	var cmds []tea.Cmd
+	if last != "" {
+		cmds = append(cmds, tea.Raw(last))
+	}
 	// Restore implicit terminal bidi reordering on exit.
 	if lang.RightToLeft() {
-		return tea.Sequence(tea.Raw(implicitBidi), tea.Quit)
+		cmds = append(cmds, tea.Raw(implicitBidi))
 	}
-	return tea.Quit
+	return tea.Sequence(append(cmds, tea.Quit)...)
 }
 
 // suspend suspends the TUI to the shell with resume instructions.

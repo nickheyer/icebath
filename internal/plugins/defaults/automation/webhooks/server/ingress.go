@@ -64,9 +64,16 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	journal := journalOf(cfg)
 	// Persist the delivery outcome even if the sender disconnects.
 	keeping := context.WithoutCancel(ctx)
+	// Refusals made before the sender proved the secret are journaled only up to the rate limit each minute, so forged requests cannot
+	// turn into a stream of journal writes.
 	refuse := func(hook, event string, code int, reason string) (int, map[string]any) {
-		journal.add(keeping, Received{ID: id, Hook: hook, Event: event, At: time.Now(), Status: statusRefused, Reason: reason, Code: code})
+		if s.refused.allow(cfg.Profile()+"\x00"+hook, cfg.GetInt(webhooksconfig.RateLimit), time.Now()) {
+			journal.add(keeping, Received{ID: id, Hook: hook, Event: event, At: time.Now(), Status: statusRefused, Reason: reason, Code: code})
+		}
 		return code, answered{status: statusRefused, reason: reason}.body(id)
+	}
+	unknown := func() (int, map[string]any) {
+		return http.StatusNotFound, map[string]any{"status": statusRefused, "reason": "Webhook " + name + " was not found."}
 	}
 	hooks, err := s.routes(ctx, cfg)
 	if err != nil {
@@ -74,7 +81,7 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	}
 	hook := hooks[normalName(name)]
 	if hook == nil {
-		return http.StatusNotFound, map[string]any{"status": statusRefused, "reason": "Webhook " + name + " was not found."}
+		return unknown()
 	}
 	event := eventType(header, nil)
 	var proved hooksig.Verdict
@@ -89,7 +96,10 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	case !hook.Unsigned:
 		verdict, err := verify(cfg.Profile(), hook, header, body)
 		if err != nil {
-			return refuse(hook.Name, event, http.StatusUnauthorized, strs.Full(err.Error()))
+			// The sender gets the unknown-route answer, so a forged signature cannot tell which webhook names exist; the journal keeps
+			// the reason for the person setting up the sender.
+			refuse(hook.Name, event, http.StatusNotFound, strs.Full(err.Error())+" The sender was answered as if the webhook did not exist.")
+			return unknown()
 		}
 		proved = verdict
 	}
@@ -300,6 +310,12 @@ func (s *Service) request(event *arrival, text string) runner.Request {
 		Failure: deliver, Settings: filesconfig.JobSettings(hook.Writable), Principal: authority.PrincipalWebhook.With(hook.Name)}
 	if hook.Toolsets != nil {
 		request.Toolsets, request.Restricted = *hook.Toolsets, true
+	}
+	// A route opted into mirroring adds each delivered message to the receiving chat's conversation; otherwise each target's own
+	// settings decide.
+	if hook.Mirror {
+		mirror := true
+		request.Mirror = &mirror
 	}
 	return request
 }

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
+	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
@@ -106,7 +106,7 @@ func TestRouteAPISelection(t *testing.T) {
 		t.Errorf("expected Converse for API key route, got %s", got.Mode)
 	}
 	responses := provider.Route{Mode: provider.ModeCodexResponses, BaseURL: "https://bedrock-runtime.us-west-2.amazonaws.com"}
-	if got := route(responses, config.View{}); got.Mode != provider.ModeCodexResponses || got.BaseURL != aws.MantleURL("us-west-2") {
+	if got := route(responses, config.View{}); got.Mode != provider.ModeCodexResponses || got.BaseURL != bedrockconfig.MantleURL("us-west-2") {
 		t.Errorf("unexpected Responses route: %s at %s", got.Mode, got.BaseURL)
 	}
 	if got := route(provider.Route{Mode: provider.ModeChatCompletions}, config.View{}); got.Mode != provider.ModeBedrockConverse {

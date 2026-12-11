@@ -184,21 +184,60 @@ func (s *Summary) Markdown(meeting string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// HTML renders the summary as HTML for Microsoft Teams posting, omitting empty sections.
+// Teams summary copy: the text shown when the model wrote no summary, and the entry shown under a section with no items.
+const (
+	teamsEmpty = "No summary available."
+	teamsNone  = "None"
+)
+
+// teamsSections pairs each Teams summary heading with its items, leaving out blank items.
+func (s *Summary) teamsSections() []struct {
+	heading string
+	list    []string
+} {
+	filled := func(items []string) []string {
+		var out []string
+		for _, item := range items {
+			if item = strings.TrimSpace(item); item != "" {
+				out = append(out, item)
+			}
+		}
+		return out
+	}
+	return []struct {
+		heading string
+		list    []string
+	}{{"Key decisions", filled(s.Decisions)}, {"Action items", filled(s.Actions)}, {"Risks", filled(s.Risks)}}
+}
+
+// TeamsText renders the summary as the Markdown text a Teams incoming webhook posts, with every section shown and "None" under a section
+// that has no items.
+func (s *Summary) TeamsText(meeting string) string {
+	var out strings.Builder
+	out.WriteString("**" + s.title(meeting) + "**\n\nSummary: " + strs.Filled(strings.TrimSpace(s.Text), teamsEmpty))
+	for _, section := range s.teamsSections() {
+		out.WriteString("\n\n" + section.heading + ":")
+		if len(section.list) == 0 {
+			out.WriteString("\n- " + teamsNone)
+		}
+		for _, item := range section.list {
+			out.WriteString("\n- " + item)
+		}
+	}
+	return out.String()
+}
+
+// HTML renders the summary as HTML for Microsoft Teams posting, with every section shown and "None" under a section that has no items.
 func (s *Summary) HTML(meeting string) string {
 	var out strings.Builder
 	out.WriteString("<h2>" + html.EscapeString(s.title(meeting)) + "</h2>")
-	if text := strings.TrimSpace(s.Text); text != "" {
-		out.WriteString("<h3>Summary</h3><p>" + html.EscapeString(text) + "</p>")
-	}
-	for _, section := range []struct {
-		heading string
-		list    []string
-	}{{"Key decisions", s.Decisions}, {"Action items", s.Actions}, {"Risks", s.Risks}} {
+	out.WriteString("<h3>Summary</h3><p>" + html.EscapeString(strs.Filled(strings.TrimSpace(s.Text), teamsEmpty)) + "</p>")
+	for _, section := range s.teamsSections() {
+		out.WriteString("<h3>" + section.heading + "</h3>")
 		if len(section.list) == 0 {
+			out.WriteString("<p>" + teamsNone + "</p>")
 			continue
 		}
-		out.WriteString("<h3>" + section.heading + "</h3>")
 		out.WriteString("<ul>")
 		for _, item := range section.list {
 			out.WriteString("<li>" + html.EscapeString(item) + "</li>")

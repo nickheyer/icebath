@@ -47,9 +47,10 @@ const hint = "You are answering by email. Your reply is sent as plain text and H
 // Register registers the email gateway platform.
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
-		Name:  emailconfig.Name,
-		Title: "Email",
-		About: "Mailbox for reading and replying to email",
+		Name:   emailconfig.Name,
+		IDFree: true,
+		Title:  "Email",
+		About:  "Mailbox for reading and replying to email",
 		// Bundle all reply attachments into a single email.
 		MostFiles: mostPictures,
 		Hint:      hint,

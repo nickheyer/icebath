@@ -620,3 +620,7 @@ func (n *number) React(ctx context.Context, place gateway.Chat, id, emoji string
 func (n *number) Unreact(ctx context.Context, place gateway.Chat, id, _ string) error {
 	return n.React(ctx, place, id, "")
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a chat with one customer number), so /login may post a sign-in link and code
+// there.
+func (n *number) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

@@ -17,8 +17,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
+	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -96,27 +97,27 @@ func (s *Services) media(job *generation.Job, source, kind, fallback string) (st
 
 // Generate creates a video from text, an image, or reference images via xAI.
 func (s *Services) Generate(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
-	return s.run(ctx, job.Config, "generation", request.Prompt, request.Model, request.Aspect, func(bearer web.XAI) (generation.Result, error) {
+	return s.run(ctx, job.Config, "generation", request.Prompt, request.Model, request.Aspect, func(bearer web.Bearer) (generation.Result, error) {
 		return s.generate(ctx, job, bearer, request)
 	})
 }
 
 // Edit modifies an existing xAI-hosted video according to prompt.
 func (s *Services) Edit(ctx context.Context, job *generation.Job, prompt, video string) generation.Result {
-	return s.run(ctx, job.Config, "edit", prompt, "", generation.DefaultVideoAspect, func(bearer web.XAI) (generation.Result, error) {
+	return s.run(ctx, job.Config, "edit", prompt, "", generation.DefaultVideoAspect, func(bearer web.Bearer) (generation.Result, error) {
 		return s.mutate(ctx, job, bearer, prompt, video, "edits", "edit", nil)
 	})
 }
 
 // Extend extends an existing xAI-hosted video by the requested duration.
 func (s *Services) Extend(ctx context.Context, job *generation.Job, prompt, video string, seconds *int) generation.Result {
-	return s.run(ctx, job.Config, "extend", prompt, "", generation.DefaultVideoAspect, func(bearer web.XAI) (generation.Result, error) {
+	return s.run(ctx, job.Config, "extend", prompt, "", generation.DefaultVideoAspect, func(bearer web.Bearer) (generation.Result, error) {
 		return s.mutate(ctx, job, bearer, prompt, video, "extensions", "extend", seconds)
 	})
 }
 
 // run resolves xAI credentials and executes flow, converting returned errors into generation failures.
-func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, model, aspect string, flow func(bearer web.XAI) (generation.Result, error)) generation.Result {
+func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, model, aspect string, flow func(bearer web.Bearer) (generation.Result, error)) generation.Result {
 	bearer, ok := s.bearer(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: xaiconfig.Name, Prompt: prompt}.Fail(noVideoKey, "auth_required")
@@ -131,7 +132,7 @@ func (s *Services) run(ctx context.Context, cfg *config.Config, label, prompt, m
 }
 
 // generate validates inputs, selects a compatible model, and submits a video generation job.
-func (s *Services) generate(ctx context.Context, job *generation.Job, bearer web.XAI, request generation.VideoRequest) (generation.Result, error) {
+func (s *Services) generate(ctx context.Context, job *generation.Job, bearer web.Bearer, request generation.VideoRequest) (generation.Result, error) {
 	prompt, image := strings.TrimSpace(request.Prompt), strings.TrimSpace(request.Image)
 	fail := func(text, kind string) (generation.Result, error) {
 		return generation.Call{Provider: xaiconfig.Name, Prompt: prompt}.Fail(text, kind), nil
@@ -228,7 +229,7 @@ func usable(address string) bool {
 }
 
 // mutate submits an xAI video edit or extension request for a public URL or local video file.
-func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.XAI, prompt, video, endpoint, operation string, seconds *int) (generation.Result, error) {
+func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.Bearer, prompt, video, endpoint, operation string, seconds *int) (generation.Result, error) {
 	prompt = strings.TrimSpace(prompt)
 	ref := strings.TrimSpace(video)
 	var input map[string]any
@@ -277,7 +278,7 @@ func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.X
 }
 
 // submit posts an xAI video job, retries once on learned parameter constraints, and polls until completion.
-func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.XAI, list generation.Listing, endpoint, model string,
+func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.Bearer, list generation.Listing, endpoint, model string,
 	build func(known generation.Model) (map[string]any, []string), modality, operation, limit string) (generation.Result, error) {
 	cfg := job.Config
 	call := generation.Call{Provider: xaiconfig.Name, Model: model}
@@ -306,7 +307,7 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 		}
 		var status int
 		status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
-		if err == nil && status == 401 && bearer.OAuth && web.RenewXAI(ctx, s.providers, s.creds, cfg) == nil {
+		if err == nil && status == 401 && bearer.OAuth && web.RenewBorrowed(ctx, s.providers, s.creds, cfg, xaiprovider.Name) == nil {
 			if renewed, ok := s.bearer(ctx, cfg); ok {
 				bearer = renewed
 				status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)

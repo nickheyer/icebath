@@ -54,9 +54,9 @@ func (c *classing) overflowing() (verdict, bool) {
 	switch {
 	case c.has(emptyResponse):
 		return vServer, true
-	case c.has(memoryCeiling):
+	case c.says(provider.ReasonOverloaded, memoryCeiling):
 		return vOverloaded, true
-	case c.has(contextOverflow):
+	case c.says(provider.ReasonContextOverflow, contextOverflow):
 		return vOverflow, true
 	}
 	return verdict{}, false
@@ -72,7 +72,7 @@ func (c *classing) bad() verdict {
 		return v
 	}
 	switch {
-	case strings.Contains(msg, entitlementMarker):
+	case c.says(provider.ReasonEntitlement, nil):
 		return vEntitlement
 	case c.encrypted():
 		return vEncrypted
@@ -88,18 +88,18 @@ func (c *classing) bad() verdict {
 		return vRoleAlternation
 	case byteCapped(msg):
 		return vPayload
-	case (c.has(auth400) || c.keyInvalid()) && !c.wrapped():
+	case (c.says(provider.ReasonAuth, nil) || c.keyInvalid()) && !c.wrapped():
 		return vAuthRotate
 	case c.has(validation400), validationCodes[code]:
 		return vFormat
-	case overflowCodes[code]:
+	case c.coded(provider.ReasonContextOverflow, overflowCodes):
 		return vOverflow
 	case c.has(invalidBody), code == "invalid_request_body":
 		log.Warn().Str("provider", c.route.Provider).Str("error", strs.Head(msg, 200)).
 			Msg("HTTP 400 rejected the message array itself, indicating invalid request format rather than context overflow " +
 				"(likely an empty assistant message)")
 		return vFormat
-	case memoryCodes[code]:
+	case c.coded(provider.ReasonOverloaded, nil):
 		return vOverloaded
 	case accountGated(msg):
 		return vEntitlement
@@ -108,13 +108,11 @@ func (c *classing) bad() verdict {
 		return v
 	}
 	switch {
-	case c.has(policyBlocked):
-		return vPolicyBlocked
-	case c.has(modelNotFound):
+	case c.says(provider.ReasonModelNotFound, modelNotFound):
 		return vModelNotFound
-	case c.has(rateLimit):
+	case c.says(provider.ReasonRateLimit, rateLimit):
 		return vRateLimit
-	case c.has(billing):
+	case c.walled(c.message, billing):
 		return c.billingVerdict()
 	}
 	return vBare400
@@ -142,7 +140,7 @@ func (c *classing) forbidden() verdict {
 		return vPolicyBlocked
 	}
 	switch {
-	case c.has(wall403404):
+	case c.walled(c.message, wall403404):
 		return vBilling
 	case c.region():
 		return vRegionBlocked
@@ -171,12 +169,12 @@ func (c *classing) permissionRefusal() bool {
 	if !permissionTypes[strings.ToLower(strings.TrimSpace(Text(inner["type"])))] {
 		return false
 	}
-	return !containsAny(strings.ToLower(Text(inner["message"])), wall403404...)
+	return !c.walled(strings.ToLower(Text(inner["message"])), wall403404)
 }
 
 // region reports whether the error indicates a geographic or country restriction.
 func (c *classing) region() bool {
-	return regionCodes[c.code] || c.has(regionBlocked)
+	return c.coded(provider.ReasonRegionBlocked, nil) || c.says(provider.ReasonRegionBlocked, regionBlocked)
 }
 
 // workspaceReasoning reports whether the workspace policy rejects the requested reasoning effort.
@@ -203,11 +201,9 @@ func explicitCode(body map[string]any) string {
 // missing classifies HTTP 404 responses across billing walls, policy blocks, and unknown models.
 func (c *classing) missing() verdict {
 	switch {
-	case billingCodes[c.code], c.has(wall403404):
+	case c.coded(provider.ReasonBilling, billingCodes), c.walled(c.message, wall403404):
 		return vBilling
-	case c.has(policyBlocked):
-		return vPolicyBlocked
-	case c.has(modelNotFound), c.prefixed():
+	case c.says(provider.ReasonModelNotFound, modelNotFound), c.prefixed():
 		return vModelNotFound
 	}
 	return vUnknown
@@ -218,7 +214,7 @@ func (c *classing) unprocessable() verdict {
 	if oversizedContent(c.body) {
 		return vImageTooLarge
 	}
-	if c.has(tgiOverflow) {
+	if c.says(provider.ReasonContextOverflow, nil) {
 		return vOverflow
 	}
 	if v, ok := c.imageTool(); ok {
@@ -230,9 +226,9 @@ func (c *classing) unprocessable() verdict {
 // limited classifies HTTP 429 responses across billing limits, server overloads, upstream rate limits, and quota exhaustion.
 func (c *classing) limited() verdict {
 	switch {
-	case billingCodes[c.code]:
+	case c.coded(provider.ReasonBilling, billingCodes):
 		return vBilling
-	case c.has(overloaded):
+	case c.says(provider.ReasonOverloaded, overloaded):
 		return vOverloaded
 	case c.wrapped():
 		v := verdictOf(provider.ReasonUpstreamRateLimit)
@@ -243,8 +239,9 @@ func (c *classing) limited() verdict {
 	if !transient && c.has(longQuotaWindow) {
 		return vBilling
 	}
-	wall := c.code == "usage_limit_reached" || strings.Contains(c.message, "usage_limit_reached") || c.has(usageLimit) || c.has(accountWall)
-	if wall && !c.has(rateLimit) && !transient {
+	wall := c.code == "usage_limit_reached" || strings.Contains(c.message, "usage_limit_reached") || c.has(usageLimit) ||
+		c.walled(c.message, accountWall)
+	if wall && !c.says(provider.ReasonRateLimit, rateLimit) && !transient {
 		return vBilling
 	}
 	return vRateLimit

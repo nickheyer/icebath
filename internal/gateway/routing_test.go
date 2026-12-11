@@ -206,6 +206,10 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	if err := cfg.Set(gatewayconfig.Enabled("testapp"), true); err != nil {
 		t.Fatal(err)
 	}
+	// The chat app has no home chat, and the tip that says so once after a chat's first reply is not what these tests post.
+	if err := cfg.Set(gatewayconfig.HomeTipped("testapp"), true); err != nil {
+		t.Fatal(err)
+	}
 	store, err := host.Of(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +445,14 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 	}
 	talk(t, g, link, wrote(mine, "u1", "/sessions"))
 	listed := conn.last()
-	if !strings.Contains(listed, "Trip plans") || !strings.Contains(listed, "current") || strings.Count(listed, "\n") != 3 {
+	// The listing holds this chat's two sessions, the current one bulleted and the other numbered, and nothing of the other chat.
+	rows := 0
+	for _, line := range strings.Split(listed, "\n") {
+		if strings.HasPrefix(line, "• ") || strings.HasPrefix(line, "1. ") || strings.HasPrefix(line, "2. ") {
+			rows++
+		}
+	}
+	if !strings.Contains(listed, "Trip plans") || !strings.Contains(listed, "(current)") || rows != 2 || strings.Contains(listed, other) {
 		t.Fatalf("listed %q", listed)
 	}
 	// Resume by title; the session reopens and displays its last reply.
@@ -471,7 +482,7 @@ func TestChatsGoBackToEarlierSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	talk(t, g, link, wrote(mine, "u1", "/resume all"))
-	if listed := conn.last(); !strings.HasPrefix(listed, "u1 Your sessions") || strings.Count(listed, "\n") < 4 {
+	if listed := conn.last(); !strings.HasPrefix(listed, "u1 ") || !strings.Contains(listed, "Your sessions") || strings.Count(listed, "\n") < 4 {
 		t.Fatalf("approver session list = %q", listed)
 	}
 	if got := talk(t, g, link, wrote(mine, "u1", "/resume all "+other)); got != first || !strings.Contains(conn.last(), "in use in another chat") {
@@ -593,7 +604,9 @@ func TestCutRepliesAreReadFromTheLedger(t *testing.T) {
 	g.mu.Unlock()
 	cut := func(what string, want, wantAgain bool) {
 		t.Helper()
-		got, again, err := cutTurn(ctx, store, session)
+		got, tries, err := cutTurn(ctx, store, session)
+		// A second attempt at the turn is the one that failed again.
+		again := tries > 1
 		if err != nil || got != want || again != wantAgain {
 			t.Fatalf("%s: cut=%v again=%v err=%v", what, got, again, err)
 		}

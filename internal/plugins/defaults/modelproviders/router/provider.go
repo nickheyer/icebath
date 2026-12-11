@@ -3,6 +3,7 @@ package router
 import (
 	routerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}
@@ -22,6 +23,7 @@ func (specs) Specs() []provider.Spec {
 		BaseURLEnv:         routerconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base),
 		Mode:               provider.ModeCodexResponses,
+		Endpoints:          []provider.Endpoint{{Hosts: []string{httpx.BaseHost(base)}, Mode: provider.ModeCodexResponses}},
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{routerconfig.APIKeyEnv, routerconfig.RouterAPIKeyEnv},
 		Aliases:            []string{"ramp-router", "ramp", "router.com"},

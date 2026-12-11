@@ -102,8 +102,12 @@ func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix
 	if err := store.DB.Upgrade(ctx); err != nil {
 		return fmt.Errorf("failed to initialize crypto key store: %w", err)
 	}
-	// Persist the sync next_batch token alongside device keys.
-	client.Store = store
+	// Persist the sync next_batch token alongside device keys, with the time each token was saved for bounded catch-up.
+	stamps, err := newStamped(ctx, store, a.db)
+	if err != nil {
+		return fmt.Errorf("failed to initialize sync checkpoint store: %w", err)
+	}
+	a.stamps, client.Store = stamps, stamps
 	known, err := store.FindDeviceID(ctx)
 	if err != nil {
 		return err

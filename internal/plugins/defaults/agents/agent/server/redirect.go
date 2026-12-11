@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/contexts"
@@ -14,8 +15,11 @@ import (
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -36,27 +40,41 @@ const (
 // errRedirected aborts an in-flight model call when a user correction interrupts it.
 var errRedirected = errors.New("Model request interrupted by a user correction; retrying step.")
 
+// Outcomes of a correction sent to a running reply, as reported by RedirectResponse.status.
+const (
+	correctionRedirected = "redirected"
+	correctionSteered    = "steered"
+	correctionQueued     = "queued"
+	correctionRejected   = "rejected"
+)
+
 // redirect interrupts an in-flight model call with a user correction, or falls back to steering when idle or provider-hosted.
 func (a *Agent) redirect(ctx context.Context, r *run, text string, voice bool, platform, sender string, by byline) bool {
+	return a.corrected(ctx, r, text, voice, platform, sender, by) != ""
+}
+
+// corrected hands a user correction to the running reply and returns how it was taken: correctionRedirected when the in-flight model
+// call restarts with it, correctionSteered when the reply reads it at its next step, or "" when the reply cannot take it.
+func (a *Agent) corrected(ctx context.Context, r *run, text string, voice bool, platform, sender string, by byline) string {
 	if strings.TrimSpace(text) == "" {
-		return false
+		return ""
 	}
 	r.mu.Lock()
 	if !r.busy || r.child != nil || r.halt != "" {
 		r.mu.Unlock()
-		return false
+		return ""
 	}
 	// Provider-hosted turns accept mid-turn steering directly without cancelling the active request.
 	hosted := r.sent != nil && a.transports.Holds(r.sent.route)
 	if r.request == nil || hosted {
 		r.mu.Unlock()
 		if !a.steerAll(ctx, r, text, voice, platform, sender, by) {
-			return false
+			return ""
 		}
 		r.mu.Lock()
 		a.notify(r, steeredNote(text))
 		r.mu.Unlock()
-		return true
+		return correctionSteered
 	}
 	if r.redirect == nil {
 		r.redirect = &redirect{}
@@ -73,7 +91,61 @@ func (a *Agent) redirect(ctx context.Context, r *run, text string, voice bool, p
 	// Refresh the automatic-speed idle timer on user input.
 	a.present(r)
 	log.Info().Str("session", r.sessionID()).Int("corrections", count).Msg("Interrupted model request for user redirect")
-	return true
+	return correctionRedirected
+}
+
+// Redirect corrects the running reply of a session in one call. The in-flight model call restarts with the correction when it can.
+// While the context is being summarized, or when the reply cannot take a correction, the text is queued for the next reply so it is
+// not lost. With no reply running the correction is rejected, and the client sends it as an ordinary message.
+func (a *Agent) Redirect(ctx context.Context, id, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
+	}
+	r := a.here(id)
+	if r == nil {
+		if err := a.elsewhere(id); err != nil {
+			return "", err
+		}
+		return correctionRejected, nil
+	}
+	r.mu.Lock()
+	busy, summarizing := r.busy, r.cx.running
+	r.mu.Unlock()
+	if !busy {
+		return correctionRejected, nil
+	}
+	by := byline{author: tools.AuthorOf(ctx)}
+	// A correction that reaches the provider while the context is being summarized would abort the summary, so it waits its turn.
+	if !summarizing {
+		if how := a.corrected(ctx, r, text, false, "", "", by); how != "" {
+			return how, nil
+		}
+	}
+	if err := a.wrote(ctx, id, writing{text: text, waits: true, byline: by}); err != nil {
+		return "", err
+	}
+	return correctionQueued, nil
+}
+
+func (s *service) Redirect(ctx context.Context, request *agentv1.RedirectRequest) (*agentv1.RedirectResponse, error) {
+	request.Text = pasted.Sanitize(request.GetText())
+	if strings.TrimSpace(request.GetText()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
+	}
+	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
+	}
+	if s.agent.here(request.GetSessionId()) != nil {
+		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+			return nil, err
+		}
+	}
+	status, err := s.agent.Redirect(ctx, request.GetSessionId(), request.GetText())
+	if err != nil {
+		return nil, err
+	}
+	return &agentv1.RedirectResponse{Status: status, Text: strings.TrimSpace(request.GetText())}, nil
 }
 
 // takeRedirect drains pending redirect corrections unless a stop is pending.

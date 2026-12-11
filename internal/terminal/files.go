@@ -2,12 +2,16 @@ package terminal
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 
@@ -89,18 +93,38 @@ type Skills struct {
 	Files []string
 }
 
-// SecretCaches lists secret-cache paths relative to the profile directory.
-var SecretCaches = []string{"bws_cache.json", "bws_cache.enc.json", "op_cache.json", "photon-sidecar.json", "cache/bws_cache.json", "cache/bws_cache.enc.json",
-	"cache/op_cache.json", "runtime/photon-sidecar.json"}
+// Homes returns the home folders of this computer whose credential locations are withheld, with links resolved: the user's home, the
+// home folder used by the profile's commands, and the profile's own home folder when it exists.
+func Homes(cfg *config.Config) []string {
+	user, _ := os.UserHomeDir()
+	var out []string
+	for _, home := range []string{user, RealHome(cfg, nil), filepath.Join(cfg.ProfileDir(cfg.Profile()), "home")} {
+		if home == "" || !fsx.IsDir(home) {
+			continue
+		}
+		if resolved := fsx.Resolved(home); !slices.Contains(out, resolved) {
+			out = append(out, resolved)
+		}
+	}
+	return out
+}
 
-// CredentialStores lists profile credential stores withheld from sandboxes and file tools.
-var CredentialStores = append([]string{"auth.json", "auth.lock", ".anthropic_oauth.json", ".env", ".op.env", "webhook_subscriptions.json", "auth/google_oauth.json",
-	"vault/vault.key", "vault/vault.json.enc", "vault/vault.keyref", "proxy/ca.key", "proxy/management.token", "server.bin"}, SecretCaches...)
-
-// credentialStore reports whether host matches a protected profile credential store.
-func credentialStore(dir, host string) bool {
-	for _, name := range CredentialStores {
-		if host == fsx.Written(filepath.Join(dir, filepath.FromSlash(name))) {
+// credentialStore reports whether host (symlinks resolved) is a credential location or a session store of the profile folder dir, or a
+// credential location of a home folder, or lies inside one. A file its plugin declares mountable, sitting itself where it was declared,
+// is allowed, because a skill's own sandboxed scripts are its intended consumer; comparing against the resolved file path instead would
+// follow the same planted link, so a mountable name symlinked at .env would pass.
+func credentialStore(cfg *config.Config, dir, host string) bool {
+	for _, file := range cfg.CredentialFiles() {
+		if file.Mountable && filepath.Dir(host) == fsx.Written(filepath.Join(dir, filepath.FromSlash(path.Dir(file.Path)))) &&
+			filepath.Base(host) == path.Base(file.Path) {
+			return false
+		}
+	}
+	if cfg.Secrets().Held(host, Homes(cfg), []string{dir, cfg.Dir()}) {
+		return true
+	}
+	for _, store := range config.ProtectedStores {
+		if fsx.Within(host, fsx.Written(filepath.Join(dir, filepath.FromSlash(store)))) {
 			return true
 		}
 	}
@@ -128,13 +152,18 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 		if !ok {
 			continue
 		}
-		if credentialStore(dir, host) {
+		if credentialStore(cfg, dir, host) {
 			log.Warn().Str("path", rel).Msg("credential_files: refused protected credential store; skills may mount service tokens but not master key files")
 			continue
 		}
 		add(&files, Mount{Host: host, Sandbox: base + "/" + filepath.ToSlash(rel)})
 	}
 	for _, mount := range CredentialFiles(cfg) {
+		if credentialStore(cfg, dir, mount.Host) {
+			told, _ := mount.Told()
+			log.Warn().Str("path", told).Msg("credential_files: refused configured protected credential store")
+			continue
+		}
 		handed := Mount{Host: mount.Host, Sandbox: strings.Replace(mount.Sandbox, SandboxProfile, base, 1), ShownHost: mount.ShownHost}
 		if mount.ShownSandbox != "" {
 			handed.ShownSandbox = strings.Replace(mount.ShownSandbox, SandboxProfile, base, 1)
@@ -174,7 +203,7 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 
 // CacheDirs lists profile-relative cache directories mounted under the backend's Home.
 var CacheDirs = []string{"cache/documents", "cache/images", "cache/audio", "cache/videos", "cache/screenshots", "cache/web", "cache/delegation",
-	"cache/spillover", "cache/terminal-output", "cache/generated", "cache/computer_use", "images", "attachments", "composer-pastes"}
+	"cache/spillover", "cache/pruned", "cache/terminal-output", "cache/generated", "cache/computer_use", "images", "attachments", "composer-pastes"}
 
 // Sandboxed reports whether the configured backend uses an isolated filesystem or remote host.
 func (t *Terminal) Sandboxed(cfg *config.Config) bool {
@@ -224,4 +253,131 @@ func (t *Terminal) Visible(cfg *config.Config, host string) string {
 		}
 	}
 	return host
+}
+
+// safeCopies keeps a symlink-free copy of each skill folder that holds a symlink. A copy is reused while the folder is unchanged, so
+// every sandbox mounts the same one; a changed folder gets a new copy, and the earlier one stays until Close because a live sandbox may
+// still mount it.
+type safeCopies struct {
+	mu     sync.Mutex
+	copies map[string]safeCopy
+	// Earlier copies of changed folders, removed on Close.
+	stale []string
+}
+
+// safeCopy is one sanitized copy and the signature of the folder it was made from.
+type safeCopy struct {
+	path, signature string
+}
+
+// SafeSkills returns folders with every skill folder that contains a symlink replaced by a temporary copy of its regular files. A bind
+// mount follows symlinks, so a link in a skill folder would hand the sandbox whatever file on this computer it points at; a folder
+// without symlinks is mounted as it is.
+func (t *Terminal) SafeSkills(folders []Mount) []Mount {
+	out := make([]Mount, 0, len(folders))
+	for _, mount := range folders {
+		if skillMount(mount.Sandbox) {
+			safe := t.safeSkills.copy(mount.Host)
+			if safe == "" {
+				continue
+			}
+			if safe != mount.Host {
+				mount.Host, mount.ShownHost = safe, ""
+			}
+		}
+		out = append(out, mount)
+	}
+	return out
+}
+
+// skillMount reports whether sandbox is where Handed mounts a skill folder.
+func skillMount(sandbox string) bool {
+	return path.Base(sandbox) == "skills" || slices.Contains([]string{"external_skills", "project_skills"}, path.Base(path.Dir(sandbox)))
+}
+
+// copy returns dir itself when it holds no symlink, else a sanitized copy that skips symlinks and bookkeeping folders: the existing one
+// while dir is unchanged, a fresh one otherwise.
+func (c *safeCopies) copy(dir string) string {
+	var links []string
+	sum := sha256.New()
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		// Bookkeeping folders are left out of the copy but not of this walk: a link anywhere would reach the sandbox through the mount.
+		rel, _ := filepath.Rel(dir, p)
+		if d.Type()&fs.ModeSymlink != 0 {
+			links = append(links, p)
+			target, _ := os.Readlink(p)
+			fmt.Fprintf(sum, "l\x00%s\x00%s\n", rel, target)
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			fmt.Fprintf(sum, "%s\x00%s\x00%d\x00%d\n", info.Mode(), rel, info.Size(), info.ModTime().UnixNano())
+		}
+		return nil
+	})
+	if len(links) == 0 {
+		return dir
+	}
+	signature := hex.EncodeToString(sum.Sum(nil))
+	c.mu.Lock()
+	existing, kept := c.copies[dir]
+	c.mu.Unlock()
+	if kept && existing.signature == signature && fsx.IsDir(existing.path) {
+		return existing.path
+	}
+	for _, link := range links {
+		target, _ := os.Readlink(link)
+		log.Warn().Str("link", link).Str("target", target).Msg("credential_files: skipping symlink in skills folder")
+	}
+	safe, err := os.MkdirTemp("", "icebath-skills-safe-")
+	if err != nil {
+		log.Warn().Err(err).Str("folder", dir).Msg("credential_files: could not create a symlink-free skills copy, so the folder is not mounted")
+		return ""
+	}
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(dir, p)
+		if relErr != nil {
+			return nil
+		}
+		switch {
+		case d.IsDir() && p != dir && uncopied[d.Name()]:
+			return filepath.SkipDir
+		case d.IsDir():
+			os.MkdirAll(filepath.Join(safe, rel), 0o755)
+		case d.Type().IsRegular():
+			if err := fsx.Copy(p, filepath.Join(safe, rel)); err != nil {
+				log.Debug().Err(err).Str("file", p).Msg("credential_files: could not copy a skill file")
+			}
+		}
+		return nil
+	})
+	c.mu.Lock()
+	if c.copies == nil {
+		c.copies = map[string]safeCopy{}
+	}
+	if old, ok := c.copies[dir]; ok {
+		c.stale = append(c.stale, old.path)
+	}
+	c.copies[dir] = safeCopy{path: safe, signature: signature}
+	c.mu.Unlock()
+	log.Info().Str("copy", safe).Str("folder", dir).Msg("credential_files: created a symlink-free skills copy")
+	return safe
+}
+
+// removeAll deletes every sanitized copy.
+func (c *safeCopies) removeAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, copied := range c.copies {
+		os.RemoveAll(copied.path)
+	}
+	for _, copied := range c.stale {
+		os.RemoveAll(copied)
+	}
+	c.copies, c.stale = nil, nil
 }

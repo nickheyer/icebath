@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -28,7 +29,7 @@ import (
 const (
 	// Maximum concurrent room workers.
 	workers = 4
-	// Polling intervals when idle vs. actively working on rooms.
+	// Retry delay for a room with no progress or after a failure, and the pass interval while workers are active.
 	idlePoll   = 5 * time.Second
 	activePoll = 250 * time.Millisecond
 	// Exponential backoff bounds when a room reply fails to start.
@@ -144,6 +145,10 @@ type Runtime struct {
 	// Active local router calls and rooms awaiting retry after remote/deferred routing claims.
 	routing  map[string]bool
 	unrouted map[string]room.Binding
+	// moved closes when a running reply enters or leaves a tool, for room watchers.
+	moved chan struct{}
+	// drained closes when the last worker leaves, for shutdown waiting on workers.
+	drained chan struct{}
 	// Highest snapshot index capacity requested so far.
 	widened int64
 	// Last upkeep run timestamp and round-robin room cursor.
@@ -151,6 +156,9 @@ type Runtime struct {
 	cursor int
 	// Configurable durations overriding idlePoll, lostGrace, and profileHold in tests.
 	idle, grace, holdFor time.Duration
+	// faulted is set when a failure was logged since the loop's last pass, so the loop retries after idle instead of waiting for the
+	// next change.
+	faulted atomic.Bool
 }
 
 func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *terminal.Terminal, gate *approvals.Approvals,
@@ -233,13 +241,19 @@ func (r *Runtime) Looking() bool {
 	return r.ctx != nil && r.ctx.Err() == nil && !r.closing
 }
 
-// loop runs periodic upkeep, room dispatch passes, and owed grant revocations until shutdown.
+// loop runs periodic upkeep, room dispatch passes, and owed grant revocations until shutdown. It wakes on Wake, on every change to
+// the rooms database (including writes by other icebath processes and lapsing leases, router claims, and owed revokes), at room retry
+// deadlines, and at the next upkeep.
 func (r *Runtime) loop(ctx context.Context) {
 	defer r.group.Done()
 	if _, err := r.limits(ctx); err != nil {
 		r.troubled(ctx, err, "Failed to apply configured discussion limits, retrying during room preparation")
 	}
+	r.sweep(ctx)
 	for {
+		// Take the change signal before the pass so a change that lands during it wakes the next one.
+		changes := r.store.Changes()
+		r.faulted.Store(false)
 		r.upkeep(ctx)
 		r.pass(ctx)
 		r.revokeOwed(ctx)
@@ -253,16 +267,37 @@ func (r *Runtime) loop(ctx context.Context) {
 			return
 		case <-r.wake:
 			timer.Stop()
+		case <-changes:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}
 }
 
-// period returns the wait duration until the next polling pass, clamped to any pending room retry deadlines.
+// sweep queues every room this icebath hosts for one preparation at startup. Due lists only rooms with unindexed events or tasks,
+// so a message that an earlier process left waiting for its router answer would otherwise wait for the room's next change.
+func (r *Runtime) sweep(ctx context.Context) {
+	hosted, err := r.store.Hosted(ctx)
+	if err != nil {
+		r.troubled(ctx, err, "Failed to list hosted rooms for their first preparation")
+		return
+	}
+	r.mu.Lock()
+	for _, binding := range hosted {
+		r.unrouted[binding.Room] = binding
+	}
+	r.mu.Unlock()
+}
+
+// period returns the wait until the next pass when no change arrives: the next upkeep, the idle retry after a failure, the active
+// pass interval while workers run, or the earliest room retry deadline.
 func (r *Runtime) period() time.Duration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	period := r.idle
+	period := max(time.Until(r.tidied.Add(upkeepEvery)), activePoll)
+	if r.faulted.Load() {
+		period = min(period, r.idle)
+	}
 	if len(r.working) > 0 {
 		period = activePoll
 	}
@@ -302,11 +337,16 @@ func (r *Runtime) pass(ctx context.Context) {
 	if len(owned) == 0 {
 		return
 	}
-	// Owned returns room IDs sorted for binary search.
+	// Owned returns room IDs sorted for binary search. A room no longer owned here leaves the routing retries too.
+	r.mu.Lock()
 	due = slices.DeleteFunc(due, func(binding room.Binding) bool {
 		_, kept := slices.BinarySearch(owned, binding.Room)
+		if !kept {
+			delete(r.unrouted, binding.Room)
+		}
 		return !kept
 	})
+	r.mu.Unlock()
 	if len(due) == 0 {
 		return
 	}
@@ -376,11 +416,16 @@ func (r *Runtime) woken() int64 {
 	return r.wakes
 }
 
-// leave releases a room from active worker tracking, scheduling a retry delay unless woken concurrently.
+// leave releases a room from active worker tracking, scheduling a retry delay unless woken concurrently. It wakes the loop when the
+// pool was full, a wake arrived meanwhile, or a retry deadline was set, so the loop's next wait covers it.
 func (r *Runtime) leave(id string, until time.Time, seen int64) {
 	r.mu.Lock()
-	again := len(r.working) >= workers || r.wakes != seen
+	again := len(r.working) >= workers || r.wakes != seen || !until.IsZero()
 	delete(r.working, id)
+	if len(r.working) == 0 && r.drained != nil {
+		close(r.drained)
+		r.drained = nil
+	}
 	if !until.IsZero() && r.wakes == seen {
 		r.later[id] = until
 	}
@@ -446,11 +491,12 @@ func (r *Runtime) upkeep(ctx context.Context) {
 	}
 }
 
-// troubled logs a warning unless the error is due to shutdown or a closed store.
+// troubled logs a warning unless the error is due to shutdown or a closed store, and has the loop retry after idle.
 func (r *Runtime) troubled(ctx context.Context, err error, what string) {
 	if ctx.Err() != nil || errors.Is(err, room.ErrClosed) || errors.Is(err, context.Canceled) {
 		return
 	}
+	r.faulted.Store(true)
 	log.Warn().Err(err).Msg(what)
 }
 
@@ -570,11 +616,13 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 			}
 		}()
 		picked, answered := r.pick(call, found, settings, source)
-		if call.Err() == nil {
-			r.routed(call, found.Binding(), decision.Draft, picked, answered)
-		}
+		written := call.Err() != nil || r.routed(call, found.Binding(), decision.Draft, picked, answered)
 		if err := r.store.ReleaseRouter(context.WithoutCancel(call), found.ID, asked.Discussion, r.process); err != nil {
 			r.troubled(base, err, "Failed to release room router claim. It will expire automatically")
+		}
+		if !written {
+			r.unrouteLater(found.Binding())
+			return
 		}
 		r.Wake()
 	}()
@@ -632,8 +680,9 @@ func (r *Runtime) recent(ctx context.Context, id string, before int64) ([]room.E
 	return out[max(0, len(out)-routerRecent):], nil
 }
 
-// routed appends the router's member selection under the room lock if the room is still awaiting that routing decision.
-func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.Draft, picked []string, answered bool) {
+// routed appends the router's member selection under the room lock if the room is still awaiting that routing decision. It reports
+// false when the selection could not be written and the message still waits for its route.
+func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.Draft, picked []string, answered bool) (written bool) {
 	lock := r.gateOf(binding.Room)
 	lock.Lock()
 	defer lock.Unlock()
@@ -643,7 +692,7 @@ func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.D
 			err = room.ErrAuthority
 		}
 		if err != nil {
-			if !gone(err) {
+			if written = gone(err); !written {
 				r.troubled(ctx, err, "Failed to read room before writing router selection")
 			}
 			return
@@ -663,7 +712,9 @@ func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.D
 			r.troubled(ctx, err, "Failed to re-plan room before writing router selection")
 			return
 		}
+		// A Stop, a newer message on the thread, or another process's answer made this answer moot.
 		if decision.Kind != policy.Route || decision.Draft.ID != asked.ID {
+			written = true
 			return
 		}
 		_, _, err = r.store.Append(ctx, policy.Routing(found, decision.Draft, picked, answered))
@@ -671,10 +722,23 @@ func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.D
 			continue
 		}
 		if err != nil {
-			r.troubled(ctx, err, "Failed to append router selection, retrying on next poll")
+			r.troubled(ctx, err, "Failed to append router selection, retrying after a short wait")
+			return
 		}
+		written = true
 		return
 	}
+	return false
+}
+
+// unrouteLater queues binding for another routing attempt after idle. Its message is not due work on its own once indexed, so
+// without the queue it would wait for the room's next change, and the delay keeps a failing store from asking the router in a loop.
+func (r *Runtime) unrouteLater(binding room.Binding) {
+	r.mu.Lock()
+	r.unrouted[binding.Room] = binding
+	r.later[binding.Room] = time.Now().Add(r.idle)
+	r.mu.Unlock()
+	r.signal()
 }
 
 // Stop holds new replies for profile and cancels its locally running attempts before a profile directory move or removal.
@@ -746,22 +810,28 @@ func (r *Runtime) Close() error {
 // unworked returns a channel that closes when all workers finish or after closeWait.
 func (r *Runtime) unworked() <-chan struct{} {
 	ended := make(chan struct{})
+	r.mu.Lock()
+	if len(r.working) == 0 {
+		r.mu.Unlock()
+		close(ended)
+		return ended
+	}
+	if r.drained == nil {
+		r.drained = make(chan struct{})
+	}
+	drained := r.drained
+	r.mu.Unlock()
 	go func() {
 		defer close(ended)
-		for deadline := time.Now().Add(closeWait); time.Now().Before(deadline); time.Sleep(workedPoll) {
-			r.mu.Lock()
-			idle := len(r.working) == 0
-			r.mu.Unlock()
-			if idle {
-				return
-			}
+		timer := time.NewTimer(closeWait)
+		defer timer.Stop()
+		select {
+		case <-drained:
+		case <-timer.C:
 		}
 	}()
 	return ended
 }
-
-// workedPoll is the polling interval when waiting for workers to exit during shutdown.
-const workedPoll = 50 * time.Millisecond
 
 // wind halts active local runs and requeues any attempts with workers that do not exit within closeWait.
 func (r *Runtime) wind(why string, ended <-chan struct{}) error {

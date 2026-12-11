@@ -28,15 +28,55 @@ var (
 // Test route used by classifier tests.
 var acmeRoute = provider.Route{Provider: "acme", Model: "acme/fast-1", BaseURL: "https://api.acme.test/v1"}
 
+// worded is a registry whose made-up kinds declare the error wording provider plugins declare for their own servers, so the classifier
+// matches it through the fold every transport hands it.
+var worded = func() *provider.Registry {
+	registry := &provider.Registry{}
+	registry.Register(wordedKinds{})
+	return registry
+}()
+
+// wordedKinds declares, under made-up kinds, the wording the provider plugins declare.
+type wordedKinds struct{}
+
+func (wordedKinds) Specs() []provider.Spec {
+	return []provider.Spec{{Name: "worded-a", Wording: []provider.Wording{
+		{Reason: provider.ReasonContentPolicy, Phrases: []string{"flagged for possible cybersecurity risk", "trusted access for cyber",
+			"violates our usage policies", "content exists risk", "data_inspection_failed", "new_sensitive", "responsibleaipolicyviolation"}},
+		{Reason: provider.ReasonPolicyBlocked, Phrases: []string{"blocked for a previous policy violation",
+			"no endpoints found matching your data policy"}},
+		{Reason: provider.ReasonGuardrail, Phrases: []string{"prompt injection patterns detected"}},
+		{Reason: provider.ReasonBilling, Phrases: []string{"budget limit exceeded", "can only afford", "hard billing limit"},
+			Codes: []string{"credit_balance_exhausted", "organization_spend_limit_exceeded", "terminal_quota_exhausted"}},
+		{Reason: provider.ReasonBilling, Phrases: []string{"out of extra usage"}, Unverified: true},
+		{Reason: provider.ReasonRateLimit, Phrases: []string{"throttlingexception"}},
+		{Reason: provider.ReasonOverloaded, Phrases: []string{"upstream model provider is temporarily unavailable. please try again in a moment.",
+			"predicted peak" + " would", "prefill safety cap", "memory guard"}, Codes: []string{"prefill_memory_exceeded"}},
+		{Reason: provider.ReasonContextOverflow, Phrases: []string{"n_ctx_slot", "slot context", "`inputs` tokens + `max_new_tokens`",
+			"maximum allowed input length", "max_model_len"}},
+		{Reason: provider.ReasonAuth, Phrases: []string{"api key not valid", "incorrect api key provided", "failed to extract accountid from token"},
+			Details: []string{"API_KEY_INVALID"}},
+		{Reason: provider.ReasonToolMedia, Phrases: []string{"text is not set"}},
+		{Reason: provider.ReasonImageCorrupt, Phrases: []string{"invalid png image"}},
+		{Reason: provider.ReasonImageTooLarge, Phrases: []string{"patches after processing"}},
+		{Reason: provider.ReasonEntitlement, Phrases: []string{"model is not supported when using codex with a chatgpt account"}},
+		{Reason: provider.ReasonModelNotFound, Phrases: []string{"no endpoints found that support tool use"}},
+		{Reason: provider.ReasonGrammar, Phrases: []string{"error parsing grammar", "json-schema-to-grammar"}},
+	}}, {Name: "worded-b", Wording: []provider.Wording{
+		{Reason: provider.ReasonRegionBlocked, Phrases: []string{"unsupported_country_region_territory"},
+			Codes: []string{"unsupported_country_region_territory"}},
+	}}}
+}
+
 // answered classifies an HTTP error response from status, body, and headers.
 func answered(status int, body string, header http.Header) *provider.APIError {
-	return Refused{Route: acmeRoute, Model: "acme/fast-1"}.HTTP(status, []byte(body), header)
+	return Refused{Route: acmeRoute, Model: "acme/fast-1", Kinds: worded}.HTTP(status, []byte(body), header)
 }
 
 // dropped classifies a transport-level error with no HTTP response.
 func dropped(t *testing.T, err error) *provider.APIError {
 	t.Helper()
-	failure, ok := Refused{Route: acmeRoute, Model: "acme/fast-1"}.Transport(context.Background(), err).(*provider.APIError)
+	failure, ok := Refused{Route: acmeRoute, Model: "acme/fast-1", Kinds: worded}.Transport(context.Background(), err).(*provider.APIError)
 	if !ok {
 		t.Fatalf("expected *provider.APIError for %v", err)
 	}
@@ -45,7 +85,7 @@ func dropped(t *testing.T, err error) *provider.APIError {
 
 // streamed classifies an in-stream error payload with no HTTP status.
 func streamed(body map[string]any) *provider.APIError {
-	return Refused{Route: acmeRoute, Model: "acme/fast-1"}.Stream(&StreamError{Body: body})
+	return Refused{Route: acmeRoute, Model: "acme/fast-1", Kinds: worded}.Stream(&StreamError{Body: body})
 }
 
 // HTTP error responses map to the expected reasons and remediation hints.
@@ -92,15 +132,9 @@ func TestAnsweredRefusalsAreReadIntoTheirReasonAndCure(t *testing.T) {
 		{"402 unrecognized text", 402, "余额不足", nil, provider.ReasonBilling, moveOn},
 		{"402 usage limit with reset", 402,
 			`{"error":{"message":"Usage limit reached, try again in 5 minutes"}}`, nil, provider.ReasonRateLimit, waitOrMove},
-		{"404 free tier exclusion", 404,
-			`{"status":404,"message":"Model 'acme/big-1' is not available on the Free Tier. Upgrade or pick a free model."}`, nil,
-			provider.ReasonBilling, moveOn},
 		{"404 credits required", 404,
 			`{"status":404,"message":"Model 'acme/big-1' requires available credits. Your account balance is too low to use paid models."}`,
 			nil, provider.ReasonBilling, moveOn},
-		{"404 retired free route", 404,
-			`{"status":404,"message":"This model is no longer free. To continue using the paid variant, switch to 'acme/big-1'."}`, nil,
-			provider.ReasonModelNotFound, elsewhere},
 		{"404 model not found", 404, "model not found", nil, provider.ReasonModelNotFound, elsewhere},
 		{"bare 404", 404, "", nil, provider.ReasonUnknown, onlyRetry},
 		{"408 timeout", 408,

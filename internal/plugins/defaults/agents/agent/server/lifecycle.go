@@ -115,6 +115,8 @@ type runLife struct {
 	title func()
 	// Whether refused messages have been diverted to a set-aside file and the user notified.
 	diverted bool
+	// Whether the session was told that a store outage holds its messages (outage.go).
+	backlogged bool
 	// Disconnected window that held the session and reclaims ownership if it reconnects first.
 	gone string
 	// Whether a store ownership recheck is in flight.
@@ -178,6 +180,13 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		}
 		return nil, false, err
 	}
+	// User rows a previous process stored while they waited behind a turn were never drained, because the queue they sat in is
+	// gone, so they leave the model's view before this process replays the transcript. Opening the session does not reopen it.
+	if retired, err := store.RetireQueued(a.ctx, id); err != nil {
+		log.Debug().Str("session", id).Err(err).Msg("Could not retire undrained queued prompts of the session")
+	} else if retired > 0 {
+		log.Info().Str("session", id).Int("prompts", retired).Msg("Retired queued prompts a previous process never drained")
+	}
 	// Read the session record again after acquiring ownership and initialize first-run settings.
 	if read, err := store.Get(a.ctx, id); err == nil {
 		session = read
@@ -188,6 +197,11 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		log.Warn().Str("session", id).Err(err).Msg("Failed to initialize session settings on first run")
 	case fixed != nil:
 		session = fixed
+	default:
+		// A session opened again takes up its profile's current reasoning effort unless it chose one (policyrefresh.go).
+		if refreshed := a.refreshPolicy(a.ctx, store, session); refreshed != nil {
+			session = refreshed
+		}
 	}
 	var shown int64
 	if _, last, _, err := store.TranscriptMark(a.ctx, id); err == nil {
@@ -205,7 +219,8 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 			life: runLife{active: time.Now(), route: recordedRoute(session)}, oneshot: session.GetSource() == oneshotSource,
 			delegated: session.GetRelation() == sessions.RelationSubagent,
 			client:    storedClient(session), overrides: sessions.OverridesOf(session), skills: storedSkills(session), shown: shown, stir: a.stir,
-			surface: surfaceOf(session), title: session.GetTitle(), notices: notices, known: session}
+			surface: surfaceOf(session), title: session.GetTitle(), notices: notices, known: session, sequencer: &a.sequencer,
+			dirSeen: session.GetDirectory(), showing: showing{defs: a.tools}}
 		r.mu.Named("run")
 		// Restore stored route or model lock unless overridden by session settings, so fallbacks do not stick.
 		if model, route, ok := storedPick(session); ok {
@@ -243,12 +258,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		a.aside(a.followTitles)
 		a.aside(a.followOwners)
 	})
-	a.approvals.Watch(id, func() {
-		event := approvalsEvent(a.approvals.Pending(id))
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.publish(event)
-	})
+	a.approvals.Watch(id, func() { a.prompted(r, id) })
 	// Resume watching parked goals on session load.
 	if g := goalOf(session); g != nil && g.Status == agentconfig.GoalActive && g.parked() {
 		a.watchGoal(r)
@@ -378,6 +388,47 @@ func (a *Agent) runOf(store sessions.Store, session *sessionsv1.Session) (*run, 
 
 // gate resolves and authorizes the run for a client window write request.
 func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
+	return a.gated(ctx, profile, id, false)
+}
+
+// gateSend is gate for a message a client sends. A message is the one write that continues a finished scheduled run filed in the
+// inbox as the client's chat; a stop, an answer or a setting leaves the run as it is.
+func (a *Agent) gateSend(ctx context.Context, profile, id string) (*run, error) {
+	return a.gated(ctx, profile, id, true)
+}
+
+// gateEnd is gate for ending or closing a session. A window that shares the sessions of the window hosting them writes beside the
+// holder, but the session's life stays the holder's, as it does for a second client of a server: such a window is refused.
+func (a *Agent) gateEnd(ctx context.Context, profile, id string) (*run, error) {
+	r, err := a.gated(ctx, profile, id, false)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !a.mayWrite(r, server.WindowID(ctx), server.Own(ctx)) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, heldElsewhere)
+	}
+	return r, nil
+}
+
+// heldElsewhere refuses a window that shares a session the end of it, which stays with the window that holds it.
+const heldElsewhere = "This session is open in another window, and only that window can end or close it. Start a new session here instead."
+
+// beside reports whether the caller in ctx is a window that shares r with the window holding it. Such a window writes beside the
+// holder and never ends, closes or replaces the session.
+func (a *Agent) beside(ctx context.Context, r *run) bool {
+	window := server.WindowID(ctx)
+	if window == "" || !server.Attached(ctx, r.sessionID()) {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.holder != "" && r.holder != window
+}
+
+// gated resolves and authorizes the run for a client window write request, continuing a finished inbox run first when sending.
+func (a *Agent) gated(ctx context.Context, profile, id string, sending bool) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
 		return nil, err
@@ -388,6 +439,26 @@ func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 	}
 	window := server.WindowID(ctx)
 	own := server.Own(ctx)
+	// Only the board's dispatcher continues a kanban worker's transcript, through the runner and never through a client. A client
+	// writing to it would make a second writer in the task's workspace that the board can neither see nor supervise. The check covers
+	// the session a resume of it loads and every compression segment that resume reads.
+	// A lineage read that fails must never lock an ordinary session out, so the write goes on unclassified and the failure is logged;
+	// only a found kanban source refuses.
+	if owned, err := sessions.KanbanOwned(ctx, store, session.GetId()); err != nil {
+		log.Warn().Str("session", session.GetId()).Err(err).Msg("Could not tell whether the session is a kanban worker's transcript; " +
+			"continuing unclassified")
+	} else if owned {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(session.GetId()).Error())
+	}
+	// A finished scheduled run filed in the inbox becomes an ordinary chat of the client that sends a message to it, once; the run
+	// still replying stays read-only.
+	if sending && (window != "" || own) {
+		continued, err := a.continueInbox(ctx, store, session, window)
+		if err != nil {
+			return nil, err
+		}
+		session = continued
+	}
 	r, made, err := a.take(store, session)
 	if err != nil {
 		return nil, err
@@ -407,6 +478,9 @@ func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 		return r, nil
 	case r.holder == "":
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "The server runs this session for "+r.surface+". Clone it to continue here.")
+	case window != "" && server.Attached(ctx, session.GetId()):
+		// A window that shares the sessions of the window hosting them writes beside the holder and never takes the session over.
+		return r, nil
 	default:
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "This session is open in another terminal. Clone it to continue here.")
 	}
@@ -457,6 +531,9 @@ func (a *Agent) writable(ctx context.Context, id string) error {
 	defer r.mu.Unlock()
 	switch {
 	case a.mayWrite(r, server.WindowID(ctx), server.Own(ctx)):
+		return nil
+	case r.holder != "" && server.Attached(ctx, id):
+		// A window that shares the sessions of the window hosting them writes beside the holder.
 		return nil
 	case r.holder == "":
 		return connect.NewError(connect.CodeFailedPrecondition, "The server runs this session for "+r.surface+". Clone it to change it here.")
@@ -545,9 +622,11 @@ func (a *Agent) evict(taken *run) {
 	}
 }
 
-// heldByWork reports whether active subagents or background tasks require keeping r open. Caller holds r.mu and a.mu.
+// heldByWork reports whether active subagents, background tasks or side questions require keeping r open, so their answers reach the
+// session's watchers. Caller holds r.mu and a.mu.
 func (a *Agent) heldByWork(r *run) bool {
-	return r.child != nil || a.life.subagents[r.sessionID()] || a.async != nil && a.async.liveFor(r.sessionID()) > 0 || r.background > 0
+	return r.child != nil || a.life.subagents[r.sessionID()] || a.async != nil && a.async.liveFor(r.sessionID()) > 0 || r.background > 0 ||
+		r.asking > 0
 }
 
 // closeIdle atomically drops and releases r if no client, turn, live holder, user prompt, or background work keeps it open.
@@ -571,6 +650,8 @@ func (a *Agent) closeIdle(r *run) bool {
 	if dropped {
 		a.cacheRelease(r)
 		a.closed(r, id, "")
+		// An editor's session that nobody is left in is ended, not only released (left.go).
+		a.editorLeft(id)
 	}
 	return dropped
 }
@@ -662,6 +743,7 @@ func (a *Agent) closed(r *run, id, reason string) {
 		r.life.closing.Stop()
 		r.life.closing = nil
 	}
+	r.idler.stop()
 	// Halt any running turn and save pending items for the next run.
 	r.halts(hooks.StopClosed)
 	a.leave(r)
@@ -670,6 +752,10 @@ func (a *Agent) closed(r *run, id, reason string) {
 		delete(r.watchers, events)
 		close(events)
 	}
+	// A released run is never watched again, so its retained events can only be replayed to nobody, and the events it still publishes
+	// while its turn winds down are not numbered or retained.
+	a.sequencer.forget(r)
+	r.sequencer = nil
 	r.mu.Unlock()
 	a.stir()
 	final := finalClosed
@@ -688,6 +774,8 @@ func (a *Agent) closed(r *run, id, reason string) {
 // letGo ends the conversation if reason is non-empty, waits for the turn to finish, and releases tools, contexts, and store ownership.
 func (a *Agent) letGo(r *run, id, reason string) {
 	ctx := context.WithoutCancel(a.ctx)
+	// Attachments staged for a message that was never sent go with the run.
+	a.unstage(ctx, id)
 	store, err := a.store()
 	if err != nil {
 		return
@@ -696,6 +784,8 @@ func (a *Agent) letGo(r *run, id, reason string) {
 		if err := store.End(ctx, id, reason); err != nil && !errors.Is(err, sessions.ErrNotFound) {
 			log.Warn().Str("session", id).Err(err).Msg("Failed to end session")
 		}
+		// An ended session lets go of the example messages it started with (prefills.go).
+		a.examples.drop(id)
 	}
 	waiting, stop := context.WithTimeout(ctx, stopGrace)
 	err = a.life.gates.idle(waiting, id)
@@ -703,6 +793,8 @@ func (a *Agent) letGo(r *run, id, reason string) {
 	if err != nil {
 		log.Warn().Str("session", id).Msg("Released session turn did not finish within grace period")
 	}
+	// Extension cards that waited for the reply the release ended are written now (extended.go).
+	a.keepCards(ctx, store, r)
 	// Hold owning lock while checking a.runs and disowning so a concurrent take cannot race.
 	unlock := a.life.owning.lock(id)
 	defer unlock()
@@ -780,6 +872,11 @@ func (a *Agent) attach(r *run, client string) error {
 		r.life.clients = map[string]int{}
 	}
 	r.life.clients[client]++
+	// A client that was not attached opens the session, unless it reconnects (sessionopen.go). The count is read under the same lock
+	// that raised it, so two streams of one client attaching at once open the session once.
+	if r.life.clients[client] == 1 {
+		a.openedBy(r, client)
+	}
 	if r.life.closing != nil {
 		r.life.closing.Stop()
 		r.life.closing = nil
@@ -788,6 +885,8 @@ func (a *Agent) attach(r *run, client string) error {
 		r.holder, r.life.gone = client, ""
 	}
 	a.aside(func() { a.advise(r) })
+	// A client watching the session again keeps it open (closes.go).
+	a.aside(func() { a.watchedAgain(r) })
 	a.stir()
 	return nil
 }
@@ -841,6 +940,7 @@ func (a *Agent) detach(r *run, client string) {
 	defer r.mu.Unlock()
 	if r.life.clients[client]--; r.life.clients[client] <= 0 {
 		delete(r.life.clients, client)
+		r.openings.leave(client, time.Now())
 	}
 	a.stir()
 	if len(r.life.clients) > 0 {
@@ -848,6 +948,8 @@ func (a *Agent) detach(r *run, client string) {
 	}
 	r.life.left, r.life.leftAt = client, time.Now()
 	a.park(r, a.config.GetDuration(sessionsconfig.KeptAfterWindow))
+	// A window that vanished without closing the session ends it after the profile's grace unless one comes back (closes.go).
+	a.armOrphan(r)
 }
 
 // rejoining reports whether the last detached client is within the reconnection grace window. Caller holds r.mu.
@@ -868,9 +970,14 @@ func (a *Agent) park(r *run, after time.Duration) {
 		r.life.closing.Stop()
 	}
 	r.life.closing = time.AfterFunc(after, func() {
+		defer a.sparedFor(r, "", "releasing an idle session")
 		r.mu.Lock()
 		r.life.closing = nil
 		r.mu.Unlock()
+		// A session whose idle summary is due when it would be released is summarized first; the job parks it again when it ends.
+		if a.idleCheck(r) {
+			return
+		}
 		// Re-check idle conditions so subagent and background-held sessions stay open until their work finishes.
 		if a.closeIdle(r) || !a.holds(r) {
 			return
@@ -887,24 +994,24 @@ func (a *Agent) park(r *run, after time.Duration) {
 
 // shutdown finalizes and disowns all active sessions when the server stops.
 func (a *Agent) shutdown() {
+	// Terminal sessions nobody closed end after the next start unless a client comes back to them (closes.go).
+	a.keepOrphans(a.held())
+	// Queued messages the session store never recorded are kept in files and recorded at the next start (flush.go).
+	a.spoolInputs(a.held())
 	// Return unclaimed background results to the ledger for the next process.
 	if a.async != nil {
 		var owed []string
 		for _, r := range a.held() {
 			r.mu.Lock()
 			for _, q := range r.queue {
-				if q.owed != "" {
-					owed = append(owed, q.owed)
-				}
+				owed = append(owed, q.delegations()...)
 			}
 			r.mu.Unlock()
 		}
 		a.mu.Lock()
 		for _, kept := range a.left {
 			for _, q := range kept {
-				if q.owed != "" {
-					owed = append(owed, q.owed)
-				}
+				owed = append(owed, q.delegations()...)
 			}
 		}
 		a.mu.Unlock()
@@ -921,12 +1028,28 @@ func (a *Agent) shutdown() {
 	ids := slices.Collect(maps.Keys(a.runs))
 	a.mu.Unlock()
 	ctx := context.Background()
+	// Each session's finalize hooks are bounded on their own, so ending the sessions together keeps one slow plugin from spending the
+	// shutdown grace of every session after it.
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		unheard(id, a.endSession(ctx, id, finalShutdown, ""))
-		if err := store.Disown(ctx, id); err != nil {
-			log.Debug().Str("session", id).Err(err).Msg("Failed to release session ownership")
-		}
+		wg.Go(func() {
+			// A panic while ending one session is logged, and the session is still released for the next process (crash.go).
+			func() {
+				defer spared("ending a session as icebath stops")
+				// Every reply has ended by now, so extension cards still waiting for one are written (extended.go).
+				if r := a.here(id); r != nil {
+					a.keepCards(ctx, store, r)
+				}
+				unheard(id, a.endSession(ctx, id, finalShutdown, ""))
+			}()
+			if err := store.Disown(ctx, id); err != nil {
+				log.Debug().Str("session", id).Err(err).Msg("Failed to release session ownership")
+			}
+		})
 	}
+	wg.Wait()
+	// Editor sessions nobody is left in are ended, so they do not stay open for good (left.go).
+	a.endEditors(ids)
 }
 
 // recordRoute persists the active route in the session record when it differs from the cached key.
@@ -1015,4 +1138,49 @@ func (a *Agent) divert(r *run, err error, message *sessionsv1.Message) error {
 		a.notify(r, "⚠ "+err.Error()+"\n\nThis session's messages are saved to "+path+" until the database is fixed.")
 	}
 	return nil
+}
+
+// continueInbox turns a finished inbox run into a chat of the client writing to it and returns the session as it is now. A window
+// continues it as a terminal session and an in-process client as a command-line one. Two first writes at once both proceed: the second
+// finds the surface already moved.
+func (a *Agent) continueInbox(ctx context.Context, store sessions.Store, session *sessionsv1.Session, window string) (*sessionsv1.Session,
+	error) {
+	if a.sessions == nil || session.GetSource() != sessions.SourceCron || sessions.Surface(session) != sessions.SourceCron {
+		return session, nil
+	}
+	filed, err := a.sessions.Inboxed(ctx, a.config.In(session.GetProfile()), session.GetId())
+	if err != nil || !filed {
+		return session, nil
+	}
+	held := a.here(session.GetId())
+	if held != nil {
+		held.mu.Lock()
+		running := held.busy
+		held.mu.Unlock()
+		if running {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, sessions.ErrInboxRunning.Error())
+		}
+	}
+	surface := "tui"
+	if window == "" {
+		surface = "cli"
+	}
+	if _, err := sessions.ContinueInbox(ctx, store, session, surface); err != nil {
+		return nil, err
+	}
+	// A run this process still holds from the scheduled reply serves the chat from now on: it takes the client's surface, and a window
+	// that continues it holds it, as a window that opened a new session would.
+	if held != nil {
+		held.mu.Lock()
+		held.surface = surface
+		claimed := window != "" && held.holder == ""
+		if claimed {
+			held.holder, held.life.gone = window, ""
+		}
+		held.mu.Unlock()
+		if claimed {
+			a.stir()
+		}
+	}
+	return store.Get(ctx, session.GetId())
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -180,6 +181,9 @@ type Memory struct {
 	closed bool
 	// reviewer evaluates end-of-turn self-learning review triggers once installed.
 	reviewer atomic.Pointer[Reviewer]
+	// packages installs a chosen service's program, and tools reports whether the memory tool is offered; both are handed over at startup.
+	packages *packages.Packages
+	tools    *tools.Registry
 }
 
 type opened struct {
@@ -218,8 +222,12 @@ func (m *Memory) Own(cfg *config.Config) *config.Config {
 	return m.config.In(cfg.Profile())
 }
 
-// Uses returns the configured and ready external memory Kind for cfg's profile, or false if none is active.
+// Uses returns the configured and ready external memory Kind for cfg's profile, or false if none is active. A hosted profile never
+// uses one, since its services would run on this computer.
 func (m *Memory) Uses(cfg *config.Config) (Kind, bool) {
+	if Hosted(cfg) {
+		return Kind{}, false
+	}
 	own := m.Own(cfg)
 	kind, ok := m.KindOf(own, own.GetString(memoryconfig.Service))
 	if !ok || kind.Lacks != nil && kind.Lacks(own) != "" {

@@ -63,6 +63,8 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 			r.mu.Unlock()
 			// Record account/tier refusals to temporarily exclude that tier from future requests.
 			a.served(r, route, request, response)
+			// The provider served the model, so a recorded "no such model" refusal no longer applies.
+			a.models.Host().ForgetGone(settings, route)
 		}
 		if redirected {
 			return nil, route, err
@@ -198,6 +200,8 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 	requested := time.Now()
 	for attempt := resume; ; attempt++ {
 		streamed, shown := false, false
+		// True once the provider streamed any reasoning of this attempt.
+		thought := false
 		var partial partialStream
 		started := time.Now()
 		var first *time.Time
@@ -248,6 +252,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 					}
 				}
 			case provider.EventReasoningDelta:
+				thought = thought || event.Text != ""
 				r.delta("", event.Text)
 				if reasoning {
 					a.hooks.Stream(ctx, settings, hooks.Delta{Stream: base, Text: event.Text, Kind: "reasoning"})
@@ -324,6 +329,11 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 			}
 		}
 		if err == nil {
+			// A provider that does not stream its reasoning returns it whole with the reply. Watchers get it as one block now,
+			// before the tool calls or the answer it led to, instead of only with the stored message.
+			if whole := response.Message.GetReasoning(); !thought && whole != "" && !crossed && !th.held {
+				r.delta("", whole)
+			}
 			if observed {
 				a.hooks.Stream(ctx, settings, hooks.Ended{Stream: base, Text: response.Message.GetText(), Finished: true})
 			}
@@ -484,6 +494,10 @@ func (a *Agent) refused(ctx context.Context, settings *config.Config, instance p
 	suggestion := ""
 	if agentfailure.ReasonOf(failure) == provider.ReasonModelNotFound {
 		suggestion = a.prefixed(ctx, settings, route, model)
+		// Remember the refusal so diagnostics and the Retired report explain the model is no longer served.
+		gone := route
+		gone.Model = cmp.Or(route.Model, model)
+		a.models.Host().LearnGone(settings, gone, failure.Message)
 	}
 	return &refusedCall{failure: failure, label: a.providerTitle(settings, route.Provider), model: model, auth: a.authOf(instance, route),
 		suggestion: suggestion}

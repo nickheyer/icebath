@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickheyer/icebath/v2/internal/api"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -35,6 +36,24 @@ type Driver struct {
 func (a *Agent) Drives(host *runs.Runner) Driver {
 	a.runner = host
 	return Driver{Agent: a}
+}
+
+// Finalize implements runner.Finalizer for a chat app service that stops with the process: it ends sessions for good, firing each
+// one's on_session_finalize hooks once, and returns the messages the hooks gave per session so each reaches its own chat.
+func (d Driver) Finalize(ctx context.Context, sessions []string, reason string) map[string][]string {
+	return d.Agent.endAll(ctx, sessions, reason)
+}
+
+// Halting implements runner.Halter: as icebath begins to stop, every turn an integration started stops waiting for its session's
+// background work, so the stop never waits on it and the turn supersedes that work like any other (forks.go awaitForks).
+func (d Driver) Halting(context.Context, []runs.Record) {
+	a := d.Agent
+	a.stopping.Store(true)
+	for _, r := range a.held() {
+		r.mu.Lock()
+		r.endWait()
+		r.mu.Unlock()
+	}
 }
 
 func (Driver) Sources() []runs.Source {
@@ -98,7 +117,12 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		}
 	}
 	if made {
-		if job.Model != "" || job.Provider != "" {
+		// A run that names the mixture provider runs its new session through that preset instead of one model.
+		if job.Provider == api.MixtureProvider {
+			if _, err := a.SetMixture(ctx, id, job.Model, false); err != nil {
+				return reply, err
+			}
+		} else if job.Model != "" || job.Provider != "" {
 			if _, err := a.SetModel(runPick(ctx, job.Unattended), id, job.Provider, job.Model, false); err != nil {
 				return reply, err
 			}
@@ -148,8 +172,13 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 			}
 			r.mu.Unlock()
 		}()
+		// A command a chat sender scheduled runs with nobody there to vouch for it, so it may not lower a protection of the whole session
+		// (heldBack).
+		if job.Author.ID != "" {
+			ctx = context.WithValue(ctx, sentByKey{}, sentBy{stand: standing{chat: true, guarded: scheduledGuard}})
+		}
 		// Forward run overrides and author metadata into skill commands.
-		if err := a.Message(authored(unwatching(wanting(ctx, asked), job), author), id, text, false, false); err != nil {
+		if err := a.Message(quieting(tools.WithAuthor(unwatching(wanting(ctx, asked), job), author), job.Quiet), id, text, false, false); err != nil {
 			return reply, err
 		}
 		reply = d.follow(ctx, job, r, events, behind, busy, reply)
@@ -167,7 +196,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		// This admits the message with the run's principal, request ID, and room member guard.
 		if err := a.submit(unwatching(ctx, job), id, queued{text: text, display: job.Display, media: job.Media, scope: job.Scope, auto: true,
 			ticket: t, wants: asked, principal: job.Principal, request: job.RequestID, hosted: job.Hosted, started: turnStarted,
-			byline: byline{author: author}}); err != nil {
+			byline: byline{author: author}, quiet: job.Quiet}); err != nil {
 			return reply, err
 		}
 		reply = d.await(ctx, job, r, events, behind, t, begun, ended, reply)
@@ -207,7 +236,14 @@ func (d Driver) wants(ctx context.Context, r *run, job *runs.Run) (*wants, error
 	if job.Pinned {
 		values[agentconfig.Fallbacks] = []string{}
 	}
-	if job.Model != "" || job.Provider != "" {
+	if job.Provider == api.MixtureProvider {
+		// The mixture provider names a preset, not a model: this turn alone runs through it.
+		preset, err := mixturePick(a.settings(r), job.Model)
+		if err != nil {
+			return nil, err
+		}
+		values[agentconfig.MixtureActive] = preset
+	} else if job.Model != "" || job.Provider != "" {
 		model, _, err := a.modelValues(ctx, r, job.Provider, job.Model)
 		if err != nil {
 			return nil, err
@@ -257,21 +293,21 @@ func wantsOf(ctx context.Context) *wants {
 	return w
 }
 
-// authorKey stores a tools.Author in a context.
-type authorKey struct{}
+// quietKey marks a context whose queued turn is a quiet wakeup.
+type quietKey struct{}
 
-// authored attaches author to ctx, or returns ctx unchanged if author is zero.
-func authored(ctx context.Context, author tools.Author) context.Context {
-	if author == (tools.Author{}) {
+// quieting marks ctx so the turn it queues is a quiet wakeup, or returns ctx unchanged when quiet is false.
+func quieting(ctx context.Context, quiet bool) context.Context {
+	if !quiet {
 		return ctx
 	}
-	return context.WithValue(ctx, authorKey{}, author)
+	return context.WithValue(ctx, quietKey{}, true)
 }
 
-// authorOf returns the tools.Author attached to ctx, or a zero value.
-func authorOf(ctx context.Context) tools.Author {
-	author, _ := ctx.Value(authorKey{}).(tools.Author)
-	return author
+// quietOf reports whether ctx asks for a quiet wakeup.
+func quietOf(ctx context.Context) bool {
+	quiet, _ := ctx.Value(quietKey{}).(bool)
+	return quiet
 }
 
 // want applies w for the upcoming turn, temporarily swapping out the session's failover state if routed.
@@ -459,10 +495,10 @@ func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *
 			} else if started {
 				return true
 			}
+		case *agentv1.WatchResponse_Stopped:
+			reply.Stopped = true
 		case *agentv1.WatchResponse_Notice:
 			switch text := e.Notice; {
-			case text == agentlaunch.Stopped:
-				reply.Stopped = true
 			case strings.HasPrefix(text, agentlaunch.Failed):
 				reply.Failure = strings.TrimPrefix(text, agentlaunch.Failed)
 			case !started && strings.HasPrefix(text, answered):
@@ -613,6 +649,8 @@ type turnEnd struct {
 	// Exit reason and candidate models for detecting canned failure explanations.
 	exit   string
 	models []string
+	// Tool calls the turn attempted and refused, and the session store fault that failed it (tally.go).
+	tally turnTally
 }
 
 func newTicket() *ticket {
@@ -705,6 +743,8 @@ func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *a
 		reply.Reason, reply.Retryable = end.reason, end.retryable
 		reply.Explained = !end.stopped && explainedBy(reply.Text, end.exit, end.models...)
 		reply.Budget = end.budget
+		reply.Attempted, reply.Refused, reply.RefusedNames, reply.Stored = end.tally.attempted, end.tally.refused, end.tally.names,
+			end.tally.stored
 		switch {
 		case end.stopped:
 			reply.Stopped = true
@@ -837,8 +877,8 @@ func told(job *runs.Run, r *run, event *agentv1.WatchResponse) {
 		}
 		step = runs.Step{Continued: e.Continued}
 	case *agentv1.WatchResponse_Notice:
-		// Skip stop/failure notices already surfaced in Reply.Stopped and Reply.Failure.
-		if strings.TrimSpace(e.Notice) == "" || e.Notice == agentlaunch.Stopped || strings.HasPrefix(e.Notice, agentlaunch.Failed) {
+		// Skip failure notices already surfaced in Reply.Failure. A stop is its own event, surfaced in Reply.Stopped.
+		if strings.TrimSpace(e.Notice) == "" || strings.HasPrefix(e.Notice, agentlaunch.Failed) {
 			return
 		}
 		step = runs.Step{Notice: e.Notice}
@@ -960,7 +1000,8 @@ func (d Driver) Note(ctx context.Context, session, text string) error {
 			continue
 		}
 		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
-		err := store.Append(ctx, r.sessionID(), message)
+		// Through the transcript backlog, so the note never lands ahead of rows an outage still holds (outage.go).
+		err := a.appendHeld(ctx, store, r, r.sessionID(), message)
 		if err == nil {
 			settings := a.settings(r)
 			r.mu.Lock()
@@ -983,7 +1024,7 @@ func (d Driver) Steer(ctx context.Context, session, text string) (bool, error) {
 	if r == nil || text == "" {
 		return false, nil
 	}
-	return a.steerAll(ctx, r, text, false, "", "", byline{author: authorOf(ctx)}), nil
+	return a.steerAll(ctx, r, text, false, "", "", byline{author: tools.AuthorOf(ctx)}), nil
 }
 
 // Judge evaluates reply against condition using the session's helper model, returning a verdict or transport error.

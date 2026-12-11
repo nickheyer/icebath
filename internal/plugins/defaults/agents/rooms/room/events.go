@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +54,7 @@ const (
 	KindMembers      = "room.members_changed"
 	KindRouted       = "room.routed"
 	KindAssignment   = "room.assignment"
+	KindTools        = "turn.tools"
 	KindHalt         = "room.stop_requested"
 	KindActivity     = "room.activity"
 	KindContinuation = "room.continued"
@@ -79,7 +81,8 @@ const (
 // authors maps each event kind to the actor kind that writes it
 var authors = map[string]string{KindMessage: ActorUser, KindReply: ActorMember, KindStart: ActorHost, KindSettlement: ActorHost,
 	KindFailure: ActorHost, KindCancellation: ActorHost, KindDeferral: ActorHost, KindHalt: ActorHost, KindActivity: ActorHost,
-	KindContinuation: ActorHost, KindRouted: ActorHost, KindAssignment: ActorHost, KindOutage: ActorHost, KindCreation: ActorSystem,
+	KindContinuation: ActorHost, KindRouted: ActorHost, KindAssignment: ActorHost, KindTools: ActorHost, KindOutage: ActorHost,
+	KindCreation: ActorSystem,
 	KindRenaming: ActorSystem, KindDisbanding: ActorSystem, KindSettings: ActorSystem, KindMembers: ActorSystem, KindClaim: ActorSystem,
 	KindLoss: ActorSystem}
 
@@ -491,6 +494,59 @@ func (a Assignment) check() error {
 
 func (a Assignment) of() (string, string, string) { return a.Thread, a.Discussion, a.Task }
 
+// MaxToolRecords caps the tool calls one turn.tools event lists; MaxToolName caps the characters kept from each tool name.
+const (
+	MaxToolRecords = 32
+	MaxToolName    = 128
+)
+
+// ToolUse is one tool call a member made while writing a reply.
+type ToolUse struct {
+	Name   string `json:"name"`
+	Failed bool   `json:"failed,omitempty"`
+	// Seconds is the call duration, nil when it is not known.
+	Seconds *float64 `json:"seconds,omitempty"`
+}
+
+// Tools lists the tool calls behind a posted reply for the people reading the room (turn.tools).
+// No prompt reads it, it carries nothing from a call's arguments or result, and it has no task ID, so it never reads as a turn outcome.
+type Tools struct {
+	Member string    `json:"member"`
+	Reply  string    `json:"reply"`
+	Tools  []ToolUse `json:"tools"`
+	// Omitted counts further tool calls left out of the record.
+	Omitted int `json:"omitted,omitempty"`
+}
+
+func (Tools) Kind() string { return KindTools }
+
+func (t Tools) check() error {
+	if err := exact(t.Member, "member id"); err != nil {
+		return err
+	}
+	if err := exact(t.Reply, "reply event id"); err != nil {
+		return err
+	}
+	switch {
+	case len(t.Tools) == 0 || len(t.Tools) > MaxToolRecords:
+		return refuse(causeInvalid, "A tool record lists 1 to %d tool calls.", MaxToolRecords)
+	case t.Omitted < 0:
+		return refuse(causeInvalid, "A tool record cannot omit a negative number of tool calls.")
+	}
+	for _, use := range t.Tools {
+		switch {
+		case !utf8.ValidString(use.Name) || strings.TrimSpace(use.Name) != use.Name || use.Name == "" ||
+			utf8.RuneCountInString(use.Name) > MaxToolName:
+			return refuse(causeInvalid, "Tool names in a tool record must be 1 to %d characters without surrounding spaces.", MaxToolName)
+		case use.Seconds != nil && (math.IsNaN(*use.Seconds) || math.IsInf(*use.Seconds, 0) || *use.Seconds < 0):
+			return refuse(causeInvalid, "Tool call durations must be finite and not negative.")
+		}
+	}
+	return nil
+}
+
+func (Tools) of() (string, string, string) { return "", "", "" }
+
 // distinct rejects malformed, duplicate, or excess member IDs.
 func distinct(members []string) error {
 	if len(members) > MaxMembers {
@@ -678,6 +734,8 @@ func decode(kind, raw string) (Payload, error) {
 		return parsed[Routed](raw)
 	case KindAssignment:
 		return parsed[Assignment](raw)
+	case KindTools:
+		return parsed[Tools](raw)
 	case KindHalt:
 		return parsed[Halt](raw)
 	case KindActivity:

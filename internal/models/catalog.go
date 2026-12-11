@@ -50,6 +50,7 @@ func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider
 		if read.stale {
 			rows = confirmed(rows)
 		}
+		rows = curate(rows, m.curatedFor(ctx, cfg, route, !IsOffline(ctx), refresh), false)
 		catalog := m.catalogOf(ctx, cfg, route, rows)
 		catalog.Stale = read.stale
 		// Preserve the unlisted reason when a server returns no models or discovery is off without configured models.
@@ -62,7 +63,8 @@ func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider
 	if unlisted == nil || unlisted.URL == "" && unlisted.Err == nil && unlisted.Status == 0 && !unlisted.Shape {
 		unlisted = &Unlisted{None: true}
 	}
-	catalog := m.catalogOf(ctx, cfg, route, m.Registered(cfg, route, !IsOffline(ctx)))
+	stand := m.unrefused(cfg, route, curate(m.Registered(cfg, route, !IsOffline(ctx)), m.curatedFor(ctx, cfg, route, !IsOffline(ctx), refresh), true))
+	catalog := m.catalogOf(ctx, cfg, route, stand)
 	catalog.StandIn, catalog.Unlisted = len(catalog.Rows) > 0, unlisted
 	return catalog
 }
@@ -97,7 +99,7 @@ func chats(row, facts provider.Facts) bool {
 	return facts.Chat()
 }
 
-// noteOf builds the comma-separated picker note for a model (default, free, deprecated, no tools).
+// noteOf builds the comma-separated picker note for a model (default, free, deprecated, trains on prompts, no tools).
 func noteOf(facts provider.Facts) string {
 	var notes []string
 	if facts.Default {
@@ -108,6 +110,9 @@ func noteOf(facts provider.Facts) string {
 	}
 	if facts.Deprecated {
 		notes = append(notes, "deprecated")
+	}
+	if facts.Trains {
+		notes = append(notes, "trains on prompts")
 	}
 	if facts.Tools == provider.No {
 		notes = append(notes, "no tools")
@@ -155,7 +160,7 @@ func (m *Models) candidates(ctx context.Context, cfg *config.Config, route provi
 	if !ok {
 		rows = m.Registered(cfg, route, !IsOffline(ctx))
 	}
-	return m.filled(ctx, cfg, route, rows)
+	return m.filled(ctx, cfg, route, curate(rows, m.curatedFor(ctx, cfg, route, !IsOffline(ctx), false), !ok))
 }
 
 // filled enriches each listing row with locally merged facts without probing servers.
@@ -229,6 +234,8 @@ func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) st
 	if !ok {
 		rows = m.Registered(cfg, route, false)
 	}
+	// The catalog's labeled default is read from cache only, so picking a default never waits on the network.
+	rows = curate(rows, m.curatedFor(context.Background(), cfg, route, false, false), !ok)
 	return pickDefault(m.filled(context.Background(), cfg, route, rows), instance.Models, overLimits(cfg, route))
 }
 

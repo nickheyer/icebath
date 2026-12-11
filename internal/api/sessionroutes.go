@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"net/http"
 	"regexp"
@@ -181,10 +182,10 @@ func (a *API) registry() *tools.Registry {
 	return &a.tools.Registry
 }
 
-// show returns message with hidden tool call arguments redacted when a tool registry is attached.
+// show returns message with hidden tool call arguments redacted and each tool call labelled when a tool registry is attached.
 func (a *API) show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
 	if registry := a.registry(); registry != nil && message != nil {
-		return registry.Show(cfg, message)
+		return sessionsserver.Labelled(registry, registry.Show(cfg, message))
 	}
 	return message
 }
@@ -410,6 +411,12 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	title, err := sessions.SanitizeTitle(fields["title"])
 	if err != nil {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Message: err.Error()}
+	}
+	// A create titled as the Bot Session without an id is a peer's create-if-missing: the bots plugin answers it with the Bot Session.
+	if id == "" {
+		if answered, err := a.botCreate(w, r, cfg, title, slices.Sorted(maps.Keys(body))); answered || err != nil {
+			return err
+		}
 	}
 	if title != "" {
 		if title, err = store.NextTitle(ctx, cfg.Profile(), title); err != nil {
@@ -686,8 +693,17 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 	if calls := message.GetToolCalls(); len(calls) > 0 {
 		told := make([]any, 0, len(calls))
 		for _, call := range calls {
-			told = append(told, map[string]any{"id": call.GetId(), "type": "function",
-				"function": map[string]any{"name": call.GetName(), "arguments": cmp.Or(call.GetShown(), call.GetArguments())}})
+			shown := map[string]any{"id": call.GetId(), "type": "function",
+				"function": map[string]any{"name": call.GetName(), "arguments": cmp.Or(call.GetShown(), call.GetArguments())}}
+			if labels := call.GetLabels(); len(labels) > 0 {
+				named := make([]any, 0, len(labels))
+				for _, label := range labels {
+					named = append(named, map[string]any{"kind": label.GetKind(), "app": label.GetApp(), "action": label.GetAction(),
+						"emoji": label.GetEmoji(), "text": label.GetText(), "name": label.GetName(), "preview": label.GetPreview()})
+				}
+				shown["labels"] = named
+			}
+			told = append(told, shown)
 		}
 		out["tool_calls"] = told
 	}
@@ -981,6 +997,7 @@ type sessionChatRequest struct {
 	Instructions string          `json:"instructions"`
 	Model        string          `json:"model"`
 	Provider     string          `json:"provider"`
+	Author       json.RawMessage `json:"author"`
 }
 
 // sessionAsk validates and extracts the asking parameters for a session chat request.
@@ -1001,6 +1018,10 @@ func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	if err != nil {
 		return nil, asking{}, "", err
 	}
+	author, err := authorOf(body.Author)
+	if err != nil {
+		return nil, asking{}, "", err
+	}
 	raw := body.Message
 	if len(raw) == 0 {
 		raw = body.Input
@@ -1014,9 +1035,16 @@ func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Con
 			Message: "Message content cannot be empty."}
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), session.GetModel(), modelName(cfg))
-	return session, asking{session: session.GetId(), text: strs.Filled(strings.TrimSpace(read.text), lookAt),
-		media: read.media, system: strings.TrimSpace(strs.Filled(body.System, body.Instructions, sessionPrompt(session))),
-		route: a.route(cfg, body.Model, body.Provider), model: model, tuning: tuning}, strings.TrimSpace(read.text), nil
+	ask := asking{session: session.GetId(), text: strs.Filled(strings.TrimSpace(read.text), lookAt), media: read.media,
+		system: strings.TrimSpace(strs.Filled(body.System, body.Instructions, sessionPrompt(session))),
+		route:  a.route(cfg, body.Model, body.Provider), model: model, tuning: tuning, author: author, pinned: a.locked(session)}
+	return session, ask, strings.TrimSpace(read.text), nil
+}
+
+// locked reports whether the session carries a model lock.
+func (a *API) locked(session *sessionsv1.Session) bool {
+	agent, ok := capability[Agent](&a.Registry)
+	return ok && agent.Held(session) != (Hold{})
 }
 
 // runtime returns the session's current provider and model for chat response metadata.
@@ -1036,6 +1064,9 @@ func (a *API) sessionChat(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	if err != nil {
 		return err
 	}
+	if answered, err := a.botAnswer(w, r, cfg, session, ask); answered || err != nil {
+		return err
+	}
 	ask.unattended, ask.whole = true, true
 	ctx := r.Context()
 	t, err := a.begin(ctx, cfg, ask)
@@ -1043,6 +1074,9 @@ func (a *API) sessionChat(w http.ResponseWriter, r *http.Request, cfg *config.Co
 		return err
 	}
 	reply := t.wait(ctx)
+	if reply.Unstarted {
+		return draining()
+	}
 	reason, completed := finished(reply)
 	text := a.inlined(cfg, reply.Text)
 	effective := strs.Filled(reply.Session, session.GetId())
@@ -1071,6 +1105,9 @@ func (a *API) sessionChat(w http.ResponseWriter, r *http.Request, cfg *config.Co
 func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	session, ask, said, err := a.sessionAsk(w, r, cfg)
 	if err != nil {
+		return err
+	}
+	if answered, err := a.botStream(w, r, cfg, session, ask, said); answered || err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -1132,13 +1169,18 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 							"title": title, "preview": label, "emoji": sign, "args": arguments})
 					}
 				case sessionsv1.Role_ROLE_TOOL:
-					out.send("tool.completed", map[string]any{"message_id": message, "tool_name": step.Message.GetToolName(),
+					// A failed tool call is its own event, so a client marks it failed without reading a flag.
+					name := "tool.completed"
+					if step.Message.GetFailed() {
+						name = "tool.failed"
+					}
+					out.send(name, map[string]any{"message_id": message, "tool_name": step.Message.GetToolName(),
 						"tool_call_id": step.Message.GetToolCallId(), "failed": step.Message.GetFailed()})
 				}
 			}
 		}
 	}
-	reply := t.run.Reply
+	reply := t.reply()
 	effective := strs.Filled(reply.Session, session.GetId())
 	reason, completed := finished(reply)
 	text := a.inlined(cfg, reply.Text)

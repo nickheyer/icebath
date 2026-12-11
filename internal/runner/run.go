@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/silence"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
@@ -89,6 +90,9 @@ type Request struct {
 	WhenIdle bool
 	// Deliver lists comma-separated target addresses for replies, and Failure lists target addresses for failure notices.
 	Deliver, Failure string
+	// Mirror asks chat targets to also add the run's delivered reply to the receiving chat's conversation: true always, false never, nil
+	// as each target's own settings decide (Delivery.Mirror). Failure notices are never mirrored.
+	Mirror *bool
 	// Promised lists comma-separated addresses that the caller will deliver externally so the agent does not duplicate delivery.
 	Promised string
 	// Limit caps total run duration independently of the idle timeout (zero disables the total limit).
@@ -103,6 +107,9 @@ type Request struct {
 	Attempt int
 	// Occurrence is the scheduled timestamp served by this run, or zero for non-scheduled runs.
 	Occurrence time.Time
+	// Quiet asks the session's linked chats to show only the final reply of the run's turn, without typing, progress, drafts, reasoning,
+	// or activity notices. Approvals, questions, and failures still show.
+	Quiet bool
 	// Prepare runs before the agent to transform the prompt or return a direct Reply (skipping the agent entirely).
 	Prepare func(ctx context.Context, run *Run) (text string, done *Reply, err error)
 }
@@ -132,6 +139,12 @@ type Reply struct {
 	Exhausted bool `json:"exhausted,omitempty"`
 	// Halt is the host Halt* reason if stopped by the runner, or empty otherwise.
 	Halt string `json:"halt,omitempty"`
+	// Unstarted reports that the run stopped while it waited for its turn, before it prepared or sent anything, so nothing it would do
+	// happened and a scheduler may serve its occurrence again.
+	Unstarted bool `json:"unstarted,omitempty"`
+	// Abandoned reports that the run was asked to stop and did not wind down within the stop grace, so the runner stopped waiting for it
+	// and whether it finished its work is unknown.
+	Abandoned bool `json:"abandoned,omitempty"`
 	// Turn is the turn ID, and Row is the stored user-message row ID (zero if no user message was stored).
 	Turn string `json:"turn,omitempty"`
 	Row  int64  `json:"row,omitempty"`
@@ -143,6 +156,13 @@ type Reply struct {
 	Explained bool `json:"explained,omitempty"`
 	// Budget is the step limit reached when Exhausted is true, or zero otherwise.
 	Budget int `json:"budget,omitempty"`
+	// Attempted and Refused count the tool calls the reply's turn attempted and the ones refused before they ran (by a plugin hook,
+	// guardrail, scope, terminal guard, or approval policy), and RefusedNames lists the refused tools, oldest first.
+	Attempted    int      `json:"attempted,omitempty"`
+	Refused      int      `json:"refused,omitempty"`
+	RefusedNames []string `json:"refused_names,omitempty"`
+	// Stored is the session-store fault cause (fault.Cause, such as "locked") when the turn failed persisting the session, or empty.
+	Stored string `json:"stored,omitempty"`
 }
 
 // Step represents a single incremental event emitted while a run's session replies.
@@ -205,11 +225,12 @@ type Question struct {
 }
 
 // Silent is the sentinel response indicating no new output to deliver.
-const Silent = "[SILENT]"
+const Silent = silence.Marker
 
-// IsSilent reports whether answer is the Silent sentinel (optionally wrapped in markdown bold or code formatting).
+// IsSilent reports whether answer is the agent choosing to send nothing, by the loose rule for runs nobody watches: the marker in any
+// of its translated, drifted, fenced, noted or slightly damaged forms.
 func IsSilent(answer string) bool {
-	return strings.EqualFold(strings.Trim(strings.TrimSpace(answer), "*`_ "), Silent)
+	return silence.Autonomous(answer)
 }
 
 // Run lifecycle states. Left indicates an exited process's active run awaiting recovery, and Interrupted indicates an unrecovered exit.
@@ -284,6 +305,9 @@ type Run struct {
 	used map[string]spent
 	// Left indicates icebath stopped mid-run and left the run for recovery on startup rather than finalizing it here.
 	left bool
+	// frozen snapshots the delivery targets when the run opened, for Execution.Deliver, and apps the chat apps they reach, for
+	// Execution.Apps.
+	frozen, apps []string
 }
 
 // In updates the run's current session, persisting the live record and ledger attempt when it changes.
@@ -442,9 +466,19 @@ func (r *Runner) open(ctx context.Context, request Request, id string, held func
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	run := &Run{Request: request, ID: cmp.Or(id, strs.Random(12)), Started: time.Now(), State: Waiting, cancel: cancel, touched: time.Now(),
 		host: r, over: make(chan struct{}), asked: request}
-	run.ctx = context.WithValue(runCtx, runKey{}, run)
+	run.ctx = bound(context.WithValue(runCtx, runKey{}, run), run)
 	run.unhook = context.AfterFunc(r.ctx, func() { run.stop(HaltShutdown, shutdown) })
 	run.Settings = r.restrict(run)
+	// The run's reply carries its identity, so hooks, tools and plugins acting for the run can tell which run they serve.
+	r.freeze(run)
+	scope := run.Scope
+	run.Scope = func(ctx context.Context) context.Context {
+		ctx = bound(ctx, run)
+		if scope != nil {
+			ctx = scope(ctx)
+		}
+		return ctx
+	}
 	if held == nil {
 		taken, ok, err := fsx.TryLock(r.livePath(run.Profile, run.ID, lockExt))
 		if err == nil && !ok {
@@ -519,7 +553,7 @@ func (r *Runner) drive(run *Run) {
 			why, halt = "icebath stopped before the run had its turn.", HaltShutdown
 		}
 		if halt != HaltShutdown || !r.leave(run, cfg) {
-			r.finish(run, cfg, Reply{Stopped: true, Failure: why, Halt: halt})
+			r.finish(run, cfg, Reply{Stopped: true, Failure: why, Halt: halt, Unstarted: true})
 		}
 		return
 	}
@@ -530,8 +564,8 @@ func (r *Runner) drive(run *Run) {
 	run.Touch()
 	r.save(run)
 	r.startedRun(run)
-	reply := r.work(run)
-	if why, halt := run.halted(); why != "" {
+	reply := r.worked(run)
+	if why, halt := run.halted(); why != "" && !reply.Abandoned {
 		reply.Stopped, reply.Failure, reply.Halt = true, why, halt
 	}
 	// Save runs marked for recovery on shutdown instead of finalizing them now.
@@ -539,6 +573,36 @@ func (r *Runner) drive(run *Run) {
 		return
 	}
 	r.finish(run, cfg, reply)
+}
+
+// stopGrace is how long a stopped run may take to wind down before the runner stops waiting for it.
+const stopGrace = 2 * time.Minute
+
+// worked returns the run's reply from work. A run asked to stop (past a limit, by a person, or by a profile or session change) whose work
+// still has not returned stopGrace later is wedged: the runner stops waiting, books the attempt with its outcome unknown and releases the
+// run's slot and lock, so its source can run again, as a run whose process died would be. The work is left to end on its own, and
+// whatever it does after that is never booked or delivered.
+func (r *Runner) worked(run *Run) Reply {
+	done := make(chan Reply, 1)
+	go func() { done <- r.work(run) }()
+	select {
+	case reply := <-done:
+		return reply
+	case <-run.ctx.Done():
+	}
+	grace := time.NewTimer(stopGrace)
+	defer grace.Stop()
+	select {
+	case reply := <-done:
+		return reply
+	case <-grace.C:
+	}
+	why, halt := run.halted()
+	log.Warn().Str("run", run.ID).Str("profile", run.Profile).Str("halt", halt).Msg("Run did not stop after it was asked to, so icebath " +
+		"stopped waiting for it")
+	return Reply{Session: run.Current(), Stopped: true, Halt: halt, Abandoned: true, Failure: strs.Filled(strs.Full(why),
+		"The run was stopped.") + " It did not stop within " + strs.Span(stopGrace) + ", so icebath stopped waiting for it. Whether it " +
+		"finished its work is unknown."}
 }
 
 // work prepares the run, then has the driver send its text and follow the reply.
@@ -682,45 +746,128 @@ func (r *Runner) finish(run *Run, cfg *config.Config, reply Reply) {
 	r.save(run)
 	r.endedRun(run)
 	r.trim(cfg)
+	// The replies are queued while the live record still stands, so a process that exits at any point leaves either a receipt whose
+	// replies the next process queues or replies already queued, never a finished run whose replies nobody sends.
+	send := r.handOut(run, cfg)
 	r.ended(run)
+	r.endSession(run, cfg, state, reply)
 	record := r.Record(run)
 	r.followed(func(follower Follower) { follower.Ended(record) })
-	if run.Deliver != "" && state == Done && !reply.Quiet && strings.TrimSpace(reply.Text) != "" {
-		r.Deliver(run, cfg, run.Deliver, Delivery{Title: run.Title, Text: reply.Text, Source: run.Source, Origin: run.Origin,
-			Session: reply.Session}, nil)
+	send()
+}
+
+// Scheduled run session end reasons: a run that produced a final answer (a silent one counts) and one that ended without one.
+const (
+	EndScheduled  = "cron_complete"
+	EndIncomplete = "cron_incomplete_no_output"
+)
+
+// sessionEndWait bounds ending a scheduled run's session, so a stalled session store never holds up the run's booking and delivery.
+const sessionEndWait = 30 * time.Second
+
+// endSession ends the session a scheduled run created for itself, booking whether the run produced a final answer, because the
+// scheduler owns that session and nobody else ends it. A session the run was given, such as a job's attached session, stays open.
+func (r *Runner) endSession(run *Run, cfg *config.Config, state string, reply Reply) {
+	if run.Session != "" || !run.Unattended || run.Worker != string(workers.KindCron) || reply.Session == "" {
+		return
 	}
-	if failure := cmp.Or(run.Failure, run.Deliver); state != Done && failure != "" {
-		r.Deliver(run, cfg, failure, Delivery{Title: run.Title, Text: strs.Full(reply.Failure), Source: run.Source, Origin: run.Origin,
-			Session: reply.Session, Failure: true}, nil)
+	reason := EndIncomplete
+	if state == Done && (reply.Quiet || strings.TrimSpace(reply.Text) != "") {
+		reason = EndScheduled
+	}
+	store, err := r.Store(cfg)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(run.ctx), sessionEndWait)
+	defer cancel()
+	if err := store.End(ctx, reply.Session, reason); err != nil {
+		log.Debug().Str("run", run.ID).Str("session", reply.Session).Err(err).Msg("Failed to end the scheduled run's session")
+		return
+	}
+	if reason == EndIncomplete {
+		log.Warn().Str("run", run.ID).Str("session", reply.Session).Msg("Scheduled run's session ended without a final answer")
 	}
 }
 
+// handOut queues the ended run's reply for its delivery targets, or its failure notice for its failure targets, and returns the send that
+// makes their first tries once the caller has finished its own bookkeeping.
+func (r *Runner) handOut(run *Run, cfg *config.Config) (send func()) {
+	r.mu.Lock()
+	state, reply := run.State, run.Reply
+	r.mu.Unlock()
+	var calls []*batch
+	queue := func(addresses string, delivery Delivery) {
+		call := &batch{id: strs.Random(12), profile: cfg.Profile(), run: run}
+		if r.queue(call, cfg, addresses, delivery) {
+			calls = append(calls, call)
+		}
+	}
+	if run.Deliver != "" && state == Done && !reply.Quiet && strings.TrimSpace(reply.Text) != "" {
+		queue(run.Deliver, Delivery{Title: run.Title, Text: reply.Text, Source: run.Source, Origin: run.Origin, Session: reply.Session,
+			Mirror: run.Mirror})
+	}
+	if failure := cmp.Or(run.Failure, run.Deliver); state != Done && failure != "" {
+		queue(failure, Delivery{Title: run.Title, Text: strs.Full(reply.Failure), Source: run.Source, Origin: run.Origin, Session: reply.Session,
+			Failure: true})
+	}
+	return func() {
+		for _, call := range calls {
+			r.send(call, cfg)
+		}
+	}
+}
+
+// stopAsked is the reason a run stopped by a person reports when the request gives none.
+const stopAsked = "You stopped the run."
+
 // Cancel stops the profile's active run with the id, in this process or another.
 func (r *Runner) Cancel(profile, id string) error {
+	_, err := r.StopRun(profile, id, "")
+	return err
+}
+
+// StopRun stops the profile's active run with the id, in this process or another, giving why as its reason (a generic reason when empty),
+// and returns the run as it was when asked. A run already asked to stop keeps the first reason it was given.
+func (r *Runner) StopRun(profile, id, why string) (Record, error) {
 	if profile == "" {
-		return ErrUnknown
+		return Record{}, ErrUnknown
 	}
+	why = cmp.Or(strs.Full(strings.TrimSpace(why)), stopAsked)
 	r.mu.Lock()
 	run, ok := r.live[id]
 	r.mu.Unlock()
 	if ok && run.Profile == profile {
-		run.stop(HaltAsked, "You stopped the run.")
-		return nil
+		record := r.Record(run)
+		run.stop(HaltAsked, why)
+		return record, nil
 	}
 	for _, record := range r.elsewhere(profile) {
 		if record.ID == id {
-			return r.ask(profile, id, "You stopped the run.")
+			err := r.ask(profile, id, why)
+			// A run left by an exited process is settled by the keeper, which books the stop as soon as it takes the run up.
+			if err == nil && record.State == Left {
+				r.nudge()
+			}
+			return record, err
 		}
 	}
-	return ErrUnknown
+	return Record{}, ErrUnknown
 }
 
 // CancelOf stops the profile's active runs for the source and origin, for example a job's runs, in this icebath or another, and returns
 // how many it stopped.
 func (r *Runner) CancelOf(profile, source, origin, why string) int {
+	return len(r.StopOf(profile, source, origin, why))
+}
+
+// StopOf stops the profile's active runs for the source and origin, in this icebath or another, and returns them as they were when
+// asked. It returns nothing when no run of the origin is active, which is not an error: there was nothing to stop.
+func (r *Runner) StopOf(profile, source, origin, why string) []Record {
 	if profile == "" {
-		return 0
+		return nil
 	}
+	why = cmp.Or(strings.TrimSpace(why), stopAsked)
 	r.mu.Lock()
 	var runs []*Run
 	for _, run := range r.live {
@@ -729,13 +876,17 @@ func (r *Runner) CancelOf(profile, source, origin, why string) int {
 		}
 	}
 	r.mu.Unlock()
+	var stopped []Record
 	for _, run := range runs {
+		stopped = append(stopped, r.Record(run))
 		run.stop(HaltAsked, why)
 	}
-	stopped := len(runs)
 	for _, record := range r.elsewhere(profile) {
 		if record.Source == source && record.Origin == origin && r.ask(profile, record.ID, why) == nil {
-			stopped++
+			stopped = append(stopped, record)
+			if record.State == Left {
+				r.nudge()
+			}
 		}
 	}
 	return stopped

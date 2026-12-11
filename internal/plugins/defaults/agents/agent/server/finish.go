@@ -21,6 +21,8 @@ const turnEndLogged = "turn end logged"
 // logExit logs turn completion metrics and warns if a turn ended on a pending tool result without interruption.
 func (a *Agent) logExit(r *run, th *turning, reason string, interrupted bool) {
 	r.touch(turnEndLogged)
+	// The agent has stopped moving, so the session follows the worktree its shell settled in (workdir.go).
+	a.settled(r)
 	limit := a.settings(r).GetInt(agentconfig.MaxTurns)
 	r.mu.Lock()
 	step, model, origin := r.step, r.model, r.forkTag
@@ -74,6 +76,11 @@ func exitTail(history []*sessionsv1.Message) (role, tool string, tooled int) {
 		}
 	}
 	return role, "", tooled
+}
+
+// logBudget logs, once when the server starts, the step limit the turn loop enforces for the profile the server serves.
+func (a *Agent) logBudget() {
+	log.Info().Str("profile", a.config.Profile()).Str("max_turns", exitLimit(a.config.GetInt(agentconfig.MaxTurns))).Msg("Agent step budget")
 }
 
 // exitLimit formats the turn limit, returning "unlimited" for 0 or negative values.

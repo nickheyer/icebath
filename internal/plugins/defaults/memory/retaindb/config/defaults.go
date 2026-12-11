@@ -6,6 +6,10 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// What a RetainDB key looks like.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `retaindb_[A-Za-z0-9]{10,}`},
+	}})
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Parent: memoryconfig.Key,

@@ -56,6 +56,11 @@ service ProviderService {
   rpc KeepKey(KeepKeyRequest) returns (KeepKeyResponse);
   // Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
   rpc SignOut(SignOutRequest) returns (SignOutResponse);
+  // Lists configured models that their provider no longer offers or marks as deprecated, with the setting that holds each and the
+  // models the provider suggests instead.
+  rpc Retired(RetiredRequest) returns (RetiredResponse);
+  // Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
+  rpc MoveRetired(MoveRetiredRequest) returns (MoveRetiredResponse);
 }
 
 enum Origin {
@@ -237,6 +242,9 @@ message ModelsRequest {
   bool refresh = 3;
   // Returns cached models immediately and refreshes stale/missing caches asynchronously; sets fallback if no provider cache exists.
   bool cached = 4;
+  // Keeps only models whose ID, display name, canonical ID, vendor or description contains every word of the query, case-insensitively;
+  // empty returns every model.
+  string query = 5;
 }
 
 message ModelsResponse {
@@ -273,6 +281,19 @@ message Model {
   bool mandatory_reasoning = 11;
   // Timestamp until which all eligible accounts have rate-limited this model; unset if available.
   google.protobuf.Timestamp limited_until = 12;
+  // Speeds beyond normal that the provider lists for the model on this route and has not refused ("fast", "ultrafast", "slow", in
+  // that order), as SetSpeed takes them; empty if none is known.
+  repeated string speeds = 13;
+  // Display name from the provider's listing, or empty if it lists none.
+  string title = 14;
+  // Creator's canonical model ID when the listing serves the model under another ID, or empty.
+  string canonical = 15;
+  // Short description from the provider's listing or the configured model catalog, or empty.
+  string description = 16;
+  // True if the provider's listing says the vendor may train on prompts and responses sent to the model.
+  bool trains = 17;
+  // True if the provider's listing or models.dev marks the model as deprecated.
+  bool deprecated = 18;
 }
 
 message GuardRequest {
@@ -695,4 +716,49 @@ message SignOutResponse {
   repeated string cleared = 2;
   // Profile settings cleared because they referenced the signed-out provider.
   repeated string reset = 3;
+}
+
+message RetiredRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Queries each provider for a fresh model list instead of using cached lists.
+  bool refresh = 2;
+}
+
+message RetiredResponse {
+  repeated RetiredModel models = 1;
+}
+
+// A configured model its provider no longer offers or marks as deprecated.
+message RetiredModel {
+  // Human-readable setting and section holding the model, and its config key.
+  string where = 1;
+  string key = 2;
+  // Configured provider name and its display title.
+  string provider = 3;
+  string provider_title = 4;
+  string model = 5;
+  // True if the provider's current model list leaves the model out, so requests to it fail; false when the model is only deprecated.
+  bool gone = 6;
+  // Plain sentence explaining what happened and what to do.
+  string text = 7;
+  // Listed models closest to the configured one, best first, that the setting can be changed to.
+  repeated string suggestions = 8;
+  // True if the provider's own refusal names the suggestions, so a single suggestion is the replacement it states.
+  bool named = 9;
+}
+
+message MoveRetiredRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Config key and model of the RetiredModel to change, as Retired returned them.
+  string key = 2;
+  string model = 3;
+  // Model to use instead, on the same provider; one of the RetiredModel's suggestions or any model the provider lists.
+  string to = 4;
+}
+
+message MoveRetiredResponse {
+  // Plain sentence saying which setting changed.
+  string said = 1;
 }

@@ -34,6 +34,10 @@ const (
 	TerminalTitle  = Window + ".title"
 	TerminalStatus = Window + ".status"
 	Notify         = Window + ".notify"
+	// TerminalResume lets a terminal that supports the Program Resume Protocol reopen the window after it restarts.
+	TerminalResume = Window + ".resume"
+	// Tips shows a tip about a feature when the app starts and when a new session begins.
+	Tips = Window + ".tips"
 )
 
 // LeftToRight forces left-to-right layout regardless of language.

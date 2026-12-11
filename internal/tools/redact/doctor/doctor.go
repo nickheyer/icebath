@@ -29,6 +29,12 @@ func (c checks) patterns(context.Context, *config.Config) ([]doctor.Finding, err
 	for _, listed := range c.redaction.Listed() {
 		switch {
 		case listed.Builtin:
+		case listed.Declared:
+			// A token shape a plugin of this build declares is not the person's to fix.
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A built-in redaction pattern is disabled",
+				Detail: listed.Title + ": " + listed.Expr + ". " + listed.Refused, Fix: "This is a defect in this build of icebath, so " +
+					"report it. Tokens of that shape are masked only where a profile holds them. Every other pattern remains active.",
+				Key: "undeclared:" + listed.Expr})
 		case listed.Refused != "":
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Redaction pattern from " + listed.Source + " is disabled",
 				Detail: listed.Title + ": " + listed.Expr + ". " + listed.Refused, Fix: "Ask the author of " + listed.Source + " to simplify it, " +

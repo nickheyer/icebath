@@ -134,11 +134,12 @@ func Settled(path string) (string, bool) {
 }
 
 // Locked reports whether another descriptor currently holds the advisory lock on path (returns false if missing).
-// Opens read-write when possible because some network filesystems only allow locking on writable descriptors.
+// Opens read-write when possible because some network filesystems only allow locking on writable descriptors, and never waits on the
+// open, so a FIFO planted at path cannot stall the probe.
 func Locked(path string) (bool, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|noFollow, 0)
+	f, err := os.OpenFile(path, os.O_RDWR|noFollow|nonBlock, 0)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		f, err = os.OpenFile(path, os.O_RDONLY|noFollow, 0)
+		f, err = os.OpenFile(path, os.O_RDONLY|noFollow|nonBlock, 0)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil

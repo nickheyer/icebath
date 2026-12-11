@@ -105,11 +105,14 @@ type Error struct {
 func (e *Error) Error() string {
 	var b strings.Builder
 	if e.Op != "" {
-		b.WriteString(e.Op + ": ")
+		b.WriteString(e.Op)
+		b.WriteString(": ")
 	}
 	b.WriteString(e.Text)
 	if e.Code != 0 {
-		b.WriteString(" (PortAudio error " + strconv.Itoa(e.Code) + ")")
+		b.WriteString(" (PortAudio error ")
+		b.WriteString(strconv.Itoa(e.Code))
+		b.WriteByte(')')
 	}
 	if e.HostAPI != "" || e.HostCode != 0 || e.HostText != "" {
 		fmt.Fprintf(&b, ": %s error %d: %s", cmp.Or(e.HostAPI, "host API"), e.HostCode, e.HostText)

@@ -21,7 +21,7 @@ func TestTheDriverIsSaidAsWritten(t *testing.T) {
 	base := config.New(dir)
 	host := terminal.New(base, hooks.New(base))
 	base.Register(config.Sections{{Key: toolsconfig.Key, Title: "Tools"}})
-	cuconfig.Register(base)
+	cuconfig.Register(base, nil)
 	if err := base.Load(); err != nil {
 		t.Fatal(err)
 	}

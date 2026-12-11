@@ -169,7 +169,8 @@ func TestSplitGrafanaCloudTokenMasks(t *testing.T) {
 
 // Tokens overlapping skipped glued matches or swallowed inside earlier matches still mask across Force and secret-read modes.
 func TestOverlappingMatchesMask(t *testing.T) {
-	g1 := "1//" + "0aS42YiA" + zeroWidth + "3ML0Entm5qgXXDNJHdAq"
+	declare(t)
+	g1 := "9//" + "9aS42YiA" + zeroWidth + "3ML0Entm5qgXXDNJHdAq"
 	glc := "gl" + "c_PUxeylAbudU5oacBSIskLkgtDcQ"
 	masked := func(text string, fragments ...string) {
 		t.Helper()
@@ -190,11 +191,11 @@ func TestOverlappingMatchesMask(t *testing.T) {
 	masked("x-sk-\tAKIAVji9tEIWRoJv\rxreYspK8jfM1oKkDiyAATZxx2SuQm"+"my-sk-learn-config."+g1+"\nmy-sk-learn-config."+glc+"\rx5\n",
 		"AbudU5oacBSI")
 	for _, split := range []string{"", zeroWidth} {
-		refresh := "1//" + "0zHbvuQAXdRVU" + split + "aPFrEcBpQOSnacj0hfv"
+		refresh := "9//" + "9zHbvuQAXdRVU" + split + "aPFrEcBpQOSnacj0hfv"
 		masked("x "+refresh+"log-sk-abc.gl"+"c_dwWJmRyYkVqZMvgdmIT53yB end", "dwWJmRyYkVqZ")
 	}
-	for _, refresh := range []string{g1, "1//" + "0zHbvuQAXdRVUaPFrEcBpQOSnacj0hfv"} {
-		sk := "sk-" + "proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv-" + "hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456-xy_"
+	for _, refresh := range []string{g1, "9//" + "9zHbvuQAXdRVUaPFrEcBpQOSnacj0hfv"} {
+		sk := "sk-" + "proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv-" + "zf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456-xy_"
 		masked("x "+sk+refresh+" end", refresh[12:24])
 	}
 }

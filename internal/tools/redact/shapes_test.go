@@ -120,20 +120,21 @@ func TestShapesMasksMixedCaseAuthorization(t *testing.T) {
 	}
 }
 
-// Vendor tokens mask up to trailing '_'/'-' delimiters while lookalikes and prose stay intact.
+// Built-in and declared tokens mask up to trailing '_'/'-' delimiters while lookalikes and prose stay intact.
 func TestShapesMasksEveryNewerPrefix(t *testing.T) {
+	declare(t)
 	const sendgridID, sendgridSecret = "q7Zr4Lm9Xc2Vb5Nw8Kd3Hf", "Ab3dE5gH7jK9mN1pQ3sT5vX7zB9dF1hJ3kL5nP7rT9v"
 	for _, c := range []struct{ token, body string }{
-		{"GOCSPX-" + "k1fQ7z_P2mX9vLk4n-Rt8wYb1cDf6", "k1fQ7z_P2mX9vLk4n-Rt8wYb1cDf6"},
-		{"ya29." + "a0AfH6SMBq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0", "a0AfH6SMBq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0"},
-		{"ya29.c." + "c0ASRK0GaPq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0", "c0ASRK0GaPq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0"},
-		{"ya29.d." + "c0AZ4bNpq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0", "c0AZ4bNpq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0"},
-		{"AQ.Ab8RN6" + strings.Repeat("xY3kQ9zLm2", 5), strings.Repeat("xY3kQ9zLm2", 5)},
-		{"1//0" + "gLx7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0qWeRtYuIoP", "gLx7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0qWeRtYuIoP"},
+		{"ZQCSPX-" + "k1fQ7z_P2mX9vLk4n-Rt8wYb1cDf6", "k1fQ7z_P2mX9vLk4n-Rt8wYb1cDf6"},
+		{"zq47." + "a0AfH6SMBq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0", "a0AfH6SMBq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0"},
+		{"zq47.c." + "c0ASRK0GaPq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0", "c0ASRK0GaPq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0"},
+		{"zq47.d." + "c0AZ4bNpq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0", "c0AZ4bNpq7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0"},
+		{"ZQ.Ab8RN6" + strings.Repeat("xY3kQ9zLm2", 5), strings.Repeat("xY3kQ9zLm2", 5)},
+		{"9//9" + "gLx7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0qWeRtYuIoP", "gLx7z_P2mX9vLk4n-Rt8wYb1cDf6gHj3sA0qWeRtYuIoP"},
 		{"SG." + sendgridID + "." + sendgridSecret, sendgridSecret},
 		{"SG." + sendgridID, sendgridID},
-		{"tvly-abcd-efghi-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0Qz", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0Qz"},
-		{"tvly-dev-Ab3dE5fG7hJ9kL1mN2pQ4rS6", "E5fG7hJ9kL1m"},
+		{"zvly-abcd-efghi-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0Qz", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0Qz"},
+		{"zvly-dev-Ab3dE5fG7hJ9kL1mN2pQ4rS6", "E5fG7hJ9kL1m"},
 		{"glsa_" + "Q7zR4Lm9Xc2Vb5Nw8Kd3Hf6JtPa0Sg7Y" + "_0123abcd", "Q7zR4Lm9Xc2Vb5Nw8Kd3Hf6JtPa0Sg7Y"},
 		{"glc_" + "eyJvIjoiMTIzNDU2IiwibiI6InN0YWNrLXRva2VuIiwiayI6Ilo3cTRMbTlYYzJWYjVOdzgifQ" + "==",
 			"eyJvIjoiMTIzNDU2IiwibiI6InN0YWNrLXRva2VuIiwiayI6Ilo3cTRMbTlYYzJWYjVOdzgifQ"},
@@ -144,7 +145,7 @@ func TestShapesMasksEveryNewerPrefix(t *testing.T) {
 	}
 	shapeLeaks(t, Shapes("SG."+sendgridID+"."+sendgridSecret, Mode{Force: true}), sendgridID)
 	body := strings.Repeat("Ab3", 12)
-	for _, prefix := range []string{"ghp_", "npm_", "hf_"} {
+	for _, prefix := range []string{"ghp_", "npm_", "zf_"} {
 		for _, around := range [][2]string{{"", "_SUFFIX"}, {"", "-backup"}, {"x-", "_SUFFIX"}, {"never_", "-backup"}, {"", ".x"}} {
 			token := prefix + body
 			for _, m := range []Mode{{Force: true}, {Force: true, Read: true}} {
@@ -155,9 +156,9 @@ func TestShapesMasksEveryNewerPrefix(t *testing.T) {
 		}
 	}
 	for _, c := range [][2]string{
-		{"ghp_" + strings.Repeat("A", 40), "_SUFFIX"}, {"gho_" + strings.Repeat("B", 40), "_env"}, {"hf_" + strings.Repeat("C", 20), "_KEY"},
-		{"npm_" + strings.Repeat("D", 36), "-token"}, {"xoxb-" + strings.Repeat("E", 24), "_SUFFIX"}, {"AKIA" + strings.Repeat("F", 16), "_TAIL"},
-		{"rk_live_" + strings.Repeat("G", 24), "_limited"}, {"gsk_" + strings.Repeat("H", 56), "-prod"},
+		{"ghp_" + strings.Repeat("A", 40), "_SUFFIX"}, {"gho_" + strings.Repeat("B", 40), "_env"}, {"zf_" + strings.Repeat("C", 20), "_KEY"},
+		{"npm_" + strings.Repeat("D", 36), "-token"}, {"zoxb-" + strings.Repeat("E", 24), "_SUFFIX"}, {"AKIA" + strings.Repeat("F", 16), "_TAIL"},
+		{"rk_live_" + strings.Repeat("G", 24), "_limited"}, {"zsk_" + strings.Repeat("H", 56), "-prod"},
 		{"github_pat_" + strings.Repeat("I", 36), "-env"},
 	} {
 		out := Shapes("value "+c[0]+c[1]+" here", Mode{Force: true})
@@ -165,9 +166,9 @@ func TestShapesMasksEveryNewerPrefix(t *testing.T) {
 		shapeKeeps(t, out, c[1]+" here")
 	}
 	for _, text := range []string{
-		"GOCSPX-short", "ya29.short", "ya29.c.short", "notGOCSPX-" + strings.Repeat("A", 24), "mya29." + strings.Repeat("A", 24),
-		"1//refresh", "page 1//0 of 3", "SG.short", "tvly-your-key-here", "pip install tvly-python-client", "glsa_short",
-		"glc_config_loader", "ghp_tooshort_x here", "AQ." + strings.Repeat("B", 10), "See the AQ. section for the full project spec.",
+		"ZQCSPX-short", "zq47.short", "zq47.c.short", "notZQCSPX-" + strings.Repeat("A", 24), "mzq47." + strings.Repeat("A", 24),
+		"9//refresh", "page 9//9 of 3", "SG.short", "zvly-your-key-here", "pip install zvly-python-client", "glsa_short",
+		"glc_config_loader", "ghp_tooshort_x here", "ZQ." + strings.Repeat("B", 10), "See the ZQ. section for the full project spec.",
 		"id AKIA" + strings.Repeat("AB12", 4) + "xyz here", "pip install scikit-learn backup-sk-learn",
 	} {
 		if got := Shapes(text, Mode{Force: true}); got != text {
@@ -534,12 +535,13 @@ func TestFileReadsMaskWithTheMarkThatKeepsNothing(t *testing.T) {
 	}
 }
 
-// Known vendor token prefixes mask while non-secret lookalikes and display masks remain intact.
+// Known token prefixes mask while non-secret lookalikes and display masks remain intact.
 func TestShapesKnownPrefixes(t *testing.T) {
+	declare(t)
 	dotted := "sk-sp-" + "ABCDEFGH1234567890" + "." + "abcdefgh1234567890_XYZ-0987654321"
 	multiDot := "sk-ws-" + "H.EEPXREE.pFau.MEUCIQC6UnD-jj2a" + "ABCDEFGHIJKLMNOP"
-	zhipuKey := "50aaed1234567890abcdef1234567890" + "." + "ZpSh99AbCdEfGh12"
-	yaml := "a:\n  api_key: " + dotted + "\nb:\n  api_key: " + zhipuKey + "\nc:\n  api_key: " + multiDot + "\n"
+	hexKey := "50aaed1234567890abcdef12" + "~" + "ZpSh99AbCdEf"
+	yaml := "a:\n  api_key: " + dotted + "\nb:\n  api_key: " + hexKey + "\nc:\n  api_key: " + multiDot + "\n"
 	tails := []string{"abcdefgh1234567890_XYZ", "ZpSh99", "MEUCIQC6UnD", "EEPXREE"}
 	shapeLeaks(t, Shapes(yaml, Mode{Code: true}), tails...)
 	read := File(yaml, false)
@@ -554,7 +556,7 @@ func TestShapesKnownPrefixes(t *testing.T) {
 		"cp " + strings.Repeat("a1", 18) + ".example\n" +
 		"commit 0123456789abcdef0123456789abcdef01234567\n" +
 		"sk-short sk-abc.def\n" +
-		"release=" + strings.Repeat("a", 31) + ".ZpSh99AbCdEfGh12\n"
+		"release=" + strings.Repeat("a", 23) + "~ZpSh99AbCdEf\n"
 	for _, m := range []Mode{{Code: true}, {Read: true}} {
 		if got := Shapes(benign, m); got != benign {
 			t.Errorf("benign tokens changed: %q", got)
@@ -579,20 +581,20 @@ func TestShapesKnownPrefixes(t *testing.T) {
 	for _, key := range []string{"am_" + strings.Repeat("0123456789abcdef", 2), "am_" + strings.Repeat("Ab9", 8), "am_org_" + strings.Repeat("Zq7k", 6)} {
 		shapeLeaks(t, Shapes("leaked "+key+" in output", Mode{}), key[len(key)-12:])
 	}
-	shapeLeaks(t, Shapes("xoxb-"+strings.Repeat("0", 12)+"-"+strings.Repeat("a", 14), Mode{}), strings.Repeat("a", 14))
-	for _, token := range []string{"fw-" + strings.Repeat("A", 40), "fw_" + strings.Repeat("B", 40), "fpk_" + strings.Repeat("C", 40)} {
+	shapeLeaks(t, Shapes("zoxb-"+strings.Repeat("0", 12)+"-"+strings.Repeat("a", 14), Mode{}), strings.Repeat("a", 14))
+	for _, token := range []string{"zw-" + strings.Repeat("A", 40), "zw_" + strings.Repeat("B", 40), "zpk_" + strings.Repeat("C", 40)} {
 		out := Shapes("provider error "+token, Mode{})
 		shapeLeaks(t, out, token)
 		shapeKeeps(t, out, "...")
 	}
-	xai := "xai-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstu"
-	out := Shapes("using key "+xai, Mode{Force: true})
-	shapeLeaks(t, out, xai)
-	shapeKeeps(t, out, "xai-AB")
+	long := "zzi-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstu"
+	out := Shapes("using key "+long, Mode{Force: true})
+	shapeLeaks(t, out, long)
+	shapeKeeps(t, out, "zzi-AB")
 	for _, text := range []string{
 		"the glossary explains gitlab tokens", "glpat-short", "myglpat-AbCdEfGhIjKlMnOpQrSt", "the glossary explains context7 keys",
 		"ctx7sk-short", "myctx7sk-" + strings.Repeat("A", 20), "schema.am_example_identifier_123", "path/to/am_monthly_report.sql",
-		"fw-tooshort fw_tooshort fpk_tooshort", "text xai-tooshort here", "text fw_tooshort here", "myglsa_" + "Q7zR4Lm9Xc2Vb5Nw8Kd3Hf6JtPa0Sg7Y",
+		"zw-tooshort zw_tooshort zpk_tooshort", "text zzi-tooshort here", "text zw_tooshort here", "myglsa_" + "Q7zR4Lm9Xc2Vb5Nw8Kd3Hf6JtPa0Sg7Y",
 		"src/glc_renderer/backend/opengl/shaders/main.frag", "cd /home/u/glc_project/build/release/artifacts/output",
 	} {
 		if got := Shapes(text, Mode{Force: true}); got != text {
@@ -603,6 +605,7 @@ func TestShapesKnownPrefixes(t *testing.T) {
 
 // Env and config assignments mask secrets by key/value policy while preserving technical constants, paths, and lookups.
 func TestShapesEnvAndConfigAssignments(t *testing.T) {
+	declare(t)
 	out := Shapes("export OPENAI_API_KEY=sk-proj-abc123def456ghi789jkl012", Mode{})
 	shapeLeaks(t, out, "abc123def456")
 	shapeKeeps(t, out, "OPENAI_API_KEY=")
@@ -682,10 +685,10 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 	shapeLeaks(t, out, "hunter2")
 	shapeKeeps(t, out, "password:")
 	env := "HOME=/home/user\nPATH=/usr/local/bin:/usr/bin\nOPENAI_API_KEY=sk-proj-abc123def456ghi789jkl012mno345\n" +
-		"OPENROUTER_API_KEY=sk-or-v1-reallyLongSecretKeyValue12345678\nFIRECRAWL_API_KEY=fc-shortkey123456789012\n" +
-		"TELEGRAM_BOT_TOKEN=bot987654321:ABCDEfghij-KLMNopqrst_UVWXyz12345\nSHELL=/bin/bash\nUSER=someone\n" +
-		"ELEVENLABS_API_KEY=sk_abc123def456ghi789jklmnopqrstu\nTAVILY_API_KEY=tvly-ABCdef123456789GHIJKL0000\n" +
-		"EXA_API_KEY=exa_XYZ789abcdef000000000000000\n"
+		"OPENROUTER_API_KEY=sk-or-v1-reallyLongSecretKeyValue12345678\nSCRAPER_API_KEY=zc-shortkey123456789012\n" +
+		"CHAT_BOT_TOKEN=bot987654321:ABCDEfghij-KLMNopqrst_UVWXyz12345\nSHELL=/bin/bash\nUSER=someone\n" +
+		"SPEECH_API_KEY=rk_abc123def456ghi789jklmnopqrstu\nSEARCH_API_KEY=zvly-ABCdef123456789GHIJKL0000\n" +
+		"INDEX_API_KEY=zxa_XYZ789abcdef000000000000000\n"
 	out = Shapes(env, Mode{})
 	shapeLeaks(t, out, "abc123def456", "reallyLongSecretKey", "ABCDEfghij", "abc123def456ghi", "ABCdef123456789", "XYZ789abcdef")
 	shapeKeeps(t, out, "HOME=/home/user", "SHELL=/bin/bash", "USER=someone")
@@ -711,6 +714,7 @@ func slicesOf(word string, n int) []string {
 
 // Control-split and zero-width-split tokens mask completely while preserving surrounding lines.
 func TestShapesMasksSplitTokens(t *testing.T) {
+	declare(t)
 	token := "ghp_abcdef1234567890ABCDEF1234567890abcdef"
 	for _, split := range []string{"\n", "\x1b", "\u200b"} {
 		out := Shapes(token[:10]+split+token[10:], Mode{Force: true})
@@ -722,7 +726,7 @@ func TestShapesMasksSplitTokens(t *testing.T) {
 	shapeKeeps(t, out, "button", "ref=e3")
 	out = Shapes("sk-"+strings.Repeat("a", 15)+"\x1b"+strings.Repeat("b", 25), Mode{Force: true})
 	shapeLeaks(t, out, strings.Repeat("b", 25), strings.Repeat("a", 12))
-	out = Shapes("HOME=/home/user\nELEVENLABS_API_KEY=sk_abc123def456ghi789jkl\nEXA_API_KEY=exa_XY789abcdef01234\nSHELL=/bin/bash\n",
+	out = Shapes("HOME=/home/user\nSPEECH_API_KEY=rk_abc123def456ghi789jkl\nINDEX_API_KEY=zxa_XY789abcdef01234\nSHELL=/bin/bash\n",
 		Mode{Force: true})
 	shapeKeeps(t, out, "SHELL=/bin/bash", "HOME=/home/user")
 }
@@ -808,8 +812,9 @@ func TestShapesMasksJSONAndReprFields(t *testing.T) {
 	}
 }
 
-// HTTP headers, Telegram bot tokens, JWTs, and E.164 phone numbers mask while keeping non-secret lookalikes intact.
-func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
+// HTTP headers, a declared numbered key, JWTs, and E.164 phone numbers mask while keeping non-secret lookalikes intact.
+func TestShapesMasksHeadersNumberedKeyJWTAndPhones(t *testing.T) {
+	declare(t)
 	out := Shapes("x-api-key: opaque-provider-key-1234567890", Mode{})
 	shapeLeaks(t, out, "opaque-provider-key")
 	shapeKeeps(t, out, "x-api-key:")
@@ -817,28 +822,12 @@ func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
 	shapeLeaks(t, out, "VERYsecret")
 	shapeKeeps(t, out, "https://api.example.com")
 	shapeLeaks(t, Shapes("api-key: anotherOpaqueSecret1234567", Mode{}), "anotherOpaqueSecret")
-	out = Shapes("bot123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345", Mode{})
+	out = Shapes("1234567890!ABCDEfghij-KLMNopqrst_UVWXyz12345", Mode{})
 	shapeLeaks(t, out, "ABCDEfghij")
-	shapeKeeps(t, out, "123456789:***")
-	shapeLeaks(t, Shapes("12345678901:ABCDEfghijKLMNopqrstUVWXyz1234567890", Mode{}), "ABCDEfghij")
+	shapeKeeps(t, out, "1234567890!***")
 	long := "_typelessdata: " + strings.Repeat("0", 100_000) + "\n"
 	if Shapes(long, Mode{Force: true}) != long {
 		t.Errorf("long digit run was modified")
-	}
-	out = Shapes(strings.Repeat("0", 1000)+" bot123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345", Mode{Force: true})
-	shapeLeaks(t, out, "ABCDEfghij")
-	shapeKeeps(t, out, "123456789:***")
-	for _, boundary := range []string{`\n`, `\x20`, "%0A", "\x1b[31m", `\x1b[0m`} {
-		out := Shapes("data"+boundary+"bot123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345", Mode{Force: true})
-		shapeLeaks(t, out, "ABCDEfghij")
-		shapeKeeps(t, out, boundary+"bot123456789:***")
-	}
-	// Escapes decoding to letters or digits continue an identifier rather than starting a bot ID.
-	for _, glued := range []string{`\x41`, "%5F", `\u0039`} {
-		text := "id" + glued + "123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345"
-		if got := Shapes(text, Mode{Force: true}); got != text {
-			t.Errorf("Shapes(%q) changed it to %q", text, got)
-		}
 	}
 	shapeLeaks(t, Shapes("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0", Mode{}), "eyJzdWIi")
 	out = Shapes("before eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0 after", Mode{})
@@ -863,6 +852,7 @@ func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
 
 // URLs pass through unchanged except for known credential shapes unless strict Mode.URLs is enabled.
 func TestShapesAddresses(t *testing.T) {
+	declare(t)
 	if text := "GET https://api.example.com/oauth/cb?code=abc123xyz789&state=csrf_ok"; Shapes(text, Mode{}) != text {
 		t.Errorf("an OAuth callback changed")
 	}
@@ -908,10 +898,10 @@ func TestShapesAddresses(t *testing.T) {
 		}
 	}
 	for _, c := range [][2]string{
-		{"https://hooks.slack.com/services/T0001/B0002/Zq8xR2vT9pL4mN7kQwErTyUi", "Zq8xR2vT9pL4mN7kQwErTyUi"},
-		{"https://discord.com/api/webhooks/123456789/Zq8xR2vT9pL4mN7k-QwErTyUiOp", "Zq8xR2vT9pL4mN7k-QwErTyUiOp"},
-		{"https://acme.webhook.office.com/webhookb2/Zq8xR2vT9pL4mN7k@abc/IncomingWebhook/x", "Zq8xR2vT9pL4mN7k@abc/IncomingWebhook/x"},
-		{"https://prod-01.westus.logic.azure.com:443/workflows/abc123/triggers/manual/paths/invoke?api-version=1&sig=Zq8xR2vT9pL4mN7k",
+		{"https://hooks.chat.example/services/T0001/B0002/Zq8xR2vT9pL4mN7kQwErTyUi", "Zq8xR2vT9pL4mN7kQwErTyUi"},
+		{"https://talk.example/api/webhooks/123456789/Zq8xR2vT9pL4mN7k-QwErTyUiOp", "Zq8xR2vT9pL4mN7k-QwErTyUiOp"},
+		{"https://acme.webhook.suite.example/webhookb2/Zq8xR2vT9pL4mN7k@abc/IncomingWebhook/x", "Zq8xR2vT9pL4mN7k@abc/IncomingWebhook/x"},
+		{"https://prod-01.westus.logic.cloud.example:443/workflows/abc123/triggers/manual/paths/invoke?api-version=1&sig=Zq8xR2vT9pL4mN7k",
 			"Zq8xR2vT9pL4mN7k"},
 	} {
 		out := Shapes(c[0], Mode{})
@@ -1051,80 +1041,6 @@ func TestShapesBasicPairsAndNetworkPaths(t *testing.T) {
 	}
 }
 
-// telegramSurfaces runs payload through forced, forced-code, non-secret command, and egress modes.
-func telegramSurfaces(payload string) []string {
-	return []string{Shapes(payload, Mode{Force: true}), Shapes(payload, Mode{Force: true, Code: true}),
-		Command("", payload, "python synthetic.py", Mode{Force: true}, nil), Egress("", payload, false, false)}
-}
-
-// Telegram bot tokens mask after escapes, percent-encoding, ANSI colors, and non-identifier boundaries,
-// while skipping identifier-escaped prefixes and business IDs.
-func TestShapesTelegramBoundaries(t *testing.T) {
-	bs := `\`
-	body := strings.Repeat("Qa_7-", 7)
-	neighbor := "ghp_" + strings.Repeat("y", 36)
-	cjk := string([]rune{0x51ed, 0x636e})
-	for _, bot := range []string{"", "bot"} {
-		for _, left := range []string{bs + "n", bs + "t", bs + "r", bs + "b", bs + "f", bs + "v", bs + "x1b", bs + "u0000",
-			bs + "u4ee4" + bs + "u724c", bs + "u0020", bs + "U0001f600", "%0A", "%0a", "%09", "%20", "%3A", "https://example.invalid/?message=%0A"} {
-			for i, out := range telegramSurfaces(left + bot + "987654321:" + body + " " + neighbor) {
-				if !strings.HasPrefix(out, left+bot+"987654321:***") || strings.Contains(out, "Qa_7-") || strings.Contains(out, neighbor) {
-					t.Errorf("surface %d after %q gave %q", i, left, out)
-				}
-			}
-		}
-		for spelled, message := range map[string]string{bs + "n": "\n", bs + "t": "\t", bs + "u51ed" + bs + "u636e": cjk} {
-			for i, out := range telegramSurfaces(`{"message": "` + spelled + bot + "987654321:" + body + `"}`) {
-				var decoded map[string]string
-				if err := json.Unmarshal([]byte(out), &decoded); err != nil || decoded["message"] != message+bot+"987654321:***" {
-					t.Errorf("surface %d of a JSON message after %q gave %q", i, spelled, out)
-				}
-			}
-		}
-		for _, left := range []string{bs + "u0061", bs + "u005f", bs + "u0031", bs + "u0661", bs + "x41", "%41", "%5F", "%31"} {
-			if text := left + bot + "987654321:q-" + strings.Repeat("z", 32); Shapes(text, Mode{Force: true}) != text {
-				t.Errorf("an identifier spelled %q followed by digits changed", left)
-			}
-		}
-		token := bot + "123456789:" + strings.Repeat("Ab_9-", 7)
-		other := "ghp_" + strings.Repeat("x", 36)
-		for _, left := range []string{"", " ", "\n", "\t", "\x00", "\x1b", "'", `"`, "(", "=", "/", ":", string([]rune{0x4ee4, 0x724c, 0xff1a}),
-			string([]rune{0x4ee4, 0x724c}), "https://api.telegram.org/"} {
-			out := Shapes(left+token+" "+other, Mode{Force: true})
-			if !strings.HasPrefix(out, left+bot+"123456789:***") || strings.Contains(out, "Ab_9-") || strings.Contains(out, other) {
-				t.Errorf("a token after %q gave %q", left, out)
-			}
-		}
-	}
-	for _, left := range []string{bs + "n", bs + "u0020", "%0A"} {
-		if text := "dump: " + left + strings.Repeat("0", 100_000) + "\n"; Shapes(text, Mode{Force: true}) != text {
-			t.Errorf("a long digit run after %q changed", left)
-		}
-	}
-	if got, want := Command("", `{'message': '`+bs+"n987654321:"+body+`'}`, "python synthetic.py", Mode{Force: true}, nil),
-		`{'message': '`+bs+`n987654321:***'}`; got != want {
-		t.Errorf("a repr message gave %q, not %q", got, want)
-	}
-	for _, prefix := range []string{"a", "Z", "_", "job-a", "a0"} {
-		for _, run := range []string{"q-", "rv-", "prior-"} {
-			identity := "ITEM-000042:job-" + prefix + "12345678:" + run + strings.Repeat("a", 32)
-			if text := `{"research_pending": [{"key": "` + identity + `"}]}`; Shapes(text, Mode{Force: true}) != text {
-				t.Errorf("a business id %q changed", identity)
-			}
-		}
-	}
-	for _, color := range []string{"\x1b[32m", "\x1b[1;32m", "\x1b[0m"} {
-		escaped := strings.Replace(color, "\x1b", bs+"u001b", 1)
-		for _, payload := range []string{color + "987654321:" + body + "\x1b[0m", `"` + escaped + "987654321:" + body + `"`} {
-			for i, out := range telegramSurfaces(payload) {
-				if strings.Contains(out, "Qa_7-") || !strings.Contains(out, "987654321:***") {
-					t.Errorf("surface %d of a token after a colour code gave %q", i, out)
-				}
-			}
-		}
-	}
-}
-
 // Version suffixes with '+' stay intact while E.164 phone numbers mask after separators, brackets, or non-ASCII prefixes.
 func TestShapesPhonesAndVersions(t *testing.T) {
 	for _, text := range []string{"python-3.14.7+20260901-linux-x64", "torch==2.5.1+20260901.cu124", "2.0.0-rc+20260901123045"} {
@@ -1140,6 +1056,7 @@ func TestShapesPhonesAndVersions(t *testing.T) {
 
 // Case folding matches Python re.IGNORECASE (folding Turkish 'ı'/'İ' to 'i') while pyLower matches Python str.lower().
 func TestShapesFoldTheTurkishI(t *testing.T) {
+	declare(t)
 	dotless, dotted := string(rune(0x131)), string(rune(0x130))
 	const value = "Zq7x9LmP2kkQ8vW3nR5t"
 	for _, text := range []string{
@@ -1155,7 +1072,7 @@ func TestShapesFoldTheTurkishI(t *testing.T) {
 		shapeLeaks(t, Shapes(text, Mode{}), value)
 	}
 	const secret = "AbCdEfGhIjKlMnOpQrStUvWx"
-	shapeLeaks(t, Shapes("https://hooks.slack.com/serv"+dotted+"ces/T0123ABCD/B0123ABCD/"+secret, Mode{}), secret[6:len(secret)-4])
+	shapeLeaks(t, Shapes("https://hooks.chat.example/serv"+dotted+"ces/T0123ABCD/B0123ABCD/"+secret, Mode{}), secret[6:len(secret)-4])
 	for _, text := range []string{"deploy --pr" + dotless + "vate-key " + value, "Cook" + dotless + "e: session=" + value,
 		"next https%3A%2F%2Fy.example%2Fz%3Fpr" + dotless + "vatekey%3D" + value} {
 		shapeLeaks(t, Shared(text), value)

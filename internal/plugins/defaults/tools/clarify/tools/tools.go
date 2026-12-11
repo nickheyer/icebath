@@ -66,6 +66,8 @@ func (registrant) Tools() []tools.Def {
 				},
 			},
 		}),
+		// The handler answers a missing questions list with the shape it takes.
+		Guides:  []string{"questions"},
 		Handler: tools.Bind(clarify),
 		Search:  tools.Listed,
 		// Whole prevents transcript previews from truncating question/answer cards.

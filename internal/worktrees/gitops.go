@@ -97,7 +97,8 @@ func copyIncludes(repo, tree string) {
 			continue
 		}
 		if info.Mode().IsRegular() {
-			if err := os.MkdirAll(filepath.Dir(dst), 0o777); err == nil {
+			// A copy failure must reach the check below, so the folder error and the copy error share one variable.
+			if err = os.MkdirAll(filepath.Dir(dst), 0o777); err == nil {
 				err = fsx.Copy(src, dst)
 			}
 			if err != nil {

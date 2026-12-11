@@ -30,15 +30,17 @@ const (
 
 // Outbox operation kinds queued on a replica for its hosting icebath.
 const (
-	OpSend     = "send"
-	OpRename   = "rename"
-	OpStop     = "stop"
-	OpContinue = "continue"
-	OpApprove  = "approve"
-	OpRetry    = "retry"
-	OpDiscard  = "discard"
-	OpDisband  = "disband"
-	OpFetch    = "fetch"
+	OpSend      = "send"
+	OpRename    = "rename"
+	OpStop      = "stop"
+	OpContinue  = "continue"
+	OpApprove   = "approve"
+	OpRetry     = "retry"
+	OpDiscard   = "discard"
+	OpDisband   = "disband"
+	OpFetch     = "fetch"
+	OpConfigure = "configure"
+	OpMembers   = "members"
 )
 
 // Decode parses and validates a JSON payload string for the given event kind.

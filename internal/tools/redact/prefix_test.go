@@ -14,7 +14,7 @@ func spanMask(token string) string {
 const (
 	sendgridID     = "q7Zr4Lm9Xc2Vb5Nw8Kd3Hf"
 	sendgridSecret = "Ab3dE5gH7jK9mN1pQ3sT5vX7zB9dF1hJ3kL5nP7rT9v"
-	geminiKey      = "AQ.Ab8RN6xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2"
+	dottedKey      = "ZQ.Ab8RN6xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2"
 )
 
 // grafanaCloud builds a synthetic Grafana Cloud token from a JSON payload.
@@ -22,16 +22,16 @@ func grafanaCloud(payload string) string {
 	return "glc_" + base64.StdEncoding.EncodeToString([]byte(payload))
 }
 
-// Vendor token shapes (Google OAuth, Gemini, Grafana, SendGrid, Tavily, etc.) match completely
-// and stop before trailing '_' or '-' not permitted by their body class.
+// Built-in and declared token shapes match completely and stop before trailing '_' or '-' not permitted by their body class.
 func TestNewerPrefixesMatchWhole(t *testing.T) {
+	declare(t)
 	for _, token := range []string{
-		"GOCSPX-AbCdEfGh1234", "ya29.a0AbCdEfGhIjKlMnOpQrStUv", "ya29.c.AbCdEfGhIjKlMnOpQrStUvWx", geminiKey, "AQ." + strings.Repeat("B", 48),
-		"1//0aS42YiA3ML0Entm5qgXXDNJHdAq", "glsa_AbCdEfGhIjKlMnOpQrStUvWxYz012345_0a1b2c3d",
+		"ZQCSPX-AbCdEfGh1234", "zq47.a0AbCdEfGhIjKlMnOpQrStUv", "zq47.c.AbCdEfGhIjKlMnOpQrStUvWx", dottedKey, "ZQ." + strings.Repeat("B", 48),
+		"9//9aS42YiA3ML0Entm5qgXXDNJHdAq", "glsa_AbCdEfGhIjKlMnOpQrStUvWxYz012345_0a1b2c3d",
 		grafanaCloud(`{"o":"1234567","n":"stack-xx","k":"Zq9"}`), grafanaCloud(`{"o":"1","n":"stack-x","k":"k>>"}`),
 		"SG." + sendgridID + "." + sendgridSecret, "SG." + sendgridID, "SG.rebound_binding_fields." + sendgridSecret,
-		"tvly-abcd-efghi-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0Qz", "ghp_AbCdEfGhIjKl1234", "AKIAABCDEFGHIJKLMNOP",
-		"sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv", "ctx7sk-AbCdEfGhIjKl", "xapp-1-AbCdEfGhIjKl", "pk-lf-1b2c3d4e",
+		"zvly-abcd-efghi-A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0Qz", "ghp_AbCdEfGhIjKl1234", "AKIAABCDEFGHIJKLMNOP",
+		"sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv", "ctx7sk-AbCdEfGhIjKl", "zapp-1-AbCdEfGhIjKl", "zk-lf-1b2c3d4e",
 	} {
 		for _, text := range []string{token, "key: " + token + " end", `{"key": "` + token + `"}`} {
 			if got, want := prefixPass(text, spanMask), strings.Replace(text, token, spanMask(token), 1); got != want {
@@ -56,13 +56,14 @@ func TestNewerPrefixesMatchWhole(t *testing.T) {
 	}
 }
 
-// Short bodies, prose, SendGrid code aliases, Tavily placeholders, and non-opaque glued identifiers stay intact.
+// Short bodies, prose, code aliases of a dotted prefix, placeholders, and non-opaque glued identifiers stay intact.
 func TestLookalikesKeep(t *testing.T) {
+	declare(t)
 	for _, text := range []string{
 		"SG.short", "        rebound = SG.rebound_binding_fields(", "value = SG.rebound_binding_fields",
 		"x = SG.selector_unchanged(a)", "value = SG.REBOUND_BINDING_FIELDS", "SG.reboundBindingFieldsXX(a)",
-		"tvly-your-key-here", "AQ." + strings.Repeat("B", 10), "See the AQ. section for the full project spec.",
-		"pip install scikit-learn", "backup-sk-learn-config", "my-sk-a.\n", "x = 1 // 0", "glc_notbase64",
+		"zvly-your-key-here", "ZQ." + strings.Repeat("B", 10), "See the ZQ. section for the full project spec.",
+		"pip install scikit-learn", "backup-sk-learn-config", "my-sk-a.\n", "x = 9 // 9", "glc_notbase64",
 	} {
 		if got := prefixPass(text, spanMask); got != text {
 			t.Errorf("prefixPass(%q) = %q", text, got)
@@ -73,17 +74,18 @@ func TestLookalikesKeep(t *testing.T) {
 	}
 }
 
-// Glued tokens mask when their body is opaque or uses a Google OAuth prefix, while Prefixed ignores glued matches.
+// Glued tokens mask when their body is opaque or their shape is declared as glued, while Prefixed ignores glued matches.
 func TestGluedTokens(t *testing.T) {
+	declare(t)
 	opaque := "sk-AbCdEfGh12345678IjKl"
-	refresh := "1//0abcdefghijklmnopqrstuv"
+	refresh := "9//9abcdefghijklmnopqrstuv"
 	for text, want := range map[string]string{
 		"backup-" + opaque:           "backup-" + spanMask(opaque),
 		"x_" + opaque + " y":         "x_" + spanMask(opaque) + " y",
 		"log-" + refresh:             "log-" + spanMask(refresh),
 		"backup-sk-learn-config":     "backup-sk-learn-config",
 		"word" + opaque:              "word" + opaque,
-		"x-GOCSPX-abcdefgh-ijkl end": "x-" + spanMask("GOCSPX-abcdefgh-ijkl") + " end",
+		"x-ZQCSPX-abcdefgh-ijkl end": "x-" + spanMask("ZQCSPX-abcdefgh-ijkl") + " end",
 	} {
 		if got := prefixPass(text, spanMask); got != want {
 			t.Errorf("prefixPass(%q) = %q, not %q", text, got, want)
@@ -96,16 +98,18 @@ func TestGluedTokens(t *testing.T) {
 
 // Prefixed returns accurate byte spans on multibyte UTF-8 text.
 func TestPrefixedByteSpans(t *testing.T) {
-	text := "é ghp_AbCdEfGhIjKl1234 ü " + geminiKey
+	declare(t)
+	text := "é ghp_AbCdEfGhIjKl1234 ü " + dottedKey
 	got := Prefixed(text)
-	if len(got) != 2 || text[got[0][0]:got[0][1]] != "ghp_AbCdEfGhIjKl1234" || text[got[1][0]:got[1][1]] != geminiKey {
+	if len(got) != 2 || text[got[0][0]:got[0][1]] != "ghp_AbCdEfGhIjKl1234" || text[got[1][0]:got[1][1]] != dottedKey {
 		t.Errorf("Prefixed gave %v", got)
 	}
 }
 
 // Strict excludes generic sk- tokens and reports the longest match at each start even when a shorter pattern matches first.
 func TestStrictFurthestEnds(t *testing.T) {
-	text := "x sk_live_abcdefghij_xyz and x-ghp_AbCdEfGhIjKl1234"
+	declare(t)
+	text := "x rk_live_abcdefghij_xyz and x-ghp_AbCdEfGhIjKl1234"
 	starts, ends := Strict(text)
 	if len(starts) != 2 || starts[0] != 2 || ends[0] != 24 || text[starts[1]:ends[1]] != "ghp_AbCdEfGhIjKl1234" {
 		t.Errorf("Strict gave %v %v", starts, ends)
@@ -150,7 +154,7 @@ func TestJoinedPatterns(t *testing.T) {
 		`acmetok-[A-Za-z0-9]{8,}`, `ab|cd`, `abc(d+)+`, `a[0-9]+`, `abc(`, `abc(?<icebathAdded>x)`, prefixPatterns[2],
 		`acmetok-[A-Za-z0-9]{8,}`, `zz[0-9]{2}`, `acme [a-z]{3}`, `acmeslash-[a-z0-9]{8,}(?=/)`, `acmeglued_[A-Za-z0-9]{16,}`,
 	}
-	refused := joinPrefixes(added)
+	_, refused := joinPrefixes(nil, added)
 	for i, why := range refused {
 		if want := i >= 1 && i <= 5; (why != "") != want {
 			t.Errorf("pattern %q refused as %q", added[i], why)
@@ -192,7 +196,7 @@ func TestJoinedPatterns(t *testing.T) {
 	if starts, _ := Strict("x-acmeglued_AbCdEfGh12345678"); len(starts) != 1 || starts[0] != 2 {
 		t.Errorf("Strict missed a glued added token: %v", starts)
 	}
-	joinPrefixes(nil)
+	joinPrefixes(nil, nil)
 	if inForce().added != 0 || Prefixed("key acmetok-Zq7x9LmP2") != nil {
 		t.Errorf("added pattern remained active after removal")
 	}
@@ -226,7 +230,7 @@ func TestJoinableKeepsTheSumWhole(t *testing.T) {
 	for _, c := range taken {
 		added = append(added, c.expr)
 	}
-	why := joinPrefixes(added)
+	_, why := joinPrefixes(nil, added)
 	for i, c := range refused {
 		if why[i] == "" || !strings.HasPrefix(why[i], c.why) {
 			t.Errorf("%q was refused as %q", c.expr, why[i])
@@ -250,8 +254,8 @@ func TestTrailingGuard(t *testing.T) {
 	for pattern, want := range map[string]string{
 		`ghp_[A-Za-z0-9]{10,}`:                      `(?![A-Za-z0-9])`,
 		`glpat-[A-Za-z0-9_\-]{10,}`:                 `(?![A-Za-z0-9_-])`,
-		`fal_[A-Za-z0-9_-]{10,}`:                    `(?![A-Za-z0-9_-])`,
-		`xox[baprs]-[A-Za-z0-9-]{10,}`:              `(?![A-Za-z0-9-])`,
+		`zal_[A-Za-z0-9_-]{10,}`:                    `(?![A-Za-z0-9_-])`,
+		`zox[baprs]-[A-Za-z0-9-]{10,}`:              `(?![A-Za-z0-9-])`,
 		`github_pat_[A-Za-z0-9_]{10,}`:              `(?![A-Za-z0-9_])`,
 		`glsa_[A-Za-z0-9]{10,}(?:_[A-Fa-f0-9]{8})?`: `(?![A-Za-z0-9])`,
 		`acmetok`:      `(?![A-Za-z0-9_-])`,
@@ -273,7 +277,7 @@ func TestTrailingGuard(t *testing.T) {
 // literal extracts the fixed prefix before the first metacharacter or optional quantifier.
 func TestLiteral(t *testing.T) {
 	for pattern, want := range map[string]string{
-		`ghp_[A-Za-z0-9]{10,}`: "ghp_", `SG\.x`: "SG", `ya29\.(?:[a-z]\.)?`: "ya29", `1//0[a-z]`: "1//0", `xapp-\p{Nd}+-`: "xapp-",
+		`ghp_[A-Za-z0-9]{10,}`: "ghp_", `SG\.x`: "SG", `zq47\.(?:[a-z]\.)?`: "zq47", `9//9[a-z]`: "9//9", `zapp-\p{Nd}+-`: "zapp-",
 		`am_(?:org_)?`: "am_", `ab?c`: "a", `abc*`: "ab", `ab+c`: "ab", `abc{0,2}`: "ab", `acmetok`: "acmetok", `\$abc`: "",
 	} {
 		if got := literal(pattern); got != want {
@@ -286,10 +290,17 @@ func TestLiteral(t *testing.T) {
 		}
 	}
 	for token, want := range map[string]string{
-		"ghp_x": "ghp_", "sk_live_abc": "sk_live_", "sk_abc": "sk_", "SG.abc": "SG", "ctx7sk-a": "ctx7sk-", "nothing": "",
+		"ghp_x": "ghp_", "sk_live_abc": "sk_live_", "sk_abc": "", "SG.abc": "SG", "ctx7sk-a": "ctx7sk-", "nothing": "",
 	} {
 		if got := carriedMatcher.label(token); got != want {
 			t.Errorf("label(%q) = %q, not %q", token, got, want)
+		}
+	}
+	// A declared shape labels its own tokens, and a built-in shape with a longer prefix keeps its own.
+	declare(t)
+	for token, want := range map[string]string{"rk_abc": "rk_", "rk_live_abc": "rk_live_", "zq47.x": "zq47", "9//9x": "9//9"} {
+		if got := inForce().label(token); got != want {
+			t.Errorf("label(%q) = %q with declared shapes, not %q", token, got, want)
 		}
 	}
 }

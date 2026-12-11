@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -94,10 +95,15 @@ type Link struct {
 	listedAt time.Time
 	// Per-chat message queues ensuring sequential processing within each chat.
 	lanes map[string][]Message
+	// Messages an earlier link of this connection left waiting, handled once this link is connected (recovery.go).
+	held []Message
+	// What the link knows about the failures since the connection last held (recovery.go).
+	outage outage
 	// Set when the platform rejects drafts, falling back to message edits (stream.go).
 	undrafted bool
-	// Account lock release callback and last conflicting identity (accounts.go).
+	// Account lock release callback, the ID of the account it locks, and the last conflicting identity (accounts.go).
 	account func()
+	owned   string
 	refused Person
 	// Serialized command menu digest and last check timestamp (events.go).
 	menu   string
@@ -105,11 +111,15 @@ type Link struct {
 	// Parent link for borrowed connections and child links lent to other profiles (profiles.go).
 	parent *Link
 	lent   map[string]*Link
+	// Profiles the transport routed messages to that this link cannot serve, logged once each (profiles.go stray).
+	strays map[string]bool
 	// woken signals the catch-up loop when a route schedules a retry (follow.go).
 	woken chan struct{}
 	// Retry wake channel and crash-recovery row map keyed by route key (obligations.go).
 	retrying chan struct{}
 	crashed  map[string]int64
+	// Messages scheduled deliveries posted through this link, read from disk on first use (quoted.go).
+	scheduled posts
 }
 
 // wakes returns the channel the catch-up loop waits on, initializing it on first use.
@@ -182,24 +192,39 @@ func (l *Link) Receive(message Message) {
 	if message.Time.IsZero() {
 		message.Time = time.Now()
 	}
-	lane := message.Chat.ID + "\x00" + message.Chat.Thread
 	l.mu.Lock()
 	// Deduplicate repeated deliveries by chat ID and message ID.
 	if message.ID != "" && message.Press == nil && message.Reaction == nil && !message.Edited && !message.Withdrawn {
-		id := message.Chat.ID + "\x00" + message.ID
+		// The routed profile keeps one channel message a relay delivers to two profiles it serves apart.
+		id := message.Profile + "\x00" + message.Chat.ID + "\x00" + message.ID
 		if slices.Contains(l.seen, id) {
 			l.mu.Unlock()
+			// A repeated delivery already reached its session through the first copy.
+			message.take(nil)
 			return
 		}
 		if l.seen = append(l.seen, id); len(l.seen) > seenKept {
 			l.seen = l.seen[len(l.seen)-seenKept:]
 		}
 	}
+	l.mu.Unlock()
 	if l.host == nil {
-		l.mu.Unlock()
+		// A detached link hands the message over whole, which is as far as it can go, so a transport waiting on Taken learns it was taken.
+		taken := message.Taken
+		message.Taken = nil
 		l.arrive(message)
+		if taken != nil {
+			taken(nil)
+		}
 		return
 	}
+	l.queue(message)
+}
+
+// queue appends message to its chat's lane and starts working through the lane unless it is already being worked through.
+func (l *Link) queue(message Message) {
+	lane := message.Chat.ID + "\x00" + message.Chat.Thread
+	l.mu.Lock()
 	waiting, running := l.lanes[lane]
 	l.lanes[lane] = append(waiting, message)
 	l.mu.Unlock()
@@ -213,14 +238,31 @@ func (l *Link) Receive(message Message) {
 			if len(queue) == 0 || l.ctx.Err() != nil {
 				delete(l.lanes, lane)
 				l.mu.Unlock()
+				// Messages still queued when the link closes never reach their sessions, so a redelivering transport keeps them.
+				for i := range queue {
+					queue[i].take(errUnreached)
+				}
 				return
 			}
 			next := queue[0]
 			l.lanes[lane] = queue[1:]
 			l.mu.Unlock()
-			l.host.receive(l, l.batch(lane, next))
+			l.handle(lane, next)
 		}
 	})
+}
+
+// handle takes one message of a lane through receive. A panic gives up that message alone, tells a transport that waits on it that
+// it was not taken, and leaves the lane to go on with the next one (crash.go).
+func (l *Link) handle(lane string, next Message) {
+	defer func() {
+		if p := recover(); p != nil {
+			l.host.crashed(l, nil, "handling a chat message", p)
+			next.take(errCrashed)
+		}
+	}()
+	// A burst the lane held may give way to a stop or reset from someone allowed to send one (burst.go).
+	l.host.receive(l, l.burst(lane, next))
 }
 
 // Opened notifies the gateway that a user opened a chat so its session can be prepared before their first message.
@@ -231,66 +273,8 @@ func (l *Link) Opened(chat Chat, person Person) {
 	l.Receive(Message{Chat: chat, From: person, opening: true})
 }
 
-// batchable reports whether message is plain user text eligible for burst batching.
-func batchable(message Message) bool {
-	text := strings.TrimSpace(message.Text)
-	return text != "" && !strings.HasPrefix(text, "/") && len(message.Files) == 0 && message.Press == nil && message.Reaction == nil &&
-		!message.Edited && !message.Withdrawn && !message.Stop && !message.Spoken && !message.Private
-}
-
-// batch coalesces consecutive plain text messages from the same user within the configured batch window.
-func (l *Link) batch(lane string, message Message) Message {
-	if !batchable(message) {
-		return message
-	}
-	delay := l.Config.GetDuration(gatewayconfig.BatchDelay)
-	split := max(l.Config.GetDuration(gatewayconfig.BatchSplitDelay), delay)
-	// Use the busy-chat gap and total cap when a reply is already active.
-	var deadline time.Time
-	if l.busy(message) {
-		delay = l.Config.GetDuration(gatewayconfig.BusyGap)
-		split = max(split, delay)
-		if most := l.Config.GetDuration(gatewayconfig.BusyCap); most > 0 {
-			deadline = time.Now().Add(most)
-		}
-	}
-	if delay <= 0 {
-		return message
-	}
-	limit := l.Platform.limit(l.Config)
-	last := message.Text
-	for {
-		wait := delay
-		if limit > 0 && l.Platform.measure(last) >= limit*9/10 {
-			wait = split
-		}
-		if !deadline.IsZero() {
-			if wait = min(wait, time.Until(deadline)); wait <= 0 {
-				return message
-			}
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-timer.C:
-		case <-l.ctx.Done():
-			timer.Stop()
-			return message
-		}
-		l.mu.Lock()
-		queue := l.lanes[lane]
-		if len(queue) == 0 || !batchable(queue[0]) || queue[0].From.ID != message.From.ID {
-			l.mu.Unlock()
-			return message
-		}
-		more := queue[0]
-		l.lanes[lane] = queue[1:]
-		l.mu.Unlock()
-		message.Text += "\n" + more.Text
-		message.Mentioned = message.Mentioned || more.Mentioned
-		message.Others = message.Others && more.Others
-		message.Time, last = more.Time, more.Text
-	}
-}
+// errUnreached is reported through Message.Taken for a message the link closed on before it reached its session.
+var errUnreached = errors.New("The chat app link closed before the message reached its session.")
 
 // busy reports whether a reply is currently running in message's target route.
 func (l *Link) busy(message Message) bool {
@@ -370,7 +354,11 @@ func (l *Link) Lost(err error) {
 	if conn != nil {
 		conn.Close()
 	}
-	l.letGo()
+	// The link keeps its account while it waits to reconnect, so no other profile takes the same bot meanwhile. One that stopped
+	// reconnecting lets it go.
+	if l.parked() {
+		l.letGo()
+	}
 }
 
 // fail transitions the link to Failed and computes the next retry timestamp. Caller must hold l.mu.
@@ -386,10 +374,42 @@ func (l *Link) fail(err error) {
 	if later, ok := errors.AsType[*Later](err); ok {
 		wait = max(wait, time.Until(later.Until))
 	}
+	now := time.Now()
+	// An account another program holds is retried at longer waits and then given up, so the two never trade the connection for good.
+	if _, contended := errors.AsType[*Contended](err); contended {
+		longer, parked := l.contend(now)
+		if wait = max(wait, longer); parked {
+			err, l.outage.parked = givenUp(l.Platform.Title, err), true
+		}
+	}
+	if l.outage.since.IsZero() {
+		l.outage.since = now
+	}
 	// Redact secrets and unexpanded config values before storing or logging the error.
 	why := l.said(err.Error())
-	l.state, l.problem, l.since, l.next = Failed, strs.Full(why), time.Now(), time.Now().Add(wait)
-	l.Log().Warn().Str("error", why).Str("again", strs.Span(wait)).Msg("Chat app disconnected")
+	l.state, l.problem, l.since, l.next = Failed, strs.Full(why), now, now.Add(wait)
+	if l.outage.parked {
+		// Nothing reconnects a given up account until someone asks, so no retry time is shown.
+		l.next = time.Time{}
+		l.Log().Error().Str("error", why).Msg("Chat app disconnected and stopped reconnecting")
+	} else {
+		l.Log().Warn().Str("error", why).Str("again", strs.Span(wait)).Msg("Chat app disconnected")
+	}
+	// A chat app failing for longer than the reconnect alert time is flagged, and the profile is told once.
+	l.alert(now)
+	if l.host != nil {
+		l.host.platformsMoved(l.served()...)
+	}
+}
+
+// served returns the profiles whose chat app lists show this connection: its own and every profile using it through a profile route.
+// Caller must hold l.mu.
+func (l *Link) served() []string {
+	out := []string{l.Profile()}
+	for profile := range l.lent {
+		out = append(out, profile)
+	}
+	return out
 }
 
 // Later wraps a connection error with an earliest retry timestamp (for example a temporary suspension).
@@ -473,6 +493,8 @@ func (l *Link) standing() time.Time {
 func (l *Link) close() error {
 	defer l.letGo()
 	l.cancel()
+	// Messages an earlier link left for this one, which no later link took over, never reach their sessions.
+	l.unreached()
 	l.mu.Lock()
 	conn, servers := l.conn, l.servers
 	l.conn, l.servers = nil, nil
@@ -487,7 +509,15 @@ func (l *Link) close() error {
 		return nil
 	}
 	done := make(chan error, 1)
-	go func() { done <- conn.Close() }()
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				l.host.crashed(l, nil, "disconnecting a chat app", p)
+				done <- errCrashed
+			}
+		}()
+		done <- conn.Close()
+	}()
 	if wait <= 0 {
 		return nil
 	}
@@ -523,6 +553,13 @@ type Status struct {
 	Identity Person
 	// Consecutive failures and process-lifetime connect/loss totals.
 	Tries, Connects, Losses int
+	// Failing is when the current run of failed attempts began, not counting time the computer slept, or zero while connected.
+	Failing time.Time
+	// Attention is true once the failures lasted longer than the reconnect alert time, or the link stopped reconnecting because
+	// another program keeps its account. Reconnecting continues in the first case.
+	Attention bool
+	// Webhook is the address the chat app's console must call for its webhooks, or "" for an app that receives none or is not connected.
+	Webhook string
 }
 
 // tally tracks process-lifetime connect and disconnect counts for a profile/platform pair.
@@ -549,7 +586,8 @@ func (g *Gateway) counted(key linkKey, connected bool) {
 // fingerprint hashes connection-affecting platform settings while excluding dynamic display and delivery keys.
 func fingerprint(cfg *config.Config, platform Platform) string {
 	name := platform.Name
-	hosted := []string{gatewayconfig.Home(name), gatewayconfig.TaskCards(name), gatewayconfig.NoticeDelivery(name)}
+	hosted := []string{gatewayconfig.Home(name), gatewayconfig.TaskCards(name), gatewayconfig.NoticeDelivery(name),
+		gatewayconfig.RestartNotice(name), gatewayconfig.HomeTipped(name)}
 	for _, leaf := range []string{gatewayconfig.LeafProgress, gatewayconfig.LeafGrouping, gatewayconfig.LeafCleanup,
 		gatewayconfig.LeafStreaming, gatewayconfig.LeafInterim, gatewayconfig.LeafLongRunning,
 		gatewayconfig.LeafBusyDetail, gatewayconfig.LeafSteerAck, gatewayconfig.LeafReasoning, gatewayconfig.LeafReasoningStyle,
@@ -574,7 +612,7 @@ func fingerprint(cfg *config.Config, platform Platform) string {
 // Service returns the runner.Service descriptor for chat app connections, stopped last after active runs drain.
 func (g *Gateway) Service() runner.Service {
 	return runner.Service{Name: "chatapps", Title: "Chat apps", About: "Maintains chat app connections for scheduled profiles",
-		Limit: g.config.GetDuration(gatewayconfig.DisconnectTimeout) + closeWait, Last: true, Claims: true}
+		Limit: g.config.GetDuration(gatewayconfig.DisconnectTimeout) + closeWait + farewellWait, Last: true, Claims: true}
 }
 
 // Start runs the connection reconciliation and media-cache cleanup loops until ctx is canceled.
@@ -582,9 +620,24 @@ func (g *Gateway) Start(ctx context.Context, _ *runner.Runner) error {
 	g.mu.Lock()
 	g.up = true
 	g.mu.Unlock()
-	defer g.down()
+	defer func() {
+		// At shutdown, end the chat sessions running here while their links can still deliver what session-end hooks say.
+		if errors.Is(context.Cause(ctx), runner.ErrShutdown) {
+			g.farewell(ctx)
+			// A planned restart owes each home chat the back online notice once icebath runs again (startup.go).
+			g.restartsPlanned()
+		}
+		g.down()
+	}()
 	g.keep()
 	g.started(ctx)
+	// Start the service's own timers, and settle what home chats are still owed from a planned restart (housekeep.go, startup.go).
+	g.watchers(ctx)
+	// Tell the chats that asked for the restart this process came up from that icebath restarted (restart.go), which stands in for
+	// the back online notice there.
+	g.askedRestart()
+	g.restartBoot(ctx)
+	g.background(func() { g.backOnline(ctx) })
 	g.tidy()
 	tidied := time.Now()
 	return runner.Every(ctx, func() time.Duration { return keepEvery }, func(context.Context) error {
@@ -595,6 +648,125 @@ func (g *Gateway) Start(ctx context.Context, _ *runner.Runner) error {
 		}
 		return nil
 	})
+}
+
+// farewellWait bounds ending the chat sessions at shutdown and posting what their session-end hooks return.
+const farewellWait = 15 * time.Second
+
+// farewell ends the sessions this process follows for chat routes when icebath shuts down, before the links disconnect, and posts
+// the messages their session-end hooks return to each session's chat as notices. Messages for a chat that cannot be reached are
+// logged and dropped.
+func (g *Gateway) farewell(ctx context.Context) {
+	if g.runner == nil {
+		return
+	}
+	driver, ok := g.runner.Driver()
+	if !ok {
+		return
+	}
+	ending, ok := driver.(runner.Finalizer)
+	if !ok {
+		return
+	}
+	g.mu.Lock()
+	following := maps.Clone(g.follows)
+	g.mu.Unlock()
+	if len(following) == 0 {
+		return
+	}
+	ids := slices.Sorted(maps.Keys(following))
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), farewellWait)
+	defer cancel()
+	for session, said := range ending.Finalize(bounded, ids, "shutdown") {
+		f := following[session]
+		if f == nil {
+			continue
+		}
+		for _, text := range said {
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			if bounded.Err() != nil {
+				f.link.Log().Warn().Str("session", session).Msg("A session-end message was dropped because shutdown ran out of time")
+				continue
+			}
+			g.tell(bounded, f.link, f.route, text)
+		}
+	}
+}
+
+// shuttingDown is posted to chats whose running task a process stop interrupts, and restarting when the stop is a planned restart.
+const (
+	shuttingDown = "⚠️ icebath is shutting down, so your current task will be interrupted. When it is back online, send any message " +
+		"and it will try to pick up where it left off."
+	restarting = "⚠️ icebath is restarting, so your current task will be interrupted. Send any message once it is back and it will " +
+		"try to pick up where it left off."
+)
+
+// Halting tells each chat with a turn running here, or linked to the session of a run in live, that icebath is stopping and its task
+// will be interrupted, or that it is restarting when the runner marked the stop as a planned restart. The runner calls it once at a
+// process stop, before it stops any run and while the links are still connected. Each chat and thread hears it once, from the bot of
+// the session's own profile, replying to the message the task answers and marked as interim so it is not taken for the reply. Chat
+// apps that suppress warning notices or have restart notices off stay quiet, except towards the chat that asked for the restart
+// (restart.go hushed). The home chats are told after that, and what the next start owes them is settled (homes.go).
+func (g *Gateway) Halting(ctx context.Context, live []runner.Record) {
+	g.lifecycle.mu.Lock()
+	g.lifecycle.winding = true
+	g.lifecycle.mu.Unlock()
+	notice := shuttingDown
+	if g.runner != nil && g.runner.Restarts() {
+		notice = restarting
+	}
+	running := map[string]bool{}
+	for _, record := range live {
+		if record.Session != "" {
+			running[record.Profile+"\x00"+record.Session] = true
+		}
+	}
+	g.mu.Lock()
+	routes := slices.Collect(maps.Values(g.routes))
+	g.mu.Unlock()
+	type spot struct {
+		link         *Link
+		chat, thread string
+	}
+	told := map[spot]bool{}
+	// The chats the notice really reached, which the home chat broadcast does not tell a second time.
+	var reaching sync.Mutex
+	delivered := map[string]bool{}
+	var posting sync.WaitGroup
+	for _, r := range routes {
+		r.mu.Lock()
+		profile, platform, session, chat, asked, user, busy := r.Profile, r.Platform, r.Session, r.Chat, r.Asked, r.User, r.busy
+		r.mu.Unlock()
+		if !busy && !running[profile+"\x00"+session] {
+			continue
+		}
+		link, ok := g.linked(profile, platform)
+		if !ok || g.hushed(link, chat) {
+			continue
+		}
+		if _, err := link.connection(); err != nil {
+			continue
+		}
+		at := spot{link: link, chat: chat.ID, thread: chat.Thread}
+		if told[at] {
+			continue
+		}
+		told[at] = true
+		posting.Go(func() {
+			defer g.sparedOn(link, r, "telling a chat that icebath is stopping")
+			if _, _, err := g.posts(g.inLanguage(ctx, link, r, user), link, chat, notice, sending{reply: asked, role: Interim}); err != nil {
+				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Could not tell the chat that icebath is stopping")
+				return
+			}
+			reaching.Lock()
+			delivered[homeKey(profile, platform, chat)] = true
+			reaching.Unlock()
+		})
+	}
+	posting.Wait()
+	g.homesHalting(ctx, notice, delivered)
 }
 
 // down closes all active links and waits up to closeWait for background chat work on service stop.
@@ -609,7 +781,10 @@ func (g *Gateway) down() {
 	g.mu.Unlock()
 	var closing sync.WaitGroup
 	for _, link := range links {
-		closing.Go(func() { g.drop(link) })
+		closing.Go(func() {
+			defer g.spared(link, "disconnecting a chat app")
+			g.drop(link)
+		})
 	}
 	closing.Wait()
 	done := make(chan struct{})
@@ -629,6 +804,13 @@ func (g *Gateway) running() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.up
+}
+
+// winding reports whether the process began to stop, while the chat apps are still connected to deliver what the stop owes.
+func (g *Gateway) winding() bool {
+	g.lifecycle.mu.Lock()
+	defer g.lifecycle.mu.Unlock()
+	return g.lifecycle.winding
 }
 
 // Unready returns a summary of wanted platforms not yet Connected, or empty once all are connected.
@@ -665,14 +847,22 @@ func (g *Gateway) keep() {
 	wanted := map[linkKey]bool{}
 	for _, profile := range g.runner.Scheduled() {
 		cfg := g.settings(profile)
+		// A chat app that carries every chat of the profile keeps the others off (gateway.go carrier).
+		carrier, carried := g.carrier(cfg)
+		var off []Platform
 		for _, platform := range g.Platforms(cfg) {
 			if !Wanted(cfg, platform) {
+				continue
+			}
+			if carried && platform.Name != carrier.Name {
+				off = append(off, platform)
 				continue
 			}
 			key := linkKey{profile, platform.Name}
 			wanted[key] = true
 			g.ensure(key, cfg, platform)
 		}
+		g.turnedOff(cfg, carrier, off)
 		// Send pending access greetings approved by another process.
 		g.access.Greet(g.ctx, cfg)
 	}
@@ -702,32 +892,72 @@ func (g *Gateway) keep() {
 	for _, link := range gone {
 		g.drop(link)
 	}
+	// Reconnect chat apps announced under an outdated shared webhook listener address (ingress.go).
+	g.rebase()
+}
+
+// turnedOff logs once per change which enabled chat apps of cfg's profile stay off because carrier carries every chat there, at warn
+// when the user enabled one of them explicitly.
+func (g *Gateway) turnedOff(cfg *config.Config, carrier Platform, off []Platform) {
+	var titles []string
+	chosen := false
+	for _, platform := range off {
+		titles = append(titles, platform.Title)
+		chosen = chosen || Chosen(cfg, platform)
+	}
+	stamp := strings.Join(titles, "\x00")
+	g.mu.Lock()
+	if g.carried == nil {
+		g.carried = map[string]string{}
+	}
+	same := g.carried[cfg.Profile()] == stamp
+	g.carried[cfg.Profile()] = stamp
+	g.mu.Unlock()
+	if same || len(off) == 0 {
+		return
+	}
+	event := log.Info()
+	if chosen {
+		event = log.Warn()
+	}
+	event.Str("profile", cfg.Profile()).Str("app", carrier.Name).Strs("off", titles).
+		Msg(carrier.Title + " carries every chat of this profile, so " + strs.And(titles) + " stay off. Turn on Direct apps alongside in " +
+			carrier.Title + " settings to keep them.")
 }
 
 // ensure creates, rebuilds (on config change), or retries (after backoff) the connection for key.
 func (g *Gateway) ensure(key linkKey, cfg *config.Config, platform Platform) {
+	// A connection pass and a reconnect someone asked for may get here together, and two of them replacing one link would leave a
+	// connection nothing tracks.
+	g.ensuring.Lock()
+	defer g.ensuring.Unlock()
 	made := fingerprint(cfg, platform)
 	g.mu.Lock()
 	link := g.links[key]
 	g.mu.Unlock()
 	if link != nil {
 		link.mu.Lock()
-		same, state, due := link.made == made, link.state, !link.next.After(time.Now())
-		tries, refused := link.tries, link.refused
+		now := time.Now()
+		same, state, due, parked := link.made == made, link.state, !link.next.After(now), link.outage.parked
 		link.mu.Unlock()
-		switch {
-		case !same:
-			// Reset retry state because updated settings may authenticate a different account.
-			tries, refused = 0, Person{}
-		case state != Failed || !due:
+		// Updated settings may authenticate a different account, so they start over; the same settings retry once the wait is over,
+		// unless the link gave the account up to another program or its reconnection is paused.
+		if same && (state != Failed || !due || parked || g.pausedSince(key, link)) {
 			return
+		}
+		next := g.link(cfg, platform, made)
+		if same {
+			// The retry inherits what the failed link knew and the messages still waiting in it (recovery.go).
+			link.mu.Lock()
+			link.slept(now)
+			link.mu.Unlock()
+			link.handOver(next)
 		}
 		g.mu.Lock()
 		delete(g.links, key)
 		g.mu.Unlock()
 		g.drop(link)
-		link = g.link(cfg, platform, made)
-		link.tries, link.refused = tries, refused
+		link = next
 	} else {
 		link = g.link(cfg, platform, made)
 	}
@@ -736,10 +966,14 @@ func (g *Gateway) ensure(key linkKey, cfg *config.Config, platform Platform) {
 	if !g.up {
 		g.mu.Unlock()
 		link.cancel()
+		link.unreached()
+		link.letGo()
 		return
 	}
 	g.links[key] = link
 	g.mu.Unlock()
+	// A connection configured or rebuilt here starts out connecting, which the chat app list shows.
+	g.platformsMoved(key.profile)
 	g.background(func() { g.connect(link) })
 }
 
@@ -749,6 +983,20 @@ func (g *Gateway) link(cfg *config.Config, platform Platform, made string) *Link
 		state: Connecting, since: time.Now(), lanes: map[string][]Message{}}
 	link.ctx, link.cancel = context.WithCancel(g.ctx)
 	return link
+}
+
+// dialed is what one attempt to connect a chat app came to.
+type dialed struct {
+	conn Connection
+	err  error
+}
+
+// closeLate closes the connection of an attempt that finished after connect stopped waiting for it.
+func (g *Gateway) closeLate(link *Link, done <-chan dialed) {
+	defer g.spared(link, "closing a chat app connection that came too late")
+	if late := <-done; late.conn != nil {
+		late.conn.Close()
+	}
 }
 
 // connect opens the platform connection, acquires its account lock, and starts catch-up and obligation recovery (accounts.go).
@@ -762,32 +1010,28 @@ func (g *Gateway) connect(link *Link) {
 		return
 	}
 	limit := g.config.GetDuration(gatewayconfig.ConnectTimeout)
-	type made struct {
-		conn Connection
-		err  error
-	}
-	done := make(chan made, 1)
+	done := make(chan dialed, 1)
 	go func() {
+		// A chat app whose connecting code panics fails this attempt like any other error, and is tried again after the wait.
+		defer func() {
+			if p := recover(); p != nil {
+				g.crashed(link, nil, "connecting a chat app", p)
+				done <- dialed{nil, fmt.Errorf("%s hit an internal error while connecting. Type /logs --level error to see what failed.",
+					link.Platform.Title)}
+			}
+		}()
 		conn, err := link.Platform.Connect(link.ctx, link)
-		done <- made{conn, err}
+		done <- dialed{conn, err}
 	}()
-	var result made
+	var result dialed
 	select {
 	case result = <-done:
 	case <-time.After(limit):
 		result.err = fmt.Errorf("%s timed out connecting after %s.", link.Platform.Title, strs.Span(limit))
 		// Close late connections that finish after timeout.
-		go func() {
-			if late := <-done; late.conn != nil {
-				late.conn.Close()
-			}
-		}()
+		go g.closeLate(link, done)
 	case <-link.ctx.Done():
-		go func() {
-			if late := <-done; late.conn != nil {
-				late.conn.Close()
-			}
-		}()
+		go g.closeLate(link, done)
 		return
 	}
 	// Reject connections if another profile or process already locks the account.
@@ -809,12 +1053,19 @@ func (g *Gateway) connect(link *Link) {
 	if result.err != nil {
 		link.fail(result.err)
 		link.mu.Unlock()
+		if link.parked() {
+			link.letGo()
+		}
 		return
 	}
 	link.conn, link.state, link.problem, link.since, link.tries, link.next = result.conn, Connected, "", time.Now(), 0, time.Time{}
 	// Clear prerequisite prompts once connected.
 	link.needs, link.remedy = "", nil
+	// The outage is over; a profile told that the chat app needed attention hears that it is back (recovery.go).
+	link.recovered(time.Now())
+	served := link.served()
 	link.mu.Unlock()
+	g.platformsMoved(served...)
 	g.counted(linkKey{link.Profile(), link.Platform.Name}, true)
 	link.Log().Info().Msg("Chat app connected")
 	// Notify platform event hooks with optional account identity.
@@ -836,6 +1087,20 @@ func (g *Gateway) connect(link *Link) {
 	}
 	// Recover pending delivery obligations for this link and its lent routes (obligations.go).
 	g.reclaim(link)
+	// Send the scheduled deliveries the runner held while this chat app was not connected (send.go sendable).
+	if g.runner != nil {
+		g.runner.Wake()
+	}
+	// Handle the messages an earlier link of this connection left waiting when it dropped (recovery.go).
+	link.adopt()
+	// Tell home chats what they are owed now that this chat app can reach them: that icebath is back after a planned restart, and
+	// that the session store of a profile served through it does not work (startup.go). A chat that asked for the restart is told
+	// that icebath restarted (restart.go).
+	g.restartReplay()
+	g.background(func() { g.backOnline(g.ctx) })
+	for _, served := range append([]*Link{link}, g.lends(link)...) {
+		g.background(func() { g.storeWarned(served) })
+	}
 }
 
 // drop closes a link and stops following its chat sessions.
@@ -844,6 +1109,10 @@ func (g *Gateway) drop(link *Link) {
 		link.Log().Warn().Err(err).Msg("Chat app did not close cleanly")
 	}
 	g.unfollow(link)
+	link.mu.Lock()
+	served := link.served()
+	link.mu.Unlock()
+	g.platformsMoved(served...)
 }
 
 // linked returns the active Link for profile and platform, including lent parent links.
@@ -866,6 +1135,40 @@ func (g *Gateway) linked(profile, platform string) (*Link, bool) {
 		}
 	}
 	return nil, false
+}
+
+// holding returns why the chat apps of profile still hold inbound messages no session has taken yet, or empty: messages waiting in
+// or being handled by a link's chat lanes, or a connection still buffering input before dispatching it (Holder).
+func (g *Gateway) holding(profile string) string {
+	g.mu.Lock()
+	var links []*Link
+	for key, link := range g.links {
+		if key.profile == profile {
+			links = append(links, link)
+		}
+		link.mu.Lock()
+		if lent := link.lent[profile]; lent != nil {
+			links = append(links, lent)
+		}
+		link.mu.Unlock()
+	}
+	g.mu.Unlock()
+	var titles []string
+	for _, link := range links {
+		link.mu.Lock()
+		queued, conn := len(link.lanes) > 0, link.conn
+		link.mu.Unlock()
+		holder, buffers := conn.(Holder)
+		if (queued || buffers && holder.Holding()) && !slices.Contains(titles, link.Platform.Title) {
+			titles = append(titles, link.Platform.Title)
+		}
+	}
+	if len(titles) == 0 {
+		return ""
+	}
+	slices.Sort(titles)
+	return strs.And(titles) + " still has messages on their way to sessions of the profile " + profile +
+		". Wait a moment for them to arrive, then try again."
 }
 
 // Stop closes all links and clears cached state for profile prior to moving or deleting its directory.
@@ -913,7 +1216,7 @@ func (g *Gateway) Statuses(profile string) []Status {
 	here := g.runner != nil && g.runner.Scheduling(cfg.Profile())
 	var out []Status
 	for _, platform := range g.Platforms(cfg) {
-		status := Status{Profile: cfg.Profile(), Platform: platform, Wanted: Wanted(cfg, platform), Here: here}
+		status := Status{Profile: cfg.Profile(), Platform: platform, Wanted: g.wanted(cfg, platform), Here: here}
 		g.mu.Lock()
 		t := g.tallies[linkKey{cfg.Profile(), platform.Name}]
 		g.mu.Unlock()
@@ -923,12 +1226,17 @@ func (g *Gateway) Statuses(profile string) []Status {
 			status.State, status.Problem, status.Since, status.Next, status.Note = link.state, link.problem, link.since, link.next, link.note
 			status.Needs, status.Remedy = link.needs, link.remedy
 			status.Tries = link.tries
+			status.Failing, status.Attention = link.outage.since, link.attention(time.Now())
 			conn := link.conn
 			link.mu.Unlock()
-			if identified, ok := conn.(Identified); ok && status.State == Connected {
-				status.Identity = identified.Identity()
+			if status.State == Connected {
+				status.Webhook = g.webhook(link)
+				if identified, ok := conn.(Identified); ok {
+					status.Identity = identified.Identity()
+				}
 			}
 		}
+		g.sessionsOnlyStatus(&status)
 		out = append(out, status)
 	}
 	return out
@@ -951,8 +1259,15 @@ func (g *Gateway) Reconnect(profile, platform string) error {
 	if !Wanted(cfg, found) {
 		return fmt.Errorf("%s is not configured or is disabled. Configure it in /settings chat apps.", found.Title)
 	}
+	if carrier, carried := g.carrier(cfg); carried && carrier.Name != found.Name {
+		return fmt.Errorf("%s carries every chat of %s, so %s stays off. Turn on Direct apps alongside in %s settings to connect it.",
+			carrier.Title, cfg.Profile(), found.Title, carrier.Title)
+	}
 	if !g.running() {
 		return errors.New("Chat apps are stopped in this icebath instance. Start them in /services.")
+	}
+	if g.ServesSessionsOnly() {
+		return errSessionsOnly
 	}
 	if !g.runner.Scheduling(cfg.Profile()) {
 		return fmt.Errorf("Another icebath process on this machine is managing chat apps for %s.", cfg.Profile())

@@ -15,7 +15,7 @@ const (
 	PickAccount = "account"
 )
 
-// Kind returns the picker kind from a Picks string (e.g., "model" from "model:openrouter").
+// Kind returns the picker kind from a Picks string (e.g., "model" from "model:provider-a").
 func Kind(picks string) string {
 	kind, _, _ := strings.Cut(picks, ":")
 	return kind

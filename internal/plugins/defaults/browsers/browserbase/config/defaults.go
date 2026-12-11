@@ -32,4 +32,6 @@ func Register(cfg *config.Config) {
 				Starts: []string{"https://", "http://"}, Env: []string{"BROWSERBASE_BASE_URL"}, Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: APIKeyEnv, Title: "Browserbase"}, {Name: ProjectIDEnv}},
+		Shapes: []config.CredentialShape{{Pattern: `bb_live_[A-Za-z0-9_-]{10,}`}}})
 }

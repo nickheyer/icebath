@@ -134,16 +134,20 @@ func connected(t *testing.T, api *fake) (gateway.Connection, *gatewaytest.Heard,
 	return set(t, api, nil)
 }
 
+// readyToken is a synthetic bot token of the form Telegram issues (Platform.Ready accepts only that form).
+const readyToken = "123456:synthetic-0123456789-abcdefghijklmn"
+
 // set connects a test bot configured with the given settings overrides.
 func set(t *testing.T, api *fake, values map[string]any) (gateway.Connection, *gatewaytest.Heard, *gateway.Link) {
 	t.Helper()
 	server := httptest.NewServer(api)
 	t.Cleanup(server.Close)
-	settings := map[string]any{telegramconfig.Token: "TOKEN", telegramconfig.BaseURL: server.URL}
+	// Texts are grouped by default, as Telegram's own adapter does; tests that are not about grouping take each text as it arrives.
+	settings := map[string]any{telegramconfig.Token: "TOKEN", telegramconfig.BaseURL: server.URL, telegramconfig.TextWait: "0s"}
 	maps.Copy(settings, values)
 	cfg := gatewaytest.Config(t, telegramconfig.Register, settings)
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
-	if !platform.Ready(cfg) {
+	if !platform.Ready(gatewaytest.Config(t, telegramconfig.Register, map[string]any{telegramconfig.Token: readyToken})) {
 		t.Fatal("expected platform with token to be ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)

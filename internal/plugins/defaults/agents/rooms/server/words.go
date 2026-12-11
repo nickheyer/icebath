@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -18,8 +19,8 @@ import (
 const logCount = 20
 
 // overview is the usage summary shown on invalid /rooms subcommands.
-const overview = "[list|show|log|new|send|stop|continue|retry|discard|approve|deny|rename|disband|peers|share|unshare|replica|promote|" +
-	"work|help] ..."
+const overview = "[list|show|log|new|send|stop|continue|retry|discard|approve|deny|rename|settings|members|disband|peers|share|unshare|" +
+	"replica|promote|demote|work|help] ..."
 
 // guide is the /rooms help text listing every subcommand and how to inspect syntax.
 const guide = "**/rooms**: chat with several profiles in one room.\n" +
@@ -35,12 +36,15 @@ const guide = "**/rooms**: chat with several profiles in one room.\n" +
 	"  `discard <room> <member>`  Discard a deferred reply or a reply with an unknown outcome\n" +
 	"  `approve <room> [member]`  Approve a member's action (use deny to reject it)\n" +
 	"  `rename <room> <name>`     Rename a room\n" +
+	"  `settings <room> [what]`   Show or change the purpose, notes, routing, or lead\n" +
+	"  `members <room> add|remove <profile>...`  Change the members of an idle room\n" +
 	"  `disband <room>`           Permanently disband a room\n" +
 	"  `peers [room]`             List peers and room sharing status\n" +
 	"  `share <room> <peer>`      Let a peer's users read and participate in the room\n" +
 	"  `unshare <room> <peer>`    Stop sharing with a peer\n" +
 	"  `replica <room>`           Show a shared room's sync status and pending work\n" +
 	"  `promote <room> [reason]`  Take over hosting a room shared by another icebath\n" +
+	"  `demote <room> <host> <epoch>`  Hand a room to the icebath that took it over\n" +
 	"  `work <room>`              Show hosting history and each host's work\n" +
 	"\n" +
 	"Identify rooms by ID or a unique name. Use /rooms help <command> for syntax."
@@ -82,12 +86,15 @@ func (v *Verbs) catalog() []verb {
 		{name: "approve", usage: "approve <room> [member]", run: v.approved},
 		{name: "deny", usage: "deny <room> [member]", run: v.denied},
 		{name: "rename", usage: "rename <room> <name>", raw: 1, run: v.renamed},
+		{name: "settings", aliases: []string{"context"}, usage: "settings <room> [purpose|notes|routing|lead] [value]", raw: 2, run: v.setup},
+		{name: "members", usage: "members <room> add|remove <profile> [profile...]", run: v.staffed},
 		{name: "disband", usage: "disband <room>", run: v.ended},
 		{name: "peers", usage: "peers [room]", reads: true, run: v.peered},
 		{name: "share", usage: "share <room> <peer>", run: v.shared},
 		{name: "unshare", usage: "unshare <room> <peer>", run: v.unshared},
 		{name: "replica", usage: "replica <room>", reads: true, run: v.copied},
 		{name: "promote", usage: "promote <room> [reason]", raw: 1, run: v.promoted},
+		{name: "demote", usage: "demote <room> <installation> <epoch>", run: v.demoted},
 		{name: "work", usage: "work <room>", reads: true, run: v.worked},
 	}
 }
@@ -240,6 +247,7 @@ func (v *Verbs) called(ctx context.Context, name string) ([]room.Room, error) {
 	}
 	for _, copied := range replicas {
 		switch {
+		case !server.Reaches(ctx, copied.Profile):
 		case copied.Room.Name == name:
 			exact = append(exact, copied.Room)
 		case strings.EqualFold(copied.Room.Name, name):

@@ -24,6 +24,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
@@ -85,6 +86,7 @@ const hint = "You are texting via iMessage (Photon). Write like a person texting
 func Register(registry *gateway.Registry, manager *packages.Packages, commands *terminal.Terminal) {
 	registry.Register(gateway.Platform{
 		Name:    photonconfig.Name,
+		IDFree:  true,
 		Title:   "iMessage by Photon",
 		About:   "iMessage through a Photon line",
 		Limit:   messageLimit,
@@ -151,8 +153,32 @@ type bridge struct {
 	invited bool
 	// Assigned Photon iMessage phone number.
 	line string
-	stop context.CancelFunc
-	done chan struct{}
+	// Mention patterns that name the bot in a group chat, since iMessage has no bot mention of its own.
+	words []*regexp.Regexp
+	stop  context.CancelFunc
+	done  chan struct{}
+}
+
+// wordsOf compiles mention patterns case-insensitively, leaving out invalid ones.
+func wordsOf(patterns []string) []*regexp.Regexp {
+	var out []*regexp.Regexp
+	for _, pattern := range patterns {
+		if word, err := regexp.Compile("(?i)" + pattern); err == nil {
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
+// mention returns the position of the first mention pattern match in text, or nil when no pattern names the bot.
+func (b *bridge) mention(text string) []int {
+	var found []int
+	for _, word := range b.words {
+		if at := word.FindStringIndex(text); at != nil && (found == nil || at[0] < found[0]) {
+			found = at
+		}
+	}
+	return found
 }
 
 func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages, commands *terminal.Terminal) (gateway.Connection, error) {
@@ -165,6 +191,7 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 		client: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: httpx.Dial},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		markdown: cfg.GetBool(photonconfig.Markdown),
+		words:    wordsOf(cfg.GetStringSlice(accessconfig.Of(photonconfig.Key, accessconfig.MentionWords))),
 		project:  strings.TrimSpace(cfg.GetString(photonconfig.ProjectID)),
 		secret:   strings.TrimSpace(cfg.GetString(photonconfig.ProjectSecret)),
 		wrote:    map[string]string{},

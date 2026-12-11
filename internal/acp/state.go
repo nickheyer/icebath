@@ -18,18 +18,20 @@ func told(option Option) acp.SessionConfigOption {
 	return out
 }
 
-// tellable converts a slice of Options to ACP SessionConfigOptions.
+// tellable converts the options an editor can set to ACP SessionConfigOptions, leaving out the ones that are off.
 func tellable(options []Option) []acp.SessionConfigOption {
-	out := make([]acp.SessionConfigOption, len(options))
-	for i, option := range options {
-		out[i] = told(option)
+	out := make([]acp.SessionConfigOption, 0, len(options))
+	for _, option := range options {
+		if option.Off == "" {
+			out = append(out, told(option))
+		}
 	}
 	return out
 }
 
 // of returns the first option matching kind.
 func of(options []Option, kind string) (Option, bool) {
-	at := slices.IndexFunc(options, func(option Option) bool { return option.Kind == kind })
+	at := slices.IndexFunc(options, func(option Option) bool { return option.Kind == kind && option.Off == "" })
 	if at < 0 {
 		return Option{}, false
 	}
@@ -56,6 +58,9 @@ func state(options []Option) *acp.SessionState {
 
 // take validates and applies an option value, returning an optional confirmation notice.
 func take(ctx context.Context, option Option, value string) (string, error) {
+	if option.Off != "" {
+		return "", acp.InvalidParams(option.Off)
+	}
 	if !slices.ContainsFunc(option.Choices, func(choice Choice) bool { return choice.Value == value }) {
 		return "", acp.InvalidParams(option.Title + " cannot be set to " + strconv.Quote(value) + ".")
 	}

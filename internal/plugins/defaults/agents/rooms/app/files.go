@@ -19,10 +19,10 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -216,7 +216,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 		var text, saved string
 		if err == nil {
 			if file.GetKind() == fileImage {
-				_, _, unread := gfx.Dimensions(data)
+				_, _, unread := pictures.Dimensions(data)
 				picture = unread == nil
 			}
 			switch {

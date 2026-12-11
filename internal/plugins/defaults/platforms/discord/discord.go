@@ -10,6 +10,6 @@ import (
 // Register registers the Discord platform, configuration, and server management tools.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
-	gateway.Register(registries.Gateway, registries.Speech.Host())
+	gateway.Register(registries.Gateway, registries.Speech.Host(), registries.Skills, registries.Slash, registries.Tools)
 	tools.Register(registries.Tools, registries.Gateway)
 }

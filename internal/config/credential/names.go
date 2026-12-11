@@ -10,13 +10,6 @@ import (
 // envEndings lists variable suffixes that mark HTTP header credentials requiring ASCII-only values.
 var envEndings = []string{"_API_KEY", "_TOKEN", "_SECRET"}
 
-// envStarts lists variable prefixes belonging to .env configuration.
-var envStarts = []string{"TERMINAL_SSH"}
-
-// envNames lists known service variables stored in .env.
-var envNames = []string{"VOICE_TOOLS_OPENAI_KEY", "FIRECRAWL_API_URL", "API_SERVER_KEY", "BROWSERBASE_PROJECT_ID", "FAL_KEY",
-	"TERMINAL_SSH_HOST", "TERMINAL_SSH_USER", "TERMINAL_SSH_KEY", "SUDO_PASSWORD"}
-
 // Exact key names and suffixes that indicate a credential setting.
 var (
 	secretNames = []string{"api_key", "apikey", "key", "token", "access_token", "refresh_token", "id_token", "secret", "client_secret",
@@ -30,21 +23,22 @@ var plainEndings = []string{"_url", "_host", "_user", "_id", "_domain", "_scheme
 // passwordWords lists final path segments representing user-chosen passwords.
 var passwordWords = []string{"password", "passwd", "passphrase"}
 
-// EnvKey reports whether key (without dots) is a recognized .env variable name, case-insensitively.
-func EnvKey(key string) bool {
+// EnvKey reports whether key (without dots) is a .env variable name, case-insensitively: one ending in a credential suffix, or one of
+// declared, the credential variables plugins declare.
+func EnvKey(key string, declared ...string) bool {
 	if strings.Contains(key, ".") {
 		return false
 	}
 	upper := strings.ToUpper(key)
-	return slices.Contains(envNames, upper) || ending(upper, envEndings) ||
-		slices.ContainsFunc(envStarts, func(start string) bool { return strings.HasPrefix(upper, start) })
+	return ending(upper, envEndings) || slices.ContainsFunc(declared, func(name string) bool { return strings.EqualFold(name, upper) })
 }
 
 // Secret reports whether the last non-index segment of key identifies a credential.
-// .env keys are treated as secrets unless they end with a plain metadata suffix; other keys match secretNames or secretEndings.
-func Secret(key string) bool {
+// .env keys (EnvKey with declared) are treated as secrets unless they end with a plain metadata suffix; other keys match secretNames or
+// secretEndings.
+func Secret(key string, declared ...string) bool {
 	name := folded(key)
-	if EnvKey(key) {
+	if EnvKey(key, declared...) {
 		return !ending(name, plainEndings)
 	}
 	return slices.Contains(secretNames, name) || ending(name, secretEndings)

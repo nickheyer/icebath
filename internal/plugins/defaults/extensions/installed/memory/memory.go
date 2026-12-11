@@ -48,8 +48,57 @@ type services struct {
 	measures *monitoring.Registry
 }
 
+// Offers lists the memory services the profile could use but cannot yet: those of installed extensions that are turned off, so choosing
+// one by name says how to turn it back on, then catalog memory extensions this computer can run that the profile has not installed, so
+// choosing one says how to install it. It reads the cached catalog, so it adds no network wait while the cache is fresh.
+func (s services) Offers(ctx context.Context, cfg *config.Config) []memory.Offer {
+	var out []memory.Offer
+	listed := map[string]bool{}
+	for _, e := range s.host.Installed(cfg) {
+		if e.On || e.Manifest == nil || !slices.Contains(e.Manifest.Grants.Kinds, grant) {
+			continue
+		}
+		listed[e.Name] = true
+		for _, name := range s.served(cfg.Profile(), e) {
+			out = append(out, memory.Offer{Name: name, Title: e.Title(), Off: true, Install: "/extensions on " + e.Name})
+		}
+	}
+	entries, _, _ := s.host.Offered(ctx, cfg, false)
+	for _, entry := range entries {
+		if entry.Category != "memory" || !entry.Runs() || listed[entry.Name] || s.host.Has(cfg, entry.Name) {
+			continue
+		}
+		out = append(out, memory.Offer{Name: entry.Name, Title: cmp.Or(entry.Title, entry.Name), Install: "/extensions install " + entry.Name})
+	}
+	return out
+}
+
+// served returns the names /memory setup takes for the memory services a turned-off extension e provides: the names it registered when it
+// last ran in this process, as Live derives them, or its own name when it has not run since icebath started.
+func (s services) served(profile string, e *extensions.Extension) []string {
+	var names []string
+	for _, guest := range s.host.Known(profile) {
+		if guest.Extension().Name != e.Name {
+			continue
+		}
+		for _, item := range extensions.Specs[protocolv1.MemoryProvider](guest) {
+			name := strings.ToLower(strings.TrimSpace(cmp.Or(item.Spec.GetName(), item.Key)))
+			if config.Named(name) && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		names = []string{e.Name}
+	}
+	return names
+}
+
+// grant is the capability grant an extension lists to provide a memory service.
+const grant = "memory"
+
 func Register(registry *memory.Registry, kinds *extensions.Registry, measures *monitoring.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "memory service", Spec: &protocolv1.MemoryProvider{}, Grant: "memory",
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "memory service", Spec: &protocolv1.MemoryProvider{}, Grant: grant,
 		Trust: "Acts as agent memory, reading all profile session messages and agent notes.", Private: true}}})
 	s := services{host: kinds.Host(), measures: measures}
 	registry.Register(s)

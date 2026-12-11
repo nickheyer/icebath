@@ -141,9 +141,14 @@ type lingering struct {
 	done     bool
 }
 
-// due reports whether the one-shot session should wait for background tools again.
+// querySource marks sessions a single query from the command line is running in.
+const querySource = "cli"
+
+// due reports whether the session should wait for background tools again: a one-shot session, or any session a single query from
+// the command line is running in, which ends with its command. Requires r.mu.
 func (w *lingering) due(r *run) bool {
-	return r.oneshot && !w.done
+	single := r.finite.Load() && (r.surface == querySource || r.surface == oneshotSource)
+	return (r.oneshot || single) && !w.done
 }
 
 // linger waits within the remaining budget for background work to notify the session, stopping when work outlives the deadline,

@@ -145,14 +145,23 @@ func redirect(token string) func(*http.Request, []*http.Request) error {
 func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	var last error
 	for _, w := range a.reaching(id) {
-		if strings.HasPrefix(id, "U") || strings.HasPrefix(id, "W") {
-			opened, _, _, err := w.api.OpenConversationContext(ctx, &slack.OpenConversationParameters{Users: []string{id}, ReturnIM: true})
+		if personal(id) {
+			user := id
+			if handleTarget.MatchString(id) {
+				named, err := a.handled(ctx, w, id)
+				if err != nil {
+					last = err
+					continue
+				}
+				user = named
+			}
+			opened, _, _, err := w.api.OpenConversationContext(ctx, &slack.OpenConversationParameters{Users: []string{user}, ReturnIM: true})
 			if err != nil {
 				last = err
 				continue
 			}
 			a.learn(opened.ID, w.team)
-			return gateway.Chat{ID: opened.ID, Kind: gateway.Direct, Title: a.person(w, id).Name, Scope: w.team}, nil
+			return gateway.Chat{ID: opened.ID, Kind: gateway.Direct, Title: a.person(w, user).Name, Scope: w.team}, nil
 		}
 		if place, ok := a.placed(w, id, ""); ok {
 			return place, nil
@@ -255,6 +264,7 @@ func (a *app) History(ctx context.Context, place gateway.Chat, limit int, before
 		}
 	}
 	out := make([]gateway.Message, 0, len(found))
+	own := a.own()
 	for _, message := range found {
 		m := told(message)
 		switch m.SubType {
@@ -267,8 +277,8 @@ func (a *app) History(ctx context.Context, place gateway.Chat, limit int, before
 		if !a.ours(m.User, m.BotID) {
 			from = a.writer(w, m)
 		}
-		earlier := gateway.Message{ID: m.TS, Chat: place, From: from, Time: stamp(m.TS), Text: a.written(w, recounted(m, w.user), nil)}
-		for _, f := range m.Files {
+		earlier := gateway.Message{ID: m.TS, Chat: place, From: from, Time: stamp(m.TS), Text: a.written(w, recounted(m, w.user, own), nil)}
+		for _, f := range withForwarded(m.Files, m.Attachments) {
 			if file, ok := fileOf(f); ok {
 				earlier.Files = append(earlier.Files, file)
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/update"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -23,7 +25,7 @@ type Agent interface {
 	Undo(sessionID string, count int) (string, error)
 	Approve(sessionID string, answer approvals.Answer) (int, error)
 	Deny(sessionID string, answer approvals.Answer) (int, error)
-	Yolo(sessionID string) (string, error)
+	Yolo(ctx context.Context, sessionID string) (string, error)
 	Confirm(ctx context.Context, sessionID, command, detail string) (bool, string, error)
 	SetModel(ctx context.Context, sessionID, provider, model string, clear bool) (string, error)
 	// SwitchModel changes the session's model and effort for the given scope (session, global, or once).
@@ -31,6 +33,8 @@ type Agent interface {
 	SetEffort(ctx context.Context, sessionID, effort string, clear bool) (string, error)
 	// SetModelEffort sets the default reasoning effort for the active model across the profile, or clears it.
 	SetModelEffort(ctx context.Context, sessionID, effort string, clear bool) (string, error)
+	// SetProfileEffort sets the reasoning effort new sessions of the profile start with, or clears it, and the session follows it.
+	SetProfileEffort(ctx context.Context, sessionID, effort string, clear bool) (string, error)
 	SetBusy(ctx context.Context, sessionID, mode string, clear bool) (string, error)
 	SetAccount(ctx context.Context, sessionID, provider, account, onExhausted string, retry, clear bool) (*agentv1.SetAccountResponse, error)
 	ModelNow(ctx context.Context, sessionID string) (string, error)
@@ -41,8 +45,9 @@ type Agent interface {
 	PickSpeed(ctx context.Context, sessionID string) (string, error)
 	PickPersonality(ctx context.Context, sessionID string) (string, error)
 	BusyNow(sessionID string) (string, error)
-	Status(sessionID string) (string, error)
-	Approvals(sessionID, argument string) (string, error)
+	// Status describes the session; local is false for a chat sender, who is not shown where the session's files are on the host.
+	Status(sessionID string, local bool) (string, error)
+	Approvals(ctx context.Context, sessionID, argument string) (string, error)
 	Profile(sessionID, name string) (string, error)
 	Diff(ctx context.Context, sessionID, argument string) (string, error)
 	Personality(ctx context.Context, sessionID, name string) (string, error)
@@ -84,7 +89,10 @@ type Agent interface {
 	WaitGoal(ctx context.Context, sessionID string, pid int, reason string) (string, error)
 	UnwaitGoal(ctx context.Context, sessionID string) (string, *agentv1.Goal, error)
 	Gates(ctx context.Context, sessionID string) (string, error)
-	AddGate(ctx context.Context, sessionID, command string) (string, *agentv1.Goal, error)
+	// AddGate adds a quality gate; freeze names files or folders whose content is fixed from now on.
+	AddGate(ctx context.Context, sessionID, command string, freeze []string) (string, *agentv1.Goal, error)
+	// FallbackReport checks the fallback models of the session's profile, and with live sends each ready one a short request.
+	FallbackReport(ctx context.Context, sessionID string, live bool) (string, error)
 	RemoveGate(ctx context.Context, sessionID string, n int) (string, *agentv1.Goal, error)
 	ClearGates(ctx context.Context, sessionID string) (string, *agentv1.Goal, error)
 	Subgoals(ctx context.Context, sessionID string) (string, error)
@@ -95,6 +103,10 @@ type Agent interface {
 	SetMixture(ctx context.Context, sessionID, name string, clear bool) (string, error)
 	MixtureMessage(ctx context.Context, sessionID, text string) (string, error)
 	Continue(ctx context.Context, sessionID string) (string, error)
+	// RenewSession ends the session and starts the one that replaces it in the same folder.
+	RenewSession(ctx context.Context, sessionID, title string) (string, error)
+	// Recalled returns the messages a person sent in the session, newest first, when the session belongs to cfg's profile.
+	Recalled(ctx context.Context, cfg *config.Config, sessionID string) []string
 	// Quicks returns user-defined quick commands for the profile.
 	Quicks(cfg *config.Config) []slash.Command
 }
@@ -113,9 +125,23 @@ func (q quicks) Commands(cfg *config.Config) []slash.Command {
 	return q.agent.Quicks(cfg)
 }
 
+// recalls completes a typed line from the messages a person sent earlier in the session.
+type recalls struct {
+	agent Agent
+}
+
+func (recalls) Commands(*config.Config) []slash.Command {
+	return nil
+}
+
+func (r recalls) Recall(ctx context.Context, cfg *config.Config, session string) []string {
+	return r.agent.Recalled(ctx, cfg, session)
+}
+
 func Register(registry *slash.Registry, agent Agent) {
 	registry.Register(commands{registry: registry, agent: agent})
 	registry.Register(quicks{agent: agent})
+	registry.Register(recalls{agent: agent})
 	// Register path argument completion across all slash commands (values.go).
 	registry.Register(paths{})
 }
@@ -124,8 +150,8 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: "help", Usage: "[skills|filter]", Help: "List the commands, or only the matching ones", Run: c.help},
 		{Name: "title", Usage: "[title]", Help: "Show or set the title of the session", Run: c.title},
-		{Name: "retry", Help: "Send your last message again for a new reply", Run: c.retry, Steers: true},
-		{Name: "undo", Usage: "[n]", Help: "Take back your last n messages and their replies", Run: c.undo, Steers: true},
+		{Name: "retry", Help: "Send your last message again for a new reply", Run: c.retry, Steers: true, Busy: slash.BusyIdle},
+		{Name: "undo", Usage: "[n]", Help: "Take back your last n messages and their replies", Run: c.undo, Steers: true, Busy: slash.BusyIdle},
 		{Name: "approve", Usage: "[session|always] [all]", Help: "Approve the pending risky command", Run: c.approve, Steers: true},
 		{Name: "deny", Usage: "[all] [reason]", Help: "Deny the pending risky command", Run: c.deny, Steers: true},
 		{Name: "yolo", Help: "Skip approvals in this session, or ask again", Run: c.yolo},
@@ -136,7 +162,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "diff", Usage: "[staged|all|session] [--stat] [path...]",
 			Help: "Show git changes in this directory", Run: c.diff},
 		{Name: "version", Aliases: []string{"v"}, Help: "Show the icebath version", Run: c.version},
-		{Name: "profile", Usage: "[name]", Help: "Show or switch this session's profile", Run: c.profile, Values: profiles},
+		{Name: "profile", Usage: "[profile]", Help: "Show or switch this session's profile", Run: c.profile},
 		{Name: "model", Usage: ModelUsage, Help: "Switch this session's model", Run: c.model, Values: c.models},
 		{Name: "personality", Usage: "[name|none]", Help: "Choose the agent's personality", Run: c.personality,
 			Values: personalities},
@@ -153,16 +179,22 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "busy", Usage: BusyUsage, Help: "Choose what Enter does while the agent is replying", Run: c.busy},
 		{Name: "queue", Aliases: []string{"q"}, Usage: QueueUsage, Help: "Queue a message for after the current reply, or manage queued messages",
 			Run: c.queue, Steers: true},
-		{Name: "goal", Usage: GoalUsage, Help: "Set a persistent goal that runs until verified complete", Run: c.goal},
+		{Name: "goal", Usage: GoalUsage, Help: "Set a persistent goal that runs until verified complete", Run: c.goal,
+			Forms: goalForms()},
 		{Name: "subgoal", Usage: SubgoalUsage, Help: "Add or manage extra criteria on the active goal", Run: c.subgoal},
 		{Name: "continue", Help: "Resume a reply interrupted when icebath stopped", Run: c.continueCut},
 		{Name: "moa", Usage: MoaUsage, Help: "Send a message through a mixture of agents", Run: c.moa},
 		{Name: "background", Aliases: []string{"bg"}, Usage: "<prompt>", Help: "Run a prompt in a separate session while you continue here",
 			Run: c.background, Steers: true},
 		{Name: "fast", Usage: FastUsage, Help: "Request faster response tier (at higher cost) in this session", Run: c.fast},
+		{Name: "fallbacks", Usage: FallbacksUsage, Help: "Check that each fallback model is set up, and with --live that it answers",
+			Run: c.fallbacks},
 		{Name: "btw", Usage: "<question>", Help: "Ask a side question about the session without interrupting it", Run: c.btw,
 			Steers: true},
-		{Name: "reload", Help: "Show environment variables currently loaded from the profile .env", Run: c.reload},
+		{Name: "reload", Usage: ReloadUsage, Help: "Show the variables loaded from the profile .env, or reload what you name, such as mcp or skills",
+			Run: c.reload, Values: c.reloads},
+		{Name: "new", Aliases: []string{"reset", "clear"}, Usage: "[title]", Help: "End this session and start a new one in its place",
+			Run: c.renew, Steers: true, Busy: slash.BusyStop},
 		{Name: "plan", Usage: "[task]", Help: "Have the agent write a markdown plan without doing the work", Run: c.plan},
 		{Name: "init", Usage: "[notes]", Help: "Analyze this project and write or update its AGENTS.md", Run: c.initFile},
 	}
@@ -192,8 +224,60 @@ func (c commands) btw(ctx context.Context, call *slash.Call) (string, error) {
 	return c.agent.SideQuestion(ctx, call.SessionID, call.Argument)
 }
 
+// reloadPrefix starts the name of every command that reloads one thing, such as reload-mcp. /reload runs such a command when it
+// is given the rest of the name.
+const reloadPrefix = "reload-"
+
+// reloadable returns the commands that reload one thing, keyed by the word that names the thing after /reload.
+func (c commands) reloadable(cfg *config.Config) map[string]slash.Command {
+	out := map[string]slash.Command{}
+	for _, command := range c.registry.Commands(cfg) {
+		if what, ok := strings.CutPrefix(command.Name, reloadPrefix); ok && what != "" && command.Run != nil {
+			out[what] = command
+		}
+	}
+	return out
+}
+
+// reloads completes the word after /reload with the things that can be reloaded.
+func (c commands) reloads(_ context.Context, ask slash.Ask) []slash.Value {
+	if len(ask.Words) > 0 {
+		return nil
+	}
+	found := c.reloadable(ask.Config)
+	var out []slash.Value
+	for _, what := range slices.Sorted(maps.Keys(found)) {
+		out = append(out, slash.Value{Text: what, About: found[what].Help})
+	}
+	return out
+}
+
+// Handles /reload: alone it reports the variables loaded from the profile .env, and with a word such as mcp or skills it runs the
+// command that reloads that thing, with the rest of the line as its argument.
 func (c commands) reload(ctx context.Context, call *slash.Call) (string, error) {
-	return c.agent.Reload(ctx, call.SessionID)
+	what, rest, _ := strings.Cut(strings.TrimSpace(call.Argument), " ")
+	if what == "" {
+		return c.agent.Reload(ctx, call.SessionID)
+	}
+	found := c.reloadable(call.Config)
+	command, ok := found[strings.ToLower(what)]
+	if !ok {
+		names := slices.Sorted(maps.Keys(found))
+		if len(names) == 0 {
+			return "", errors.New("Usage: /reload. Nothing else can be reloaded here.")
+		}
+		return "", errors.New("Usage: /reload [" + strings.Join(names, "|") + "]. Alone it shows the variables loaded from the profile .env.")
+	}
+	if !command.Permitted(rest, call.Commands) {
+		return "", errors.New("Only command admins can run /" + command.Name + " here.")
+	}
+	passed := *call
+	passed.Argument = strings.TrimSpace(rest)
+	return command.Run(ctx, &passed)
+}
+
+func (c commands) renew(ctx context.Context, call *slash.Call) (string, error) {
+	return c.agent.RenewSession(ctx, call.SessionID, call.Argument)
 }
 
 func (c commands) plan(ctx context.Context, call *slash.Call) (string, error) {
@@ -211,17 +295,29 @@ func (c commands) steer(ctx context.Context, call *slash.Call) (string, error) {
 // Usage strings shared between slash definitions and runtime usage errors.
 const (
 	ModelUsage      = "[model|reset] [--provider name] [--reasoning level] [--account name] [--global|--session|--once] [--refresh]"
-	ReasoningUsage  = "[level|reset] [--model]"
+	ReasoningUsage  = "[level|reset] [--model|--global]"
 	DelegationUsage = "[name] [now]"
 	BusyUsage       = "[queue|steer|interrupt|status|reset]"
+	ReloadUsage     = "[what]"
 	FastUsage       = "[normal|fast|ultrafast|auto|cold|slow|on|off|toggle|status|reset] [--global]"
 	MoaUsage        = "[<message> | list | use <name> | off | reset]"
 	QueueUsage      = "[<message> | add <message> | list | edit N <message> | rm N | move A B | steer N | send | clear]"
-	GoalUsage       = "[<text> | -- <text> | draft <text> | status | show | pause | resume | clear | gate [list | add <command> | rm N | clear] | " +
-		"wait <pid> [reason] | unwait]"
-	SubgoalUsage = "[<text> | remove N | clear]"
-	gateUsage    = "[list | add <command> | rm N | clear]"
+	GoalUsage       = "[<text> | -- <text> | draft <text> | status | show | add <criterion> | remove <N|all> | subgoals | pause | resume | " +
+		"clear | gate [list | add [--freeze <path>] <command> | rm N | clear] | wait <pid> [reason] | unwait]"
+	SubgoalUsage   = "[<text> | remove N | clear]"
+	gateUsage      = "[list | add [--freeze <path>] <command> | rm N | clear]"
+	FallbacksUsage = "[--live]"
 )
+
+// goalForms returns the /goal forms that manage the extra criteria of the goal. Command permissions know them by the name of
+// /subgoal, which does the same: a sender allowed /subgoal alone may use them, and a sender allowed /goal alone may not.
+func goalForms() []slash.Form {
+	return []slash.Form{
+		{Key: "subgoal", Lead: "add", Usage: "add <criterion>", Help: "Add a criterion the goal must meet"},
+		{Key: "subgoal", Lead: "remove", Usage: "remove <N|all>", Help: "Remove one criterion of the goal, or all of them"},
+		{Key: "subgoal", Lead: "subgoals", Usage: "subgoals", Help: "List the criteria of the goal"},
+	}
+}
 
 // Handles /busy: sets or displays Enter behavior while the agent is replying.
 func (c commands) busy(ctx context.Context, call *slash.Call) (string, error) {
@@ -335,8 +431,12 @@ func (c commands) help(_ context.Context, call *slash.Call) (string, error) {
 		}
 	}
 	for _, command := range listed {
-		// Filter to commands permitted on this chat platform.
+		// Filter to commands permitted on this chat platform. A sender who holds only a form of a command sees that form, and the
+		// usage never shows a form the sender has no name for.
 		shown, ok := runnable(command, call.Commands)
+		if usage, _, granted := command.Granted(call.Commands); granted {
+			shown.Usage, ok = usage, true
+		}
 		switch {
 		case !ok:
 		case shown.Skill:
@@ -469,23 +569,29 @@ func (c commands) deny(_ context.Context, call *slash.Call) (string, error) {
 	return "✗ " + strs.Count(count, "command") + " denied.", nil
 }
 
-func (c commands) yolo(_ context.Context, call *slash.Call) (string, error) {
-	return c.agent.Yolo(call.SessionID)
+func (c commands) yolo(ctx context.Context, call *slash.Call) (string, error) {
+	return c.agent.Yolo(ctx, call.SessionID)
 }
 
 func (c commands) status(_ context.Context, call *slash.Call) (string, error) {
-	return c.agent.Status(call.SessionID)
+	return c.agent.Status(call.SessionID, tools.Local(call.Platform))
 }
 
-// Handles /reasoning: sets, displays, or resets reasoning effort for the session or current model.
+// Handles /reasoning: sets, displays, or resets reasoning effort for the session, the current model, or the whole profile.
 func (c commands) reasoning(ctx context.Context, call *slash.Call) (string, error) {
 	words := strings.Fields(strings.ToLower(call.Argument))
-	model := slices.Contains(words, "--model")
-	words = slices.DeleteFunc(words, func(word string) bool { return word == "--model" })
+	model, global := slices.Contains(words, "--model"), slices.Contains(words, "--global")
+	words = slices.DeleteFunc(words, func(word string) bool { return word == "--model" || word == "--global" })
 	word := strs.First(words)
 	switch {
-	case len(words) > 1:
+	case len(words) > 1 || model && global:
 		return "", errors.New("Usage: /reasoning " + ReasoningUsage)
+	case global && word == "":
+		return "", errors.New("Usage: /reasoning <level|reset> --global sets the effort new sessions of the profile start with.")
+	case global && word == "reset":
+		return c.agent.SetProfileEffort(ctx, call.SessionID, "", true)
+	case global:
+		return c.agent.SetProfileEffort(ctx, call.SessionID, word, false)
 	case word == "" && call.Picks:
 		return c.agent.PickEffort(ctx, call.SessionID)
 	case word == "":
@@ -501,8 +607,8 @@ func (c commands) reasoning(ctx context.Context, call *slash.Call) (string, erro
 	}
 }
 
-func (c commands) approvals(_ context.Context, call *slash.Call) (string, error) {
-	return c.agent.Approvals(call.SessionID, call.Argument)
+func (c commands) approvals(ctx context.Context, call *slash.Call) (string, error) {
+	return c.agent.Approvals(ctx, call.SessionID, call.Argument)
 }
 
 func (c commands) diff(ctx context.Context, call *slash.Call) (string, error) {

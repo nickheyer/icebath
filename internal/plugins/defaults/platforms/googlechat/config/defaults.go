@@ -12,6 +12,12 @@ import (
 var Shape = access.Shape{Env: "GOOGLE_CHAT", Groups: true, Mentions: true, ID: "an email address or a user ID such as users/123"}
 
 func Register(cfg *config.Config) {
+	// The sign-ins people gave this chat app, and what the client secret and tokens of a Google sign-in look like.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/googlechat/users"}},
+		Shapes: []config.CredentialShape{
+			{Pattern: `GOCSPX-[A-Za-z0-9_-]{8,}`, Glued: true}, {Pattern: `ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}`, Glued: true},
+			{Pattern: `1//0[A-Za-z0-9_-]{20,}`, Glued: true},
+		}})
 	settings := []config.Setting{
 		{Key: ServiceAccount, Title: "Service account", About: "Service account key for the Chat app.",
 			Help: "Paste the key JSON or enter the path to its file.", Default: "", Secret: true,
@@ -42,6 +48,14 @@ func Register(cfg *config.Config) {
 			Default: "/googlechat/events", Starts: []string{"/"}, Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_PATH"}, Advanced: true},
 		config.Setting{Key: EventsSigner, Title: "Event signer", About: "Service account expected to sign incoming events.",
 			Default: DefaultSigner, Env: []string{"GOOGLE_CHAT_HTTP_EVENTS_SERVICE_ACCOUNT_EMAIL"}, Advanced: true},
+		config.Setting{Key: BootstrapSpaces, Title: "Startup spaces", About: "Spaces checked to learn the app's own user ID.",
+			Help:    "Space names such as spaces/AAAA. The home channel is checked first, and the ID is also learned when the app joins a space.",
+			Default: []string{}, Empty: true, Split: config.SplitCommas, Entry: &config.Entry{Noun: "space"},
+			Env: []string{"GOOGLE_CHAT_BOOTSTRAP_SPACES"}, Advanced: true},
+		config.Setting{Key: MaxMessages, Title: "Messages per read", About: "Most subscription messages read at once.", Default: 20,
+			Counts: "messages", Least: config.Num(1), Most: config.Num(1000), Env: []string{"GOOGLE_CHAT_MAX_MESSAGES"}, Advanced: true},
+		config.Setting{Key: DebugRaw, Title: "Log raw events", About: "Log each incoming event with secrets removed, for debugging.",
+			Default: false, Env: []string{"GOOGLE_CHAT_DEBUG_RAW"}, Advanced: true},
 		config.Setting{Key: APIURL, Title: "Address", About: "Google Chat API base URL.", Default: DefaultAPIURL,
 			Starts: []string{"http://", "https://"}, Env: []string{"GOOGLE_CHAT_API_URL"}, Advanced: true},
 		config.Setting{Key: PubSubURL, Title: "Pub/Sub URL", About: "Pub/Sub API URL for reading the subscription.",

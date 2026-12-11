@@ -190,7 +190,7 @@ func maskSplit(text string, with func(string) string, p *prefixes) string {
 	}
 	p.swallowed(p.glued, o, func(m *regexp2.Match) bool {
 		end := m.RuneIndex + m.RuneLength
-		if !gluedIdentifier(o.r, m.RuneIndex, o.slice(m.RuneIndex, end)) {
+		if !p.gluedIdentifier(o.r, m.RuneIndex, o.slice(m.RuneIndex, end)) {
 			spans = append(spans, span{m.RuneIndex, end, true})
 		}
 		return true
@@ -228,7 +228,7 @@ func candidates(spans []span, o *runes, sh shadow, p *prefixes, re *regexp2.Rege
 					field.WriteString(o.slice(k, k+1))
 				}
 			}
-			if gluedIdentifier(sh.r, bodyStart, field.String()) {
+			if p.gluedIdentifier(sh.r, bodyStart, field.String()) {
 				return true
 			}
 		}
@@ -265,7 +265,7 @@ func maskPrefixes(text string, with func(string) string, p *prefixes) string {
 	var spans []span
 	p.swallowed(p.glued, o, func(m *regexp2.Match) bool {
 		end := m.RuneIndex + m.RuneLength
-		if !gluedIdentifier(o.r, m.RuneIndex, o.slice(m.RuneIndex, end)) {
+		if !p.gluedIdentifier(o.r, m.RuneIndex, o.slice(m.RuneIndex, end)) {
 			spans = append(spans, span{m.RuneIndex, end, true})
 		}
 		return true

@@ -89,7 +89,7 @@ func (r *Registry) hooked(ctx context.Context, def Def, call *Call, handle func(
 		return result
 	}
 	done := hooks.Outcome{Call: ids(), Result: result, Duration: time.Since(started).Milliseconds(), Status: "ok"}
-	if broke, how := Broke(call.Name, result); broke || Failed(result) {
+	if broke, how := Failure(def, result); broke || Failed(result) {
 		done.Status, done.ErrorType = "error", hooks.Optional("tool_error")
 		if message := cmp.Or(ErrorText(result), how); message != "" {
 			done.ErrorMessage = &message
@@ -112,7 +112,7 @@ func hookCall(ctx context.Context, call *Call) hooks.Call {
 	uses := slices.Concat(turn.DataUse, call.DataUse)
 	slices.Sort(uses)
 	return hooks.Call{Tool: call.Name, Args: args, Task: cmp.Or(turn.Task, call.SessionID), Session: call.SessionID, ID: call.ToolCallID,
-		Turn: turn.ID, Request: turn.Request, DataUse: slices.Compact(uses)}
+		Turn: turn.ID, Request: turn.Request, DataUse: slices.Compact(uses), Run: turn.Run}
 }
 
 // Malformed emits a post_tool_call error event for a call with arguments that were not a valid JSON object.

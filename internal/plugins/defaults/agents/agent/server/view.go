@@ -37,6 +37,8 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 	}
 	changes, stop := store.Subscribe()
 	defer stop()
+	// A Bot Session's watchers are never shown a silence marker (shown.go).
+	deliver = spokenTo(session, deliver)
 	// Signaled when this process claims a session so the stream can hand off to watch.
 	wake := make(chan struct{}, 1)
 	a.ongoing.mu.Lock()
@@ -81,6 +83,8 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		told = state
 		return deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_State{State: state}})
 	}
+	// Task list last told to this watcher (shown.go).
+	var listed *agentv1.Todos
 	// tellAdded emits newly appended messages interleaved with any stored notices preceding or following each message.
 	tellAdded := func(added []*sessionsv1.Message, notes []sessions.Note) error {
 		for _, message := range added {
@@ -98,6 +102,11 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 			if err := deliver(noticeEvent(notes[noted].Text)); err != nil {
 				return err
 			}
+		}
+		// Tell the task list the shown transcript holds when it differs from the one last told.
+		event, now := relisted(a.tools, listed, shown)
+		if listed = now; event != nil {
+			return deliver(event)
 		}
 		return nil
 	}
@@ -161,10 +170,14 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		for _, message := range shown {
 			after = max(after, message.GetId())
 		}
-		if err := a.watch(ctx, r, client, after, noted, deliver); !errors.Is(err, errUnwatched) {
+		if err := a.watch(ctx, r, client, after, noted, replayCursor{joining: true}, deliver); !errors.Is(err, errUnwatched) {
 			return true, err
 		}
 		return false, nil
+	}
+	// A stored session has no event numbering, so the stream opens at an empty cursor.
+	if err := deliver(cursorEvent(0, "", false)); err != nil {
+		return err
 	}
 	if err := tellState(session); err != nil {
 		return err

@@ -409,8 +409,8 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Pla
 }
 
 // installerOwned reports whether parts refers to installer-managed files (credentials, non-jobs cron files, or skill dotfiles) that distributions must not overwrite.
-func installerOwned(parts []string) bool {
-	if private(parts) {
+func installerOwned(kept stores, parts []string) bool {
+	if kept.private(parts) {
 		return true
 	}
 	if len(parts) < 2 {
@@ -429,7 +429,7 @@ type owned struct {
 }
 
 // ownedEntries returns the staged paths owned by the distribution, excluding user-owned and installer-owned paths.
-func ownedEntries(staged string, m *Manifest) ([]owned, error) {
+func ownedEntries(kept stores, staged string, m *Manifest) ([]owned, error) {
 	var out []owned
 	if len(m.Owned) == 0 {
 		entries, err := os.ReadDir(staged)
@@ -437,7 +437,7 @@ func ownedEntries(staged string, m *Manifest) ([]owned, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
-			if !userOwned[entry.Name()] && !installerOwned([]string{entry.Name()}) {
+			if !userOwned[entry.Name()] && !installerOwned(kept, []string{entry.Name()}) {
 				out = append(out, owned{filepath.Join(staged, entry.Name()), []string{entry.Name()}})
 			}
 		}
@@ -449,7 +449,7 @@ func ownedEntries(staged string, m *Manifest) ([]owned, error) {
 			continue
 		}
 		parts := strings.Split(cleaned, "/")
-		if userOwned[parts[0]] || installerOwned(parts) {
+		if userOwned[parts[0]] || installerOwned(kept, parts) {
 			continue
 		}
 		src := filepath.Join(append([]string{staged}, parts...)...)
@@ -563,11 +563,11 @@ func container(at string, rel []string) (bool, error) {
 }
 
 // mergesPerRoot reports whether src should merge entry-by-entry instead of replacing the entire directory.
-func mergesPerRoot(src string, rel []string) (bool, error) {
+func mergesPerRoot(kept stores, src string, rel []string) (bool, error) {
 	if !fsx.IsDir(src) {
 		return false, nil
 	}
-	if len(rel) == 1 || holdsStore(rel) {
+	if len(rel) == 1 || kept.holds(rel) {
 		return true, nil
 	}
 	return container(src, rel)
@@ -578,8 +578,8 @@ func child(rel []string, name string) []string {
 }
 
 // refuseStoreReplace rejects a distribution file that would overwrite a directory containing credential stores.
-func refuseStoreReplace(dest string, rel []string) error {
-	if holdsStore(rel) && fsx.IsDir(dest) {
+func refuseStoreReplace(kept stores, dest string, rel []string) error {
+	if kept.holds(rel) && fsx.IsDir(dest) {
 		if info, err := os.Lstat(dest); err == nil && info.Mode()&fs.ModeSymlink == 0 {
 			return distError("%s is a credential directory, and the distribution contains a file named %s at that path. icebath will not replace that "+
 				"directory.", dest, strings.Join(rel, "/"))
@@ -589,7 +589,7 @@ func refuseStoreReplace(dest string, rel []string) error {
 }
 
 // refuseLinkedTargets checks every target path for symlinks or store conflicts before writing any files.
-func refuseLinkedTargets(target string, entries []owned) error {
+func refuseLinkedTargets(kept stores, target string, entries []owned) error {
 	var walk func(src, dest string, rel []string) error
 	walk = func(src, dest string, rel []string) error {
 		children, err := os.ReadDir(src)
@@ -598,16 +598,16 @@ func refuseLinkedTargets(target string, entries []owned) error {
 		}
 		for _, c := range children {
 			parts := child(rel, c.Name())
-			if installerOwned(parts) {
+			if installerOwned(kept, parts) {
 				continue
 			}
 			from, to := filepath.Join(src, c.Name()), filepath.Join(dest, c.Name())
-			merge, err := mergesPerRoot(from, parts)
+			merge, err := mergesPerRoot(kept, from, parts)
 			if err != nil {
 				return err
 			}
 			if !merge {
-				if err := refuseStoreReplace(to, parts); err != nil {
+				if err := refuseStoreReplace(kept, to, parts); err != nil {
 					return err
 				}
 				continue
@@ -633,14 +633,14 @@ func refuseLinkedTargets(target string, entries []owned) error {
 				return err
 			}
 		}
-		merge, err := mergesPerRoot(e.src, e.parts)
+		merge, err := mergesPerRoot(kept, e.src, e.parts)
 		if err != nil {
 			return err
 		}
 		if merge {
 			err = walk(e.src, at, e.parts)
 		} else {
-			err = refuseStoreReplace(filepath.Join(at, e.parts[len(e.parts)-1]), e.parts)
+			err = refuseStoreReplace(kept, filepath.Join(at, e.parts[len(e.parts)-1]), e.parts)
 		}
 		if err != nil {
 			return err
@@ -649,19 +649,20 @@ func refuseLinkedTargets(target string, entries []owned) error {
 	return nil
 }
 
-// mergeDir merges src into dest entry by entry, skipping installer-owned paths.
-func mergeDir(src, dest string, rel []string) error {
+// mergeDir merges src into dest entry by entry, skipping installer-owned paths and the files in merged, which a registrant has
+// already merged.
+func mergeDir(kept stores, src, dest string, rel []string, merged map[string]bool) error {
 	children, err := os.ReadDir(src)
 	if err != nil {
 		return err
 	}
 	for _, c := range children {
 		parts := child(rel, c.Name())
-		if installerOwned(parts) {
+		if installerOwned(kept, parts) || merged[strings.Join(parts, "/")] {
 			continue
 		}
 		from := filepath.Join(src, c.Name())
-		merge, err := mergesPerRoot(from, parts)
+		merge, err := mergesPerRoot(kept, from, parts)
 		if err != nil {
 			return err
 		}
@@ -670,7 +671,7 @@ func mergeDir(src, dest string, rel []string) error {
 			if err != nil {
 				return err
 			}
-			if err := mergeDir(from, sub, parts); err != nil {
+			if err := mergeDir(kept, from, sub, parts, merged); err != nil {
 				return err
 			}
 			continue
@@ -682,19 +683,109 @@ func mergeDir(src, dest string, rel []string) error {
 	return nil
 }
 
-// copyPayload installs distribution-owned files into target, optionally preserving config.yaml, and writes the manifest.
-func copyPayload(staged, target string, m *Manifest, preserveConfig bool) error {
+// shippedFile is a file a distribution places on its own rather than inside a directory replaced whole.
+type shippedFile struct {
+	src string
+	rel []string
+}
+
+// shippedFiles lists the files the copy of entries places one by one, the granularity at which a registrant can merge them.
+func shippedFiles(kept stores, entries []owned) ([]shippedFile, error) {
+	var out []shippedFile
+	var walk func(src string, rel []string) error
+	walk = func(src string, rel []string) error {
+		children, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, c := range children {
+			parts := child(rel, c.Name())
+			if installerOwned(kept, parts) {
+				continue
+			}
+			from := filepath.Join(src, c.Name())
+			merge, err := mergesPerRoot(kept, from, parts)
+			if err != nil {
+				return err
+			}
+			if merge {
+				if err := walk(from, parts); err != nil {
+					return err
+				}
+			} else if !fsx.IsDir(from) {
+				out = append(out, shippedFile{src: from, rel: parts})
+			}
+		}
+		return nil
+	}
+	for _, e := range entries {
+		merge, err := mergesPerRoot(kept, e.src, e.parts)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case merge:
+			err = walk(e.src, e.parts)
+		case !fsx.IsDir(e.src):
+			out = append(out, shippedFile{src: e.src, rel: e.parts})
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// distribute hands every shipped file a registrant merges (such as a cron job store) to that registrant before anything else is
+// copied, so a definition that cannot be merged refuses the install with nothing written. It returns the merged files' paths.
+func (p *Profiles) distribute(ctx context.Context, entries []owned, target, profile string, m *Manifest) (map[string]bool, error) {
+	kept := storesOf(p.config)
+	files, err := shippedFiles(kept, entries)
+	if err != nil {
+		return nil, err
+	}
+	reason := fmt.Sprintf("Installed from distribution %s. Review it, then resume it to schedule it.", m.Name)
+	merged := map[string]bool{}
+	for _, file := range files {
+		distributor := p.Registry.distributor(file.rel)
+		if distributor == nil {
+			continue
+		}
+		parent, err := realDir(target, file.rel[:len(file.rel)-1])
+		if err != nil {
+			return nil, err
+		}
+		if err := distributor.Distribute(ctx, profile, file.src, filepath.Join(parent, file.rel[len(file.rel)-1]), reason); err != nil {
+			return nil, distError("Distribution %s ships %s, which cannot be merged into profile %s: %s", m.Name, strings.Join(file.rel, "/"),
+				profile, strs.Full(err.Error()))
+		}
+		merged[strings.Join(file.rel, "/")] = true
+	}
+	return merged, nil
+}
+
+// copyPayload installs distribution-owned files into target, the folder of profile, optionally preserving config.yaml, and writes the
+// manifest. Files a registrant merges are merged into the installed copy instead of replacing it.
+func (p *Profiles) copyPayload(ctx context.Context, staged, target, profile string, m *Manifest, preserveConfig bool) error {
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return err
 	}
-	entries, err := ownedEntries(staged, m)
+	kept := storesOf(p.config)
+	entries, err := ownedEntries(kept, staged, m)
 	if err != nil {
 		return err
 	}
-	if err := refuseLinkedTargets(target, entries); err != nil {
+	if err := refuseLinkedTargets(kept, target, entries); err != nil {
+		return err
+	}
+	merged, err := p.distribute(ctx, entries, target, profile, m)
+	if err != nil {
 		return err
 	}
 	for _, e := range entries {
+		if merged[strings.Join(e.parts, "/")] {
+			continue
+		}
 		if len(e.parts) == 1 {
 			switch name := e.parts[0]; {
 			case name == envTemplate:
@@ -706,7 +797,7 @@ func copyPayload(staged, target string, m *Manifest, preserveConfig bool) error 
 				continue
 			}
 		}
-		merge, err := mergesPerRoot(e.src, e.parts)
+		merge, err := mergesPerRoot(kept, e.src, e.parts)
 		if err != nil {
 			return err
 		}
@@ -715,7 +806,7 @@ func copyPayload(staged, target string, m *Manifest, preserveConfig bool) error 
 			if err != nil {
 				return err
 			}
-			if err := mergeDir(e.src, dest, e.parts); err != nil {
+			if err := mergeDir(kept, e.src, dest, e.parts, merged); err != nil {
 				return err
 			}
 			continue
@@ -768,9 +859,9 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 	target := filepath.Base(plan.Target)
 	if plan.Existing {
 		// Pause peer processes on this profile while replacing files in place.
-		_, err = p.act(actReplace, []string{target}, "", Asking{Others: true}, nil, func() (bool, error) {
+		_, err = p.act(ctx, actReplace, []string{target}, "", Asking{Others: true}, nil, func() (bool, error) {
 			p.config.Forget(target)
-			return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, false)
+			return true, p.copyPayload(ctx, plan.Staged, plan.Target, target, plan.Manifest, false)
 		})
 		if err != nil {
 			return nil, err
@@ -793,7 +884,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 			return nil, err
 		}
 	}
-	if err := copyPayload(plan.Staged, staging, plan.Manifest, false); err != nil {
+	if err := p.copyPayload(ctx, plan.Staged, staging, target, plan.Manifest, false); err != nil {
 		return nil, err
 	}
 	check := func() error {
@@ -802,7 +893,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 		}
 		return nil
 	}
-	_, err = p.act(actCreate, []string{target}, "", Asking{}, check, func() (bool, error) {
+	_, err = p.act(ctx, actCreate, []string{target}, "", Asking{}, check, func() (bool, error) {
 		return true, os.Rename(staging, plan.Target)
 	})
 	if err != nil {
@@ -858,9 +949,9 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 	}
 	plan.PreservesConfig = !forceConfig
 	// Pause peer processes on this profile while replacing files in place.
-	_, err = p.act(actReplace, []string{canon}, "", Asking{Others: true}, nil, func() (bool, error) {
+	_, err = p.act(ctx, actReplace, []string{canon}, "", Asking{Others: true}, nil, func() (bool, error) {
 		p.config.Forget(canon)
-		return true, copyPayload(plan.Staged, plan.Target, plan.Manifest, plan.PreservesConfig)
+		return true, p.copyPayload(ctx, plan.Staged, plan.Target, canon, plan.Manifest, plan.PreservesConfig)
 	})
 	if err != nil {
 		return nil, err

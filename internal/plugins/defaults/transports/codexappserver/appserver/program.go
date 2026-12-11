@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -54,6 +55,8 @@ type Program struct {
 
 	mu   sync.Mutex
 	tail []string
+	// Panic recovered while reading or handling the app server's messages, which stopped the app server.
+	crash *transport.CrashError
 }
 
 // Start launches `codex app-server`, performs the initialize handshake with experimental APIs enabled, and serves ACP messages via handler.
@@ -108,6 +111,8 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	read := make(chan struct{})
 	go p.listen(errR, read)
 	go func() {
+		defer close(p.done)
+		defer transport.Recovered("waiting for the Codex app server to exit")
 		p.proc.Wait(0)
 		// Drain buffered stderr before marking done, without blocking on descendant processes holding stderr open.
 		select {
@@ -117,10 +122,9 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 		}
 		outR.Close()
 		p.proc.Release()
-		close(p.done)
 	}()
 	p.conn = acp.NewConn(outR, inW, handler)
-	go p.conn.Serve(context.Background())
+	go p.serve()
 	hello, cancel := context.WithTimeout(ctx, helloWait)
 	defer cancel()
 	err = p.conn.Call(hello, MethodInitialize, InitializeParams{ClientInfo: ClientInfo{Name: "icebath", Title: "icebath", Version: version},
@@ -139,27 +143,64 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	return p, nil
 }
 
+// serve reads the app server's messages until the connection ends. When reading one panicked, the connection has already failed its
+// waiting calls with the panic, and the app server is stopped so the turn waiting on it ends with the crash.
+func (p *Program) serve() {
+	if panicked, ok := errors.AsType[*acp.Panic](p.conn.Serve(context.Background())); ok {
+		p.Crashed(&transport.CrashError{Doing: "reading the Codex app server's messages", Value: panicked.Value})
+	}
+}
+
+// Crashed records that icebath's own code reading or handling the app server's messages panicked, and stops the app server on a
+// goroutine of its own, so the turn waiting on it ends with crash while icebath keeps running.
+func (p *Program) Crashed(crash *transport.CrashError) {
+	p.mu.Lock()
+	if p.crash == nil {
+		p.crash = crash
+	}
+	p.mu.Unlock()
+	go func() {
+		defer transport.Recovered("stopping the Codex app server after a crash")
+		p.Close()
+	}()
+}
+
+// Crash returns the panic that stopped the app server, or nil when none did.
+func (p *Program) Crash() *transport.CrashError {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.crash
+}
+
 // listen copies stderr lines to the log file and retains a redacted ring buffer for failure diagnostics.
 func (p *Program) listen(r io.ReadCloser, read chan struct{}) {
 	defer close(read)
 	defer r.Close()
+	if p.log != nil {
+		defer p.log.Close()
+	}
+	defer transport.Recovered("reading the Codex app server's error output")
 	lines := bufio.NewScanner(r)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
 	for lines.Scan() {
-		line := strings.ToValidUTF8(lines.Text(), "�")
-		if p.log != nil {
-			p.log.Write([]byte(line + "\n"))
-		}
-		// Redact buffered stderr lines because they may appear in session error messages.
-		p.mu.Lock()
-		if p.tail = append(p.tail, redact.LogLine(redact.Logged(line))); len(p.tail) > tailLines {
-			p.tail = p.tail[len(p.tail)-tailLines:]
-		}
-		p.mu.Unlock()
+		p.heard(strings.ToValidUTF8(lines.Text(), "�"))
 	}
+}
+
+// heard writes one stderr line to the log file and keeps it, redacted, in the tail. A panic while handling the line is written to the
+// error log and that line dropped, so stderr keeps draining, the app server never blocks on a full pipe, and p.mu is never left held.
+func (p *Program) heard(line string) {
+	defer transport.Recovered("reading the Codex app server's error output")
 	if p.log != nil {
-		p.log.Close()
+		p.log.Write([]byte(line + "\n"))
 	}
+	// Redact buffered stderr lines because they may appear in session error messages.
+	kept := redact.LogLine(redact.Logged(line))
+	p.mu.Lock()
+	if p.tail = append(p.tail, kept); len(p.tail) > tailLines {
+		p.tail = p.tail[len(p.tail)-tailLines:]
+	}
+	p.mu.Unlock()
 }
 
 // Call sends an RPC request and decodes the response into result, preserving *acp.Error refusals.
@@ -233,8 +274,14 @@ func (p *Program) Tail(lines int) string {
 	return strings.Join(kept, "\n")
 }
 
-// failed formats an RPC failure, reporting process exit details if the app server terminated.
+// failed formats an RPC failure, reporting the crash that stopped the app server, or process exit details if it terminated.
 func (p *Program) failed(doing string, err error) error {
+	if panicked, ok := errors.AsType[*acp.Panic](err); ok {
+		return &transport.CrashError{Doing: "reading the Codex app server's messages", Value: panicked.Value}
+	}
+	if crash := p.Crash(); crash != nil {
+		return crash
+	}
 	if !errors.Is(err, acp.ErrClosed) && p.Alive() {
 		return fmt.Errorf("Codex app server failed to %s: %v.", doing, strings.TrimRight(err.Error(), "."))
 	}

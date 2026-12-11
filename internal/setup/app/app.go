@@ -137,19 +137,26 @@ func (f *firstRun) fetch(kit *tui.Kit) ([]firstrun.Step, []firstrun.Step, firstr
 	return append(stepsOf(response.GetSteps()), here...), here, progressOf(response.GetProgress()), nil
 }
 
-// due opens the first required step automatically when automatic setup is enabled and incomplete.
+// due opens setup automatically when automatic setup is enabled and the first run is due: the first required step when one is missing,
+// or the setup list on a computer this OS user never used icebath on, until a run is started.
 func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		steps, _, progress, err := f.fetch(kit)
+		state, stateErr := f.service.State(kit.Env.Ctx, &setupv1.StateRequest{})
 		return func() tea.Cmd {
 			if err != nil || !f.open || f.hub != nil && kit.WM.ShowsOverlay(f.hub) {
 				return nil
 			}
 			plan := firstrun.Make(steps, progress)
-			if plan.Finished || len(plan.Needs) == 0 {
+			switch {
+			case plan.Finished:
 				return nil
+			case len(plan.Needs) > 0:
+				return f.alone(kit, plan.Needs[0])
+			case stateErr == nil && state.GetDue() && progress.Started.IsZero():
+				return f.show(kit, "")
 			}
-			return f.alone(kit, plan.Needs[0])
+			return nil
 		}
 	})
 }

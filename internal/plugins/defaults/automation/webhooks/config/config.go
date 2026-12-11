@@ -17,6 +17,8 @@ const (
 	Routes = Key + ".routes"
 	// Default signing secret for declared routes without an explicit secret.
 	Secret = Key + ".secret"
+	// Lets the agent create, change, test, and remove the profile's webhooks with its webhook tool.
+	Agent = Key + ".allow_agent"
 )
 
 // CoalesceWindow and CoalesceMaxWait are the default debounce and max wait durations, in seconds.

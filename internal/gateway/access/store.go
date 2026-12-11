@@ -112,6 +112,9 @@ type store struct {
 	dir   string
 	mu    sync.Mutex
 	reads map[string]read
+	// owner raises pairing changes for profile, the profile whose files these are, when a change moves what clients show.
+	owner   *Access
+	profile string
 }
 
 // Folder returns the directory holding chat app access files for the active profile.
@@ -217,14 +220,21 @@ func (s *store) change(ctx context.Context, change func(p *people, w *waiting) e
 		return err
 	}
 	p, w := shared.clone(), held.clone()
-	had, waited := written(p), written(w)
+	had, waited, asked := written(p), written(w), written(held.Requests)
 	if err := change(&p, &w); err != nil {
 		return err
 	}
 	if err := save(s, peopleFile, had, p.trimmed()); err != nil {
 		return err
 	}
-	return save(s, waitingFile, waited, w.trimmed())
+	if err := save(s, waitingFile, waited, w.trimmed()); err != nil {
+		return err
+	}
+	// Approved and blocked people and pending codes are what clients show; rate limit counters are not.
+	if s.owner != nil && (!bytes.Equal(had, written(p)) || !bytes.Equal(asked, written(w.Requests))) {
+		s.owner.paired(s.profile)
+	}
+	return nil
 }
 
 // clone returns a deep copy of the people maps and slices.

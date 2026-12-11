@@ -18,6 +18,11 @@ const (
 	EventsListen   = Key + ".events_listen"
 	EventsPath     = Key + ".events_path"
 	EventsSigner   = Key + ".events_signer"
+	// Spaces whose members are listed to learn the app's own user ID, the most subscription messages read in one pull, and whether each
+	// incoming event is logged with secrets removed.
+	BootstrapSpaces = Key + ".bootstrap_spaces"
+	MaxMessages     = Key + ".max_messages"
+	DebugRaw        = Key + ".debug_raw"
 	// OAuth client credentials used when users authorize the agent to upload files on their behalf.
 	ClientID     = Key + ".oauth_client_id"
 	ClientSecret = Key + ".oauth_client_secret"

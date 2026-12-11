@@ -1001,6 +1001,434 @@ func (*Change_Status) isChange_Kind() {}
 
 func (*Change_Lease) isChange_Kind() {}
 
+// One message from a viewer on the View stream.
+type ViewInput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*ViewInput_Open
+	//	*ViewInput_Data
+	//	*ViewInput_Close
+	Kind          isViewInput_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewInput) Reset() {
+	*x = ViewInput{}
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewInput) ProtoMessage() {}
+
+func (x *ViewInput) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewInput.ProtoReflect.Descriptor instead.
+func (*ViewInput) Descriptor() ([]byte, []int) {
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ViewInput) GetKind() isViewInput_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *ViewInput) GetOpen() *ViewOpen {
+	if x != nil {
+		if x, ok := x.Kind.(*ViewInput_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *ViewInput) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Kind.(*ViewInput_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+func (x *ViewInput) GetClose() bool {
+	if x != nil {
+		if x, ok := x.Kind.(*ViewInput_Close); ok {
+			return x.Close
+		}
+	}
+	return false
+}
+
+type isViewInput_Kind interface {
+	isViewInput_Kind()
+}
+
+type ViewInput_Open struct {
+	// First message of the stream: the screen to view and the viewer that may hold the control lease.
+	Open *ViewOpen `protobuf:"bytes,1,opt,name=open,proto3,oneof"`
+}
+
+type ViewInput_Data struct {
+	// Raw RFB bytes from the viewer. Keyboard, pointer, clipboard and resize messages reach the screen only while this viewer holds the lease.
+	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
+}
+
+type ViewInput_Close struct {
+	// The viewer closed its window on purpose, which returns control to the agent when this viewer holds it.
+	Close bool `protobuf:"varint,3,opt,name=close,proto3,oneof"`
+}
+
+func (*ViewInput_Open) isViewInput_Kind() {}
+
+func (*ViewInput_Data) isViewInput_Kind() {}
+
+func (*ViewInput_Close) isViewInput_Kind() {}
+
+type ViewOpen struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer ID used with Take and Release.
+	Viewer        string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewOpen) Reset() {
+	*x = ViewOpen{}
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewOpen) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewOpen) ProtoMessage() {}
+
+func (x *ViewOpen) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewOpen.ProtoReflect.Descriptor instead.
+func (*ViewOpen) Descriptor() ([]byte, []int) {
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ViewOpen) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ViewOpen) GetViewer() string {
+	if x != nil {
+		return x.Viewer
+	}
+	return ""
+}
+
+// One message from the screen on the View stream.
+type ViewOutput struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*ViewOutput_Data
+	//	*ViewOutput_End
+	Kind          isViewOutput_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewOutput) Reset() {
+	*x = ViewOutput{}
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewOutput) ProtoMessage() {}
+
+func (x *ViewOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewOutput.ProtoReflect.Descriptor instead.
+func (*ViewOutput) Descriptor() ([]byte, []int) {
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ViewOutput) GetKind() isViewOutput_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *ViewOutput) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Kind.(*ViewOutput_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+func (x *ViewOutput) GetEnd() *ViewEnd {
+	if x != nil {
+		if x, ok := x.Kind.(*ViewOutput_End); ok {
+			return x.End
+		}
+	}
+	return nil
+}
+
+type isViewOutput_Kind interface {
+	isViewOutput_Kind()
+}
+
+type ViewOutput_Data struct {
+	// Raw RFB bytes from the screen.
+	Data []byte `protobuf:"bytes,1,opt,name=data,proto3,oneof"`
+}
+
+type ViewOutput_End struct {
+	// Why the server ended the stream; it is the last message.
+	End *ViewEnd `protobuf:"bytes,2,opt,name=end,proto3,oneof"`
+}
+
+func (*ViewOutput_Data) isViewOutput_Kind() {}
+
+func (*ViewOutput_End) isViewOutput_Kind() {}
+
+type ViewEnd struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "control_taken" when another viewer took control from this one, "desktop_gone" when the screen stopped or cannot be reached, or "protocol" when the viewer sent bytes the input gate cannot frame.
+	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Human-readable detail.
+	Detail        string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewEnd) Reset() {
+	*x = ViewEnd{}
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewEnd) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewEnd) ProtoMessage() {}
+
+func (x *ViewEnd) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewEnd.ProtoReflect.Descriptor instead.
+func (*ViewEnd) Descriptor() ([]byte, []int) {
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ViewEnd) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *ViewEnd) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+type ObserveRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Viewer ID the ticket is bound to; a fresh one is issued when empty.
+	Viewer        string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ObserveRequest) Reset() {
+	*x = ObserveRequest{}
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ObserveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ObserveRequest) ProtoMessage() {}
+
+func (x *ObserveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ObserveRequest.ProtoReflect.Descriptor instead.
+func (*ObserveRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ObserveRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ObserveRequest) GetViewer() string {
+	if x != nil {
+		return x.Viewer
+	}
+	return ""
+}
+
+type ObserveReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Single-use ticket passed as the ticket query parameter of the WebSocket viewer route.
+	Ticket string `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	// Path of the WebSocket viewer route.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Viewer ID the ticket is bound to; pass it to Take and Release.
+	Viewer string  `protobuf:"bytes,3,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Status *Screen `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	// Seconds until the ticket expires.
+	ExpiresIn     int32 `protobuf:"varint,5,opt,name=expires_in,json=expiresIn,proto3" json:"expires_in,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ObserveReply) Reset() {
+	*x = ObserveReply{}
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ObserveReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ObserveReply) ProtoMessage() {}
+
+func (x *ObserveReply) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ObserveReply.ProtoReflect.Descriptor instead.
+func (*ObserveReply) Descriptor() ([]byte, []int) {
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ObserveReply) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *ObserveReply) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ObserveReply) GetViewer() string {
+	if x != nil {
+		return x.Viewer
+	}
+	return ""
+}
+
+func (x *ObserveReply) GetStatus() *Screen {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ObserveReply) GetExpiresIn() int32 {
+	if x != nil {
+		return x.ExpiresIn
+	}
+	return 0
+}
+
 // Current screen control lease.
 type Lease struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1018,7 +1446,7 @@ type Lease struct {
 
 func (x *Lease) Reset() {
 	*x = Lease{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1030,7 +1458,7 @@ func (x *Lease) String() string {
 func (*Lease) ProtoMessage() {}
 
 func (x *Lease) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1043,7 +1471,7 @@ func (x *Lease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lease.ProtoReflect.Descriptor instead.
 func (*Lease) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{17}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Lease) GetHolder() string {
@@ -1093,7 +1521,7 @@ type ImageSwitch struct {
 
 func (x *ImageSwitch) Reset() {
 	*x = ImageSwitch{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1105,7 +1533,7 @@ func (x *ImageSwitch) String() string {
 func (*ImageSwitch) ProtoMessage() {}
 
 func (x *ImageSwitch) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[18]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1118,7 +1546,7 @@ func (x *ImageSwitch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageSwitch.ProtoReflect.Descriptor instead.
 func (*ImageSwitch) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{18}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ImageSwitch) GetCurrentImage() string {
@@ -1177,7 +1605,7 @@ type Screen struct {
 
 func (x *Screen) Reset() {
 	*x = Screen{}
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1189,7 +1617,7 @@ func (x *Screen) String() string {
 func (*Screen) ProtoMessage() {}
 
 func (x *Screen) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19]
+	mi := &file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1202,7 +1630,7 @@ func (x *Screen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Screen.ProtoReflect.Descriptor instead.
 func (*Screen) Descriptor() ([]byte, []int) {
-	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{19}
+	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Screen) GetProfile() string {
@@ -1390,7 +1818,33 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\x06Change\x127\n" +
 	"\x06status\x18\x01 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenH\x00R\x06status\x124\n" +
 	"\x05lease\x18\x02 \x01(\v2\x1c.icebath.botdesktop.v1.LeaseH\x00R\x05leaseB\x06\n" +
-	"\x04kind\"\x84\x01\n" +
+	"\x04kind\"x\n" +
+	"\tViewInput\x125\n" +
+	"\x04open\x18\x01 \x01(\v2\x1f.icebath.botdesktop.v1.ViewOpenH\x00R\x04open\x12\x14\n" +
+	"\x04data\x18\x02 \x01(\fH\x00R\x04data\x12\x16\n" +
+	"\x05close\x18\x03 \x01(\bH\x00R\x05closeB\x06\n" +
+	"\x04kind\"<\n" +
+	"\bViewOpen\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06viewer\x18\x02 \x01(\tR\x06viewer\"^\n" +
+	"\n" +
+	"ViewOutput\x12\x14\n" +
+	"\x04data\x18\x01 \x01(\fH\x00R\x04data\x122\n" +
+	"\x03end\x18\x02 \x01(\v2\x1e.icebath.botdesktop.v1.ViewEndH\x00R\x03endB\x06\n" +
+	"\x04kind\"9\n" +
+	"\aViewEnd\x12\x16\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"B\n" +
+	"\x0eObserveRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06viewer\x18\x02 \x01(\tR\x06viewer\"\xa8\x01\n" +
+	"\fObserveReply\x12\x16\n" +
+	"\x06ticket\x18\x01 \x01(\tR\x06ticket\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
+	"\x06viewer\x18\x03 \x01(\tR\x06viewer\x125\n" +
+	"\x06status\x18\x04 \x01(\v2\x1d.icebath.botdesktop.v1.ScreenR\x06status\x12\x1d\n" +
+	"\n" +
+	"expires_in\x18\x05 \x01(\x05R\texpiresIn\"\x84\x01\n" +
 	"\x05Lease\x12\x16\n" +
 	"\x06holder\x18\x01 \x01(\tR\x06holder\x12\x1f\n" +
 	"\vviewer_hash\x18\x02 \x01(\tR\n" +
@@ -1423,7 +1877,7 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\tplacement\x18\x0f \x01(\tR\tplacement\x12E\n" +
 	"\fimage_switch\x18\x10 \x01(\v2\".icebath.botdesktop.v1.ImageSwitchR\vimageSwitch\x122\n" +
 	"\x05lease\x18\x11 \x01(\v2\x1c.icebath.botdesktop.v1.LeaseR\x05lease\x12\x18\n" +
-	"\asandbox\x18\x12 \x01(\tR\asandbox2\xc7\x06\n" +
+	"\asandbox\x18\x12 \x01(\tR\asandbox2\xef\a\n" +
 	"\x0eDesktopService\x12M\n" +
 	"\x06Status\x12$.icebath.botdesktop.v1.StatusRequest\x1a\x1d.icebath.botdesktop.v1.Screen\x12K\n" +
 	"\x05Start\x12#.icebath.botdesktop.v1.StartRequest\x1a\x1d.icebath.botdesktop.v1.Screen\x12L\n" +
@@ -1434,7 +1888,9 @@ const file_icebath_botdesktop_v1_botdesktop_proto_rawDesc = "" +
 	"\aInstall\x12%.icebath.botdesktop.v1.InstallRequest\x1a#.icebath.botdesktop.v1.InstallEvent0\x01\x12X\n" +
 	"\bPassword\x12&.icebath.botdesktop.v1.PasswordRequest\x1a$.icebath.botdesktop.v1.PasswordReply\x12R\n" +
 	"\x06Switch\x12$.icebath.botdesktop.v1.SwitchRequest\x1a\".icebath.botdesktop.v1.SwitchReply\x12M\n" +
-	"\x05Watch\x12#.icebath.botdesktop.v1.WatchRequest\x1a\x1d.icebath.botdesktop.v1.Change0\x01B\xee\x01\n" +
+	"\x05Watch\x12#.icebath.botdesktop.v1.WatchRequest\x1a\x1d.icebath.botdesktop.v1.Change0\x01\x12O\n" +
+	"\x04View\x12 .icebath.botdesktop.v1.ViewInput\x1a!.icebath.botdesktop.v1.ViewOutput(\x010\x01\x12U\n" +
+	"\aObserve\x12%.icebath.botdesktop.v1.ObserveRequest\x1a#.icebath.botdesktop.v1.ObserveReplyB\xee\x01\n" +
 	"\x19com.icebath.botdesktop.v1B\x0fBotdesktopProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1;botdesktopv1\xa2\x02\x03IBX\xaa\x02\x15Icebath.Botdesktop.V1\xca\x02\x15Icebath\\Botdesktop\\V1\xe2\x02!Icebath\\Botdesktop\\V1\\GPBMetadata\xea\x02\x17Icebath::Botdesktop::V1b\x06proto3"
 
 var (
@@ -1449,7 +1905,7 @@ func file_icebath_botdesktop_v1_botdesktop_proto_rawDescGZIP() []byte {
 	return file_icebath_botdesktop_v1_botdesktop_proto_rawDescData
 }
 
-var file_icebath_botdesktop_v1_botdesktop_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_icebath_botdesktop_v1_botdesktop_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_icebath_botdesktop_v1_botdesktop_proto_goTypes = []any{
 	(*StatusRequest)(nil),    // 0: icebath.botdesktop.v1.StatusRequest
 	(*StartRequest)(nil),     // 1: icebath.botdesktop.v1.StartRequest
@@ -1468,44 +1924,57 @@ var file_icebath_botdesktop_v1_botdesktop_proto_goTypes = []any{
 	(*SwitchReply)(nil),      // 14: icebath.botdesktop.v1.SwitchReply
 	(*WatchRequest)(nil),     // 15: icebath.botdesktop.v1.WatchRequest
 	(*Change)(nil),           // 16: icebath.botdesktop.v1.Change
-	(*Lease)(nil),            // 17: icebath.botdesktop.v1.Lease
-	(*ImageSwitch)(nil),      // 18: icebath.botdesktop.v1.ImageSwitch
-	(*Screen)(nil),           // 19: icebath.botdesktop.v1.Screen
+	(*ViewInput)(nil),        // 17: icebath.botdesktop.v1.ViewInput
+	(*ViewOpen)(nil),         // 18: icebath.botdesktop.v1.ViewOpen
+	(*ViewOutput)(nil),       // 19: icebath.botdesktop.v1.ViewOutput
+	(*ViewEnd)(nil),          // 20: icebath.botdesktop.v1.ViewEnd
+	(*ObserveRequest)(nil),   // 21: icebath.botdesktop.v1.ObserveRequest
+	(*ObserveReply)(nil),     // 22: icebath.botdesktop.v1.ObserveReply
+	(*Lease)(nil),            // 23: icebath.botdesktop.v1.Lease
+	(*ImageSwitch)(nil),      // 24: icebath.botdesktop.v1.ImageSwitch
+	(*Screen)(nil),           // 25: icebath.botdesktop.v1.Screen
 }
 var file_icebath_botdesktop_v1_botdesktop_proto_depIdxs = []int32{
-	19, // 0: icebath.botdesktop.v1.StopReply.status:type_name -> icebath.botdesktop.v1.Screen
+	25, // 0: icebath.botdesktop.v1.StopReply.status:type_name -> icebath.botdesktop.v1.Screen
 	10, // 1: icebath.botdesktop.v1.InstallEvent.done:type_name -> icebath.botdesktop.v1.InstallDone
-	19, // 2: icebath.botdesktop.v1.InstallDone.status:type_name -> icebath.botdesktop.v1.Screen
-	19, // 3: icebath.botdesktop.v1.SwitchReply.status:type_name -> icebath.botdesktop.v1.Screen
-	19, // 4: icebath.botdesktop.v1.Change.status:type_name -> icebath.botdesktop.v1.Screen
-	17, // 5: icebath.botdesktop.v1.Change.lease:type_name -> icebath.botdesktop.v1.Lease
-	18, // 6: icebath.botdesktop.v1.Screen.image_switch:type_name -> icebath.botdesktop.v1.ImageSwitch
-	17, // 7: icebath.botdesktop.v1.Screen.lease:type_name -> icebath.botdesktop.v1.Lease
-	0,  // 8: icebath.botdesktop.v1.DesktopService.Status:input_type -> icebath.botdesktop.v1.StatusRequest
-	1,  // 9: icebath.botdesktop.v1.DesktopService.Start:input_type -> icebath.botdesktop.v1.StartRequest
-	2,  // 10: icebath.botdesktop.v1.DesktopService.Stop:input_type -> icebath.botdesktop.v1.StopRequest
-	4,  // 11: icebath.botdesktop.v1.DesktopService.Thumbnail:input_type -> icebath.botdesktop.v1.ThumbnailRequest
-	6,  // 12: icebath.botdesktop.v1.DesktopService.Take:input_type -> icebath.botdesktop.v1.TakeRequest
-	7,  // 13: icebath.botdesktop.v1.DesktopService.Release:input_type -> icebath.botdesktop.v1.ReleaseRequest
-	8,  // 14: icebath.botdesktop.v1.DesktopService.Install:input_type -> icebath.botdesktop.v1.InstallRequest
-	11, // 15: icebath.botdesktop.v1.DesktopService.Password:input_type -> icebath.botdesktop.v1.PasswordRequest
-	13, // 16: icebath.botdesktop.v1.DesktopService.Switch:input_type -> icebath.botdesktop.v1.SwitchRequest
-	15, // 17: icebath.botdesktop.v1.DesktopService.Watch:input_type -> icebath.botdesktop.v1.WatchRequest
-	19, // 18: icebath.botdesktop.v1.DesktopService.Status:output_type -> icebath.botdesktop.v1.Screen
-	19, // 19: icebath.botdesktop.v1.DesktopService.Start:output_type -> icebath.botdesktop.v1.Screen
-	3,  // 20: icebath.botdesktop.v1.DesktopService.Stop:output_type -> icebath.botdesktop.v1.StopReply
-	5,  // 21: icebath.botdesktop.v1.DesktopService.Thumbnail:output_type -> icebath.botdesktop.v1.ThumbnailReply
-	17, // 22: icebath.botdesktop.v1.DesktopService.Take:output_type -> icebath.botdesktop.v1.Lease
-	17, // 23: icebath.botdesktop.v1.DesktopService.Release:output_type -> icebath.botdesktop.v1.Lease
-	9,  // 24: icebath.botdesktop.v1.DesktopService.Install:output_type -> icebath.botdesktop.v1.InstallEvent
-	12, // 25: icebath.botdesktop.v1.DesktopService.Password:output_type -> icebath.botdesktop.v1.PasswordReply
-	14, // 26: icebath.botdesktop.v1.DesktopService.Switch:output_type -> icebath.botdesktop.v1.SwitchReply
-	16, // 27: icebath.botdesktop.v1.DesktopService.Watch:output_type -> icebath.botdesktop.v1.Change
-	18, // [18:28] is the sub-list for method output_type
-	8,  // [8:18] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	25, // 2: icebath.botdesktop.v1.InstallDone.status:type_name -> icebath.botdesktop.v1.Screen
+	25, // 3: icebath.botdesktop.v1.SwitchReply.status:type_name -> icebath.botdesktop.v1.Screen
+	25, // 4: icebath.botdesktop.v1.Change.status:type_name -> icebath.botdesktop.v1.Screen
+	23, // 5: icebath.botdesktop.v1.Change.lease:type_name -> icebath.botdesktop.v1.Lease
+	18, // 6: icebath.botdesktop.v1.ViewInput.open:type_name -> icebath.botdesktop.v1.ViewOpen
+	20, // 7: icebath.botdesktop.v1.ViewOutput.end:type_name -> icebath.botdesktop.v1.ViewEnd
+	25, // 8: icebath.botdesktop.v1.ObserveReply.status:type_name -> icebath.botdesktop.v1.Screen
+	24, // 9: icebath.botdesktop.v1.Screen.image_switch:type_name -> icebath.botdesktop.v1.ImageSwitch
+	23, // 10: icebath.botdesktop.v1.Screen.lease:type_name -> icebath.botdesktop.v1.Lease
+	0,  // 11: icebath.botdesktop.v1.DesktopService.Status:input_type -> icebath.botdesktop.v1.StatusRequest
+	1,  // 12: icebath.botdesktop.v1.DesktopService.Start:input_type -> icebath.botdesktop.v1.StartRequest
+	2,  // 13: icebath.botdesktop.v1.DesktopService.Stop:input_type -> icebath.botdesktop.v1.StopRequest
+	4,  // 14: icebath.botdesktop.v1.DesktopService.Thumbnail:input_type -> icebath.botdesktop.v1.ThumbnailRequest
+	6,  // 15: icebath.botdesktop.v1.DesktopService.Take:input_type -> icebath.botdesktop.v1.TakeRequest
+	7,  // 16: icebath.botdesktop.v1.DesktopService.Release:input_type -> icebath.botdesktop.v1.ReleaseRequest
+	8,  // 17: icebath.botdesktop.v1.DesktopService.Install:input_type -> icebath.botdesktop.v1.InstallRequest
+	11, // 18: icebath.botdesktop.v1.DesktopService.Password:input_type -> icebath.botdesktop.v1.PasswordRequest
+	13, // 19: icebath.botdesktop.v1.DesktopService.Switch:input_type -> icebath.botdesktop.v1.SwitchRequest
+	15, // 20: icebath.botdesktop.v1.DesktopService.Watch:input_type -> icebath.botdesktop.v1.WatchRequest
+	17, // 21: icebath.botdesktop.v1.DesktopService.View:input_type -> icebath.botdesktop.v1.ViewInput
+	21, // 22: icebath.botdesktop.v1.DesktopService.Observe:input_type -> icebath.botdesktop.v1.ObserveRequest
+	25, // 23: icebath.botdesktop.v1.DesktopService.Status:output_type -> icebath.botdesktop.v1.Screen
+	25, // 24: icebath.botdesktop.v1.DesktopService.Start:output_type -> icebath.botdesktop.v1.Screen
+	3,  // 25: icebath.botdesktop.v1.DesktopService.Stop:output_type -> icebath.botdesktop.v1.StopReply
+	5,  // 26: icebath.botdesktop.v1.DesktopService.Thumbnail:output_type -> icebath.botdesktop.v1.ThumbnailReply
+	23, // 27: icebath.botdesktop.v1.DesktopService.Take:output_type -> icebath.botdesktop.v1.Lease
+	23, // 28: icebath.botdesktop.v1.DesktopService.Release:output_type -> icebath.botdesktop.v1.Lease
+	9,  // 29: icebath.botdesktop.v1.DesktopService.Install:output_type -> icebath.botdesktop.v1.InstallEvent
+	12, // 30: icebath.botdesktop.v1.DesktopService.Password:output_type -> icebath.botdesktop.v1.PasswordReply
+	14, // 31: icebath.botdesktop.v1.DesktopService.Switch:output_type -> icebath.botdesktop.v1.SwitchReply
+	16, // 32: icebath.botdesktop.v1.DesktopService.Watch:output_type -> icebath.botdesktop.v1.Change
+	19, // 33: icebath.botdesktop.v1.DesktopService.View:output_type -> icebath.botdesktop.v1.ViewOutput
+	22, // 34: icebath.botdesktop.v1.DesktopService.Observe:output_type -> icebath.botdesktop.v1.ObserveReply
+	23, // [23:35] is the sub-list for method output_type
+	11, // [11:23] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_icebath_botdesktop_v1_botdesktop_proto_init() }
@@ -1523,13 +1992,22 @@ func file_icebath_botdesktop_v1_botdesktop_proto_init() {
 		(*Change_Status)(nil),
 		(*Change_Lease)(nil),
 	}
+	file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[17].OneofWrappers = []any{
+		(*ViewInput_Open)(nil),
+		(*ViewInput_Data)(nil),
+		(*ViewInput_Close)(nil),
+	}
+	file_icebath_botdesktop_v1_botdesktop_proto_msgTypes[19].OneofWrappers = []any{
+		(*ViewOutput_Data)(nil),
+		(*ViewOutput_End)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_botdesktop_v1_botdesktop_proto_rawDesc), len(file_icebath_botdesktop_v1_botdesktop_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

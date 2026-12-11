@@ -37,6 +37,10 @@ type state struct {
 	// forgotten tracks Forget timestamps by key prefix to reject stale in-flight listing writes.
 	forgotten map[string]time.Time
 
+	// manifestRetry maps model catalog addresses to the time a failed fetch may be retried.
+	manifestRetry map[string]time.Time
+	// manifests deduplicates model catalog reads and holds parsed catalogs by address.
+	manifests Reads[manifestRead]
 	// listings deduplicates live provider listing fetches.
 	listings Reads[listingRead]
 	// programs caches resolved binary paths and credential file versions briefly.
@@ -49,7 +53,7 @@ type state struct {
 func newState(dir string) *state {
 	return &state{dir: dir, warned: map[string]bool{}, servers: map[string]verdict{}, blackholed: map[string]time.Time{},
 		probes: map[probeKey]probeHit{}, defaulted: map[string]bool{}, windows: map[windowKey]windowHit{}, usage: map[usageKey]*usageSlot{},
-		refreshing: map[string]bool{}, forgotten: map[string]time.Time{}}
+		refreshing: map[string]bool{}, forgotten: map[string]time.Time{}, manifestRetry: map[string]time.Time{}}
 }
 
 // forgottenKept is how long Forget timestamps are retained to reject stale in-flight listing writes.

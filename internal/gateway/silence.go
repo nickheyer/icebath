@@ -3,106 +3,76 @@ package gateway
 import (
 	"strings"
 	"unicode"
-	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/v2/internal/gateway/silence"
 )
 
-// silenceWord is the sentinel token the agent outputs alone to suppress a reply.
-const silenceWord = "[SILENT]"
+// endToken is the end-of-sequence control token some providers leak, as written, at the end of a finished reply. It is transport
+// metadata and nothing the model said, so a chat is never shown it.
+const endToken = "<|eos|>"
 
-// silenceWords lists accepted uppercase variants of silenceWord.
-var silenceWords = []string{silenceWord, "SILENT", "NO_REPLY", "NO REPLY", "[静默]", "静默", "[沉默]", "沉默"}
+// unended returns text without the run of end tokens that closes it, with the space around the run. A token anywhere else, such as
+// in an example the reply gives, stays as it is.
+func unended(text string) string {
+	trimmed := strings.TrimRightFunc(text, unicode.IsSpace)
+	cut := trimmed
+	for strings.HasSuffix(cut, endToken) {
+		cut = strings.TrimSuffix(cut, endToken)
+	}
+	if len(cut) == len(trimmed) {
+		return text
+	}
+	return strings.TrimRightFunc(cut, unicode.IsSpace)
+}
 
-// silenceLimit is the maximum rune count considered for a silence token.
-const silenceLimit = 64
+// unendedSoFar returns the part of a growing reply that can be shown: without a closing run of end tokens, and without a tail that
+// may still grow into one.
+func unendedSoFar(text string) string {
+	text = unended(text)
+	for n := len(endToken) - 1; n > 0; n-- {
+		if strings.HasSuffix(text, endToken[:n]) {
+			return text[:len(text)-n]
+		}
+	}
+	return text
+}
 
 // unexpectedSilence is posted when the agent outputs a silence token for a message requiring a reply.
 const unexpectedSilence = "The agent returned no reply for this message. Send it again or rephrase it."
 
 // Instructions appended to system prompts when silent replies are permitted.
 const (
-	silenceAny  = "You may skip replying in this chat by responding with only " + silenceWord + "."
+	silenceAny  = "You may skip replying in this chat by responding with only " + silence.Marker + "."
 	silenceSome = "Not every message in this chat is addressed to you. When an unmentioned message needs no reply, respond with only " +
-		silenceWord + "."
+		silence.Marker + "."
 )
-
-// bare returns normalized uppercase candidates for text with outer punctuation stripped (keeping brackets),
-// or nil if text is empty or exceeds silenceLimit.
-func bare(text string) []string {
-	text = strings.TrimSpace(text)
-	if count := utf8.RuneCountInString(text); count == 0 || count > silenceLimit {
-		return nil
-	}
-	plain := func(text string) string { return strings.Join(strings.Fields(strings.ToUpper(text)), " ") }
-	stripped := strings.TrimSpace(strings.TrimFunc(text, func(r rune) bool {
-		return r != '[' && r != ']' && (unicode.IsPunct(r) || unicode.IsSymbol(r))
-	}))
-	if stripped == text {
-		return []string{plain(text)}
-	}
-	return []string{plain(text), plain(stripped)}
-}
 
 // silent reports whether text consists solely of a recognized silence token.
 func silent(text string) bool {
-	for _, form := range bare(text) {
-		for _, word := range silenceWords {
-			if form == word {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// silentSoFar reports whether text is a non-empty prefix of any recognized silence token.
-func silentSoFar(text string) bool {
-	for _, form := range bare(text) {
-		for _, word := range silenceWords {
-			if form != "" && strings.HasPrefix(word, form) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// lastLine splits text (ignoring trailing whitespace) into the prefix before the final newline and the final line.
-func lastLine(text string) (before, line string) {
-	text = strings.TrimRightFunc(text, unicode.IsSpace)
-	at := strings.LastIndex(text, "\n")
-	if at < 0 {
-		return "", text
-	}
-	return strings.TrimRightFunc(text[:at], unicode.IsSpace), text[at+1:]
+	return silence.Is(text)
 }
 
 // unmarked strips a trailing silence-token line from a multi-line reply while leaving standalone tokens intact.
 func unmarked(text string) string {
-	if before, line := lastLine(text); strings.TrimSpace(before) != "" && silent(line) {
-		return before
-	}
-	return text
+	return silence.Unmarked(text)
 }
 
 // unsaid returns the streamable prefix of text, withholding potential silence tokens until disambiguated.
 func unsaid(text string) string {
-	if silentSoFar(text) {
-		return ""
-	}
-	if before, line := lastLine(text); strings.TrimSpace(before) != "" && silentSoFar(line) {
-		return before
-	}
-	return text
+	return unendedSoFar(silence.Speakable(text))
 }
 
 // voiced normalizes a completed agent reply for delivery, suppressing silent replies when permitted
 // or substituting unexpectedSilence when a reply was required.
 func (r *route) voiced(text string, interim bool) string {
+	text = unended(text)
 	if !silent(text) {
 		return unmarked(text)
 	}
 	r.mu.Lock()
-	quiet := r.Quiet
+	// A bot's message may end the exchange in silence even when it addressed the chat: the notice would be one more message for it
+	// to answer (replyrule.go).
+	quiet := r.Quiet || r.starter.Bot
 	r.mu.Unlock()
 	if interim || quiet {
 		return ""

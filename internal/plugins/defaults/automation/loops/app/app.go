@@ -247,6 +247,8 @@ func (p *page) cells(loop *loopsv1.Loop) []string {
 		state = render.Dim(t.Glyphs.Hollow+" Paused", t)
 	case loop.GetState() == "done":
 		state = render.Dim(t.Glyphs.Done+" Ended", t)
+	case loop.GetDeferred():
+		state = render.Dim(t.Glyphs.Hollow+" Waiting for the goal", t)
 	case loop.GetNext() != nil:
 		state = render.Good(t.Glyphs.Active+" Next "+strs.Relative(timeOf(loop.GetNext())), t)
 	default:
@@ -267,14 +269,21 @@ func (p *page) detail(loop *loopsv1.Loop) []string {
 // loopFacts formats the wakeup count, last run time, and stop condition facts for a loop.
 func loopFacts(loop *loopsv1.Loop) []render.Fact {
 	runs := strs.Count(int(loop.GetRuns()), "wakeup")
-	if loop.GetTimes() > 0 {
+	switch {
+	case loop.GetTimes() > 0 && loop.GetBudget():
+		runs = strconv.Itoa(int(loop.GetRuns())) + " of at most " + strs.Count(int(loop.GetTimes()), "wakeup") + " before it pauses"
+	case loop.GetTimes() > 0:
 		runs = strconv.Itoa(int(loop.GetRuns())) + " of " + strs.Count(int(loop.GetTimes()), "wakeup")
 	}
-	last := ""
+	last, set := "", ""
 	if at := timeOf(loop.GetLast()); !at.IsZero() {
 		last = strs.Relative(at)
 	}
-	return []render.Fact{{Label: "Wakeups", Value: runs}, {Label: "Last", Value: last}, {Label: "Ends when", Value: loop.GetUntil()}}
+	if at := timeOf(loop.GetCreated()); !at.IsZero() {
+		set = strs.Relative(at)
+	}
+	return []render.Fact{{Label: "Wakeups", Value: runs}, {Label: "Last", Value: last}, {Label: "Set", Value: set},
+		{Label: "Ends when", Value: loop.GetUntil()}}
 }
 
 // load fetches loops asynchronously, ignores out-of-order replies, and runs then afterward.
@@ -372,6 +381,10 @@ func (p *page) add() tea.Cmd {
 		{ID: "times", Label: "Runs", Kind: cards.FieldNumber, More: true, Help: "Stop the loop after this many wakeups.",
 			Check: wholeNumber},
 		{ID: "until", Label: "Until", More: true, Help: "Stop when the judge determines this condition is met."},
+		{ID: "later", Label: "Start later", Kind: cards.FieldBool, Value: "false", More: true,
+			Help: "Wait one interval before the first wakeup of a loop instead of running it once the session is idle."},
+		{ID: "forever", Label: "No run limit", Kind: cards.FieldBool, Value: "false", More: true,
+			Help: "Keep a loop running until it is stopped instead of pausing at the default run limit."},
 		{ID: "writable", Label: "Writable folders", Path: cards.PathFolder, More: true,
 			Help: "Folders separated by " + string(os.PathListSeparator) + "."},
 	}
@@ -420,5 +433,6 @@ func (p *page) setLoop(session string, values map[string]string, every, prompt s
 			Prompt: prompt, Writable: filepath.SplitList(values["writable"])})
 	}
 	return p.service.SetLoop(p.kit.Env.Ctx, &loopsv1.SetLoopRequest{Profile: p.profile, Session: session, Every: every, Prompt: prompt,
-		Times: int32(times), Until: strings.TrimSpace(values["until"]), Writable: filepath.SplitList(values["writable"])})
+		Times: int32(times), Until: strings.TrimSpace(values["until"]), Writable: filepath.SplitList(values["writable"]),
+		Later: values["later"] == "true", Forever: values["forever"] == "true"})
 }

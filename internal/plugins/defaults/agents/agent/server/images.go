@@ -72,10 +72,10 @@ func imageName(kind string) string {
 	return strings.ToUpper(strings.TrimPrefix(kind, "image/"))
 }
 
-// imageTypes returns the MIME types accepted by spec, defaulting to images.Universal.
-func imageTypes(spec provider.Spec) []string {
+// imageTypes returns the normalized MIME types in listed, defaulting to images.Universal.
+func imageTypes(listed []string) []string {
 	var out []string
-	for _, kind := range spec.ImageTypes {
+	for _, kind := range listed {
 		if kind = strings.ToLower(strings.TrimSpace(kind)); kind != "" && !slices.Contains(out, kind) {
 			out = append(out, kind)
 		}
@@ -114,10 +114,11 @@ func fitImage(data []byte, mime string, accepted []string) (string, []byte, erro
 	return "image/png", converted, nil
 }
 
-// routeImages converts message images to MIME types accepted by spec, dropping unconvertible images with a note and leaving non-image media unchanged.
-func (a *Agent) routeImages(r *run, spec provider.Spec, messages []*sessionsv1.Message) []*sessionsv1.Message {
+// routeImages converts message images to MIME types the server behind route decodes (the route kind's list, or a local runtime's list
+// for a custom provider pointed at it), dropping unconvertible images with a note and leaving non-image media unchanged.
+func (a *Agent) routeImages(r *run, route provider.Route, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
-	types := imageTypes(spec)
+	types := imageTypes(a.models.Host().ImageTypes(a.settings(r), route))
 	for i, m := range messages {
 		if len(m.GetMedia()) == 0 {
 			continue

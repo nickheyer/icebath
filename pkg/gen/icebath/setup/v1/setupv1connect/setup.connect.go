@@ -32,6 +32,14 @@ const (
 	SetupServiceProveProcedure = "/icebath.setup.v1.SetupService/Prove"
 	// SetupServiceBlankProcedure is the procedure name of the SetupService's Blank RPC.
 	SetupServiceBlankProcedure = "/icebath.setup.v1.SetupService/Blank"
+	// SetupServiceStateProcedure is the procedure name of the SetupService's State RPC.
+	SetupServiceStateProcedure = "/icebath.setup.v1.SetupService/State"
+	// SetupServiceStartProcedure is the procedure name of the SetupService's Start RPC.
+	SetupServiceStartProcedure = "/icebath.setup.v1.SetupService/Start"
+	// SetupServiceSkipProcedure is the procedure name of the SetupService's Skip RPC.
+	SetupServiceSkipProcedure = "/icebath.setup.v1.SetupService/Skip"
+	// SetupServiceWatchProcedure is the procedure name of the SetupService's Watch RPC.
+	SetupServiceWatchProcedure = "/icebath.setup.v1.SetupService/Watch"
 )
 
 var (
@@ -63,6 +71,34 @@ var (
 			Procedure:  SetupServiceBlankProcedure,
 		}
 	})
+	setupServiceStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("State"),
+			Procedure:  SetupServiceStateProcedure,
+		}
+	})
+	setupServiceStartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Start"),
+			Procedure:  SetupServiceStartProcedure,
+		}
+	})
+	setupServiceSkipSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Skip"),
+			Procedure:  SetupServiceSkipProcedure,
+		}
+	})
+	setupServiceWatchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_setup_v1_setup_proto.Services().ByName("SetupService").Methods().ByName("Watch"),
+			Procedure:  SetupServiceWatchProcedure,
+		}
+	})
 )
 
 // SetupServiceClient is a client for the icebath.setup.v1.SetupService service.
@@ -75,12 +111,40 @@ type SetupServiceClient interface {
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
 	// Previews or applies the blank-slate preset by disabling optional features.
 	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
+	// Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
+	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
+	// Begins or resumes the first run that a client drives step by step, and returns the plan to show.
+	Start(context.Context, *v1.StartRequest) (*v1.PlanResponse, error)
+	// Ends the open first run, skipping every step still waiting, and tells every watching window.
+	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
+	// Streams the first-run state now and again each time it changes, including when a run ends in any window.
+	Watch(context.Context, *v1.WatchRequest) (SetupServiceWatchClientStream, error)
 }
 
 // NewSetupServiceClient constructs a client for the icebath.setup.v1.SetupService service. Multiple
 // service clients may share a single connect.Client.
 func NewSetupServiceClient(client *connect.Client) SetupServiceClient {
 	return &setupServiceClient{client: client}
+}
+
+// SetupServiceWatchClientStream is the client stream for the SetupService's Watch RPC.
+type SetupServiceWatchClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SetupServiceWatchClientStream) Receive() (*v1.StateResponse, error) {
+	var res v1.StateResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SetupServiceWatchClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // SetupServiceHandler is an implementation of the icebath.setup.v1.SetupService service.
@@ -93,6 +157,14 @@ type SetupServiceHandler interface {
 	Prove(context.Context, *v1.ProveRequest) (*v1.ProveResponse, error)
 	// Previews or applies the blank-slate preset by disabling optional features.
 	Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error)
+	// Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
+	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
+	// Begins or resumes the first run that a client drives step by step, and returns the plan to show.
+	Start(context.Context, *v1.StartRequest) (*v1.PlanResponse, error)
+	// Ends the open first run, skipping every step still waiting, and tells every watching window.
+	Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error)
+	// Streams the first-run state now and again each time it changes, including when a run ends in any window.
+	Watch(context.Context, *v1.WatchRequest, SetupServiceWatchServerStream) error
 }
 
 // RegisterSetupServiceHandler registers svc as the icebath.setup.v1.SetupService implementation on
@@ -104,7 +176,26 @@ func RegisterSetupServiceHandler(server *connect.Server, svc SetupServiceHandler
 		connect.Method{Spec: setupServiceMarkSpec(), Handler: adapter.mark},
 		connect.Method{Spec: setupServiceProveSpec(), Handler: adapter.prove},
 		connect.Method{Spec: setupServiceBlankSpec(), Handler: adapter.blank},
+		connect.Method{Spec: setupServiceStateSpec(), Handler: adapter.state},
+		connect.Method{Spec: setupServiceStartSpec(), Handler: adapter.start},
+		connect.Method{Spec: setupServiceSkipSpec(), Handler: adapter.skip},
+		connect.Method{Spec: setupServiceWatchSpec(), Handler: adapter.watch},
 	)
+}
+
+// SetupServiceWatchServerStream is the server stream for the SetupService's Watch RPC.
+type SetupServiceWatchServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SetupServiceWatchServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SetupServiceWatchServerStream) Send(res *v1.StateResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedSetupServiceHandler returns CodeUnimplemented from all methods.
@@ -124,6 +215,22 @@ func (UnimplementedSetupServiceHandler) Prove(context.Context, *v1.ProveRequest)
 
 func (UnimplementedSetupServiceHandler) Blank(context.Context, *v1.BlankRequest) (*v1.BlankResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Blank is not implemented")
+}
+
+func (UnimplementedSetupServiceHandler) State(context.Context, *v1.StateRequest) (*v1.StateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.State is not implemented")
+}
+
+func (UnimplementedSetupServiceHandler) Start(context.Context, *v1.StartRequest) (*v1.PlanResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Start is not implemented")
+}
+
+func (UnimplementedSetupServiceHandler) Skip(context.Context, *v1.SkipRequest) (*v1.SkipResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Skip is not implemented")
+}
+
+func (UnimplementedSetupServiceHandler) Watch(context.Context, *v1.WatchRequest, SetupServiceWatchServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.setup.v1.SetupService.Watch is not implemented")
 }
 
 type setupServiceClient struct {
@@ -160,6 +267,38 @@ func (c *setupServiceClient) Blank(ctx context.Context, req *v1.BlankRequest) (*
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *setupServiceClient) State(ctx context.Context, req *v1.StateRequest) (*v1.StateResponse, error) {
+	var res v1.StateResponse
+	if err := c.client.CallUnary(ctx, setupServiceStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *setupServiceClient) Start(ctx context.Context, req *v1.StartRequest) (*v1.PlanResponse, error) {
+	var res v1.PlanResponse
+	if err := c.client.CallUnary(ctx, setupServiceStartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *setupServiceClient) Skip(ctx context.Context, req *v1.SkipRequest) (*v1.SkipResponse, error) {
+	var res v1.SkipResponse
+	if err := c.client.CallUnary(ctx, setupServiceSkipSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *setupServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) (SetupServiceWatchClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, setupServiceWatchSpec(), req)
+	if err != nil {
+		return SetupServiceWatchClientStream{}, err
+	}
+	return SetupServiceWatchClientStream{stream: stream}, nil
 }
 
 type setupServiceHandler struct{ svc SetupServiceHandler }
@@ -210,4 +349,48 @@ func (h setupServiceHandler) blank(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h setupServiceHandler) state(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.State(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h setupServiceHandler) start(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Start(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h setupServiceHandler) skip(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SkipRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Skip(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h setupServiceHandler) watch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Watch(ctx, &req, SetupServiceWatchServerStream{stream: stream})
 }

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -27,6 +29,8 @@ type Project struct {
 	Description string `json:"description,omitempty"`
 	// Icon is an optional short prefix such as an emoji.
 	Icon string `json:"icon,omitempty"`
+	// Color is an optional accent color such as #4f8cff.
+	Color string `json:"color,omitempty"`
 	// Folders lists workspace paths in order, with the main folder first.
 	Folders []Folder  `json:"folders"`
 	Created time.Time `json:"created_at"`
@@ -204,10 +208,16 @@ type Projects struct {
 	sessions *sessions.Sessions
 	// terminal updates working directory tracking when sessions move.
 	terminal *terminal.Terminal
-	// mu guards the cached projects.json snapshot and file stamp.
+	// mu guards the cached projects.json snapshot, its file stamp, and the last file version this process saw.
 	mu    sync.Mutex
 	kept  Snapshot
 	stamp stamp
+	// Version of projects.json this process last read or wrote ("" for no file), and whether it has looked at all, so a reload that
+	// finds another version knows another process wrote it
+	seen   string
+	looked bool
+	// changes carries the projects change signal to clients, nil until compose hands it over.
+	changes atomic.Pointer[hooks.Changes]
 	// realMu caches symlink-resolved directory paths for fast project lookups.
 	realMu sync.Mutex
 	real   map[string]realAt
@@ -219,6 +229,11 @@ type Projects struct {
 // Moving registers a listener for session directory changes.
 func (p *Projects) Moving(fn func(ctx context.Context, cfg *config.Config, moved Moved)) {
 	p.moving = fn
+}
+
+// Changing hands the projects host the carrier it raises a projects change on when another process rewrote projects.json.
+func (p *Projects) Changing(changes *hooks.Changes) {
+	p.changes.Store(changes)
 }
 
 // Guarding registers a folder access validator.

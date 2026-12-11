@@ -31,7 +31,7 @@ import (
 const link = "https://platform.openai.com/api-keys"
 
 // noKey is the configuration error shown when no OpenAI API key is available.
-const noKey = "OpenAI requires an API key. Configure it in Settings › Voice › %s › OpenAI (stored in your keys file as " + speech.OpenAIAudioKey + ")."
+const noKey = "OpenAI requires an API key. Configure it in Settings › Voice › %s › OpenAI (stored in your keys file as " + config.AudioKeyEnv + ")."
 
 // Model choices for speech, transcription and live transcription.
 var (
@@ -41,7 +41,7 @@ var (
 )
 
 func Register(registry *speech.Registry) {
-	setup := speech.Setup{Keys: []string{speech.OpenAIAudioKey, "OPENAI_API_KEY"}, SignIn: "openai", Link: link, Badge: "paid"}
+	setup := speech.Setup{Keys: []string{config.AudioKeyEnv, config.KeyEnv}, SignIn: "openai", Link: link, Badge: "paid"}
 	registry.Register(speech.Services{
 		Speakers: []speech.Voice{{
 			Name: config.Name, Title: "OpenAI TTS", About: "Natural voices, requires an OpenAI API key",
@@ -50,8 +50,9 @@ func Register(registry *speech.Registry) {
 			Synthesize: synthesize,
 			Stream: &speech.Stream{Rank: 3, Label: "OpenAI streaming TTS", Ready: func(job *speech.Job) bool { _, _, err := speakRoute(job); return err == nil },
 				Open: stream},
-			Opus:  speech.NativeOpus,
-			Setup: setup,
+			Opus:   speech.NativeOpus,
+			Direct: voiced,
+			Setup:  setup,
 			Choices: []speech.Choices{
 				speech.Offered(config.TTSVoice, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 					c, _, err := speaker(job)
@@ -91,12 +92,14 @@ func Register(registry *speech.Registry) {
 			Language:   func(job *speech.Job) string { return job.Text(config.STTLanguage, "") },
 			Transcribe: transcribe,
 			Live:       live,
+			Direct:     direct,
 			Setup:      setup,
 			Choices: []speech.Choices{
 				speech.Offered(config.STTModel, offered(listener, speech.KindTranscription), nil),
 				speech.Offered(config.StreamingModel, offered(listener, speech.KindRealtime), nil),
 			},
 		}},
+		Talking: []speech.Talker{talker(setup)},
 	})
 }
 
@@ -124,10 +127,18 @@ func limit(job *speech.Job) int {
 	return job.Learned(c.Site(), model).Chars
 }
 
+// audioKey returns the OpenAI audio API key from AudioKeyEnv, KeyEnv, or a connected OpenAI account.
+func audioKey(job *speech.Job) string {
+	if key := job.Getenv(config.AudioKeyEnv); key != "" {
+		return key
+	}
+	return job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name)
+}
+
 // speakRoute resolves the API key and base URL for OpenAI TTS, allowing unauthenticated requests to private-network addresses.
 func speakRoute(job *speech.Job) (string, string, error) {
-	base := job.Text(config.TTSBaseURL, "")
-	if key := job.OpenAIKey(); key != "" {
+	base := job.Text(config.TTSBaseURL, openaiprovider.BaseURL)
+	if key := audioKey(job); key != "" {
 		return key, base, nil
 	}
 	if private(base) {
@@ -264,20 +275,20 @@ func private(address string) bool {
 // listenRoute resolves the API key and base URL for OpenAI transcription, sending the main OpenAI key to a custom URL only when
 // STT_OPENAI_BASE_URL is set.
 func listenRoute(job *speech.Job) (string, string, error) {
-	base := job.Text(config.STTBaseURL, "")
-	switch key := job.Getenv(speech.OpenAIAudioKey); {
+	base := job.Text(config.STTBaseURL, openaiprovider.BaseURL)
+	switch key := job.Getenv(config.AudioKeyEnv); {
 	case key != "":
 		return key, base, nil
 	case private(base):
 		return keyless, base, nil
 	}
-	if key := job.KeyAuth("OPENAI_API_KEY", provider.AuthAPIKey, "openai"); key != "" {
+	if key := job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name); key != "" {
 		if _, setting, ok := job.Config.Setting(config.STTBaseURL); ok {
 			if source, _ := job.Config.Source(setting); source == configapi.FromEnvironment {
 				return key, base, nil
 			}
 		}
-		return key, speech.OpenAIBase, nil
+		return key, openaiprovider.BaseURL, nil
 	}
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Speech to text"))
 }
@@ -308,11 +319,11 @@ func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 
 // attributed returns OpenAI organization, project, and custom headers when targeting the OpenAI host.
 func attributed(job *speech.Job, base string) (map[string]string, error) {
-	if !httpx.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiprovider.Host) {
+	if !httpx.BaseHostMatches(strs.Filled(base, openaiprovider.BaseURL), openaiprovider.Host) {
 		return nil, nil
 	}
 	spec := provider.Spec{HeaderSources: openaiprovider.Headers}
-	additions, err := spec.Additional(job.Config.View(providerconfig.Key).View(openaiprovider.Name), strs.Filled(base, speech.OpenAIBase), true, false)
+	additions, err := spec.Additional(job.Config.View(providerconfig.Key).View(openaiprovider.Name), strs.Filled(base, openaiprovider.BaseURL), true, false)
 	if err != nil {
 		return nil, err
 	}

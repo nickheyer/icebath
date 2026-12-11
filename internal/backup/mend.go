@@ -193,7 +193,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 		scope.Profiles = held
 	}
 	return b.exclusive(ctx, time.Minute, func() error {
-		_, err := b.profiles.Hold(held, "", true, func() error {
+		_, err := b.hold(held, "", true, func() error {
 			// Save any still-readable data from the damaged file beside it before overwriting.
 			aside := db.path + ".damaged-" + time.Now().UTC().Format(stamp) + ".bak"
 			if err := sqlitex.Copy(ctx, db.path, aside, copyWait); err != nil {
@@ -215,8 +215,9 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	})
 }
 
-// AfterUpdate checks all databases after an update, automatically repairing damaged databases when Mend is enabled.
-func (b *Backup) AfterUpdate(ctx context.Context, say func(line string)) []Damage {
+// AfterUpdate checks all databases after an update, automatically repairing damaged databases when Mend is enabled, then lets every
+// Healer repair field-level damage in each profile against before, the pre-update snapshot (skipped when no snapshot was taken).
+func (b *Backup) AfterUpdate(ctx context.Context, before string, say func(line string)) []Damage {
 	if say == nil {
 		say = func(string) {}
 	}
@@ -233,5 +234,34 @@ func (b *Backup) AfterUpdate(ctx context.Context, say func(line string)) []Damag
 	if err != nil {
 		say("Some databases could not be checked after the update: " + strs.Sentence(err.Error()))
 	}
+	b.heal(ctx, before, say)
 	return found
+}
+
+// heal runs every Healer over every profile against the pre-update snapshot before. A count-based check passes damage that keeps the
+// number of records, such as a job prompt replaced by the job's name, so each feature compares its own fields.
+func (b *Backup) heal(ctx context.Context, before string, say func(line string)) {
+	healers := capable[Healer](&b.Registry)
+	if before == "" || len(healers) == 0 {
+		return
+	}
+	names, err := b.profiles.Names()
+	if err != nil {
+		say("Profiles could not be listed to check for damage the update did: " + strs.Sentence(err.Error()))
+		return
+	}
+	for _, name := range names {
+		cfg := b.config.In(name)
+		earlier := func(rel string) ([]byte, error) { return b.Earlier(before, name, rel) }
+		for _, healer := range healers {
+			lines, err := healer.Heal(ctx, cfg, earlier)
+			for _, line := range lines {
+				say("Profile " + name + ": " + line)
+			}
+			if err != nil {
+				say(fmt.Sprintf("The files of profile %s could not be compared with pre-update snapshot %s: %s", name, before,
+					strs.Sentence(err.Error())))
+			}
+		}
+	}
 }

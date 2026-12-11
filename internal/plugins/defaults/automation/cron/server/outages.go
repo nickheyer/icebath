@@ -68,6 +68,10 @@ func failureOf(result outcome, ran *runner.Run) outages.Failure {
 	if result.status != statusError || ran == nil {
 		return outages.Other
 	}
+	// A turn that failed closed on a locked session store before attempting any tool call is re-run on the short storage ladder.
+	if reply := ran.Reply; reply.Reason == "session_persistence_failed" && reply.Stored == "locked" && reply.Attempted == 0 {
+		return outages.StorageBusy
+	}
 	switch reply := ran.Reply; provider.ErrorKind(reply.Cause) {
 	case provider.ErrNetwork:
 		if reply.Answered == 0 {
@@ -86,12 +90,24 @@ func ladderOn(cfg *config.Config, job *Job) bool {
 	return cfg.GetBool(cronconfig.RetryUnreachable) && job.Schedule.Recurring() && job.Runnable()
 }
 
-// catchesUp reports whether missed runs for job should be caught up.
+// catchesUp reports whether missed runs for job should be caught up: the job's own catch-up setting wins; otherwise a one-time job does
+// not, a recurring job with its own grace window treats that window as its catch-up limit and does not, and any other recurring job
+// follows the jobs setting.
 func catchesUp(cfg *config.Config, job *Job) bool {
-	if job.CatchUp != nil {
+	switch {
+	case job.CatchUp != nil:
 		return *job.CatchUp
+	case job.Schedule.Kind == KindOnce, job.Grace > 0:
+		return false
 	}
 	return cfg.GetBool(cronconfig.CatchUp)
+}
+
+// repeatable reports whether a failed run of job may be re-run on a retry ladder without repeating work it already did or running a
+// different prompt: a pre-run script may have consumed its trigger, a monitor already stored the changed output, and an extra run or one
+// given one-time context would move the job's slot and run without that context.
+func repeatable(job *Job, f fire) bool {
+	return job.Script == "" && job.MonitorScript == "" && job.MonitorURL == "" && !f.manual && f.extra == ""
 }
 
 // key returns a canonical identifier for s so parked retries or holds detect schedule changes.
@@ -142,13 +158,17 @@ type outage struct {
 	others                     int
 	ended                      int
 	parked                     bool
+	// repeatable reports that a transient failure of this run may park a retry (see repeatable), and cause names the ladder it used.
+	repeatable bool
+	cause      string
 }
 
-// outageOf initializes outage tracking flags for a starting job run.
-func outageOf(job *Job) outage {
-	fired := !job.Fired.IsZero() && job.Fired.After(job.LastRunAt)
+// outageOf initializes outage tracking flags for a starting job run. An extra run serves no scheduled instant, so it is never a parked
+// retry or quota catch-up even when the job shows one as fired.
+func outageOf(job *Job, f fire) outage {
+	fired := !f.manual && !job.Fired.IsZero() && job.Fired.After(job.LastRunAt)
 	return outage{fired: fired, retried: fired && job.Retry.Fires(job.Fired, job.Schedule.key()),
-		recovering: fired && !job.QuotaHoldUntil.IsZero() && job.QuotaHoldUntil.Equal(job.Fired)}
+		recovering: fired && !job.QuotaHoldUntil.IsZero() && job.QuotaHoldUntil.Equal(job.Fired), repeatable: repeatable(job, f)}
 }
 
 // outaged updates provider delays after a run completes based on whether it hit a rate limit or reached a model.
@@ -166,7 +186,11 @@ func (s *Scheduler) outaged(ctx context.Context, cfg *config.Config, job *Job, r
 // plan updates the stored job's retry ladder, quota catch-up, and NextRunAt after a run.
 func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 	next := natural(cfg, stored, now)
-	stored.Retry, o.ended = outages.Plan(stored.Retry, o.failure, ladderOn(cfg, stored), next, now, stored.Schedule.key())
+	o.cause = outages.CauseUnreachable
+	if o.failure == outages.StorageBusy {
+		o.cause = outages.CauseBusy
+	}
+	stored.Retry, o.ended = outages.Plan(stored.Retry, o.failure, o.repeatable && ladderOn(cfg, stored), next, now, stored.Schedule.key())
 	// Clear any completed or invalidated quota catch-up unless the job hit another limit on the same schedule.
 	if o.recovering || o.failure != outages.Limited || stored.QuotaHoldExpr != stored.Schedule.key() || !stored.Runnable() {
 		stored.QuotaHoldUntil, stored.QuotaHoldExpr = time.Time{}, ""
@@ -174,8 +198,8 @@ func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 	switch {
 	case stored.Retry != nil:
 		stored.NextRunAt, o.parked = stored.Retry.At, true
-		log.Info().Str("job", stored.ID).Int("rung", stored.Retry.Attempt).Int("rungs", len(outages.Rungs)).
-			Time("at", stored.Retry.At).Msg("Model unreachable before responding; scheduling job retry")
+		log.Info().Str("job", stored.ID).Str("cause", stored.Retry.Of()).Int("rung", stored.Retry.Attempt).Int("rungs", stored.Retry.Steps()).
+			Time("at", stored.Retry.At).Msg("Run failed before any work could happen; scheduling job retry")
 	case !stored.QuotaHoldUntil.IsZero():
 		// Preserve the existing quota catch-up run time.
 		stored.NextRunAt = stored.QuotaHoldUntil
@@ -187,8 +211,8 @@ func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 			Msg("Job run hit provider limit; scheduling catch-up after delay")
 	default:
 		if o.ended > 0 {
-			log.Warn().Str("job", stored.ID).Int("rungs", o.ended).Time("next", next).
-				Msg("Model still unreachable after retries; waiting for next scheduled run")
+			log.Warn().Str("job", stored.ID).Str("cause", o.cause).Int("rungs", o.ended).Time("next", next).
+				Msg("Transient failure persists after retries; waiting for next scheduled run")
 		}
 		if stored.Runnable() {
 			stored.NextRunAt = next
@@ -200,7 +224,7 @@ func (o *outage) plan(cfg *config.Config, stored *Job, now time.Time) {
 func (o *outage) said(cfg *config.Config, job *Job, now time.Time) string {
 	var lines []string
 	if o.ended > 0 {
-		lines = append(lines, outages.Spent(o.ended))
+		lines = append(lines, outages.SpentOf(o.cause, o.ended))
 	}
 	if o.hold != nil {
 		lines = append(lines, outages.Notice(o.resets, o.hold.Until.In(jobZone(job, zone(cfg))), now, job.Schedule.Recurring(), o.others))

@@ -317,7 +317,7 @@ func (s sections) settings(values *config.Config, task Task) []config.Setting {
 	extra := map[string]any{}
 	maps.Copy(extra, task.Extra)
 	speed := config.Setting{Key: auxiliaryconfig.Speed, Title: "Speed", About: "How fast the provider serves this job, and at what price.",
-		Help: "Slow requests the cheaper tier a provider offers for work that can wait, such as OpenAI's flex. Models without that tier run " +
+		Help: "Slow requests the cheaper tier a provider offers for work that can wait, a flex tier. Models without that tier run " +
 			"at normal speed.", Default: speedDefault, Empty: inherits, Follows: follows(auxiliaryconfig.Speed), Advanced: true,
 		Options: provider.SpeedOptions(provider.NormalSpeed)}
 	effort := config.Setting{Key: auxiliaryconfig.ReasoningEffort, Title: "Reasoning effort", About: "How much the model thinks before answering.",

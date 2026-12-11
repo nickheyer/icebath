@@ -163,7 +163,17 @@ func (s *service) State(ctx context.Context, request *roomsv1.StateRequest) (*ro
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &roomsv1.StateResponse{Room: toRoom(state, true)}, nil
+	response := &roomsv1.StateResponse{Room: toRoom(state, true)}
+	if state.Room.Live() {
+		settings := state.Settings
+		if state.Replica != nil {
+			if settings, err = s.verbs.Settings(ctx, from, state.Room.ID); err != nil {
+				return nil, failure(err)
+			}
+		}
+		response.Settings = toSettings(settings)
+	}
+	return response, nil
 }
 
 func (s *service) Log(ctx context.Context, request *roomsv1.LogRequest) (*roomsv1.LogResponse, error) {

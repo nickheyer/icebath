@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -123,31 +124,50 @@ func (r *Runner) endedRun(run *Run) {
 	run.mu.Lock()
 	exit, exited := run.exit, run.exited
 	run.mu.Unlock()
-	status := AttemptCompleted
-	switch {
-	case state == Failed:
-		status = AttemptFailed
-	case state == Interrupted || reply.Halt == HaltShutdown || reply.Halt == HaltPaused:
-		status = AttemptInterrupted
-	case state == Stopped && (reply.Halt == HaltLimit || reply.Halt == HaltIdle):
-		status = AttemptFailed
-	case state == Stopped:
-		status = AttemptCancelled
-	}
+	status := attemptStatus(state, reply)
 	used := r.used(run, reply.Session)
 	var code any
 	if exited {
 		code = exit
 	}
+	// A terminal attempt is never rewritten, and only the runner that claimed the attempt finishes it.
 	r.ledgered(run.Profile, "run ended", func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ?, cause = ?, reason = ?, exit_code = ?,
-			input_tokens = ?, output_tokens = ?, cost = ?, session = ? WHERE id = ?`, status, stamp(ended), reply.Failure, reply.Halt, reply.Cause,
-			reply.Reason, code, used.input, used.output, used.cost, reply.Session, run.try)
+			input_tokens = ?, output_tokens = ?, cost = ?, session = ? WHERE id = ? AND status IN (?, ?) AND owner = ?`, status, stamp(ended),
+			keptError(run.Profile, reply.Failure), reply.Halt, reply.Cause, reply.Reason, code, used.input, used.output, used.cost, reply.Session,
+			run.try, AttemptClaimed, AttemptRunning, r.services.id)
 		if err != nil {
 			return err
 		}
 		return summarize(tx, run.ID)
 	})
+}
+
+// attemptStatus maps an ended run's state and reply to its ledger attempt status. A run the runner stopped waiting for is unknown, a stop
+// by icebath shutting down or pausing is an interruption, a stop past a time or idle limit is a failure, and any other stop is a
+// cancellation someone asked for.
+func attemptStatus(state string, reply Reply) string {
+	switch {
+	case reply.Abandoned:
+		return AttemptUnknown
+	case state == Failed:
+		return AttemptFailed
+	case state == Interrupted || reply.Halt == HaltShutdown || reply.Halt == HaltPaused:
+		return AttemptInterrupted
+	case state == Stopped && (reply.Halt == HaltLimit || reply.Halt == HaltIdle):
+		return AttemptFailed
+	case state == Stopped:
+		return AttemptCancelled
+	}
+	return AttemptCompleted
+}
+
+// keptError scrubs secrets from failure text before it is written to the ledger, which lasts on disk like the job store does.
+func keptError(profile, text string) string {
+	if text == "" {
+		return ""
+	}
+	return redact.Egress(profile, text, true, true)
 }
 
 // usage returns the current token and cost usage for a session, or zero if missing or unreadable.

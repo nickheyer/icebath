@@ -7,7 +7,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -41,7 +40,7 @@ func promptRecordOf(session *sessionsv1.Session) *promptRecord {
 }
 
 // storedPrompt loads the reusable system prompt for the session if its build key and epoch still match, returning nil and whether any prior prompt existed.
-func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings *config.Config, id string, record *promptRecord, key string,
+func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings *config.Config, id string, bare bool, record *promptRecord, key string,
 	epoch int64, client *tools.Client) (*system, bool) {
 	if record == nil {
 		// A stored prompt without metadata still marks the session as previously initialized.
@@ -61,7 +60,7 @@ func (a *Agent) storedPrompt(ctx context.Context, store sessions.Store, settings
 		log.Warn().Str("session", id).Err(err).Msg("Failed to read stored system prompt; rebuilding")
 		return nil, true
 	}
-	prefill, err := agentprompt.Prefill(settings, client)
+	prefill, err := a.examples.of(id, bare, settings, client)
 	if err != nil {
 		return nil, true
 	}

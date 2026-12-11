@@ -66,6 +66,12 @@ const (
 	PetServiceDiscardProcedure = "/icebath.plugins.pet.v1.PetService/Discard"
 	// PetServiceResumeProcedure is the procedure name of the PetService's Resume RPC.
 	PetServiceResumeProcedure = "/icebath.plugins.pet.v1.PetService/Resume"
+	// PetServiceScaleProcedure is the procedure name of the PetService's Scale RPC.
+	PetServiceScaleProcedure = "/icebath.plugins.pet.v1.PetService/Scale"
+	// PetServiceCellsProcedure is the procedure name of the PetService's Cells RPC.
+	PetServiceCellsProcedure = "/icebath.plugins.pet.v1.PetService/Cells"
+	// PetServiceThumbProcedure is the procedure name of the PetService's Thumb RPC.
+	PetServiceThumbProcedure = "/icebath.plugins.pet.v1.PetService/Thumb"
 )
 
 var (
@@ -216,6 +222,27 @@ var (
 			Procedure:  PetServiceResumeProcedure,
 		}
 	})
+	petServiceScaleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Scale"),
+			Procedure:  PetServiceScaleProcedure,
+		}
+	})
+	petServiceCellsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Cells"),
+			Procedure:  PetServiceCellsProcedure,
+		}
+	})
+	petServiceThumbSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_pet_v1_pet_proto.Services().ByName("PetService").Methods().ByName("Thumb"),
+			Procedure:  PetServiceThumbProcedure,
+		}
+	})
 )
 
 // PetServiceClient is a client for the icebath.plugins.pet.v1.PetService service.
@@ -262,6 +289,12 @@ type PetServiceClient interface {
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
 	// Resumes a stopped or failed hatch from saved intermediate state.
 	Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
+	// Sets the profile's pet size, clamped to the supported range.
+	Scale(context.Context, *v1.ScaleRequest) (*v1.ScaleResponse, error)
+	// Renders one animation state of the profile's pet as colored half-block cells, or as kitty placeholder frames when asked.
+	Cells(context.Context, *v1.CellsRequest) (*v1.CellsResponse, error)
+	// Returns a small PNG of a pet's first idle frame, from the installed pet or from its sprite sheet on the catalog host.
+	Thumb(context.Context, *v1.ThumbRequest) (*v1.ThumbResponse, error)
 }
 
 // NewPetServiceClient constructs a client for the icebath.plugins.pet.v1.PetService service.
@@ -334,6 +367,12 @@ type PetServiceHandler interface {
 	Discard(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
 	// Resumes a stopped or failed hatch from saved intermediate state.
 	Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error)
+	// Sets the profile's pet size, clamped to the supported range.
+	Scale(context.Context, *v1.ScaleRequest) (*v1.ScaleResponse, error)
+	// Renders one animation state of the profile's pet as colored half-block cells, or as kitty placeholder frames when asked.
+	Cells(context.Context, *v1.CellsRequest) (*v1.CellsResponse, error)
+	// Returns a small PNG of a pet's first idle frame, from the installed pet or from its sprite sheet on the catalog host.
+	Thumb(context.Context, *v1.ThumbRequest) (*v1.ThumbResponse, error)
 }
 
 // RegisterPetServiceHandler registers svc as the icebath.plugins.pet.v1.PetService implementation
@@ -362,6 +401,9 @@ func RegisterPetServiceHandler(server *connect.Server, svc PetServiceHandler) {
 		connect.Method{Spec: petServiceKeepSpec(), Handler: adapter.keep},
 		connect.Method{Spec: petServiceDiscardSpec(), Handler: adapter.discard},
 		connect.Method{Spec: petServiceResumeSpec(), Handler: adapter.resume},
+		connect.Method{Spec: petServiceScaleSpec(), Handler: adapter.scale},
+		connect.Method{Spec: petServiceCellsSpec(), Handler: adapter.cells},
+		connect.Method{Spec: petServiceThumbSpec(), Handler: adapter.thumb},
 	)
 }
 
@@ -465,6 +507,18 @@ func (UnimplementedPetServiceHandler) Discard(context.Context, *v1.HatchIdReques
 
 func (UnimplementedPetServiceHandler) Resume(context.Context, *v1.HatchIdRequest) (*v1.HatchResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Resume is not implemented")
+}
+
+func (UnimplementedPetServiceHandler) Scale(context.Context, *v1.ScaleRequest) (*v1.ScaleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Scale is not implemented")
+}
+
+func (UnimplementedPetServiceHandler) Cells(context.Context, *v1.CellsRequest) (*v1.CellsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Cells is not implemented")
+}
+
+func (UnimplementedPetServiceHandler) Thumb(context.Context, *v1.ThumbRequest) (*v1.ThumbResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.pet.v1.PetService.Thumb is not implemented")
 }
 
 type petServiceClient struct {
@@ -634,6 +688,30 @@ func (c *petServiceClient) Discard(ctx context.Context, req *v1.HatchIdRequest) 
 func (c *petServiceClient) Resume(ctx context.Context, req *v1.HatchIdRequest) (*v1.HatchResponse, error) {
 	var res v1.HatchResponse
 	if err := c.client.CallUnary(ctx, petServiceResumeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *petServiceClient) Scale(ctx context.Context, req *v1.ScaleRequest) (*v1.ScaleResponse, error) {
+	var res v1.ScaleResponse
+	if err := c.client.CallUnary(ctx, petServiceScaleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *petServiceClient) Cells(ctx context.Context, req *v1.CellsRequest) (*v1.CellsResponse, error) {
+	var res v1.CellsResponse
+	if err := c.client.CallUnary(ctx, petServiceCellsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *petServiceClient) Thumb(ctx context.Context, req *v1.ThumbRequest) (*v1.ThumbResponse, error) {
+	var res v1.ThumbResponse
+	if err := c.client.CallUnary(ctx, petServiceThumbSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -883,6 +961,42 @@ func (h petServiceHandler) resume(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Resume(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h petServiceHandler) scale(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ScaleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Scale(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h petServiceHandler) cells(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CellsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Cells(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h petServiceHandler) thumb(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ThumbRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Thumb(ctx, &req)
 	if err != nil {
 		return err
 	}

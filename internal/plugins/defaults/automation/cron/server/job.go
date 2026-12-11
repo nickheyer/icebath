@@ -9,6 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -32,6 +33,11 @@ const (
 )
 
 func (s Schedule) Recurring() bool { return s.Kind == KindCron || s.Kind == KindInterval }
+
+// same reports whether s and other schedule the same occurrences.
+func (s Schedule) same(other Schedule) bool {
+	return s.Kind == other.Kind && s.Expr == other.Expr && s.Every == other.Every && s.RunAt.Equal(other.RunAt)
+}
 
 // Repeat tracks the maximum run count (nil for unlimited) and completed run count.
 type Repeat struct {
@@ -104,8 +110,14 @@ type Job struct {
 	Session string `json:"session,omitempty"`
 	// Limit sets the maximum run duration, or zero for unlimited.
 	Limit time.Duration `json:"limit,omitempty"`
-	// ManualRunPrompt injects one-time context into the next run and is cleared afterward.
-	ManualRunPrompt string `json:"manual_run_prompt,omitempty"`
+	// Queued records a run-now asked for while the job was running: the next check starts it as an extra run once that run ends, here or
+	// in the next process. ManualRunPrompt holds the one-time context given with it, and QueuedReport the chat sessions told the outcome.
+	Queued          time.Time `json:"manual_run_at,omitzero"`
+	ManualRunPrompt string    `json:"manual_run_prompt,omitempty"`
+	QueuedReport    []string  `json:"manual_run_report,omitempty"`
+	// QueuedAuthor and QueuedPlace bind the queued run-now to the chat user who asked for it from a chat app, as Author binds the job.
+	QueuedAuthor *tools.Author `json:"manual_run_author,omitempty"`
+	QueuedPlace  string        `json:"manual_run_place,omitempty"`
 	// FromSuggestion records the suggestion or blueprint ID that created the job.
 	FromSuggestion string `json:"from_suggestion,omitempty"`
 	// Claim tracks an active fire claim across processes; Fired records the last fired schedule timestamp to prevent duplicate triggers.
@@ -115,6 +127,59 @@ type Job struct {
 	Retry          *outages.Retry `json:"unreachable_retry,omitempty"`
 	QuotaHoldUntil time.Time      `json:"quota_hold_until,omitzero"`
 	QuotaHoldExpr  string         `json:"quota_hold_cron_expr,omitempty"`
+	// Wrap overrides the jobs heading setting for this job's deliveries when non-nil.
+	Wrap *bool `json:"wrap_response,omitempty"`
+	// Mirror overrides whether chats receiving the job's results also get them in their conversation, so a reply there continues from
+	// the result; nil follows each chat's settings.
+	Mirror *bool `json:"mirror,omitempty"`
+	// LastFireError explains why the last due run was held without running, and LastFireErrorAt is when; both clear on the next run.
+	LastFireError   string    `json:"last_fire_error,omitempty"`
+	LastFireErrorAt time.Time `json:"last_fire_error_at,omitzero"`
+	// Triage scores the script's JSON items and keeps only those that matter, or is nil when the script output is used as is.
+	Triage *Triage `json:"triage,omitempty"`
+	// Author is the chat user who created or last edited the job from a chat app, and Place that chat app's tool surface: the job's runs
+	// act for that user, use only the tools the surface gives them, and stop while the chat refuses them. Both are empty for jobs the
+	// local user or a client made.
+	Author *tools.Author `json:"author,omitempty"`
+	Place  string        `json:"place,omitempty"`
+}
+
+// Triage configures the scoring stage applied to a job script's JSON items.
+type Triage struct {
+	Criteria string `json:"criteria"`
+	// Threshold is the lowest score from 0 to 10 that is kept.
+	Threshold int `json:"threshold"`
+	// Format is TriageText or TriageJSON.
+	Format string `json:"format,omitempty"`
+}
+
+// Wrap words accepted for the per-job heading override.
+const (
+	WrapOn      = "on"
+	WrapOff     = "off"
+	WrapInherit = "inherit"
+)
+
+// WrapWord returns "on", "off", or empty when the job follows the jobs heading setting.
+func (j *Job) WrapWord() string {
+	switch {
+	case j.Wrap == nil:
+		return ""
+	case *j.Wrap:
+		return WrapOn
+	}
+	return WrapOff
+}
+
+// MirrorWord returns "on", "off", or empty when the job follows each chat's settings.
+func (j *Job) MirrorWord() string {
+	switch {
+	case j.Mirror == nil:
+		return ""
+	case *j.Mirror:
+		return WrapOn
+	}
+	return WrapOff
 }
 
 // FireClaim aliases a clock fire claim for serialization in jobs.json.
@@ -136,7 +201,8 @@ const (
 // clone returns a deep copy of j.
 func (j *Job) clone() *Job {
 	out := *j
-	out.Skills, out.ContextFrom = slices.Clone(j.Skills), slices.Clone(j.ContextFrom)
+	out.Skills, out.ContextFrom, out.QueuedReport = slices.Clone(j.Skills), slices.Clone(j.ContextFrom), slices.Clone(j.QueuedReport)
+	out.Writable = slices.Clone(j.Writable)
 	if j.MonitorState != nil {
 		state := *j.MonitorState
 		out.MonitorState = &state
@@ -164,6 +230,26 @@ func (j *Job) clone() *Job {
 	if j.Retry != nil {
 		retry := *j.Retry
 		out.Retry = &retry
+	}
+	if j.Wrap != nil {
+		wrap := *j.Wrap
+		out.Wrap = &wrap
+	}
+	if j.Mirror != nil {
+		mirror := *j.Mirror
+		out.Mirror = &mirror
+	}
+	if j.Triage != nil {
+		triage := *j.Triage
+		out.Triage = &triage
+	}
+	if j.Author != nil {
+		author := *j.Author
+		out.Author = &author
+	}
+	if j.QueuedAuthor != nil {
+		author := *j.QueuedAuthor
+		out.QueuedAuthor = &author
 	}
 	return &out
 }

@@ -66,6 +66,75 @@ func (p Profiles) dropRotating(cfg *config.Config) ([]provider.Instance, error) 
 	return dropped, nil
 }
 
+// ownLent copies into every provider of cfg that borrows the default profile's accounts each lent account that two profiles may hold
+// at once, so the profile owns its sign-ins. It returns the providers it copied accounts into, and the providers whose accounts with
+// single-use refresh tokens it left with the default profile: a refresh through one copy would revoke the other, so such an account
+// is never written into cfg. A copied account that reads its key from a variable of the default profile's .env takes that variable
+// along (carryLinked), so the copy signs in on its own; a variable of an account left behind stays put.
+func (p Profiles) ownLent(cfg *config.Config) (copied, left []provider.Instance, err error) {
+	for _, instance := range p.Providers.Every(cfg) {
+		lender, borrows := lenderOf(p.Providers, instance)
+		if !borrows {
+			continue
+		}
+		stored, _ := lender.Settings.Stored(providerconfig.Accounts).(map[string]any)
+		accounts := make(map[string]any, len(stored))
+		var names []string
+		for name, value := range stored {
+			if p.Credentials.RenewsOnce(Account{Name: name, Provider: lender, Fields: lender.AccountFields(name)}) {
+				if !slices.ContainsFunc(left, func(one provider.Instance) bool { return one.ID == instance.ID }) {
+					left = append(left, instance)
+				}
+				continue
+			}
+			accounts[name] = value
+			names = append(names, name)
+		}
+		if len(accounts) == 0 {
+			continue
+		}
+		if err := carryLinked(cfg, lender, names); err != nil {
+			return copied, left, err
+		}
+		if err := instance.Settings.Set(providerconfig.Accounts, accounts); err != nil {
+			return copied, left, err
+		}
+		if pinned, _ := lender.Settings.Stored(providerconfig.Account).(string); accounts[pinned] != nil {
+			if err := instance.Settings.Set(providerconfig.Account, pinned); err != nil {
+				return copied, left, err
+			}
+		}
+		copied = append(copied, instance)
+	}
+	return copied, left, nil
+}
+
+// carryLinked saves into cfg's .env every variable that one of the named accounts of lender reads its key from, when the lender
+// profile's own .env holds it and cfg does not see it yet. The value goes through SaveEnv, which keeps the file private, and is never
+// logged.
+func carryLinked(cfg *config.Config, lender provider.Instance, names []string) error {
+	from := lender.Settings.Config()
+	if from == nil {
+		return nil
+	}
+	// A lender a plugin runs elsewhere lends no key: this host takes no value from that profile's .env.
+	held := from.Loaded()
+	for _, name := range names {
+		linked := strings.TrimSpace(lender.AccountFields(name).GetString(providerconfig.KeyEnv))
+		value, ok := held[linked]
+		if linked == "" || !ok {
+			continue
+		}
+		if _, seen := cfg.LookupEnv(linked); seen {
+			continue
+		}
+		if err := cfg.SaveEnv(linked, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // dropKept removes accounts with stored keys or sign-ins when cloning a profile without credentials.
 func (p Profiles) dropKept(cfg *config.Config) error {
 	for _, instance := range p.Providers.Every(cfg) {
@@ -151,23 +220,46 @@ func (p Profiles) Made(making profile.Making) ([]string, error) {
 		return nil, nil
 	default:
 		held, _ := p.Config.In(making.Launch).Stored(providerconfig.Key).(map[string]any)
-		if len(held) == 0 || target.View(providerconfig.Key).Exists() {
-			return nil, nil
-		}
-		if making.Launch == profile.Default {
-			// New profiles seeded from default borrow default-profile sign-ins instead of copying them.
+		switch {
+		case len(held) == 0 || target.View(providerconfig.Key).Exists():
+			if !making.Isolated {
+				return nil, nil
+			}
+		case making.Launch == profile.Default && !making.Isolated:
+			// New profiles seeded from default borrow default-profile sign-ins unless an independent copy was asked for.
 			if err := p.copyLent(target, held); err != nil {
 				return nil, err
 			}
 			lines = append(lines, fmt.Sprintf("Copied providers from profile %s.", profile.Default))
-		} else {
+		default:
 			if err := target.Set(providerconfig.Key, maps.Clone(held)); err != nil {
 				return nil, err
 			}
 			lines = append(lines, fmt.Sprintf("Copied accounts from profile %s.", making.Launch))
 		}
 	}
+	var copied, left []provider.Instance
+	if making.Isolated {
+		// An isolated profile owns copies of the sign-ins it would borrow from the default profile, including those that a named launch
+		// profile or clone source borrows itself.
+		var err error
+		if copied, left, err = p.ownLent(target); err != nil {
+			return nil, err
+		}
+	}
 	dropped, err := p.dropRotating(target)
+	for _, instance := range left {
+		if !slices.ContainsFunc(dropped, func(one provider.Instance) bool { return one.ID == instance.ID }) {
+			dropped = append(dropped, instance)
+		}
+	}
+	var owned []string
+	for _, instance := range copied {
+		owned = append(owned, instance.Label())
+	}
+	if len(owned) > 0 {
+		lines = append(lines, fmt.Sprintf("Copied sign-ins from profile %s for %s.", profile.Default, strs.And(owned)))
+	}
 	var lent, again []string
 	for _, instance := range dropped {
 		if now, ok := p.Providers.Instance(target, instance.ID); ok {

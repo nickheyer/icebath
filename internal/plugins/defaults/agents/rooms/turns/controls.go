@@ -11,6 +11,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/files"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // preparation is the synthetic task prefix used to retry stalled room preparation.
@@ -32,9 +34,21 @@ func refuse(kind *room.Refusal, format string, args ...any) error {
 	return &refusal{kind: kind, text: fmt.Sprintf(format, args...)}
 }
 
-// Halt stops all active and pending work in the room under cancel, ending active discussions and interrupting running tasks.
-// Returns the stop event, count of affected replies, and whether cancel was replayed.
+// Halt stops the room's active and pending work that messages before the stop started, under cancel, ending active discussions and
+// interrupting running tasks. A replayed cancel keeps the fence of its first request, so work a later message started belongs to that
+// message and runs on. Returns the stop event, count of affected replies, and whether cancel was replayed.
 func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string) (room.Event, int, bool, error) {
+	return r.halt(ctx, binding, cancel, false)
+}
+
+// HaltAll stops every active and pending reply of the room under cancel, whichever message started it, as Disband needs before the
+// room goes. Returns the stop event, count of affected replies, and whether cancel was replayed.
+func (r *Runtime) HaltAll(ctx context.Context, binding room.Binding, cancel string) (room.Event, int, bool, error) {
+	return r.halt(ctx, binding, cancel, true)
+}
+
+// halt writes the stop fence and stops the replies it covers: those started by messages before the fence, or every reply when all is set.
+func (r *Runtime) halt(ctx context.Context, binding room.Binding, cancel string, all bool) (room.Event, int, bool, error) {
 	event, replayed, err := r.store.Stop(ctx, binding, cancel)
 	if err != nil {
 		return room.Event{}, 0, false, err
@@ -49,6 +63,9 @@ func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string)
 	}
 	reached := 0
 	for _, task := range tasks {
+		if !all && task.Work.Source >= event.Seq {
+			continue
+		}
 		stopped, err := r.stop(ctx, found, task.Identity, cancel)
 		if err != nil {
 			return room.Event{}, 0, false, err
@@ -198,13 +215,22 @@ func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string
 		r.interrupt(found, current, goneWhy)
 		discarded, err = r.store.Cancel(ctx, current.Identity, cancel, cancels)
 	case room.Indeterminate:
-		r.interrupt(found, current, goneWhy)
-		discarded, err = r.store.ResolveCancel(ctx, current.Identity, binding, generation, cancels, cancel)
+		var answered bool
+		if discarded, answered, err = r.answered(ctx, binding, found, current, generation, cancels); err == nil && !answered {
+			r.interrupt(found, current, goneWhy)
+			discarded, err = r.store.ResolveCancel(ctx, current.Identity, binding, generation, cancels, cancel)
+		}
 	case room.Cancelled:
 		if current.Cancel != cancel {
 			return room.Task{}, refuse(room.ErrTransition, "That reply was already stopped and cannot be discarded.")
 		}
 		return current, nil
+	case room.Settled, room.Failed:
+		// A discard replayed for the exact attempt it resolved with the answer its run left returns that outcome again.
+		if asked != 0 && asked == current.Generation {
+			return current, nil
+		}
+		return room.Task{}, refuse(room.ErrTransition, "That reply is %s and cannot be discarded.", current.Status)
 	default:
 		return room.Task{}, refuse(room.ErrTransition, "That reply is %s and cannot be discarded. Stop room work to cancel it.",
 			current.Status)
@@ -216,4 +242,36 @@ func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string
 		log.Warn().Str("room", found.ID).Str("task", current.Task).Err(err).Msg("Failed to remove input files for discarded reply")
 	}
 	return discarded, nil
+}
+
+// answered resolves a lost local attempt whose run ended with an answer this icebath kept: discarding it settles that answer, as
+// recovery would, instead of cancelling a reply that finished. It reports false when no finished run of the attempt is kept, when the
+// run was stopped, or when its outcome would queue or put off the reply again.
+func (r *Runtime) answered(ctx context.Context, binding room.Binding, found room.Room, task room.Task, generation, cancels int64) (room.Task,
+	bool, error) {
+	member, seated := found.Member(task.Work.Member)
+	if !seated || member.Remote() || task.Generation == 0 {
+		return room.Task{}, false, nil
+	}
+	record, kept := r.record(member.Profile, room.Origin(task.Identity, task.Generation))
+	if !kept || record.State == runner.Stopped || record.State == runner.Interrupted {
+		return room.Task{}, false, nil
+	}
+	ruled, err := r.judge(ctx, found, member, task, record.Reply, record.Session)
+	if err != nil || ruled.again || ruled.off != "" {
+		return room.Task{}, false, err
+	}
+	settlement := "resolve:" + record.ID
+	resolved, err := r.store.Resolve(ctx, task.Identity, binding, generation, cancels, settlement, ruled.outcome, ruled.result)
+	// Record a failure when the room refuses an oversized or invalid answer, as recovery does.
+	if errors.Is(err, room.ErrInvalid) && ruled.outcome == room.Settled {
+		resolved, err = r.store.Resolve(ctx, task.Identity, binding, generation, cancels, settlement, room.Failed,
+			failure(strs.Full(err.Error()), "", 0).result)
+	}
+	if err != nil {
+		return room.Task{}, false, err
+	}
+	log.Info().Str("room", found.ID).Str("member", member.ID).Str("task", task.Task).Int64("try", task.Generation).Str("run", record.ID).
+		Str("came", resolved.Status).Msg("Discarded room reply resolved with the answer its run left")
+	return resolved, true, nil
 }

@@ -453,3 +453,52 @@ func unique(places []int) []int {
 	slices.Sort(places)
 	return slices.Compact(places)
 }
+
+// Argument modes a usage string can have, as a client's input box needs them.
+const (
+	// ModeNone is a command that takes nothing after its name.
+	ModeNone = ""
+	// ModeOptions is a command whose arguments all come from fixed words.
+	ModeOptions = "options"
+	// ModeText is a command whose arguments are free text.
+	ModeText = "text"
+	// ModeMixed is a command that takes fixed words and free text.
+	ModeMixed = "mixed"
+)
+
+// Mode reports what kind of argument usage describes: fixed words, free text, both, or none. An option such as --global counts as a
+// fixed word, and the value that follows it as free text.
+func Mode(usage string) string {
+	if strings.TrimSpace(usage) == "" {
+		return ModeNone
+	}
+	words, holes := false, false
+	var visit func(n *node)
+	visit = func(n *node) {
+		switch {
+		case n == nil:
+			return
+		case n.word != "":
+			words = true
+		case n.hole != "":
+			holes = true
+		}
+		visit(n.optional)
+		for _, piece := range n.seq {
+			visit(piece)
+		}
+		for _, alt := range n.alts {
+			visit(alt)
+		}
+	}
+	visit(parse(usage))
+	switch {
+	case words && holes:
+		return ModeMixed
+	case words:
+		return ModeOptions
+	case holes:
+		return ModeText
+	}
+	return ModeNone
+}

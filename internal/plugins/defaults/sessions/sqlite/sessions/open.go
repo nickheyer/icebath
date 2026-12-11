@@ -31,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	profilehome "github.com/nickheyer/icebath/v2/internal/profile/home"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -201,6 +202,8 @@ func releaseProbes(path string) {
 }
 
 // open returns the store's writer connection, initializing the database, reader pool, WAL generation tracking, and guard on first call.
+// After a failed open, uses inside the backoff get the failure at once and the first use after it tries again. Open failures match
+// sessions.ErrUnopened, so writers hold their rows for a later attempt instead of setting them aside.
 func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -213,12 +216,25 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	}
 	path, err := s.file()
 	if err != nil {
-		return nil, err
+		return nil, sessions.Unopened(err)
 	}
 	// Reject live user settings paths from test binaries before creating directories.
 	if err := isolated(path); err != nil {
 		return nil, err
 	}
+	if err := s.opening.held(path, time.Now()); err != nil {
+		return nil, sessions.Unopened(err)
+	}
+	db, err := s.first(ctx, path)
+	s.noteOpen(path, err)
+	if err != nil {
+		return nil, sessions.Unopened(err)
+	}
+	return db, nil
+}
+
+// first opens the database at path for the first time in this handle. Caller must own mu.
+func (s *store) first(ctx context.Context, path string) (*sql.DB, error) {
 	// Reject untrusted symlinks before opening.
 	if err := sqlitex.RefusePlanted(path); err != nil {
 		return nil, &fault.StoreError{Kind: fault.ErrUnavailable, Text: err.Error(), Err: err}
@@ -238,7 +254,7 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	var db *sql.DB
 	launch.StartupOf(ctx).Lease(schemaLease, "sessions_schema")
 	// Serialize first-open initialization across processes to safely quarantine damaged or incompatible files.
-	err = sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
+	err := sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		// Inspect file permissions and logs under the first-open lock to avoid racing a concurrent quarantine.
 		if err := writable(path, home, false); err != nil {
 			return err
@@ -258,15 +274,16 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 		}
 		var err error
 		db, err = s.connect(ctx, path)
+		// Without the lock another instance is setting the file up, which is contention and not a failure of the file.
 		if _, other := errors.AsType[*sqlitex.Mismatch](err); other {
 			if !locked {
-				return fmt.Errorf(settingUpText, path)
+				return fault.Contention(fmt.Sprintf(settingUpText, path), err)
 			}
 			db, err = s.replace(ctx, path, err)
 		}
 		if lost, gone := errors.AsType[*historyLost](err); gone {
 			if !locked {
-				return lost.kept(path, "Another icebath is opening it right now, so try again in a moment.", nil)
+				return lost.kept(path, "Another icebath is opening it right now, so try again in a moment.", fault.ErrContention)
 			}
 			db, err = s.lostAside(ctx, path, lost)
 		}
@@ -624,8 +641,9 @@ func (s *store) lostAside(ctx context.Context, path string, lost *historyLost) (
 	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	_, release, err := exclusiveRepair(ctx, path)
 	if err != nil {
-		return nil, lost.kept(path, "Another connection has it open, so it could not be moved aside. Close other icebath terminals and "+
-			"servers, then restart icebath.", err)
+		// Another holder is contention, not a failure of the file: the next use tries again at once instead of waiting out a backoff.
+		why := "Another connection has it open, so it could not be moved aside. Close other icebath terminals and servers, then try again."
+		return nil, lost.kept(path, why, fault.Contention(why, err))
 	}
 	release()
 	backup, err := sqlitex.Aside(path, lostKind)

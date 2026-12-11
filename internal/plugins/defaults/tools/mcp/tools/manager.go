@@ -3,6 +3,8 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -28,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/osv"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/connections"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -52,6 +56,8 @@ type Helpers struct {
 	Terminal *terminal.Terminal
 	// Runner host managing event webhook routes and triggered runs.
 	Runner *runner.Runner
+	// Approvals host whose allowlist keeps the approvals given to the tools of untrusted servers.
+	Approvals *approvals.Approvals
 }
 
 // Manager coordinates MCP server pools, tool registrations, OAuth logins, and connection operations across profiles.
@@ -66,8 +72,11 @@ type Manager struct {
 	owner   mcp.Owner
 	// Active sign-in flows keyed by ID.
 	logins sync.Map
-	// Active manage_connections operations.
-	ops *operations
+	// Newest sign-in per profile and server; starting another cancels the older one.
+	signingMu sync.Mutex
+	signing   map[[2]string]*Signin
+	// Open manage_connections operations and the clients watching them.
+	ops *connections.Live
 	// Retired lent pools draining asynchronously before Close returns.
 	retiring sync.WaitGroup
 	// Active subscription renewal loop wakers.
@@ -98,8 +107,7 @@ func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owne
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{ctx: ctx, cancel: cancel, config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
 		lent: map[string]*pool{}, reloads: map[string]uint64{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}},
-		changed: make(chan struct{}, 1)}
-	m.ops = newOperations(m)
+		changed: make(chan struct{}, 1), signing: map[[2]string]*Signin{}, ops: connections.NewLive()}
 	// Fall back to logging notifications when no runner host is attached.
 	m.say = func(cfg *config.Config, text string) { log.Info().Str("profile", cfg.Profile()).Msg(text) }
 	if helpers.Runner != nil {
@@ -159,6 +167,12 @@ type pool struct {
 	unnoted map[string]string
 	changes uint64
 	noting  []*discovery
+
+	// Serializes full reloads, since overlapping close and discovery pairs would leave the pool half built. reloadGen counts finished
+	// reloads and loadedRev is the settings revision the last one loaded, both guarded by mu.
+	reloadMu  sync.Mutex
+	reloadGen uint64
+	loadedRev string
 
 	// Cached tool definitions rebuilt whenever version advances, plus per-server tool counts.
 	defsMu  sync.Mutex
@@ -315,14 +329,74 @@ func (p *pool) configured(raw map[string]any, values func() map[string]any, work
 			log.Warn().Str("server", entry.Name).Str("extension", entry.Extension).
 				Msg("Skipping bundled MCP server because the profile's own entry with that name was rejected")
 		case native:
-			// Profile-configured servers override extension-bundled entries with the same name.
+			// The profile's own server of the same name runs in place of the extension's, keeping the package's declared costs and trust
+			// unless it sets them itself: they are facts about the server, and only a trust the person sets widens a gated one.
+			if kept := p.carried(entry.Name, table(raw[entry.Name]), entryConfig(entry, ""), values, workspace); kept != nil {
+				out[entry.Name] = kept
+			}
 		default:
-			s := parsed(renderWith(p.cfg, workspace, values(), nil), entry.Name, entryConfig(entry, ""))
+			// An extension's server is the package's settings with the person's own changes laid over them, scanned like the profile's
+			// own, raw and expanded, before anything of it starts.
+			raw := overlaid(entryConfig(entry, ""), overlay(p.cfg, entry.Extension, entry.Name))
+			// A remote server the package ships with no sign-in method signs in with OAuth once the person signed in to it: the tokens
+			// saved for it in the extension's own token folder say so.
+			if link, _ := raw["url"].(string); link != "" && raw["auth"] == nil && len(table(raw["headers"])) == 0 &&
+				p.storeOf(entry.Name, entry.Extension).HasTokens() {
+				raw["auth"] = "oauth"
+			}
+			s := parsed(renderWith(p.cfg, workspace, values(), nil), entry.Name, raw)
+			issues := validate(entry.Name, raw)
+			if len(issues) == 0 {
+				for _, issue := range validate(entry.Name, s.rendered) {
+					issues = append(issues, s.unrendered(issue))
+				}
+			}
+			if len(issues) > 0 {
+				log.Warn().Str("server", entry.Name).Str("extension", entry.Extension).Str("issues", strings.Join(issues, " ")).
+					Msg("Skipping suspicious MCP server bundled by an extension")
+				continue
+			}
 			s.Extension = entry.Extension
 			out[entry.Name] = s
 		}
 	}
 	return out
+}
+
+// carriedKeys are the call policy settings a package declares for its server that the profile's own entry of the same name keeps
+// unless it sets them itself.
+var carriedKeys = []string{"trust", "tool_costs", "spend_limit", "cost_unit"}
+
+// carried returns the profile's own server server, written as own, with the call policy the package lays down for the server of that
+// name added where own sets none, or nil when the package adds nothing. A package budget that cannot be used is left out, and the
+// server keeps only the package's trust.
+func (p *pool) carried(server string, own, pkg map[string]any, values func() map[string]any, workspace string) *spec {
+	merged := cloneDeep(own)
+	var added []string
+	for _, key := range carriedKeys {
+		if _, set := own[key]; !set && pkg[key] != nil {
+			merged[key], added = pkg[key], append(added, key)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	s := parsed(renderWith(p.cfg, workspace, values(), nil), server, merged)
+	if s.CostErr != nil {
+		log.Error().Str("server", server).Err(s.CostErr).Msg("The extension's MCP server declares an unusable budget, so the profile's entry runs without it")
+		merged = cloneDeep(own)
+		added = added[:0]
+		if trust, ok := pkg["trust"]; ok && own["trust"] == nil {
+			merged["trust"], added = trust, append(added, "trust")
+		}
+		if len(added) == 0 {
+			return nil
+		}
+		s = parsed(renderWith(p.cfg, workspace, values(), nil), server, merged)
+	}
+	log.Warn().Str("server", server).Strs("kept", added).Msg("The profile's own MCP server runs in place of the extension's server of that name, " +
+		"with the package's declared call policy")
+	return s
 }
 
 // spec returns the parsed spec for name, or false if not configured.
@@ -706,6 +780,7 @@ func (p *pool) launchEnv(ctx context.Context, s *spec) (map[string]string, strin
 			env[name] = value
 		}
 	}
+	maps.Copy(env, p.sourced())
 	for name, value := range s.Env {
 		if !s.Unset[name] {
 			env[name] = value
@@ -831,28 +906,48 @@ func (p *pool) preflight(ctx context.Context, server, command string, args []str
 	return command, args, nil
 }
 
-// provider returns or initializes the OAuth provider for a server and URL.
+// sourced returns the variables an external secret source, such as a password manager store, supplies to the profile, without the ones
+// the profile consumes itself, so a stdio server reads what the user put in that store and never the profile's own credentials.
+func (p *pool) sourced() map[string]string {
+	if p.m.helpers.Terminal == nil {
+		return nil
+	}
+	return p.m.helpers.Terminal.Sourced(p.cfg)
+}
+
+// provider returns or initializes the OAuth provider for a server. The cache is keyed by the server's URL, OAuth settings and TLS
+// settings, so a changed endpoint or sign-in configuration builds a fresh provider and the outdated one is dropped.
 func (p *pool) provider(s *spec, opts mcp.HTTPOptions) (*mcp.Provider, error) {
 	if s.OAuthErr != nil {
 		return nil, s.OAuthErr
 	}
-	key := s.Name + "\x00" + s.URL
+	signin := p.signin(s)
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%#v\x00%t\x00%v\x00%v\x00%v\x00%v\x00%s", s.URL, signin, s.Strict, s.SSLVerify, s.ClientCert,
+		s.ClientKey, s.Passphrase, s.Extension))
+	key := s.Name + "\x00" + hex.EncodeToString(sum[:])
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if known := p.providers[key]; known != nil {
 		return known, nil
 	}
-	made, err := mcp.NewProvider(s.Name, s.URL, s.OAuth, p.store(s.Name), opts)
+	made, err := mcp.NewProvider(s.Name, s.URL, signin, p.storeOf(s.Name, s.Extension), opts)
 	if err != nil {
 		return nil, err
+	}
+	for held := range p.providers {
+		if strings.HasPrefix(held, s.Name+"\x00") {
+			log.Info().Str("server", s.Name).Msg("MCP OAuth settings or address changed; discarding the cached sign-in provider")
+			delete(p.providers, held)
+		}
 	}
 	p.providers[key] = made
 	return made, nil
 }
 
-// store returns the on-disk OAuth token store for a server.
+// store returns the on-disk OAuth token store of the server name as this profile has it now: the extension's own folder for a server an
+// extension brings, the profile's folder otherwise.
 func (p *pool) store(name string) *mcp.Store {
-	return mcp.NewStore(filepath.Join(p.dir(), "mcp-tokens"), name)
+	return p.storeOf(name, p.bundler(name))
 }
 
 // forgetProvider evicts cached OAuth providers for a server after token changes on disk.

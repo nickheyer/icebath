@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -185,6 +186,100 @@ func (p *Profiles) record() {
 	}
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to write container start record for peer processes")
+	}
+	if err := p.bootLog(boot); err != nil {
+		log.Warn().Err(err).Msg("Failed to append to the container boot log")
+	}
+}
+
+// bootLogMost is the size at which the container boot log moves to its .1 copy, about a year of daily restarts with five profiles.
+const bootLogMost = 256 << 10
+
+// bootState is the sentinel in the data volume that tells the next container start how this one ended: it reads running from start
+// until a clean stop, so a container killed by a signal, the OOM killer or a host crash leaves it running.
+const bootState = "container-boot.json"
+
+// bootSentinel is the content of bootState.
+type bootSentinel struct {
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+}
+
+// Sentinel states, and the prior_exit labels the boot log derives from them.
+const (
+	bootRunning = "running"
+	bootClean   = "clean"
+	bootUnclean = "unclean"
+	bootUnknown = "unknown"
+)
+
+// bootLog appends one line per profile to logs/container-boot.log in the data volume, so "why did my profile not come back" has a
+// searchable answer across container restarts: whether this start serves the profile or skips it because a plugin runs it elsewhere,
+// and whether the previous container start stopped cleanly. It then marks this start as running in the sentinel.
+func (p *Profiles) bootLog(boot Boot) error {
+	dir := filepath.Join(p.config.Dir(), "logs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "container-boot.log")
+	if info, err := os.Stat(path); err == nil && info.Size() >= bootLogMost {
+		if err := os.Rename(path, path+".1"); err != nil {
+			log.Warn().Err(err).Msg("Failed to rotate the container boot log")
+		}
+	}
+	prior := bootUnknown
+	if last, err := fsx.ReadJSON[bootSentinel](filepath.Join(dir, bootState)); err == nil {
+		switch last.State {
+		case bootRunning:
+			prior = bootUnclean
+		case bootClean:
+			prior = bootClean
+		}
+	}
+	names, err := p.List()
+	if err != nil {
+		return err
+	}
+	var lines strings.Builder
+	stamp := boot.At.Format(time.RFC3339)
+	for _, name := range names {
+		action := "served"
+		if p.Away(name) != nil {
+			action = "skipped"
+		}
+		fmt.Fprintf(&lines, "%s profile=%s action=%s prior_exit=%s\n", stamp, name, action, prior)
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(lines.String())
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return errors.Join(err, writeBootState(dir, bootRunning))
+}
+
+// writeBootState records state in the boot sentinel of the logs folder dir.
+func writeBootState(dir, state string) error {
+	data, err := json.Marshal(bootSentinel{State: state, At: time.Now().UTC()})
+	if err != nil {
+		return err
+	}
+	return fsx.Write(filepath.Join(dir, bootState), data, 0o600)
+}
+
+// leftBoot marks a clean stop in the boot sentinel when this process started the container's volume, so the next start logs
+// prior_exit=clean.
+func (p *Profiles) leftBoot() {
+	p.mu.Lock()
+	boot := p.boot
+	p.mu.Unlock()
+	if !boot.Marked || !boot.Prepares || boot.Account.Runtime == "" || os.Getuid() != boot.Account.UID {
+		return
+	}
+	if err := writeBootState(filepath.Join(p.config.Dir(), "logs"), bootClean); err != nil {
+		log.Warn().Err(err).Msg("Failed to record the clean container stop")
 	}
 }
 

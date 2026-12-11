@@ -77,12 +77,16 @@ type Debug struct {
 	mu sync.Mutex
 	// Recently collected report bundles keyed by upload token.
 	bundles map[string]Bundle
+	// Chat app and toolset registries naming what the public summary may print, nil until handed over.
+	apps chatApps
+	sets toolsets
 }
 
 func New(cfg *config.Config, su *status.Status) *Debug {
 	d := &Debug{config: cfg, status: su, bundles: map[string]Bundle{}}
 	d.Registry.host = d
 	debugconfig.Register(cfg, d.options)
+	cfg.Guard(debugconfig.Address, config.Guard{Check: checkAddress})
 	return d
 }
 
@@ -111,8 +115,13 @@ func (d *Debug) options() []config.Option {
 	return options
 }
 
-// Ordered returns registered paste services ordered by debug.services, followed by any unlisted services.
+// Ordered returns the paste services a share tries in turn: only the person's own paste server when debug.address sets one, so a report
+// meant for it never falls through to a public service, and otherwise the registered services ordered by debug.services, followed by
+// any unlisted services.
 func (d *Debug) Ordered() []Service {
+	if own, ok := d.own(); ok {
+		return []Service{own}
+	}
 	services := d.Services()
 	var out []Service
 	for _, name := range d.config.GetStringSlice(debugconfig.Services) {
@@ -124,10 +133,14 @@ func (d *Debug) Ordered() []Service {
 	return append(out, services...)
 }
 
-// owner finds the registered paste service matching address.
+// owner finds the paste service matching address: the person's own paste server, or a registered service.
 func (d *Debug) owner(address string) (Service, bool) {
 	address = strings.TrimSpace(address)
-	for _, service := range d.Services() {
+	services := d.Services()
+	if own, ok := d.own(); ok {
+		services = append([]Service{own}, services...)
+	}
+	for _, service := range services {
 		if service.Owns != nil && service.Owns(address) {
 			return service, true
 		}
@@ -147,19 +160,31 @@ func (d *Debug) Fate(service Service) string {
 	return service.Title + " retains pastes permanently and cannot delete them."
 }
 
-// Notice returns the pre-upload disclosure explaining destination, redaction, and retention.
-func (d *Debug) Notice() string {
+// Notice returns the pre-upload disclosure explaining destination, contents, and retention, for the full masked report when full is
+// set and for the allowlisted public summary otherwise.
+func (d *Debug) Notice(full bool) string {
+	services := d.Ordered()
 	var fates []string
-	for _, service := range d.Ordered() {
+	for _, service := range services {
 		fates = append(fates, d.Fate(service))
 	}
-	first := "a public paste service,"
-	if services := d.Ordered(); len(services) > 1 {
-		first = services[0].Title + ", or the next service when it fails,"
-	} else if len(services) == 1 {
-		first = services[0].Title + ","
+	first := "a public paste service, where anyone with the link can read it."
+	switch _, own := d.own(); {
+	case own:
+		first = "your paste server " + services[0].Title + "."
+	case len(services) > 1:
+		first = services[0].Title + ", or the next service when it fails, where anyone with the link can read it."
+	case len(services) == 1:
+		first = services[0].Title + ", where anyone with the link can read it."
 	}
-	return "This uploads the report below to " + first + " where anyone with the link can read it. Keys, tokens and passwords are " +
-		"masked first, but the logs may still contain recent session text, your chat app names and ids, and file paths from " +
-		"this computer. " + strings.Join(fates, " ")
+	if !full {
+		return "This uploads the debug summary below to " + first + " It is built from an " +
+			"allowlist: icebath, Go and system versions and the install kind, the names icebath ships for the chat apps and toolsets " +
+			"in use, which settings are set (names only, never values), and counts of warnings and errors by component, failure " +
+			"kind and HTTP status. It holds no log lines, message text, user names or ids, paths or setting values. " +
+			strings.Join(fates, " ")
+	}
+	return "This uploads the full report below to " + first + " Keys, tokens and passwords " +
+		"are masked first, but the logs may still contain recent session text, your chat app names and ids, and file paths from " +
+		"this computer. Use /debug without full to share only the allowlisted summary. " + strings.Join(fates, " ")
 }

@@ -65,7 +65,7 @@ func run(guest *extensions.Guest, item extensions.Item[*protocolv1.Command]) sla
 		Help: cmp.Or(spec.GetHelp(), "Run a command from "+guest.Extension().Title()), Extra: true,
 		Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			var text protocolv1.Text
-			err := guest.Call(ctx, kind, item.Key, &protocolv1.CommandRun{Argument: call.Argument, Session: call.SessionID, Cwd: call.Cwd}, &text, 0)
+			err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind, item.Key, &protocolv1.CommandRun{Argument: call.Argument, Session: call.SessionID, Cwd: call.Cwd}, &text, 0)
 			return text.GetText(), err
 		}}
 }

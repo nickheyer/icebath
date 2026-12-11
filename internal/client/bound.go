@@ -76,6 +76,8 @@ func (w *Window) asked(timed *calls.TimedOut) bool {
 // bounds enforces per-call deadlines and idle-stream liveness probes on a single connection.
 type bounds struct {
 	window *Window
+	// served is the server of a settings folder on this computer the connection is bound to, nil for a remote or in-process one.
+	served *served
 	// Underlying client used for liveness probes.
 	client atomic.Pointer[connect.Client]
 	// Unix nanosecond timestamp of the last successful response.
@@ -86,16 +88,29 @@ type bounds struct {
 	alive   bool
 }
 
-// connected wraps transport with window header and timeout/liveness interceptors.
-func connected(transport connect.Transport, window *Window) *connect.Client {
-	b := &bounds{window: window}
+// connected wraps transport with window header and timeout/liveness interceptors. bound is the server of a settings folder on this
+// computer the connection reaches, whose session opens wait out a restart, or nil.
+func connected(transport connect.Transport, window *Window, bound *served) *connect.Client {
+	b := &bounds{window: window, served: bound}
 	conn := connect.NewClient(transport, window.intercept, b.intercept)
 	b.client.Store(conn)
 	return conn
 }
 
-// intercept applies call deadlines or idle-stream monitoring based on the call class.
+// intercept applies call deadlines or idle-stream monitoring based on the call class, and carries a session open to a local server
+// across a restart of that server.
 func (b *bounds) intercept(next connect.ClientFunc) connect.ClientFunc {
+	call := b.bounded(next)
+	return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+		if b.served != nil && spec.StreamType == connect.StreamTypeUnary && calls.Restartable(spec.Procedure) && ctx.Value(replaying{}) == nil {
+			return b.restarts(ctx, spec, call)
+		}
+		return call(ctx, spec)
+	}
+}
+
+// bounded applies call deadlines or idle-stream monitoring based on the call class.
+func (b *bounds) bounded(next connect.ClientFunc) connect.ClientFunc {
 	return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
 		wait := b.window.waited()
 		class := calls.Of(spec.Procedure, spec.StreamType != connect.StreamTypeUnary)
@@ -393,7 +408,15 @@ func lively(shared *http.Transport, address string, wait time.Duration) *http.Tr
 	transport.DialContext = httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAliveConfig: net.KeepAliveConfig{Enable: true,
 		Idle: wait / 2, Interval: max(wait/6, time.Second), Count: 3}})
 	parsed, err := url.Parse(address)
-	if err != nil || parsed.Scheme != "http" || transport.Proxy == nil {
+	if err != nil || parsed.Scheme != "http" {
+		return transport
+	}
+	// h2c needs a direct connection: a transport without a proxy function always dials directly.
+	if transport.Proxy == nil {
+		protocols := new(http.Protocols)
+		protocols.SetHTTP2(true)
+		protocols.SetUnencryptedHTTP2(true)
+		transport.Protocols = protocols
 		return transport
 	}
 	if proxy, err := transport.Proxy(&http.Request{URL: parsed}); err == nil && proxy == nil {

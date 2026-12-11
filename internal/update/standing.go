@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -39,6 +40,8 @@ type Standing struct {
 	Checked string
 	// Looking is true when background update checks are enabled.
 	Looking bool
+	// Stale describes the servers of this installation that still run an older build than the one installed on disk.
+	Stale []string
 }
 
 // Standing loads the current update state from disk without making network requests.
@@ -63,6 +66,7 @@ func (u *Updater) Standing() Standing {
 	}
 	s.Owed, s.Failures, _ = u.Owed()
 	s.Interrupted, _ = u.Interrupted()
+	s.Stale = u.staleSaid()
 	return s
 }
 
@@ -116,4 +120,40 @@ func Version() []string {
 		lines = append(lines, o.Said())
 	}
 	return lines
+}
+
+// Inventory reports the update notice a session banner shows: how many releases or commits this installation is behind, from the
+// latest update check, and what updates it.
+type Inventory struct {
+	Updater *Updater
+}
+
+// Sections adds nothing to the system prompt.
+func (Inventory) Sections(context.Context, *prompt.Env) ([]prompt.Section, error) { return nil, nil }
+
+// Volatile fills the update part of a session inventory on every build, since a check can answer at any time. Behind stays nil until a
+// check answered for the running build.
+func (i Inventory) Volatile(_ context.Context, _ *prompt.Env, into *prompt.Inventory) error {
+	in := install.Current()
+	into.UpdateCommand = "/update"
+	if refused := refusal(in, i.Updater.config); refused != nil {
+		into.UpdateCommand = refused.Words
+	}
+	o, ok := i.Updater.Offered()
+	if !ok || o.Failure != "" || o.Version == "" {
+		return nil
+	}
+	if o.Updating != "" {
+		into.UpdateCommand = o.Updating
+	}
+	behind := 0
+	switch {
+	case !o.Moves || o.Back:
+	case o.Ahead > 0:
+		behind = o.Ahead
+	default:
+		behind = 1
+	}
+	into.Behind = &behind
+	return nil
 }

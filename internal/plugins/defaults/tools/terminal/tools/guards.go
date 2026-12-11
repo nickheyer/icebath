@@ -1,10 +1,14 @@
 package tools
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -31,13 +36,19 @@ const scriptBytes = 1024 * 1024
 // guard runs pre-execution checks (lifecycle, workdir, self-repo, locked skills) and returns a refusal JSON string or "".
 func (r *registrant) guard(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string, timeout time.Duration) string {
 	limit := max(timeout, guardFloor)
+	// The checks stop with the deadline: a script read through the backend is cancelled rather than left running after the refusal.
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	done := make(chan string, 1)
 	go func() { done <- r.guards(ctx, call, lease, req, command) }()
 	select {
 	case refusal := <-done:
 		return refusal
-	case <-time.After(limit):
-		log.Warn().Msgf("[deadline] %q timed out after %.1fs, worker abandoned", "terminal.pre-exec-guard", limit.Seconds())
+	case <-ctx.Done():
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return failure("The call was cancelled before its pre-execution checks finished, so the command was not run.", 130, "cancelled")
+		}
+		log.Warn().Msgf("[deadline] %q timed out after %.1fs, checks cancelled", "terminal.pre-exec-guard", limit.Seconds())
 		return failure(fmt.Sprintf("Terminal pre-execution guard did not finish within %ds (process-identity probe wedged), so the command was "+
 			"not run. Retry the call.", int(limit.Seconds())), -1, "error")
 	}
@@ -46,16 +57,24 @@ func (r *registrant) guard(ctx context.Context, call *tools.Call, lease *termina
 func (r *registrant) guards(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command string) string {
 	cfg := call.Env.Config
 	cwd := lease.Folder(req.workdir)
-	if refusal := r.approvals.Lifecycle(cfg, command, cwd, script(ctx, lease, cwd)); refusal != "" {
-		return failure(refusal, 1, "error")
+	// Only a command on this computer shares this process's process table, so only there does a kill of the server's own pid name it.
+	local := !lease.Backend.Remote && !lease.Backend.Container
+	// A hosted command runs in the agent's remote sandbox, which cannot reach this server, and the scan would read scripts it names.
+	if _, hosted := terminal.Hosted(cfg); !hosted {
+		if refusal := r.approvals.LifecycleIn(cfg, command, cwd, local, script(ctx, lease, cwd, local)); refusal != "" {
+			return failure(refusal, 1, "error")
+		}
 	}
 	if req.workdir != "" {
 		if refusal := validateWorkdir(req.workdir); refusal != "" {
 			log.Warn().Str("workdir", strs.Head(req.workdir, 200)).Str("command", strs.Head(command, 200)).Msg("Blocked dangerous workdir")
 			return failure(refusal, -1, "blocked")
 		}
+		if refusal := missingWorkdir(lease, req.workdir); refusal != "" {
+			return failure(refusal, 126, "error")
+		}
 	}
-	if lease.Backend.Remote || lease.Backend.Container {
+	if !local {
 		return ""
 	}
 	if refusal := detect.SelfRepo(cfg, r.host, call.SessionID, command, cwd); refusal != "" {
@@ -69,15 +88,66 @@ func (r *registrant) guards(ctx context.Context, call *tools.Call, lease *termin
 	return ""
 }
 
-// script returns a reader that fetches script content via the backend, returning false on error or binary NUL bytes.
-func script(ctx context.Context, lease *terminal.Lease, cwd string) func(path string) (string, bool) {
+// missingWorkdir refuses a working folder the model named that cannot be entered on this computer. It is never swapped for a parent,
+// because a typo would then run a command like `rm -f ./*` one level up; only a folder the session inherited falls back. Sandboxes refuse
+// it themselves when their command starts.
+func missingWorkdir(lease *terminal.Lease, workdir string) string {
+	checker, ok := lease.Env.(interface {
+		Enterable(cwd string) (string, bool, bool)
+	})
+	if !ok {
+		return ""
+	}
+	if _, moved, checked := checker.Enterable(workdir); !checked || !moved {
+		return ""
+	}
+	return "workdir " + workdir + " does not exist or is not accessible, so the command did not run. Create it first or pass an existing " +
+		"directory."
+}
+
+// script returns a reader of the scripts a command executes, for the lifecycle guard. A command on this computer reads the file directly;
+// otherwise, or when the file is not a regular file here, the read goes through the backend, bounded at the source so an oversized file
+// never crosses the connection (one byte over the budget is enough for the guard to fail closed). Binary content is no script, so it
+// yields false.
+func script(ctx context.Context, lease *terminal.Lease, cwd string, local bool) func(path string) (string, bool) {
 	return func(path string) (string, bool) {
+		if local {
+			if text, ok, read := hostScript(cwd, path); read {
+				return text, ok
+			}
+		}
 		res, err := lease.Env.Execute(ctx, fmt.Sprintf("head -c %d < %s", scriptBytes+1, strs.Quote(path)), terminal.Exec{Cwd: cwd})
 		if err != nil || res == nil || res.Code != 0 || strings.Contains(res.Output, "\x00") {
 			return "", false
 		}
 		return res.Output, true
 	}
+}
+
+// hostScript reads a script on this computer, relative paths resolved against cwd. read is false when path is not a regular file within
+// the budget here, so the caller reads through the backend instead.
+func hostScript(cwd, path string) (text string, ok, read bool) {
+	file := fsx.ExpandHome(path)
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(cwd, file)
+	}
+	info, err := os.Stat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > scriptBytes {
+		return "", false, false
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", false, false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, scriptBytes+1))
+	if err != nil || len(data) > scriptBytes {
+		return "", false, false
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", false, true
+	}
+	return strings.ToValidUTF8(string(data), "\ufffd"), true, true
 }
 
 // approve checks command approval policy and returns (refusalJSON, approvalNote).

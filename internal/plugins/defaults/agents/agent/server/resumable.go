@@ -1115,7 +1115,7 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 	c.publish(c.event("spawn_requested"))
 	a.hooks.Fire(ctx, b.cfg, hooks.SubagentStarted{Parent: hooks.Optional(parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,
 		ParentAgent: hooks.Optional(parentID), ChildSession: hooks.Optional(session), ChildAgent: record.ID, Role: role, Goal: c.goal,
-		DataUse: hooks.TurnOf(ctx).DataUse})
+		Index: c.index, Count: c.count, Delegation: c.delegation, DataUse: hooks.TurnOf(ctx).DataUse})
 	return c, nil
 }
 

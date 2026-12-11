@@ -36,6 +36,10 @@ const (
 	McpServiceRemoveProcedure = "/icebath.plugins.mcp.v1.McpService/Remove"
 	// McpServiceEnableProcedure is the procedure name of the McpService's Enable RPC.
 	McpServiceEnableProcedure = "/icebath.plugins.mcp.v1.McpService/Enable"
+	// McpServiceGetProcedure is the procedure name of the McpService's Get RPC.
+	McpServiceGetProcedure = "/icebath.plugins.mcp.v1.McpService/Get"
+	// McpServiceLogoutProcedure is the procedure name of the McpService's Logout RPC.
+	McpServiceLogoutProcedure = "/icebath.plugins.mcp.v1.McpService/Logout"
 	// McpServiceProbeProcedure is the procedure name of the McpService's Probe RPC.
 	McpServiceProbeProcedure = "/icebath.plugins.mcp.v1.McpService/Probe"
 	// McpServiceSetFilterProcedure is the procedure name of the McpService's SetFilter RPC.
@@ -46,6 +50,8 @@ const (
 	McpServiceHasValueProcedure = "/icebath.plugins.mcp.v1.McpService/HasValue"
 	// McpServiceSaveBearerProcedure is the procedure name of the McpService's SaveBearer RPC.
 	McpServiceSaveBearerProcedure = "/icebath.plugins.mcp.v1.McpService/SaveBearer"
+	// McpServiceSaveKeyProcedure is the procedure name of the McpService's SaveKey RPC.
+	McpServiceSaveKeyProcedure = "/icebath.plugins.mcp.v1.McpService/SaveKey"
 	// McpServiceInstallConfigProcedure is the procedure name of the McpService's InstallConfig RPC.
 	McpServiceInstallConfigProcedure = "/icebath.plugins.mcp.v1.McpService/InstallConfig"
 	// McpServiceGitInstallProcedure is the procedure name of the McpService's GitInstall RPC.
@@ -66,6 +72,8 @@ const (
 	McpServiceWakeProcedure = "/icebath.plugins.mcp.v1.McpService/Wake"
 	// McpServiceRetryProcedure is the procedure name of the McpService's Retry RPC.
 	McpServiceRetryProcedure = "/icebath.plugins.mcp.v1.McpService/Retry"
+	// McpServiceSnapshotProcedure is the procedure name of the McpService's Snapshot RPC.
+	McpServiceSnapshotProcedure = "/icebath.plugins.mcp.v1.McpService/Snapshot"
 	// McpServiceCallToolProcedure is the procedure name of the McpService's CallTool RPC.
 	McpServiceCallToolProcedure = "/icebath.plugins.mcp.v1.McpService/CallTool"
 	// McpServiceServeToolsProcedure is the procedure name of the McpService's ServeTools RPC.
@@ -121,6 +129,20 @@ var (
 			Procedure:  McpServiceEnableProcedure,
 		}
 	})
+	mcpServiceGetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Get"),
+			Procedure:  McpServiceGetProcedure,
+		}
+	})
+	mcpServiceLogoutSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Logout"),
+			Procedure:  McpServiceLogoutProcedure,
+		}
+	})
 	mcpServiceProbeSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -154,6 +176,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SaveBearer"),
 			Procedure:  McpServiceSaveBearerProcedure,
+		}
+	})
+	mcpServiceSaveKeySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("SaveKey"),
+			Procedure:  McpServiceSaveKeyProcedure,
 		}
 	})
 	mcpServiceInstallConfigSpec = sync.OnceValue(func() connect.Spec {
@@ -226,6 +255,13 @@ var (
 			Procedure:  McpServiceRetryProcedure,
 		}
 	})
+	mcpServiceSnapshotSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_mcp_v1_mcp_proto.Services().ByName("McpService").Methods().ByName("Snapshot"),
+			Procedure:  McpServiceSnapshotProcedure,
+		}
+	})
 	mcpServiceCallToolSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -275,6 +311,10 @@ type McpServiceClient interface {
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	Enable(context.Context, *v1.EnableRequest) (*v1.EnableResponse, error)
+	// Returns one configured server, optionally connecting to list its tools.
+	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
+	// Clears the saved OAuth sign-in of one server or of every server, keeping their settings.
+	Logout(context.Context, *v1.LogoutRequest) (*v1.LogoutResponse, error)
 	// Performs a one-shot connection to list available tools, prompts, and resources.
 	Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error)
 	// Updates the tool include/exclude filter for a server.
@@ -285,6 +325,9 @@ type McpServiceClient interface {
 	HasValue(context.Context, *v1.HasValueRequest) (*v1.HasValueResponse, error)
 	// Stores a bearer token for a server and returns its header configuration.
 	SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error)
+	// Stores an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
+	// local one.
+	SaveKey(context.Context, *v1.SaveKeyRequest) (*v1.SaveKeyResponse, error)
 	// Generates default settings JSON for installing a catalog entry.
 	InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error)
 	// Clones and bootstraps a source-installed catalog entry.
@@ -302,8 +345,10 @@ type McpServiceClient interface {
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
 	// Re-evaluates a pending connection operation immediately.
 	Wake(context.Context, *v1.WakeRequest) (*v1.WakeResponse, error)
-	// Retries failed or pending targets in a connection operation.
+	// Retries failed targets in a connection operation, the card's Try again.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
+	// Returns the current snapshot of one open connection operation.
+	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.Operation, error)
 	// Executes an agent tool when icebath acts as an MCP server.
 	CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error)
 	// Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
@@ -374,6 +419,10 @@ type McpServiceHandler interface {
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	Enable(context.Context, *v1.EnableRequest) (*v1.EnableResponse, error)
+	// Returns one configured server, optionally connecting to list its tools.
+	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
+	// Clears the saved OAuth sign-in of one server or of every server, keeping their settings.
+	Logout(context.Context, *v1.LogoutRequest) (*v1.LogoutResponse, error)
 	// Performs a one-shot connection to list available tools, prompts, and resources.
 	Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error)
 	// Updates the tool include/exclude filter for a server.
@@ -384,6 +433,9 @@ type McpServiceHandler interface {
 	HasValue(context.Context, *v1.HasValueRequest) (*v1.HasValueResponse, error)
 	// Stores a bearer token for a server and returns its header configuration.
 	SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error)
+	// Stores an API key for a server and points its settings at it: a bearer header for a remote server, an environment variable for a
+	// local one.
+	SaveKey(context.Context, *v1.SaveKeyRequest) (*v1.SaveKeyResponse, error)
 	// Generates default settings JSON for installing a catalog entry.
 	InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error)
 	// Clones and bootstraps a source-installed catalog entry.
@@ -401,8 +453,10 @@ type McpServiceHandler interface {
 	Respond(context.Context, *v1.RespondRequest) (*v1.RespondResponse, error)
 	// Re-evaluates a pending connection operation immediately.
 	Wake(context.Context, *v1.WakeRequest) (*v1.WakeResponse, error)
-	// Retries failed or pending targets in a connection operation.
+	// Retries failed targets in a connection operation, the card's Try again.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
+	// Returns the current snapshot of one open connection operation.
+	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.Operation, error)
 	// Executes an agent tool when icebath acts as an MCP server.
 	CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error)
 	// Lists tools exposed by icebath over MCP, including messaging bridge tools and optional agent tools.
@@ -426,11 +480,14 @@ func RegisterMcpServiceHandler(server *connect.Server, svc McpServiceHandler) {
 		connect.Method{Spec: mcpServiceCheckSpec(), Handler: adapter.check},
 		connect.Method{Spec: mcpServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: mcpServiceEnableSpec(), Handler: adapter.enable},
+		connect.Method{Spec: mcpServiceGetSpec(), Handler: adapter.get},
+		connect.Method{Spec: mcpServiceLogoutSpec(), Handler: adapter.logout},
 		connect.Method{Spec: mcpServiceProbeSpec(), Handler: adapter.probe},
 		connect.Method{Spec: mcpServiceSetFilterSpec(), Handler: adapter.setFilter},
 		connect.Method{Spec: mcpServiceSetValueSpec(), Handler: adapter.setValue},
 		connect.Method{Spec: mcpServiceHasValueSpec(), Handler: adapter.hasValue},
 		connect.Method{Spec: mcpServiceSaveBearerSpec(), Handler: adapter.saveBearer},
+		connect.Method{Spec: mcpServiceSaveKeySpec(), Handler: adapter.saveKey},
 		connect.Method{Spec: mcpServiceInstallConfigSpec(), Handler: adapter.installConfig},
 		connect.Method{Spec: mcpServiceGitInstallSpec(), Handler: adapter.gitInstall},
 		connect.Method{Spec: mcpServiceLoginSpec(), Handler: adapter.login},
@@ -441,6 +498,7 @@ func RegisterMcpServiceHandler(server *connect.Server, svc McpServiceHandler) {
 		connect.Method{Spec: mcpServiceRespondSpec(), Handler: adapter.respond},
 		connect.Method{Spec: mcpServiceWakeSpec(), Handler: adapter.wake},
 		connect.Method{Spec: mcpServiceRetrySpec(), Handler: adapter.retry},
+		connect.Method{Spec: mcpServiceSnapshotSpec(), Handler: adapter.snapshot},
 		connect.Method{Spec: mcpServiceCallToolSpec(), Handler: adapter.callTool},
 		connect.Method{Spec: mcpServiceServeToolsSpec(), Handler: adapter.serveTools},
 		connect.Method{Spec: mcpServiceBridgeSpec(), Handler: adapter.bridge},
@@ -506,6 +564,14 @@ func (UnimplementedMcpServiceHandler) Enable(context.Context, *v1.EnableRequest)
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Enable is not implemented")
 }
 
+func (UnimplementedMcpServiceHandler) Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Get is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) Logout(context.Context, *v1.LogoutRequest) (*v1.LogoutResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Logout is not implemented")
+}
+
 func (UnimplementedMcpServiceHandler) Probe(context.Context, *v1.ProbeRequest) (*v1.ProbeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Probe is not implemented")
 }
@@ -524,6 +590,10 @@ func (UnimplementedMcpServiceHandler) HasValue(context.Context, *v1.HasValueRequ
 
 func (UnimplementedMcpServiceHandler) SaveBearer(context.Context, *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.SaveBearer is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) SaveKey(context.Context, *v1.SaveKeyRequest) (*v1.SaveKeyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.SaveKey is not implemented")
 }
 
 func (UnimplementedMcpServiceHandler) InstallConfig(context.Context, *v1.InstallConfigRequest) (*v1.InstallConfigResponse, error) {
@@ -564,6 +634,10 @@ func (UnimplementedMcpServiceHandler) Wake(context.Context, *v1.WakeRequest) (*v
 
 func (UnimplementedMcpServiceHandler) Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Retry is not implemented")
+}
+
+func (UnimplementedMcpServiceHandler) Snapshot(context.Context, *v1.SnapshotRequest) (*v1.Operation, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.mcp.v1.McpService.Snapshot is not implemented")
 }
 
 func (UnimplementedMcpServiceHandler) CallTool(context.Context, *v1.CallToolRequest) (*v1.CallToolResponse, error) {
@@ -638,6 +712,22 @@ func (c *mcpServiceClient) Enable(ctx context.Context, req *v1.EnableRequest) (*
 	return &res, nil
 }
 
+func (c *mcpServiceClient) Get(ctx context.Context, req *v1.GetRequest) (*v1.GetResponse, error) {
+	var res v1.GetResponse
+	if err := c.client.CallUnary(ctx, mcpServiceGetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServiceClient) Logout(ctx context.Context, req *v1.LogoutRequest) (*v1.LogoutResponse, error) {
+	var res v1.LogoutResponse
+	if err := c.client.CallUnary(ctx, mcpServiceLogoutSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *mcpServiceClient) Probe(ctx context.Context, req *v1.ProbeRequest) (*v1.ProbeResponse, error) {
 	var res v1.ProbeResponse
 	if err := c.client.CallUnary(ctx, mcpServiceProbeSpec(), req, &res); err != nil {
@@ -673,6 +763,14 @@ func (c *mcpServiceClient) HasValue(ctx context.Context, req *v1.HasValueRequest
 func (c *mcpServiceClient) SaveBearer(ctx context.Context, req *v1.SaveBearerRequest) (*v1.SaveBearerResponse, error) {
 	var res v1.SaveBearerResponse
 	if err := c.client.CallUnary(ctx, mcpServiceSaveBearerSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServiceClient) SaveKey(ctx context.Context, req *v1.SaveKeyRequest) (*v1.SaveKeyResponse, error) {
+	var res v1.SaveKeyResponse
+	if err := c.client.CallUnary(ctx, mcpServiceSaveKeySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -753,6 +851,14 @@ func (c *mcpServiceClient) Wake(ctx context.Context, req *v1.WakeRequest) (*v1.W
 func (c *mcpServiceClient) Retry(ctx context.Context, req *v1.RetryRequest) (*v1.RetryResponse, error) {
 	var res v1.RetryResponse
 	if err := c.client.CallUnary(ctx, mcpServiceRetrySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServiceClient) Snapshot(ctx context.Context, req *v1.SnapshotRequest) (*v1.Operation, error) {
+	var res v1.Operation
+	if err := c.client.CallUnary(ctx, mcpServiceSnapshotSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -872,6 +978,30 @@ func (h mcpServiceHandler) enable(ctx context.Context, _ connect.Spec, stream co
 	return stream.Send(res)
 }
 
+func (h mcpServiceHandler) get(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Get(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServiceHandler) logout(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LogoutRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Logout(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h mcpServiceHandler) probe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.ProbeRequest
 	if err := stream.Receive(&req); err != nil {
@@ -926,6 +1056,18 @@ func (h mcpServiceHandler) saveBearer(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.SaveBearer(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServiceHandler) saveKey(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SaveKeyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SaveKey(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1038,6 +1180,18 @@ func (h mcpServiceHandler) retry(ctx context.Context, _ connect.Spec, stream con
 		return err
 	}
 	res, err := h.svc.Retry(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServiceHandler) snapshot(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SnapshotRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Snapshot(ctx, &req)
 	if err != nil {
 		return err
 	}

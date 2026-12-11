@@ -481,7 +481,7 @@ func or(m map[string]any, k string, def any) any {
 }
 
 // sayReport prints the formatted health report summary, identity details, and individual checks.
-func sayReport(say Say, r map[string]any, identity map[string]any) {
+func sayReport(say Say, r map[string]any, identity, environment map[string]any) {
 	platform, reported, overall := system(show(or(r, "platform", ""))), or(r, "driver_version", ""), show(or(r, "overall", ""))
 	cli := ""
 	if v := identity["cli_version"]; config.Truthy(v) {
@@ -503,6 +503,7 @@ func sayReport(say Say, r map[string]any, identity map[string]any) {
 		say("  CLI version: "+cli, Dim)
 		say("  Health report version: "+rv, Dim)
 	}
+	sayEnvironment(say, environment)
 	if identity["version_mismatch"] == true {
 		say(fmt.Sprintf("  Version mismatch: health report reports %s, CLI reports %s.", show(reported), cli), Warn)
 		say("    Trust the CLI version; on Windows the health report can report a cached version.", Dim)
@@ -551,11 +552,35 @@ type Unhealthy struct {
 
 func (e *Unhealthy) Error() string { return e.Text }
 
+// environment describes where the health checks ran when the driver sees a Wayland display on Linux. The checks run inside the icebath
+// server with the driver's own environment, the same one computer use sessions use, which can differ from the shell a client runs in.
+func (d *Driver) environment(cfg *config.Config, r map[string]any) map[string]any {
+	env := d.Env(cfg)
+	if r["platform"] != "linux" || env["WAYLAND_DISPLAY"] == "" {
+		return nil
+	}
+	return map[string]any{"scope": "server_process", "sessions_share_environment": true, "wayland_display": env["WAYLAND_DISPLAY"],
+		"display": strs.Nullable(env["DISPLAY"]), "native_wayland": env[waylandVar] == "1"}
+}
+
+// sayEnvironment prints where the health checks ran.
+func sayEnvironment(say Say, environment map[string]any) {
+	if environment == nil {
+		return
+	}
+	say("  Environment: the icebath server, which computer use sessions also use, not the shell this command ran from.", Dim)
+	line := "  Wayland display: " + show(environment["wayland_display"])
+	if display := environment["display"]; display != nil {
+		line += ", X11 display: " + show(display)
+	}
+	if environment["native_wayland"] == true {
+		line += ", connecting to Wayland directly"
+	}
+	say(line, Dim)
+}
+
 // Health runs driver health checks (or fallback probes) and augments them with display, TCC, and service checks.
 func (d *Driver) Health(ctx context.Context, cfg *config.Config, include, skip []string) (map[string]any, map[string]any, error) {
-	if err := Unknown(cfg); err != nil {
-		return nil, nil, &Unhealthy{Text: err.Error()}
-	}
 	binary, err := d.Command(cfg, "")
 	if err != nil {
 		return nil, nil, err
@@ -623,10 +648,14 @@ func (d *Driver) Doctor(ctx context.Context, cfg *config.Config, say Say, out io
 	if err != nil {
 		return 0, err
 	}
+	environment := d.environment(cfg, r)
 	if asJSON {
-		payload := map[string]any{"icebath_identity": identity}
-		for k, v := range r {
-			payload[k] = v
+		// The driver's report keys stay as they are, and icebath's own keys are added on top.
+		payload := map[string]any{}
+		maps.Copy(payload, r)
+		payload["icebath_identity"] = identity
+		if environment != nil {
+			payload["icebath_environment"] = environment
 		}
 		text, err := json.MarshalIndent(payload, "", "  ")
 		if err != nil {
@@ -634,7 +663,7 @@ func (d *Driver) Doctor(ctx context.Context, cfg *config.Config, say Say, out io
 		}
 		fmt.Fprintln(out, string(text))
 	} else {
-		sayReport(say, r, identity)
+		sayReport(say, r, identity, environment)
 	}
 	if r["overall"] == "ok" {
 		return 0, nil

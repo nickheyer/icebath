@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package icebath.plugins.messaging.v1;
+
+// Sends messages to connected chat apps from outside a chat, such as a script, a scheduled job or another client.
+service MessagingService {
+  // Sends a message to a target. Files go along as MEDIA:/absolute/path lines in the message.
+  rpc Send(SendRequest) returns (SendResponse);
+  // Lists the destinations a message can be sent to, across connected chat apps.
+  rpc Targets(TargetsRequest) returns (TargetsResponse);
+  // Adds or removes an emoji reaction on a message in a chat.
+  rpc React(ReactRequest) returns (ReactResponse);
+}
+
+message SendRequest {
+  // Target profile name, whose chat apps send; defaults to the terminal's active profile if empty.
+  string profile = 1;
+  // Destination: "platform" for its home chat, "platform:#channel-name", "platform:chat_id" or "platform:chat_id:thread_id".
+  string target = 2;
+  // Message text in Markdown.
+  string message = 3;
+  // Optional first line put above the message, such as an alert title.
+  string subject = 4;
+  // WhatsApp participants to mention natively, as phone numbers or participant IDs. Other chat apps refuse mentions.
+  repeated string mentions = 5;
+}
+
+message SendResponse {
+  // Resolved destination as a target string.
+  string target = 1;
+  // Message ID the chat app returned, or empty when it returned none.
+  string message_id = 2;
+  // True when the target was the chat app's home chat.
+  bool home = 3;
+  // Chat ID the message went to.
+  string chat_id = 4;
+  // True when other sessions on the same chat were told about the message.
+  bool mirrored = 5;
+  // Attachments that were not sent, one sentence each naming the file and why. The text still went out.
+  repeated string dropped = 6;
+}
+
+message TargetsRequest {
+  string profile = 1;
+  // Chat app name to list, such as "telegram", or empty for every connected app.
+  string platform = 2;
+}
+
+// One destination a message can be sent to.
+message Target {
+  // Address to put in SendRequest.target.
+  string target = 1;
+  // Chat app name and title.
+  string platform = 2;
+  string platform_title = 3;
+  // Chat name, kind (such as "group" or "dm") and topic when the app reports them.
+  string name = 4;
+  string kind = 5;
+  string topic = 6;
+  // True for the chat app's home chat.
+  bool home = 7;
+}
+
+message TargetsResponse {
+  repeated Target targets = 1;
+  // Chat apps set up for the profile, including ones with no discovered chats yet.
+  repeated string platforms = 2;
+}
+
+message ReactRequest {
+  string profile = 1;
+  // Chat holding the message, as a target string.
+  string target = 2;
+  // Message to react to; defaults to the latest message from a person in that chat.
+  string message_id = 3;
+  // Emoji, or for Slack and Mattermost the emoji name such as "thumbsup".
+  string emoji = 4;
+  // True removes the reaction instead of adding it.
+  bool remove = 5;
+}
+
+message ReactResponse {
+  string target = 1;
+  // Message the reaction was put on or taken from.
+  string message_id = 2;
+}

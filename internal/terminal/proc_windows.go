@@ -147,6 +147,10 @@ func forceKillTree(p *HostProc) { killTree(p) }
 
 func linkCount(os.FileInfo) uint64 { return 1 }
 
+// lockedDir reports false: Windows has no owner-only directory lock the idle prune could be stuck behind, and a refused delete there is
+// usually a handle another process still holds, which the next prune retries.
+func lockedDir(os.FileInfo) bool { return false }
+
 // Searchable reports whether path can be opened as a directory.
 func Searchable(path string) bool {
 	f, err := os.Open(path)

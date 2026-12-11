@@ -36,6 +36,10 @@ const (
 	AgentServiceShutProcedure = "/icebath.plugins.agent.v1.AgentService/Shut"
 	// AgentServiceEndProcedure is the procedure name of the AgentService's End RPC.
 	AgentServiceEndProcedure = "/icebath.plugins.agent.v1.AgentService/End"
+	// AgentServiceRenewProcedure is the procedure name of the AgentService's Renew RPC.
+	AgentServiceRenewProcedure = "/icebath.plugins.agent.v1.AgentService/Renew"
+	// AgentServiceLeaveProcedure is the procedure name of the AgentService's Leave RPC.
+	AgentServiceLeaveProcedure = "/icebath.plugins.agent.v1.AgentService/Leave"
 	// AgentServiceEditProcedure is the procedure name of the AgentService's Edit RPC.
 	AgentServiceEditProcedure = "/icebath.plugins.agent.v1.AgentService/Edit"
 	// AgentServiceApproveProcedure is the procedure name of the AgentService's Approve RPC.
@@ -102,6 +106,9 @@ const (
 	AgentServiceRemoveSubgoalProcedure = "/icebath.plugins.agent.v1.AgentService/RemoveSubgoal"
 	// AgentServiceClearSubgoalsProcedure is the procedure name of the AgentService's ClearSubgoals RPC.
 	AgentServiceClearSubgoalsProcedure = "/icebath.plugins.agent.v1.AgentService/ClearSubgoals"
+	// AgentServiceCheckFallbacksProcedure is the procedure name of the AgentService's CheckFallbacks
+	// RPC.
+	AgentServiceCheckFallbacksProcedure = "/icebath.plugins.agent.v1.AgentService/CheckFallbacks"
 	// AgentServiceAddGateProcedure is the procedure name of the AgentService's AddGate RPC.
 	AgentServiceAddGateProcedure = "/icebath.plugins.agent.v1.AgentService/AddGate"
 	// AgentServiceRemoveGateProcedure is the procedure name of the AgentService's RemoveGate RPC.
@@ -130,6 +137,56 @@ const (
 	AgentServiceContextViewProcedure = "/icebath.plugins.agent.v1.AgentService/ContextView"
 	// AgentServiceWorktreesProcedure is the procedure name of the AgentService's Worktrees RPC.
 	AgentServiceWorktreesProcedure = "/icebath.plugins.agent.v1.AgentService/Worktrees"
+	// AgentServiceAttachProcedure is the procedure name of the AgentService's Attach RPC.
+	AgentServiceAttachProcedure = "/icebath.plugins.agent.v1.AgentService/Attach"
+	// AgentServiceDetachProcedure is the procedure name of the AgentService's Detach RPC.
+	AgentServiceDetachProcedure = "/icebath.plugins.agent.v1.AgentService/Detach"
+	// AgentServiceAttachedProcedure is the procedure name of the AgentService's Attached RPC.
+	AgentServiceAttachedProcedure = "/icebath.plugins.agent.v1.AgentService/Attached"
+	// AgentServiceDetectDropProcedure is the procedure name of the AgentService's DetectDrop RPC.
+	AgentServiceDetectDropProcedure = "/icebath.plugins.agent.v1.AgentService/DetectDrop"
+	// AgentServiceReactProcedure is the procedure name of the AgentService's React RPC.
+	AgentServiceReactProcedure = "/icebath.plugins.agent.v1.AgentService/React"
+	// AgentServiceRedirectProcedure is the procedure name of the AgentService's Redirect RPC.
+	AgentServiceRedirectProcedure = "/icebath.plugins.agent.v1.AgentService/Redirect"
+	// AgentServiceResizeProcedure is the procedure name of the AgentService's Resize RPC.
+	AgentServiceResizeProcedure = "/icebath.plugins.agent.v1.AgentService/Resize"
+	// AgentServiceEventsProcedure is the procedure name of the AgentService's Events RPC.
+	AgentServiceEventsProcedure = "/icebath.plugins.agent.v1.AgentService/Events"
+	// AgentServiceEventStatsProcedure is the procedure name of the AgentService's EventStats RPC.
+	AgentServiceEventStatsProcedure = "/icebath.plugins.agent.v1.AgentService/EventStats"
+	// AgentServiceControlsProcedure is the procedure name of the AgentService's Controls RPC.
+	AgentServiceControlsProcedure = "/icebath.plugins.agent.v1.AgentService/Controls"
+	// AgentServiceControlProcedure is the procedure name of the AgentService's Control RPC.
+	AgentServiceControlProcedure = "/icebath.plugins.agent.v1.AgentService/Control"
+	// AgentServiceAcknowledgeProcedure is the procedure name of the AgentService's Acknowledge RPC.
+	AgentServiceAcknowledgeProcedure = "/icebath.plugins.agent.v1.AgentService/Acknowledge"
+	// AgentServiceRosterProcedure is the procedure name of the AgentService's Roster RPC.
+	AgentServiceRosterProcedure = "/icebath.plugins.agent.v1.AgentService/Roster"
+	// AgentServiceCommandProcedure is the procedure name of the AgentService's Command RPC.
+	AgentServiceCommandProcedure = "/icebath.plugins.agent.v1.AgentService/Command"
+	// AgentServiceInjectProcedure is the procedure name of the AgentService's Inject RPC.
+	AgentServiceInjectProcedure = "/icebath.plugins.agent.v1.AgentService/Inject"
+	// AgentServiceMethodsProcedure is the procedure name of the AgentService's Methods RPC.
+	AgentServiceMethodsProcedure = "/icebath.plugins.agent.v1.AgentService/Methods"
+	// AgentServiceCallProcedure is the procedure name of the AgentService's Call RPC.
+	AgentServiceCallProcedure = "/icebath.plugins.agent.v1.AgentService/Call"
+	// AgentServiceChangesProcedure is the procedure name of the AgentService's Changes RPC.
+	AgentServiceChangesProcedure = "/icebath.plugins.agent.v1.AgentService/Changes"
+	// AgentServiceTodosProcedure is the procedure name of the AgentService's Todos RPC.
+	AgentServiceTodosProcedure = "/icebath.plugins.agent.v1.AgentService/Todos"
+	// AgentServiceBatteryProcedure is the procedure name of the AgentService's Battery RPC.
+	AgentServiceBatteryProcedure = "/icebath.plugins.agent.v1.AgentService/Battery"
+	// AgentServiceReloadEnvProcedure is the procedure name of the AgentService's ReloadEnv RPC.
+	AgentServiceReloadEnvProcedure = "/icebath.plugins.agent.v1.AgentService/ReloadEnv"
+	// AgentServiceSetEditsProcedure is the procedure name of the AgentService's SetEdits RPC.
+	AgentServiceSetEditsProcedure = "/icebath.plugins.agent.v1.AgentService/SetEdits"
+	// AgentServiceWorkdirProcedure is the procedure name of the AgentService's Workdir RPC.
+	AgentServiceWorkdirProcedure = "/icebath.plugins.agent.v1.AgentService/Workdir"
+	// AgentServiceBtwProcedure is the procedure name of the AgentService's Btw RPC.
+	AgentServiceBtwProcedure = "/icebath.plugins.agent.v1.AgentService/Btw"
+	// AgentServiceBackgroundProcedure is the procedure name of the AgentService's Background RPC.
+	AgentServiceBackgroundProcedure = "/icebath.plugins.agent.v1.AgentService/Background"
 )
 
 var (
@@ -173,6 +230,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("End"),
 			Procedure:  AgentServiceEndProcedure,
+		}
+	})
+	agentServiceRenewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Renew"),
+			Procedure:  AgentServiceRenewProcedure,
+		}
+	})
+	agentServiceLeaveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Leave"),
+			Procedure:  AgentServiceLeaveProcedure,
 		}
 	})
 	agentServiceEditSpec = sync.OnceValue(func() connect.Spec {
@@ -406,6 +477,13 @@ var (
 			Procedure:  AgentServiceClearSubgoalsProcedure,
 		}
 	})
+	agentServiceCheckFallbacksSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("CheckFallbacks"),
+			Procedure:  AgentServiceCheckFallbacksProcedure,
+		}
+	})
 	agentServiceAddGateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -504,6 +582,181 @@ var (
 			Procedure:  AgentServiceWorktreesProcedure,
 		}
 	})
+	agentServiceAttachSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Attach"),
+			Procedure:  AgentServiceAttachProcedure,
+		}
+	})
+	agentServiceDetachSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Detach"),
+			Procedure:  AgentServiceDetachProcedure,
+		}
+	})
+	agentServiceAttachedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Attached"),
+			Procedure:  AgentServiceAttachedProcedure,
+		}
+	})
+	agentServiceDetectDropSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("DetectDrop"),
+			Procedure:  AgentServiceDetectDropProcedure,
+		}
+	})
+	agentServiceReactSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("React"),
+			Procedure:  AgentServiceReactProcedure,
+		}
+	})
+	agentServiceRedirectSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Redirect"),
+			Procedure:  AgentServiceRedirectProcedure,
+		}
+	})
+	agentServiceResizeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Resize"),
+			Procedure:  AgentServiceResizeProcedure,
+		}
+	})
+	agentServiceEventsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Events"),
+			Procedure:  AgentServiceEventsProcedure,
+		}
+	})
+	agentServiceEventStatsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("EventStats"),
+			Procedure:  AgentServiceEventStatsProcedure,
+		}
+	})
+	agentServiceControlsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Controls"),
+			Procedure:  AgentServiceControlsProcedure,
+		}
+	})
+	agentServiceControlSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Control"),
+			Procedure:  AgentServiceControlProcedure,
+		}
+	})
+	agentServiceAcknowledgeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Acknowledge"),
+			Procedure:  AgentServiceAcknowledgeProcedure,
+		}
+	})
+	agentServiceRosterSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Roster"),
+			Procedure:  AgentServiceRosterProcedure,
+		}
+	})
+	agentServiceCommandSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Command"),
+			Procedure:  AgentServiceCommandProcedure,
+		}
+	})
+	agentServiceInjectSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Inject"),
+			Procedure:  AgentServiceInjectProcedure,
+		}
+	})
+	agentServiceMethodsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Methods"),
+			Procedure:  AgentServiceMethodsProcedure,
+		}
+	})
+	agentServiceCallSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Call"),
+			Procedure:  AgentServiceCallProcedure,
+		}
+	})
+	agentServiceChangesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Changes"),
+			Procedure:  AgentServiceChangesProcedure,
+		}
+	})
+	agentServiceTodosSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Todos"),
+			Procedure:  AgentServiceTodosProcedure,
+		}
+	})
+	agentServiceBatterySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Battery"),
+			Procedure:  AgentServiceBatteryProcedure,
+		}
+	})
+	agentServiceReloadEnvSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("ReloadEnv"),
+			Procedure:  AgentServiceReloadEnvProcedure,
+		}
+	})
+	agentServiceSetEditsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetEdits"),
+			Procedure:  AgentServiceSetEditsProcedure,
+		}
+	})
+	agentServiceWorkdirSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Workdir"),
+			Procedure:  AgentServiceWorkdirProcedure,
+		}
+	})
+	agentServiceBtwSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Btw"),
+			Procedure:  AgentServiceBtwProcedure,
+		}
+	})
+	agentServiceBackgroundSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_agent_v1_agent_proto.Services().ByName("AgentService").Methods().ByName("Background"),
+			Procedure:  AgentServiceBackgroundProcedure,
+		}
+	})
 )
 
 // AgentServiceClient is a client for the icebath.plugins.agent.v1.AgentService service.
@@ -517,6 +770,12 @@ type AgentServiceClient interface {
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
 	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
+	// Ends a session and starts the one that replaces it, in the same folder and with the profile's settings, as /new does. Clients
+	// watching the ended session receive the new session ID before their stream closes.
+	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
+	// Tells the server a client is done with a session: the session is ended when no other client watches it and nothing in it is
+	// running or waiting. A later message to the session opens it again.
+	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
 	// Rewinds a user message and all subsequent messages, then submits replacement text.
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
 	// Grants an approval prompt once, for the session, or permanently.
@@ -581,6 +840,9 @@ type AgentServiceClient interface {
 	AddSubgoal(context.Context, *v1.AddSubgoalRequest) (*v1.AddSubgoalResponse, error)
 	RemoveSubgoal(context.Context, *v1.RemoveSubgoalRequest) (*v1.RemoveSubgoalResponse, error)
 	ClearSubgoals(context.Context, *v1.ClearSubgoalsRequest) (*v1.ClearSubgoalsResponse, error)
+	// Checks every fallback model of a profile: whether it resolves and has a credential, and with live, whether it answers as the
+	// model it names.
+	CheckFallbacks(context.Context, *v1.CheckFallbacksRequest) (*v1.CheckFallbacksResponse, error)
 	// Adds, removes, or clears shell command verification gates on a session's standing goal.
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
@@ -607,6 +869,58 @@ type AgentServiceClient interface {
 	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
 	// Lists Git worktrees used by the session and its subagents.
 	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
+	// Stages an image, PDF pages, or a file on the server so the session's next message carries it.
+	Attach(context.Context, *v1.AttachRequest) (*v1.AttachResponse, error)
+	// Removes one staged attachment, or all of them, before the message is sent.
+	Detach(context.Context, *v1.DetachRequest) (*v1.DetachResponse, error)
+	// Lists the attachments staged for the session's next message.
+	Attached(context.Context, *v1.AttachedRequest) (*v1.AttachedResponse, error)
+	// Recognizes file paths dropped at the start of typed text and stages the images among them.
+	DetectDrop(context.Context, *v1.DetectDropRequest) (*v1.DetectDropResponse, error)
+	// Sets or clears one author's emoji reaction on a session message.
+	React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error)
+	// Corrects the running reply in one step: restarts the active model call with the correction, or queues it when the reply cannot take it yet.
+	Redirect(context.Context, *v1.RedirectRequest) (*v1.RedirectResponse, error)
+	// Records the watching terminal's size so commands run for the session format their output for it.
+	Resize(context.Context, *v1.ResizeRequest) (*v1.ResizeResponse, error)
+	// Returns session events after a sequence cursor together with the prompts still waiting for an answer.
+	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
+	// Reports occupancy and limits of the event replay buffers.
+	EventStats(context.Context, *v1.EventStatsRequest) (*v1.EventStatsResponse, error)
+	// Returns the session's goal and automations as one revisioned snapshot.
+	Controls(context.Context, *v1.ControlsRequest) (*v1.ControlsResponse, error)
+	// Applies one control action to the session and returns the resulting snapshot.
+	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
+	// Confirms that a client received a prompt and reports whether it is still waiting for an answer.
+	Acknowledge(context.Context, *v1.AcknowledgeRequest) (*v1.AcknowledgeResponse, error)
+	// Lists the profile's sessions that still have subagents or background commands running, whether or not a client has them open.
+	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
+	// Runs one registered slash command for a session and returns what it said instead of posting it to the session.
+	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt.
+	Inject(context.Context, *v1.InjectRequest) (*v1.InjectResponse, error)
+	// Lists the methods running extensions registered for clients to call.
+	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
+	// Calls a method an extension registered and returns the JSON value it answered.
+	Call(context.Context, *v1.CallRequest) (*v1.CallResponse, error)
+	// Streams a signal each time something a client lists changed, so the client fetches it again instead of polling.
+	Changes(context.Context, *v1.ChangesRequest) (AgentServiceChangesClientStream, error)
+	// Returns the session's task list as the agent last wrote it.
+	Todos(context.Context, *v1.TodosRequest) (*v1.TodosResponse, error)
+	// Reports the battery of the machine the server runs on.
+	Battery(context.Context, *v1.BatteryRequest) (*v1.BatteryResponse, error)
+	// Reads the profile's .env file again and reports the names of the variables it sets.
+	ReloadEnv(context.Context, *v1.ReloadEnvRequest) (*v1.ReloadEnvResponse, error)
+	// Sets or clears the session's file edit approval policy, refusing a change made against a stale session revision.
+	SetEdits(context.Context, *v1.SetEditsRequest) (*v1.SetEditsResponse, error)
+	// Reports the session's working directory on its terminal backend, and repairs one that is gone or left behind.
+	Workdir(context.Context, *v1.WorkdirRequest) (*v1.WorkdirResponse, error)
+	// Asks a side question about the session without adding it to the conversation or waiting behind its reply. It answers at once
+	// with a task ID; the answer arrives on Watch as a side event with that ID.
+	Btw(context.Context, *v1.BtwRequest) (*v1.BtwResponse, error)
+	// Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
+	// task ID; the result arrives on Watch as a side event with that ID.
+	Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error)
 }
 
 // NewAgentServiceClient constructs a client for the icebath.plugins.agent.v1.AgentService service.
@@ -655,6 +969,26 @@ func (s AgentServiceOngoingClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// AgentServiceChangesClientStream is the client stream for the AgentService's Changes RPC.
+type AgentServiceChangesClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s AgentServiceChangesClientStream) Receive() (*v1.Change, error) {
+	var res v1.Change
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s AgentServiceChangesClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // AgentServiceHandler is an implementation of the icebath.plugins.agent.v1.AgentService service.
 type AgentServiceHandler interface {
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
@@ -666,6 +1000,12 @@ type AgentServiceHandler interface {
 	Shut(context.Context, *v1.ShutRequest) (*v1.ShutResponse, error)
 	// Terminates a session when replacing it with a new one: stops replies, removes it from memory, marks it ended in storage, and fires end hooks.
 	End(context.Context, *v1.EndRequest) (*v1.EndResponse, error)
+	// Ends a session and starts the one that replaces it, in the same folder and with the profile's settings, as /new does. Clients
+	// watching the ended session receive the new session ID before their stream closes.
+	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
+	// Tells the server a client is done with a session: the session is ended when no other client watches it and nothing in it is
+	// running or waiting. A later message to the session opens it again.
+	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
 	// Rewinds a user message and all subsequent messages, then submits replacement text.
 	Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error)
 	// Grants an approval prompt once, for the session, or permanently.
@@ -730,6 +1070,9 @@ type AgentServiceHandler interface {
 	AddSubgoal(context.Context, *v1.AddSubgoalRequest) (*v1.AddSubgoalResponse, error)
 	RemoveSubgoal(context.Context, *v1.RemoveSubgoalRequest) (*v1.RemoveSubgoalResponse, error)
 	ClearSubgoals(context.Context, *v1.ClearSubgoalsRequest) (*v1.ClearSubgoalsResponse, error)
+	// Checks every fallback model of a profile: whether it resolves and has a credential, and with live, whether it answers as the
+	// model it names.
+	CheckFallbacks(context.Context, *v1.CheckFallbacksRequest) (*v1.CheckFallbacksResponse, error)
 	// Adds, removes, or clears shell command verification gates on a session's standing goal.
 	AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error)
 	RemoveGate(context.Context, *v1.RemoveGateRequest) (*v1.RemoveGateResponse, error)
@@ -756,6 +1099,58 @@ type AgentServiceHandler interface {
 	ContextView(context.Context, *v1.ContextViewRequest) (*v1.ContextViewResponse, error)
 	// Lists Git worktrees used by the session and its subagents.
 	Worktrees(context.Context, *v1.WorktreesRequest) (*v1.WorktreesResponse, error)
+	// Stages an image, PDF pages, or a file on the server so the session's next message carries it.
+	Attach(context.Context, *v1.AttachRequest) (*v1.AttachResponse, error)
+	// Removes one staged attachment, or all of them, before the message is sent.
+	Detach(context.Context, *v1.DetachRequest) (*v1.DetachResponse, error)
+	// Lists the attachments staged for the session's next message.
+	Attached(context.Context, *v1.AttachedRequest) (*v1.AttachedResponse, error)
+	// Recognizes file paths dropped at the start of typed text and stages the images among them.
+	DetectDrop(context.Context, *v1.DetectDropRequest) (*v1.DetectDropResponse, error)
+	// Sets or clears one author's emoji reaction on a session message.
+	React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error)
+	// Corrects the running reply in one step: restarts the active model call with the correction, or queues it when the reply cannot take it yet.
+	Redirect(context.Context, *v1.RedirectRequest) (*v1.RedirectResponse, error)
+	// Records the watching terminal's size so commands run for the session format their output for it.
+	Resize(context.Context, *v1.ResizeRequest) (*v1.ResizeResponse, error)
+	// Returns session events after a sequence cursor together with the prompts still waiting for an answer.
+	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
+	// Reports occupancy and limits of the event replay buffers.
+	EventStats(context.Context, *v1.EventStatsRequest) (*v1.EventStatsResponse, error)
+	// Returns the session's goal and automations as one revisioned snapshot.
+	Controls(context.Context, *v1.ControlsRequest) (*v1.ControlsResponse, error)
+	// Applies one control action to the session and returns the resulting snapshot.
+	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
+	// Confirms that a client received a prompt and reports whether it is still waiting for an answer.
+	Acknowledge(context.Context, *v1.AcknowledgeRequest) (*v1.AcknowledgeResponse, error)
+	// Lists the profile's sessions that still have subagents or background commands running, whether or not a client has them open.
+	Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error)
+	// Runs one registered slash command for a session and returns what it said instead of posting it to the session.
+	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Queues a message on a running session the caller may write, for a named sender, without the user typing a prompt.
+	Inject(context.Context, *v1.InjectRequest) (*v1.InjectResponse, error)
+	// Lists the methods running extensions registered for clients to call.
+	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
+	// Calls a method an extension registered and returns the JSON value it answered.
+	Call(context.Context, *v1.CallRequest) (*v1.CallResponse, error)
+	// Streams a signal each time something a client lists changed, so the client fetches it again instead of polling.
+	Changes(context.Context, *v1.ChangesRequest, AgentServiceChangesServerStream) error
+	// Returns the session's task list as the agent last wrote it.
+	Todos(context.Context, *v1.TodosRequest) (*v1.TodosResponse, error)
+	// Reports the battery of the machine the server runs on.
+	Battery(context.Context, *v1.BatteryRequest) (*v1.BatteryResponse, error)
+	// Reads the profile's .env file again and reports the names of the variables it sets.
+	ReloadEnv(context.Context, *v1.ReloadEnvRequest) (*v1.ReloadEnvResponse, error)
+	// Sets or clears the session's file edit approval policy, refusing a change made against a stale session revision.
+	SetEdits(context.Context, *v1.SetEditsRequest) (*v1.SetEditsResponse, error)
+	// Reports the session's working directory on its terminal backend, and repairs one that is gone or left behind.
+	Workdir(context.Context, *v1.WorkdirRequest) (*v1.WorkdirResponse, error)
+	// Asks a side question about the session without adding it to the conversation or waiting behind its reply. It answers at once
+	// with a task ID; the answer arrives on Watch as a side event with that ID.
+	Btw(context.Context, *v1.BtwRequest) (*v1.BtwResponse, error)
+	// Starts a background task on the session's model, folder and settings, in a session of its own. It answers at once with the
+	// task ID; the result arrives on Watch as a side event with that ID.
+	Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error)
 }
 
 // RegisterAgentServiceHandler registers svc as the icebath.plugins.agent.v1.AgentService
@@ -769,6 +1164,8 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceLiveSpec(), Handler: adapter.live},
 		connect.Method{Spec: agentServiceShutSpec(), Handler: adapter.shut},
 		connect.Method{Spec: agentServiceEndSpec(), Handler: adapter.end},
+		connect.Method{Spec: agentServiceRenewSpec(), Handler: adapter.renew},
+		connect.Method{Spec: agentServiceLeaveSpec(), Handler: adapter.leave},
 		connect.Method{Spec: agentServiceEditSpec(), Handler: adapter.edit},
 		connect.Method{Spec: agentServiceApproveSpec(), Handler: adapter.approve},
 		connect.Method{Spec: agentServiceDenySpec(), Handler: adapter.deny},
@@ -802,6 +1199,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceAddSubgoalSpec(), Handler: adapter.addSubgoal},
 		connect.Method{Spec: agentServiceRemoveSubgoalSpec(), Handler: adapter.removeSubgoal},
 		connect.Method{Spec: agentServiceClearSubgoalsSpec(), Handler: adapter.clearSubgoals},
+		connect.Method{Spec: agentServiceCheckFallbacksSpec(), Handler: adapter.checkFallbacks},
 		connect.Method{Spec: agentServiceAddGateSpec(), Handler: adapter.addGate},
 		connect.Method{Spec: agentServiceRemoveGateSpec(), Handler: adapter.removeGate},
 		connect.Method{Spec: agentServiceClearGatesSpec(), Handler: adapter.clearGates},
@@ -816,6 +1214,31 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceOneShotSpec(), Handler: adapter.oneShot},
 		connect.Method{Spec: agentServiceContextViewSpec(), Handler: adapter.contextView},
 		connect.Method{Spec: agentServiceWorktreesSpec(), Handler: adapter.worktrees},
+		connect.Method{Spec: agentServiceAttachSpec(), Handler: adapter.attach},
+		connect.Method{Spec: agentServiceDetachSpec(), Handler: adapter.detach},
+		connect.Method{Spec: agentServiceAttachedSpec(), Handler: adapter.attached},
+		connect.Method{Spec: agentServiceDetectDropSpec(), Handler: adapter.detectDrop},
+		connect.Method{Spec: agentServiceReactSpec(), Handler: adapter.react},
+		connect.Method{Spec: agentServiceRedirectSpec(), Handler: adapter.redirect},
+		connect.Method{Spec: agentServiceResizeSpec(), Handler: adapter.resize},
+		connect.Method{Spec: agentServiceEventsSpec(), Handler: adapter.events},
+		connect.Method{Spec: agentServiceEventStatsSpec(), Handler: adapter.eventStats},
+		connect.Method{Spec: agentServiceControlsSpec(), Handler: adapter.controls},
+		connect.Method{Spec: agentServiceControlSpec(), Handler: adapter.control},
+		connect.Method{Spec: agentServiceAcknowledgeSpec(), Handler: adapter.acknowledge},
+		connect.Method{Spec: agentServiceRosterSpec(), Handler: adapter.roster},
+		connect.Method{Spec: agentServiceCommandSpec(), Handler: adapter.command},
+		connect.Method{Spec: agentServiceInjectSpec(), Handler: adapter.inject},
+		connect.Method{Spec: agentServiceMethodsSpec(), Handler: adapter.methods},
+		connect.Method{Spec: agentServiceCallSpec(), Handler: adapter.call},
+		connect.Method{Spec: agentServiceChangesSpec(), Handler: adapter.changes},
+		connect.Method{Spec: agentServiceTodosSpec(), Handler: adapter.todos},
+		connect.Method{Spec: agentServiceBatterySpec(), Handler: adapter.battery},
+		connect.Method{Spec: agentServiceReloadEnvSpec(), Handler: adapter.reloadEnv},
+		connect.Method{Spec: agentServiceSetEditsSpec(), Handler: adapter.setEdits},
+		connect.Method{Spec: agentServiceWorkdirSpec(), Handler: adapter.workdir},
+		connect.Method{Spec: agentServiceBtwSpec(), Handler: adapter.btw},
+		connect.Method{Spec: agentServiceBackgroundSpec(), Handler: adapter.background},
 	)
 }
 
@@ -849,6 +1272,21 @@ func (s AgentServiceOngoingServerStream) Send(res *v1.OngoingResponse) error {
 	return s.stream.Send(res)
 }
 
+// AgentServiceChangesServerStream is the server stream for the AgentService's Changes RPC.
+type AgentServiceChangesServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s AgentServiceChangesServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s AgentServiceChangesServerStream) Send(res *v1.Change) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedAgentServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAgentServiceHandler struct{}
 
@@ -874,6 +1312,14 @@ func (UnimplementedAgentServiceHandler) Shut(context.Context, *v1.ShutRequest) (
 
 func (UnimplementedAgentServiceHandler) End(context.Context, *v1.EndRequest) (*v1.EndResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.End is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Renew is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Leave is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) Edit(context.Context, *v1.EditRequest) (*v1.EditResponse, error) {
@@ -1008,6 +1454,10 @@ func (UnimplementedAgentServiceHandler) ClearSubgoals(context.Context, *v1.Clear
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.ClearSubgoals is not implemented")
 }
 
+func (UnimplementedAgentServiceHandler) CheckFallbacks(context.Context, *v1.CheckFallbacksRequest) (*v1.CheckFallbacksResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.CheckFallbacks is not implemented")
+}
+
 func (UnimplementedAgentServiceHandler) AddGate(context.Context, *v1.AddGateRequest) (*v1.AddGateResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.AddGate is not implemented")
 }
@@ -1064,6 +1514,106 @@ func (UnimplementedAgentServiceHandler) Worktrees(context.Context, *v1.Worktrees
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Worktrees is not implemented")
 }
 
+func (UnimplementedAgentServiceHandler) Attach(context.Context, *v1.AttachRequest) (*v1.AttachResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Attach is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Detach(context.Context, *v1.DetachRequest) (*v1.DetachResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Detach is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Attached(context.Context, *v1.AttachedRequest) (*v1.AttachedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Attached is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) DetectDrop(context.Context, *v1.DetectDropRequest) (*v1.DetectDropResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.DetectDrop is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) React(context.Context, *v1.ReactRequest) (*v1.ReactResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.React is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Redirect(context.Context, *v1.RedirectRequest) (*v1.RedirectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Redirect is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Resize(context.Context, *v1.ResizeRequest) (*v1.ResizeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Resize is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Events is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) EventStats(context.Context, *v1.EventStatsRequest) (*v1.EventStatsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.EventStats is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Controls(context.Context, *v1.ControlsRequest) (*v1.ControlsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Controls is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Control is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Acknowledge(context.Context, *v1.AcknowledgeRequest) (*v1.AcknowledgeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Acknowledge is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Roster(context.Context, *v1.RosterRequest) (*v1.RosterResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Roster is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Command is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Inject(context.Context, *v1.InjectRequest) (*v1.InjectResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Inject is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Methods is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Call(context.Context, *v1.CallRequest) (*v1.CallResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Call is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Changes(context.Context, *v1.ChangesRequest, AgentServiceChangesServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Changes is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Todos(context.Context, *v1.TodosRequest) (*v1.TodosResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Todos is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Battery(context.Context, *v1.BatteryRequest) (*v1.BatteryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Battery is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) ReloadEnv(context.Context, *v1.ReloadEnvRequest) (*v1.ReloadEnvResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.ReloadEnv is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SetEdits(context.Context, *v1.SetEditsRequest) (*v1.SetEditsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.SetEdits is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Workdir(context.Context, *v1.WorkdirRequest) (*v1.WorkdirResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Workdir is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Btw(context.Context, *v1.BtwRequest) (*v1.BtwResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Btw is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) Background(context.Context, *v1.BackgroundRequest) (*v1.BackgroundResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.agent.v1.AgentService.Background is not implemented")
+}
+
 type agentServiceClient struct {
 	client *connect.Client
 }
@@ -1111,6 +1661,22 @@ func (c *agentServiceClient) Shut(ctx context.Context, req *v1.ShutRequest) (*v1
 func (c *agentServiceClient) End(ctx context.Context, req *v1.EndRequest) (*v1.EndResponse, error) {
 	var res v1.EndResponse
 	if err := c.client.CallUnary(ctx, agentServiceEndSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Renew(ctx context.Context, req *v1.RenewRequest) (*v1.RenewResponse, error) {
+	var res v1.RenewResponse
+	if err := c.client.CallUnary(ctx, agentServiceRenewSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v1.LeaveResponse, error) {
+	var res v1.LeaveResponse
+	if err := c.client.CallUnary(ctx, agentServiceLeaveSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1380,6 +1946,14 @@ func (c *agentServiceClient) ClearSubgoals(ctx context.Context, req *v1.ClearSub
 	return &res, nil
 }
 
+func (c *agentServiceClient) CheckFallbacks(ctx context.Context, req *v1.CheckFallbacksRequest) (*v1.CheckFallbacksResponse, error) {
+	var res v1.CheckFallbacksResponse
+	if err := c.client.CallUnary(ctx, agentServiceCheckFallbacksSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *agentServiceClient) AddGate(ctx context.Context, req *v1.AddGateRequest) (*v1.AddGateResponse, error) {
 	var res v1.AddGateResponse
 	if err := c.client.CallUnary(ctx, agentServiceAddGateSpec(), req, &res); err != nil {
@@ -1492,6 +2066,206 @@ func (c *agentServiceClient) Worktrees(ctx context.Context, req *v1.WorktreesReq
 	return &res, nil
 }
 
+func (c *agentServiceClient) Attach(ctx context.Context, req *v1.AttachRequest) (*v1.AttachResponse, error) {
+	var res v1.AttachResponse
+	if err := c.client.CallUnary(ctx, agentServiceAttachSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Detach(ctx context.Context, req *v1.DetachRequest) (*v1.DetachResponse, error) {
+	var res v1.DetachResponse
+	if err := c.client.CallUnary(ctx, agentServiceDetachSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Attached(ctx context.Context, req *v1.AttachedRequest) (*v1.AttachedResponse, error) {
+	var res v1.AttachedResponse
+	if err := c.client.CallUnary(ctx, agentServiceAttachedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) DetectDrop(ctx context.Context, req *v1.DetectDropRequest) (*v1.DetectDropResponse, error) {
+	var res v1.DetectDropResponse
+	if err := c.client.CallUnary(ctx, agentServiceDetectDropSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) React(ctx context.Context, req *v1.ReactRequest) (*v1.ReactResponse, error) {
+	var res v1.ReactResponse
+	if err := c.client.CallUnary(ctx, agentServiceReactSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Redirect(ctx context.Context, req *v1.RedirectRequest) (*v1.RedirectResponse, error) {
+	var res v1.RedirectResponse
+	if err := c.client.CallUnary(ctx, agentServiceRedirectSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Resize(ctx context.Context, req *v1.ResizeRequest) (*v1.ResizeResponse, error) {
+	var res v1.ResizeResponse
+	if err := c.client.CallUnary(ctx, agentServiceResizeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Events(ctx context.Context, req *v1.EventsRequest) (*v1.EventsResponse, error) {
+	var res v1.EventsResponse
+	if err := c.client.CallUnary(ctx, agentServiceEventsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) EventStats(ctx context.Context, req *v1.EventStatsRequest) (*v1.EventStatsResponse, error) {
+	var res v1.EventStatsResponse
+	if err := c.client.CallUnary(ctx, agentServiceEventStatsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Controls(ctx context.Context, req *v1.ControlsRequest) (*v1.ControlsResponse, error) {
+	var res v1.ControlsResponse
+	if err := c.client.CallUnary(ctx, agentServiceControlsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Control(ctx context.Context, req *v1.ControlRequest) (*v1.ControlResponse, error) {
+	var res v1.ControlResponse
+	if err := c.client.CallUnary(ctx, agentServiceControlSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Acknowledge(ctx context.Context, req *v1.AcknowledgeRequest) (*v1.AcknowledgeResponse, error) {
+	var res v1.AcknowledgeResponse
+	if err := c.client.CallUnary(ctx, agentServiceAcknowledgeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Roster(ctx context.Context, req *v1.RosterRequest) (*v1.RosterResponse, error) {
+	var res v1.RosterResponse
+	if err := c.client.CallUnary(ctx, agentServiceRosterSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Command(ctx context.Context, req *v1.CommandRequest) (*v1.CommandResponse, error) {
+	var res v1.CommandResponse
+	if err := c.client.CallUnary(ctx, agentServiceCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Inject(ctx context.Context, req *v1.InjectRequest) (*v1.InjectResponse, error) {
+	var res v1.InjectResponse
+	if err := c.client.CallUnary(ctx, agentServiceInjectSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Methods(ctx context.Context, req *v1.MethodsRequest) (*v1.MethodsResponse, error) {
+	var res v1.MethodsResponse
+	if err := c.client.CallUnary(ctx, agentServiceMethodsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Call(ctx context.Context, req *v1.CallRequest) (*v1.CallResponse, error) {
+	var res v1.CallResponse
+	if err := c.client.CallUnary(ctx, agentServiceCallSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Changes(ctx context.Context, req *v1.ChangesRequest) (AgentServiceChangesClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, agentServiceChangesSpec(), req)
+	if err != nil {
+		return AgentServiceChangesClientStream{}, err
+	}
+	return AgentServiceChangesClientStream{stream: stream}, nil
+}
+
+func (c *agentServiceClient) Todos(ctx context.Context, req *v1.TodosRequest) (*v1.TodosResponse, error) {
+	var res v1.TodosResponse
+	if err := c.client.CallUnary(ctx, agentServiceTodosSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Battery(ctx context.Context, req *v1.BatteryRequest) (*v1.BatteryResponse, error) {
+	var res v1.BatteryResponse
+	if err := c.client.CallUnary(ctx, agentServiceBatterySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) ReloadEnv(ctx context.Context, req *v1.ReloadEnvRequest) (*v1.ReloadEnvResponse, error) {
+	var res v1.ReloadEnvResponse
+	if err := c.client.CallUnary(ctx, agentServiceReloadEnvSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SetEdits(ctx context.Context, req *v1.SetEditsRequest) (*v1.SetEditsResponse, error) {
+	var res v1.SetEditsResponse
+	if err := c.client.CallUnary(ctx, agentServiceSetEditsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Workdir(ctx context.Context, req *v1.WorkdirRequest) (*v1.WorkdirResponse, error) {
+	var res v1.WorkdirResponse
+	if err := c.client.CallUnary(ctx, agentServiceWorkdirSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Btw(ctx context.Context, req *v1.BtwRequest) (*v1.BtwResponse, error) {
+	var res v1.BtwResponse
+	if err := c.client.CallUnary(ctx, agentServiceBtwSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) Background(ctx context.Context, req *v1.BackgroundRequest) (*v1.BackgroundResponse, error) {
+	var res v1.BackgroundResponse
+	if err := c.client.CallUnary(ctx, agentServiceBackgroundSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type agentServiceHandler struct{ svc AgentServiceHandler }
 
 func (h agentServiceHandler) send(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -1556,6 +2330,30 @@ func (h agentServiceHandler) end(ctx context.Context, _ connect.Spec, stream con
 		return err
 	}
 	res, err := h.svc.End(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) renew(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenewRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Renew(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) leave(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LeaveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Leave(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1958,6 +2756,18 @@ func (h agentServiceHandler) clearSubgoals(ctx context.Context, _ connect.Spec, 
 	return stream.Send(res)
 }
 
+func (h agentServiceHandler) checkFallbacks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CheckFallbacksRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CheckFallbacks(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h agentServiceHandler) addGate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.AddGateRequest
 	if err := stream.Receive(&req); err != nil {
@@ -2116,6 +2926,302 @@ func (h agentServiceHandler) worktrees(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Worktrees(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) attach(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AttachRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Attach(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) detach(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DetachRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Detach(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) attached(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AttachedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Attached(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) detectDrop(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DetectDropRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DetectDrop(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) react(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReactRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.React(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) redirect(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RedirectRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Redirect(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) resize(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ResizeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Resize(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) events(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EventsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Events(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) eventStats(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EventStatsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EventStats(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) controls(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ControlsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Controls(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) control(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ControlRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Control(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) acknowledge(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AcknowledgeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Acknowledge(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) roster(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RosterRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Roster(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) command(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CommandRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Command(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) inject(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InjectRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Inject(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) methods(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MethodsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Methods(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) call(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CallRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Call(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) changes(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ChangesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Changes(ctx, &req, AgentServiceChangesServerStream{stream: stream})
+}
+
+func (h agentServiceHandler) todos(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TodosRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Todos(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) battery(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BatteryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Battery(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) reloadEnv(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReloadEnvRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReloadEnv(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) setEdits(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetEditsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetEdits(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) workdir(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkdirRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Workdir(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) btw(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BtwRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Btw(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) background(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BackgroundRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Background(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -53,7 +53,7 @@ func Carried[T any](m *sessionsv1.Message, key string) T {
 	return kept
 }
 
-// Endpoint appends path to base while preserving query parameters (such as Azure api-version) and stripping fragments.
+// Endpoint appends path to base while preserving query parameters (such as an api-version parameter) and stripping fragments.
 func Endpoint(base, path string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {

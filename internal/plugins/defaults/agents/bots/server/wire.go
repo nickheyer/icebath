@@ -1,11 +1,14 @@
 package server
 
 import (
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
 	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
 )
 
@@ -21,13 +24,14 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 func toBot(listed Listed) *botsv1.Bot {
 	bot := listed.Bot
 	out := &botsv1.Bot{Handle: bot.Handle, Profile: bot.Profile, Peer: bot.Peer, Name: bot.Name, Title: bot.Title, Role: bot.Role,
-		Description: bot.Description, Own: bot.Own, Teammate: bot.Teammate, Self: listed.Self}
-	if bot.Peer != "" {
+		Description: bot.Description, Own: bot.Own, Teammate: bot.Teammate, Self: listed.Self, Link: bot.Link, LinkLabel: bot.LinkLabel,
+		Online: bot.Online}
+	if bot.Peer != "" || bot.Link != "" {
 		return out
 	}
 	if listed.Chat != nil {
 		out.Chat = &botsv1.Chat{Session: listed.Chat.GetId(), Active: listed.Chat.GetUpdated(), Messages: listed.Chat.GetMessages(),
-			Busy: listed.Busy, Preview: listed.Preview, Title: listed.Chat.GetTitle()}
+			Busy: listed.Busy, Preview: listed.Preview, Title: listed.Chat.GetTitle(), State: listed.State}
 	}
 	if newest := listed.Newest; newest != nil {
 		out.Newest = &botsv1.Chat{Session: newest.GetId(), Active: newest.GetUpdated(), Messages: newest.GetMessages(),
@@ -46,14 +50,42 @@ func toMessage(d mail.Delivery) *botsv1.Message {
 	return &botsv1.Message{Id: d.ID, To: d.To(), From: d.From(), FromKind: d.Author.Kind, Category: d.Category, Text: d.Message,
 		Status: d.Status, Reason: d.Reason, Error: d.Error, Reply: d.Reply, Silent: d.Silent, Tries: int32(d.Tries), Session: d.Session,
 		Target: d.Target, Peer: d.Peer, Author: d.Author.Profile, Answered: d.Answered, Stop: d.Stop, Created: stamp(d.Created),
-		Started: stamp(d.Started), Ended: stamp(d.Ended), Until: stamp(d.Until)}
+		Started: stamp(d.Started), Ended: stamp(d.Ended), Until: stamp(d.Until), Fan: d.Fan, Link: d.Link, Via: d.Author.Via}
 }
 
-// Converts a slice of mail.Delivery records to protobuf messages.
-func toMessages(found []mail.Delivery) []*botsv1.Message {
+// Converts a mail.Delivery record to its protobuf representation with its target's live state.
+func toStated(d mail.Delivery, states map[string]string) *botsv1.Message {
+	out := toMessage(d)
+	out.State = states[d.ID]
+	return out
+}
+
+// Converts a slice of mail.Delivery records to protobuf messages with their targets' live states.
+func toMessages(found []mail.Delivery, states map[string]string) []*botsv1.Message {
 	out := make([]*botsv1.Message, len(found))
 	for i, d := range found {
-		out[i] = toMessage(d)
+		out[i] = toStated(d, states)
 	}
 	return out
+}
+
+// Converts a delivery strip row to its protobuf representation.
+func toDelivery(row Waiting) *botsv1.Delivery {
+	d := row.Delivery
+	return &botsv1.Delivery{Id: d.ID, Target: d.Target, TargetHandle: mail.HandleOf(d.Target), State: row.State, Since: stamp(d.Updated),
+		Preview: row.Preview, WaitingOn: row.WaitingOn, Reason: row.Reason, Error: row.Error}
+}
+
+// Converts a relayed delivery handed to a client to its envelope.
+func toEnvelope(c relay.Carried) *botsv1.Envelope {
+	d := c.Delivery
+	return &botsv1.Envelope{Id: d.ID, Created: stamp(d.Created), FromProfile: d.Author.Profile, FromHandle: d.Author.Handle,
+		FromName: d.Author.Name, TargetConnection: d.Link, TargetProfile: c.Profile, TargetHandle: d.Bot, Message: d.Message,
+		Hops: int32(d.Author.Hops), Quiet: strings.Contains(d.Message, roster.NoReply), Stop: d.Stop, Replayed: c.Replayed}
+}
+
+// Converts a relayed roster row from a client.
+func fromAgent(agent *botsv1.Agent) mail.Link {
+	return mail.Link{Connection: agent.GetConnection(), Label: agent.GetConnectionLabel(), Profile: agent.GetProfile(),
+		Handle: agent.GetHandle(), Title: agent.GetTitle(), Description: agent.GetDescription(), Online: agent.Online}
 }

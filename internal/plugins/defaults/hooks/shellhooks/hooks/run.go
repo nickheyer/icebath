@@ -142,6 +142,11 @@ func program(spec Spec, runs string) string {
 func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string, shown, dir string, timeout int,
 	stdin string) (*Run, error) {
 	run := &Run{}
+	// The one place a hook command starts: a profile a plugin runs elsewhere starts none here, whoever asks (an event, a test run).
+	if away := cfg.Away(); away != nil {
+		run.Error = away.Error()
+		return run, nil
+	}
 	started := time.Now()
 	// Build the profile's command environment so nested icebath commands target the hook's profile.
 	env := r.terminal.ChildEnv(cfg, map[string]string{profileconfig.ActiveEnv: cfg.Profile()})

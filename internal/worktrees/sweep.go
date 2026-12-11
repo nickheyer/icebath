@@ -188,8 +188,15 @@ func (w *Worktrees) PruneStale(ctx context.Context, cfg *config.Config, repo str
 		orphanBranches(repo, nil)
 		return nil
 	}
-	if Shallow(context.Background(), repo, 5*time.Second) {
+	// Deepening runs uncanceled once started, so a stopping caller skips it and everything after it rather than wait minutes.
+	if ctx.Err() != nil {
+		return nil
+	}
+	if Shallow(ctx, repo, 5*time.Second) && ctx.Err() == nil {
 		deepen(repo, w.remote(context.Background(), cfg), 10*time.Minute)
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	settings := w.Settings(cfg)
 	if !settings.Classic() {

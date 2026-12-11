@@ -101,10 +101,11 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		if err := c.curator.Revert(ctx, cfg, id); err != nil {
+		said, err := c.curator.Revert(ctx, cfg, id)
+		if err != nil {
 			return "", fmt.Errorf("Failed to revert change. %s", strs.Full(err.Error()))
 		}
-		return "Change reverted. The revert is recorded as a new change and can also be reverted.", nil
+		return said, nil
 	case "pin", "unpin", "lock", "unlock", "adopt", "archive", "restore":
 		name, err := given.One("Specify the skill name.")
 		if err != nil {

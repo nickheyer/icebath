@@ -153,6 +153,14 @@ func refusedBy(refusal *fault.Refusal, err error) *failure {
 	return told
 }
 
+// scrubbed masks secrets in failure text a response carries, whatever the profile's redaction setting says.
+func scrubbed(profile, text string) string {
+	if text == "" {
+		return ""
+	}
+	return redact.Text(profile, text, redact.Mode{Force: true})
+}
+
 // plain extracts the underlying Connect error message without wrapping prefixes, or falls back to err.Error().
 func plain(err error) string {
 	if sent, ok := errors.AsType[*connect.Error](err); ok && sent.Message() != "" {
@@ -257,8 +265,9 @@ func tuned(raw []byte) (tuning, error) {
 	return out, nil
 }
 
-// keepalive is the interval between SSE comment lines sent on idle streams to prevent proxy timeouts.
-const keepalive = 15 * time.Second
+// keepalive is the interval between SSE comment lines sent on idle streams, inside the 20 second idle deadline common to API clients and
+// proxies.
+const keepalive = 10 * time.Second
 
 // stream writes Server-Sent Events to an HTTP response writer.
 type stream struct {

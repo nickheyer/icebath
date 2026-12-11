@@ -87,7 +87,9 @@ type signing struct {
 	link    string
 	code    string
 	// Expected browser callback URL after user approval.
-	redirect    string
+	redirect string
+	// How to finish when the browser cannot reach the callback, such as when icebath runs on a machine reached over SSH.
+	remote      string
 	ended       bool
 	failed      string
 	keepOnError bool
@@ -143,6 +145,9 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 			waiting := cards.Spinning(wait, s.since, t)
 			if s.ended {
 				waiting = render.Dim(wait, t)
+			}
+			if s.remote != "" && s.code == "" {
+				return render.Blocks(noted, []string{ask, render.Warm(plain(s.link), t)}, []string{waiting}, []string{render.Dim(plain(s.remote), t)})
 			}
 			return render.Blocks(noted, []string{ask, render.Warm(plain(s.link), t)}, []string{waiting})
 		},
@@ -232,7 +237,7 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 		}
 		s.kit.Apply(func() tea.Cmd {
 			first := s.link == ""
-			s.id, s.link, s.code, s.redirect = event.GetId(), event.GetLink(), event.GetCode(), event.GetRedirect()
+			s.id, s.link, s.code, s.redirect, s.remote = event.GetId(), event.GetLink(), event.GetCode(), event.GetRedirect(), event.GetNote()
 			if first && !s.ended {
 				return open(s.kit, s.hub, s.link)
 			}

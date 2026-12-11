@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -175,6 +176,45 @@ func copyFile(files fs.FS, p, target string) error {
 		mode = 0o755
 	}
 	return fsx.Write(target, data, mode)
+}
+
+// mirror copies the real folder src to dest, which must not exist yet, keeping each symbolic link or junction a link to the same
+// target. No link is followed, so a link to a file outside the skill never brings that file's content into the copy, and a skill that
+// is itself a link is copied as the link. Regular files keep their permission bits and modification time; sockets, devices and pipes
+// are left out. A copy that fails removes what it wrote.
+func mirror(src, dest string) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	made := false
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, rel)
+		switch {
+		case d.Type()&fs.ModeSymlink != 0 || runtime.GOOS == "windows" && d.Type()&fs.ModeIrregular != 0:
+			var link string
+			if link, err = os.Readlink(p); err == nil {
+				err = os.Symlink(link, target)
+			}
+		case d.IsDir():
+			err = os.Mkdir(target, 0o755)
+		case d.Type().IsRegular():
+			err = fsx.Copy(p, target)
+		}
+		// The walk writes dest itself first, and a dest that already existed fails there, so only a dest this call made is removed.
+		made = made || err == nil && rel == "."
+		return err
+	})
+	if err != nil && made {
+		os.RemoveAll(dest)
+	}
+	return err
 }
 
 // runtimeDirs lists Python/tooling cache directories excluded when copying or hashing skills.

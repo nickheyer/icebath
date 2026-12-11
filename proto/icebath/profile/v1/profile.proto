@@ -29,6 +29,25 @@ service ProfileService {
   rpc Switch(SwitchRequest) returns (SwitchResponse);
   // Sets the default profile opened by new terminals.
   rpc SetOpening(SetOpeningRequest) returns (SetOpeningResponse);
+  // Shows, writes, generates, or clears profile descriptions.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+  // Stores or clears a profile image asset such as the avatar.
+  rpc SetAsset(SetAssetRequest) returns (SetAssetResponse);
+  rpc Asset(AssetRequest) returns (AssetResponse);
+  // Saves a long paste to the profile's pastes folder and returns the inline placeholder that names it.
+  rpc CollapsePaste(CollapsePasteRequest) returns (CollapsePasteResponse);
+  // Creates or removes a shell command that opens a profile.
+  rpc Alias(AliasRequest) returns (AliasResponse);
+  // Lists shell commands that open profiles in this data folder, including ones left by deleted profiles.
+  rpc Aliases(AliasesRequest) returns (AliasesResponse);
+  // Runs unfinished delete or rename cleanup for a profile name again.
+  rpc Settle(SettleRequest) returns (SettleResponse);
+  // Marks or clears a profile as run elsewhere by a plugin, so this host stops running it.
+  rpc Elsewhere(ElsewhereRequest) returns (ElsewhereResponse);
+  // Reads or replaces the profile's persona file, SOUL.md.
+  rpc Persona(PersonaRequest) returns (PersonaResponse);
+  // Writes client display metadata on a profile key by key, refusing the whole write when any expected revision is stale.
+  rpc SetUiMeta(SetUiMetaRequest) returns (SetUiMetaResponse);
 }
 
 message AttendRequest {
@@ -76,14 +95,44 @@ message Profile {
   int32 windows = 21;
   // Reason terminals cannot attach (for example, an invalid directory name), if any; the profile can still be renamed or deleted.
   string unusable = 22;
+  // What the profile is good at, read by orchestrators that route work between profiles.
+  string description = 23;
+  // True if the description was generated rather than written by the user.
+  bool description_auto = 24;
+  bool has_avatar = 25;
+  // Why this host does not run the profile because a plugin runs it elsewhere, or empty when it runs here.
+  string elsewhere = 26;
+  // Shell command that opens this profile, and its script path.
+  string alias = 27;
+  string alias_path = 28;
+  // True if a live icebath process runs the profile's schedules and chat apps.
+  bool served = 29;
+  // Delete or rename cleanup recorded as unfinished for this name; Settle retries it.
+  repeated string unsettled = 30;
+  // Client display metadata, one JSON document per key, and the write revision of each key (kept after the key is deleted).
+  map<string, string> ui_meta = 31;
+  map<string, int64> ui_meta_revisions = 32;
+  // Chat apps whose connecting credential is identical to the default profile's; a bot can belong to only one profile.
+  repeated string shared = 33;
 }
 
 message ListRequest {}
+
+// A deleted profile name whose cleanup did not finish; no profile uses the name now, so it has no Profile row.
+message Unfinished {
+  string name = 1;
+  // One sentence per unfinished cleanup step; Settle retries them.
+  repeated string unsettled = 2;
+}
 
 message ListResponse {
   repeated Profile profiles = 1;
   // Active profile name for the requesting terminal (or server startup profile if no terminal is specified).
   string active = 2;
+  // Deleted profile names whose cleanup did not finish, sorted by name.
+  repeated Unfinished unfinished = 3;
+  // Installation that answered, so a client connected to several servers can tell them apart.
+  string install_id = 4;
 }
 
 message ShowRequest {
@@ -111,6 +160,10 @@ message CreateRequest {
   bool no_credentials = 10;
   string model = 11;
   string provider = 12;
+  // User-written description stored on the new profile.
+  string description = 13;
+  // Copy the launch profile's sign-ins into the new profile instead of borrowing the default profile's.
+  bool isolated = 14;
 }
 
 message CreateResponse {
@@ -297,4 +350,193 @@ message SetOpeningRequest {
 
 message SetOpeningResponse {
   Profile profile = 1;
+}
+
+message DescribeRequest {
+  // Profile to describe; defaults to the terminal's profile if empty and all is false.
+  string name = 1;
+  // Description to store as written by the user; ignored when auto or clear is true.
+  string text = 2;
+  // Generate the description with the profile describer helper model.
+  bool auto = 3;
+  // Replace a user-written description when generating one.
+  bool overwrite = 4;
+  // Generate descriptions for every profile without a user-written one; requires auto and no name.
+  bool all = 5;
+  // Remove the stored description.
+  bool clear = 6;
+}
+
+// Outcome of describing one profile.
+message Described {
+  string name = 1;
+  bool ok = 2;
+  string description = 3;
+  // True if the description was generated rather than written by the user.
+  bool auto = 4;
+  // Why the profile was not described, when ok is false.
+  string reason = 5;
+}
+
+message DescribeResponse {
+  // One outcome per profile; with no text, auto, or clear it holds the current description.
+  repeated Described profiles = 1;
+}
+
+message SetAssetRequest {
+  string name = 1;
+  // Asset kind; empty means avatar, the only kind.
+  string asset = 2;
+  // PNG, JPEG, or WebP image bytes; the format is detected from the content.
+  bytes data = 3;
+  // Delete the asset instead of storing data.
+  bool clear = 4;
+}
+
+message SetAssetResponse {
+  string asset = 1;
+  int64 size = 2;
+  // Number of stored files removed by a clear.
+  int32 removed = 3;
+  string mime = 4;
+}
+
+message AssetRequest {
+  string name = 1;
+  // Asset kind; empty means avatar.
+  string asset = 2;
+}
+
+message AssetResponse {
+  // False when the profile has no such asset.
+  bool found = 1;
+  string mime = 2;
+  bytes data = 3;
+}
+
+message CollapsePasteRequest {
+  // Profile whose pastes folder receives the text; defaults to the terminal's profile.
+  string profile = 1;
+  string text = 2;
+}
+
+message CollapsePasteResponse {
+  // Inline text that replaces the paste and names the saved file.
+  string placeholder = 1;
+  string path = 2;
+  int32 lines = 3;
+}
+
+message AliasRequest {
+  // Profile the shell command opens; may name a deleted profile when removing its leftover command.
+  string name = 1;
+  // Shell command name; defaults to the profile name.
+  string alias = 2;
+  bool remove = 3;
+}
+
+message AliasResponse {
+  string alias = 1;
+  string path = 2;
+  // True if a command was removed.
+  bool removed = 3;
+  // False when the shell command folder is not on PATH yet.
+  bool on_path = 4;
+  // Shell command folder.
+  string folder = 5;
+  // Summary sentence for the user.
+  string note = 6;
+}
+
+message AliasesRequest {}
+
+// A shell command that opens a profile in this data folder.
+message ShellAlias {
+  string alias = 1;
+  string profile = 2;
+  string path = 3;
+  // True if the profile it opens no longer exists.
+  bool orphan = 4;
+}
+
+message AliasesResponse {
+  repeated ShellAlias aliases = 1;
+  bool on_path = 2;
+  string folder = 3;
+}
+
+message SettleRequest {
+  // Deleted profile name, or the old name of a renamed profile, whose cleanup should run again.
+  string name = 1;
+}
+
+message SettleResponse {
+  // Cleanup actions completed.
+  repeated string done = 1;
+  // Cleanup steps that failed again.
+  repeated string failed = 2;
+  // True if no unfinished cleanup was recorded for the name.
+  bool nothing = 3;
+}
+
+message ElsewhereRequest {
+  string name = 1;
+  // Plugin or extension that runs the profile elsewhere and owns the marker.
+  string plugin = 2;
+  // Remove the marker instead of setting it.
+  bool clear = 3;
+}
+
+message ElsewhereResponse {
+  // True if the profile is marked after the call.
+  bool marked = 1;
+  string plugin = 2;
+  // When the marker was first set, in RFC 3339 form.
+  string since = 3;
+  // True if a clear removed a marker.
+  bool cleared = 4;
+  string path = 5;
+}
+
+message PersonaRequest {
+  // Profile whose SOUL.md is read or written; defaults to the terminal's profile.
+  string name = 1;
+  // New persona text written to SOUL.md; the file is only read when text is not sent.
+  optional string text = 2;
+}
+
+message PersonaResponse {
+  string text = 1;
+  // True if SOUL.md exists after the call.
+  bool exists = 2;
+  string path = 3;
+  // True if the call wrote the file.
+  bool written = 4;
+}
+
+message SetUiMetaRequest {
+  string name = 1;
+  // Keys to store, each value one JSON document.
+  map<string, string> set = 2;
+  // Keys to delete; their revisions are kept so a client holding a stale copy cannot recreate them.
+  repeated string remove = 3;
+  // Compare the revision of every key set or removed with expected before writing; a key missing from expected never matches.
+  bool compare = 4;
+  map<string, int64> expected = 5;
+}
+
+// A key whose stored revision differs from the one the client expected.
+message UiMetaConflict {
+  // Revision the client sent for the key; missing is true when it sent none.
+  int64 expected = 1;
+  bool missing = 2;
+  int64 actual = 3;
+}
+
+message SetUiMetaResponse {
+  // False when a revision conflict refused the whole write.
+  bool applied = 1;
+  // Revision of every key the request named, after the call.
+  map<string, int64> revisions = 2;
+  map<string, UiMetaConflict> conflicts = 3;
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
@@ -36,20 +37,32 @@ var schema = func() map[string]any {
 
 type registrant struct {
 	driver    *cua.Driver
+	catalog   *drivers.Catalog
 	approvals *approvals.Approvals
 
 	mu sync.Mutex
-	// Active backends keyed by session ID.
-	held map[string]*held
+	// Active backends keyed by profile, session, and device.
+	held map[slot]*held
 	// Sessions already warned about yolo mode escalating driver permissions.
 	warned map[string]bool
-	// Most recent screenshot digest per session to omit duplicate captures.
-	shots map[string]*shot
+	// Most recent screenshot digest per profile and session to omit duplicate captures.
+	shots map[slot]*shot
+}
+
+// slot identifies one session's backend. Two profiles sharing a session ID never share a driver, and each user computer a session
+// reaches gets its own.
+type slot struct {
+	profile string
+	session string
+	// Device environment key for a backend on the user's computer, empty for this computer.
+	device string
 }
 
 type held struct {
-	backend *cua.Backend
+	backend drivers.Backend
 	call    sync.Mutex
+	// Driver name, permission mode, and display the backend was started with; a change replaces the backend.
+	driver  string
 	mode    string
 	display string
 }
@@ -64,8 +77,8 @@ type shot struct {
 // Maximum consecutive unchanged screenshots omitted before sending an image again.
 const omittedMax = 2
 
-func Register(registry *tools.Registry, stores *sessions.Registry, driver *cua.Driver, checks *approvals.Approvals) {
-	r := &registrant{driver: driver, approvals: checks, held: map[string]*held{}, warned: map[string]bool{}, shots: map[string]*shot{}}
+func Register(registry *tools.Registry, stores *sessions.Registry, driver *cua.Driver, catalog *drivers.Catalog, checks *approvals.Approvals) {
+	r := &registrant{driver: driver, catalog: catalog, approvals: checks, held: map[slot]*held{}, warned: map[string]bool{}, shots: map[slot]*shot{}}
 	registry.Register(r)
 	stores.OnRelease(func(_ context.Context, session string) { r.release(session) })
 	checks.OnYolo(r.release)
@@ -105,23 +118,24 @@ func (r *registrant) Tools() []tools.Def {
 		Unfocused: true,
 		Search:    tools.Rare,
 		Live:      true,
+		// The user's own computer can be driven when its app found a driver there, and alone when this machine has none.
+		Device: &tools.DeviceUse{Screen: true, Describe: describeScreen},
 	}}
 }
 
-// available reports whether computer_use can run (or is enabled with an invalid backend so the call can explain why).
+// describeScreen is the consent card for one action on the user's own screen, with every argument in the detail.
+func describeScreen(args map[string]any) (string, string) {
+	return "Use your screen: " + text(args, "action", ""), tools.JSON(args)
+}
+
+// available reports whether the selected driver can run, without starting or waiting for an extension. A driver that is not known
+// stays available so the call starts the profile's extensions and explains why when it is still missing.
 func (r *registrant) available(env *tools.Env) bool {
-	if cua.Unknown(env.Config) != nil {
+	d, known := r.catalog.Known(env.Config)
+	if !known {
 		return true
 	}
-	if !cua.Supported() {
-		return false
-	}
-	installed, err := r.driver.Installed(env.Config)
-	if err != nil {
-		log.Debug().Err(err).Msg("computer_use: driver lookup failed")
-	}
-	// Sandboxed desktops provide cua-driver inside the container.
-	return installed || r.driver.Desktop.InSandbox(env.Config)
+	return d.Available(context.Background(), env.Config)
 }
 
 // mode returns the effective cua-driver permission mode, escalating to unrestricted when approvals are bypassed.
@@ -146,63 +160,114 @@ func (r *registrant) mode(cfg *config.Config, session string) string {
 	return cuconfig.Unrestricted
 }
 
-// backend returns the session's locked driver backend, creating or recreating it if mode or display changed.
-func (r *registrant) backend(ctx context.Context, cfg *config.Config, session string) (*held, error) {
+// backend returns the session's locked backend, creating or recreating it when the driver, mode, or display changed. A non-nil dev
+// selects the user's own computer. A new backend starts with its entry already recorded and locked, so other calls for the slot wait
+// on that entry instead of starting a second backend, while other sessions never wait on a slow start.
+func (r *registrant) backend(ctx context.Context, cfg *config.Config, session string, dev *device) (*held, error) {
+	at := slot{profile: cfg.Profile(), session: session}
+	if dev != nil {
+		at.device = dev.key
+	}
 	for {
-		mode, display := r.mode(cfg, session), r.driver.Display(cfg)
+		name, mode, display := cuconfig.Cua, r.mode(cfg, session), ""
+		var chosen drivers.Driver
+		if dev == nil {
+			var err error
+			if chosen, err = r.catalog.Active(cfg); err != nil {
+				return nil, err
+			}
+			name, display = chosen.Name, r.driver.Display(cfg)
+		}
 		r.mu.Lock()
-		h := r.held[session]
-		if h == nil {
-			backend, err := r.driver.Backend(cfg, mode)
+		h := r.held[at]
+		switch {
+		case h == nil:
+			h = &held{driver: name, mode: mode, display: display}
+			h.call.Lock()
+			r.held[at] = h
+			r.mu.Unlock()
+			backend, err := r.open(cfg, session, mode, chosen, dev)
 			if err == nil {
 				err = backend.Start(ctx)
 			}
 			if err != nil {
+				r.mu.Lock()
+				if r.held[at] == h {
+					delete(r.held, at)
+				}
 				r.mu.Unlock()
+				h.call.Unlock()
 				return nil, err
 			}
-			h = &held{backend: backend, mode: mode, display: display}
-			r.held[session] = h
-			r.mu.Unlock()
-		} else if h.mode != mode || h.display != display {
-			delete(r.held, session)
+			h.backend = backend
+		case h.driver != name || h.mode != mode || h.display != display:
+			delete(r.held, at)
 			r.mu.Unlock()
 			stop(h, "computer_use backend replacement failed for session "+session)
 			continue
-		} else {
+		default:
 			r.mu.Unlock()
+			h.call.Lock()
 		}
-		h.call.Lock()
+		// A release, or a mode or display change, may have retired the backend while this call waited for it.
+		mode = r.mode(cfg, session)
+		if dev == nil {
+			display = r.driver.Display(cfg)
+		}
 		r.mu.Lock()
-		current := r.held[session] == h && h.mode == r.mode(cfg, session) && h.display == r.driver.Display(cfg)
+		current := r.held[at] == h && h.backend != nil && h.mode == mode && (dev != nil || h.display == display)
 		r.mu.Unlock()
 		if current {
+			if b, ok := h.backend.(*cua.Backend); ok && dev != nil {
+				b.Through(dev.shell)
+			}
 			return h, nil
 		}
 		h.call.Unlock()
 	}
 }
 
-// stop waits for any in-flight call on h and shuts down its backend.
+// open creates an unstarted backend from the selected driver, or for the cua-driver on the user's computer when dev is set.
+func (r *registrant) open(cfg *config.Config, session, mode string, chosen drivers.Driver, dev *device) (drivers.Backend, error) {
+	if dev != nil {
+		return r.driver.Device(cfg, dev.shell, dev.temp, mode)
+	}
+	return chosen.Open(cfg, session, mode)
+}
+
+// stop waits for any in-flight call or start on h and shuts down its backend, if it started.
 func stop(h *held, what string) {
 	h.call.Lock()
 	defer h.call.Unlock()
+	if h.backend == nil {
+		return
+	}
 	if err := h.backend.Stop(); err != nil {
 		log.Debug().Msgf("%s: %v", what, err)
 	}
 }
 
-// release tears down a session's backend when the session closes or yolo mode changes.
+// release tears down every backend of a session, including those on the user's computer, when the session closes or yolo mode
+// changes.
 func (r *registrant) release(session string) {
+	var stale []*held
 	r.mu.Lock()
-	h := r.held[session]
-	delete(r.held, session)
-	delete(r.shots, session)
+	for at, h := range r.held {
+		if at.session == session {
+			stale = append(stale, h)
+			delete(r.held, at)
+		}
+	}
+	for at := range r.shots {
+		if at.session == session {
+			delete(r.shots, at)
+		}
+	}
 	if !r.approvals.Yolo(session) {
 		delete(r.warned, session)
 	}
 	r.mu.Unlock()
-	if h != nil {
+	for _, h := range stale {
 		stop(h, "computer_use backend release failed for session "+session)
 	}
 }
@@ -211,7 +276,7 @@ func (r *registrant) release(session string) {
 func (r *registrant) Close() error {
 	r.mu.Lock()
 	all := r.held
-	r.held, r.warned, r.shots = map[string]*held{}, map[string]bool{}, map[string]*shot{}
+	r.held, r.warned, r.shots = map[slot]*held{}, map[string]bool{}, map[slot]*shot{}
 	r.mu.Unlock()
 	for _, h := range all {
 		stop(h, "cua-driver teardown at exit failed")
@@ -219,27 +284,32 @@ func (r *registrant) Close() error {
 	return nil
 }
 
-// Compacted clears the cached screenshot state for session after context compaction.
-func (r *registrant) Compacted(_ *config.Config, session string) {
+// Compacted clears the cached screenshot state for session after context compaction, since the summary may have dropped the frame
+// an unchanged note would point at.
+func (r *registrant) Compacted(cfg *config.Config, session string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.shots, session)
+	delete(r.shots, slot{profile: cfg.Profile(), session: session})
 }
 
 // unchanged reports whether digest repeats the previous capture for the same target within the omission streak limit.
-func (r *registrant) unchanged(session, digest string, target [2]string) bool {
+func (r *registrant) unchanged(cfg *config.Config, session, digest string, target [2]string) bool {
+	at := slot{profile: cfg.Profile(), session: session}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s := r.shots[session]; s != nil && s.digest == digest && s.target == target && s.streak < omittedMax {
+	if s := r.shots[at]; s != nil && s.digest == digest && s.target == target && s.streak < omittedMax {
 		s.streak++
 		return true
 	}
-	r.shots[session] = &shot{digest: digest, target: target}
+	r.shots[at] = &shot{digest: digest, target: target}
 	return false
 }
 
 // lacks returns a human-readable reason why computer_use is unavailable.
-func (r *registrant) lacks(*tools.Env) string {
+func (r *registrant) lacks(env *tools.Env) string {
+	if d, known := r.catalog.Known(env.Config); known && !d.Builtin() {
+		return "The " + d.Title + " computer use driver from the " + d.From + " extension cannot run right now."
+	}
 	if !cua.Supported() {
 		return "Computer use is not supported on this platform."
 	}

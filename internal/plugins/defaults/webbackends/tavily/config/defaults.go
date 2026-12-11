@@ -20,4 +20,7 @@ func Register(cfg *config.Config) {
 				Env: []string{"TAVILY_BASE_URL"}, Advanced: true},
 		},
 	}})
+	// The key variable, and what a key looks like: up to three short segments, then a long body.
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "TAVILY_API_KEY", Title: "Tavily"}},
+		Shapes: []config.CredentialShape{{Pattern: `tvly-(?:[A-Za-z0-9]{1,8}-){0,3}[A-Za-z0-9]{10,}`}}})
 }

@@ -711,6 +711,12 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 	}
 	result := make(chan opened, 1)
 	go func() {
+		// A panic while sending ends this attempt with a *transport.CrashError, which is not retried, instead of ending icebath.
+		defer func() {
+			if v := recover(); v != nil {
+				result <- opened{err: transport.Crashed("sending the request to the provider", v)}
+			}
+		}()
 		response, first, err := c.send(attemptCtx, p, c.r.pool.Client(p.settings, timeouts.Connect, false), call, wire, plain)
 		result <- opened{response, first, err}
 	}()
@@ -719,6 +725,7 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 	defer func() {
 		if !taken {
 			go func() {
+				defer transport.Recovered("closing an abandoned provider response")
 				if o := <-result; o.response != nil {
 					o.response.Body.Close()
 				}
@@ -932,8 +939,17 @@ func (c *client) answer(p *prepared, response *http.Response, data []byte) (*pro
 	return reply, whole, err
 }
 
-// read forwards SSE frames to frames until EOF or context cancellation.
+// read forwards SSE frames to frames until EOF or context cancellation. A panic while decoding the stream ends the attempt with a
+// *transport.CrashError, which is not retried, instead of ending icebath.
 func read(events *transport.Events, frames chan<- frame, ctx context.Context) {
+	defer func() {
+		if p := recover(); p != nil {
+			select {
+			case frames <- frame{err: transport.Crashed("reading the provider's reply", p)}:
+			case <-ctx.Done():
+			}
+		}
+	}()
 	for {
 		f, err := events.Next()
 		select {

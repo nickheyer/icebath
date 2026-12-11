@@ -78,7 +78,7 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 	}
 	found, err := store.Room(ctx, task.Room, false)
 	if err != nil {
-		return nil, "", err
+		return nil, "", passing(err)
 	}
 	member, ok := found.Member(task.Work.Member)
 	if !ok {
@@ -108,7 +108,7 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 			left(err.Error())
 			continue
 		case err != nil:
-			return nil, "", err
+			return nil, "", passing(err)
 		case kept != bound.File || event != bound.Event:
 			left("The room file for this ID does not match the attachment listed in the message.")
 			continue
@@ -127,7 +127,7 @@ func Hand(ctx context.Context, store *room.Store, shells *terminal.Terminal, cfg
 			left(err.Error())
 			continue
 		case err != nil:
-			return nil, "", err
+			return nil, "", passing(err)
 		}
 		total += kept.Size
 		path, err := write(dir, kept.Name, data, taken)
@@ -231,6 +231,22 @@ func Clear(cfg *config.Config, task room.Task) error {
 		}
 		// Remove the room directory if empty
 		os.Remove(filepath.Dir(dir))
+	}
+	return errors.Join(errs...)
+}
+
+// Drop removes the reply files staged for every task of the room across all local profiles, once no member reply of the room runs.
+func Drop(cfg *config.Config, id string) error {
+	names, err := profile.Names(cfg)
+	if err != nil {
+		return fmt.Errorf("Could not list profiles to remove room reply files: %s", strs.Sentence(err.Error()))
+	}
+	var errs []error
+	for _, name := range names {
+		dir := filepath.Join(cfg.ProfileDir(name), filepath.FromSlash(folder), key(id))
+		if err := os.RemoveAll(dir); err != nil {
+			errs = append(errs, fmt.Errorf("Could not remove reply files from %s: %s", dir, strs.Sentence(err.Error())))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -359,8 +375,30 @@ func diskName(name string) string {
 	return safe
 }
 
-// Formats a user-actionable error when staging reply files fails.
+// Formats a user-actionable error when staging reply files fails, marked as a failure a later try may not meet.
 func unwritten(dir string, err error) error {
-	return fmt.Errorf("Could not write room reply files in %s: %s Check disk space and directory permissions.",
-		dir, strs.Sentence(err.Error()))
+	return unstaged{fmt.Errorf("Could not write room reply files in %s: %s Check disk space and directory permissions.",
+		dir, strs.Sentence(err.Error()))}
+}
+
+// ErrUnstaged matches a failure to stage reply files that says nothing about the files themselves, such as a failed disk write or a
+// rooms database read. Nothing was started, so the reply is queued again with backoff instead of being put off.
+var ErrUnstaged = errors.New("Room reply files could not be staged. The reply will be tried again.")
+
+// unstaged wraps a staging failure a later try may not meet, keeping its message.
+type unstaged struct{ err error }
+
+func (u unstaged) Error() string { return u.err.Error() }
+
+func (u unstaged) Unwrap() error { return u.err }
+
+// Is reports whether target is ErrUnstaged.
+func (u unstaged) Is(target error) bool { return target == ErrUnstaged }
+
+// passing marks err as ErrUnstaged unless the rooms store refused the request, which a later try meets again.
+func passing(err error) error {
+	if _, refused := errors.AsType[*room.Refusal](err); refused {
+		return err
+	}
+	return unstaged{err}
 }

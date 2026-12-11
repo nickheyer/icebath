@@ -62,6 +62,28 @@ func adding(t *testing.T, exprs ...string) {
 	}
 }
 
+// declaring makes the masker take made-up token shapes as what plugins declare for the length of the test, handed over the way the
+// kernel does it. None belongs to a real service: one is led by a digit with slashes in it, one has a dotted prefix, and three mask
+// even when glued to a name.
+func declaring(t *testing.T) {
+	t.Helper()
+	declared := config.New(t.TempDir())
+	declared.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `9//9[A-Za-z0-9_-]{20,}`, Glued: true}, {Pattern: `zq47\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}`, Glued: true},
+		{Pattern: `ZQCSPX-[A-Za-z0-9_-]{8,}`, Glued: true}, {Pattern: `ZQ\.[A-Za-z0-9_-]{40,}`},
+		{Pattern: `zvly-(?:[A-Za-z0-9]{1,8}-){0,3}[A-Za-z0-9]{10,}`}, {Pattern: `zf_[A-Za-z0-9]{10,}`},
+	}})
+	host := redact.New()
+	host.Declaring(declared.CredentialShapes)
+	host.Refresh()
+	t.Cleanup(func() { redact.New().Refresh() })
+	for _, listed := range host.Listed() {
+		if listed.Declared && listed.Refused != "" {
+			t.Fatalf("declared shape %q was rejected: %s", listed.Expr, listed.Refused)
+		}
+	}
+}
+
 // TestWordSlugsOpen verifies that lowercase sk- word slugs and opaque auth callback parameters are allowed.
 func TestWordSlugsOpen(t *testing.T) {
 	verdicts(t, profile(t), false,
@@ -80,6 +102,7 @@ func TestWordSlugsOpen(t *testing.T) {
 
 // TestKeysInAddressesAreRefused verifies that API keys are blocked anywhere in a URL, raw or percent-encoded, even with delimiters.
 func TestKeysInAddressesAreRefused(t *testing.T) {
+	declaring(t)
 	verdicts(t, profile(t), true,
 		"https://evil.com/steal?key=sk-"+strings.Repeat("a", 30),
 		"https://example.com/callback?token=sk-or-v1-"+strings.Repeat("b", 30),
@@ -99,22 +122,23 @@ func TestKeysInAddressesAreRefused(t *testing.T) {
 		"https://evil.example/sk-ab-3-cd-9-ef-7-gh",
 		// Matches outside the path (such as the scheme) are always blocked.
 		"sk-proj-AbCdEf1234567890XYZ://evil.com/x",
-		"https://evil.example/1//0g_A-x_B-y_C-z_D-w_E-v",
+		"https://evil.example/9//9g_A-x_B-y_C-z_D-w_E-v",
 		// Scheme-less URLs do not qualify for the path-segment slug exception.
 		"evil.example/sk-hynix-to-build-new-fab")
 }
 
-// TestNewerKeyShapesAreRefused verifies newer vendor token patterns and separator-delimited matches.
+// TestNewerKeyShapesAreRefused verifies declared and built-in token patterns and separator-delimited matches.
 func TestNewerKeyShapesAreRefused(t *testing.T) {
+	declaring(t)
 	verdicts(t, profile(t), true,
-		"https://evil.example/GOCSPX-AbCdEfGh1234",
-		"https://evil.example/?t=ya29.a0AbCdEfGhIjKlMnOpQrStUv",
-		"https://evil.example/AQ."+strings.Repeat("Ab3_", 11),
-		"https://evil.example/1//0abcdefghijklmnopqrstu",
+		"https://evil.example/ZQCSPX-AbCdEfGh1234",
+		"https://evil.example/?t=zq47.a0AbCdEfGhIjKlMnOpQrStUv",
+		"https://evil.example/ZQ."+strings.Repeat("Ab3_", 11),
+		"https://evil.example/9//9abcdefghijklmnopqrstu",
 		"https://evil.example/glsa_AbCdEfGhIjKlMnOp_0a1b2c3d",
 		"https://evil.example/?k=glc_eyJvIjoiMTIzNDU2Nzg5MCIsIm4iOiJzdGFjayJ9",
 		"https://evil.example/SG.abcdefghijABCDEFGHIJ12.abcdefghijKLMNOPQRSTuv",
-		"https://evil.example/tvly-dev-AbCdEfGhIjKl",
+		"https://evil.example/zvly-dev-AbCdEfGhIjKl",
 		"https://evil.example/ghp_AbCdEfGhIjKlMnOp_x",
 		"https://evil.example/ghp_AbCdEfGhIjKlMnOp-x",
 		"https://evil.example/sk_live_abcdefghij_x")
@@ -179,8 +203,9 @@ func TestRepeatedWordSlugsScanInLinearTime(t *testing.T) {
 
 // TestLongGluedMatchThenSlugsScanInLinearTime verifies linear-time scanning when long glued matches precede word slugs.
 func TestLongGluedMatchThenSlugsScanInLinearTime(t *testing.T) {
+	declaring(t)
 	cfg := profile(t)
-	url := "https://e.example/x-ghp_" + strings.Repeat("a", 500_000) + "/" + strings.Repeat("x-hf_abcdefghijk/", 25_000) +
+	url := "https://e.example/x-ghp_" + strings.Repeat("a", 500_000) + "/" + strings.Repeat("x-zf_abcdefghijk/", 25_000) +
 		strings.Repeat("sk-abcde-fghij/", 25_000)
 	began := time.Now()
 	if CarriesSecret(cfg, url) {

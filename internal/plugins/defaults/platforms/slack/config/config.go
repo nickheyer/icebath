@@ -14,6 +14,8 @@ const (
 	AppToken = Key + ".app_token"
 	// IgnoreOthers ignores channel messages addressed to another user first.
 	IgnoreOthers = Key + ".ignore_other_user_mentions"
+	// FollowupSilence lets the agent stay silent on a channel thread reply that does not mention the app.
+	FollowupSilence = Key + ".thread_followup_silence"
 	// APIPeople lists Slack user IDs treated as human senders even when posting via the API.
 	APIPeople = Key + ".api_human_users"
 	// Triggers lists emoji reactions that dispatch a message to the agent, routed to TriggerTarget.
@@ -35,6 +37,8 @@ const (
 	// Prompts and PromptsTitle configure suggested prompts shown in new Slack threads.
 	Prompts      = Key + ".suggested_prompts"
 	PromptsTitle = Key + ".suggested_prompts_title"
+	// Commands left out of the app manifest's native slash commands and reached as /icebath <command>.
+	ViaIcebath = Key + ".slash_via_icebath"
 )
 
 // Reply layout modes.

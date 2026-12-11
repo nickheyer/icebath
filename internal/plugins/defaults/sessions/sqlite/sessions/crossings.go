@@ -872,3 +872,48 @@ func (a admin) AddRoutingRows(ctx context.Context, rows []sessions.RoutingRow) (
 	}
 	return added, nil
 }
+
+// TopicCrossings lists chat topic bindings labelled with a profile other than the one owning their chat key, or nil without creating the
+// database when no database file exists.
+func (a admin) TopicCrossings(ctx context.Context) ([]sessions.TopicCrossing, error) {
+	if gone, err := a.absent(); err != nil || gone {
+		return nil, err
+	}
+	db, done, err := a.s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	rows, err := db.QueryContext(ctx, `SELECT profile, chat_id, thread_id, session_key, session_id FROM telegram_topic_bindings
+		ORDER BY profile, chat_id, thread_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []sessions.TopicCrossing
+	for rows.Next() {
+		var c sessions.TopicCrossing
+		if err := rows.Scan(&c.Profile, &c.Chat, &c.Thread, &c.Key, &c.Session); err != nil {
+			return nil, err
+		}
+		if owner, ok := KeyProfile(c.Key); ok && owner != c.Profile {
+			c.KeyProfile = owner
+			out = append(out, c)
+		}
+	}
+	return out, rows.Err()
+}
+
+// RelabelTopic moves a topic binding to its key's profile when it is still crossed and that profile binds no other session to the same
+// topic, reporting whether it moved.
+func (a admin) RelabelTopic(ctx context.Context, c sessions.TopicCrossing) (bool, error) {
+	moved := false
+	err := a.s.write(ctx, func(tx *sql.Tx) error {
+		n, err := rowsChanged(ctx, tx, `UPDATE telegram_topic_bindings SET profile = ?, updated_at = ? WHERE profile = ? AND chat_id = ?
+			AND thread_id = ? AND session_key = ? AND NOT EXISTS (SELECT 1 FROM telegram_topic_bindings t WHERE t.profile = ? AND
+			t.chat_id = ? AND t.thread_id = ?)`, c.KeyProfile, now(), c.Profile, c.Chat, c.Thread, c.Key, c.KeyProfile, c.Chat, c.Thread)
+		moved = n > 0
+		return err
+	})
+	return moved, err
+}

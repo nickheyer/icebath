@@ -155,6 +155,19 @@ type ProfileRepair interface {
 	AddRoutingRows(ctx context.Context, rows []RoutingRow) (int64, error)
 	// ChatProfiles returns profiles containing chat keys that route the specified chat on platform.
 	ChatProfiles(ctx context.Context, platform, chat string) ([]string, error)
+	// TopicCrossings lists chat topic bindings labelled with a profile other than the one owning their chat key.
+	TopicCrossings(ctx context.Context) ([]TopicCrossing, error)
+	// RelabelTopic moves a topic binding to its key's profile if it is still crossed and that profile has no binding for the same topic,
+	// reporting whether it moved.
+	RelabelTopic(ctx context.Context, crossing TopicCrossing) (bool, error)
+}
+
+// TopicCrossing is a chat topic binding whose label disagrees with the profile owning its chat key.
+type TopicCrossing struct {
+	// Profile is the label the binding carries, and KeyProfile the profile owning its chat key.
+	Profile, KeyProfile string
+	Chat, Thread, Key   string
+	Session             string
 }
 
 // Verdict is the result of a store health probe.

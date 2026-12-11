@@ -144,19 +144,14 @@ type registrant struct {
 	// workers bounds concurrent CPU-heavy image decode and resize operations.
 	mu      sync.Mutex
 	workers chan struct{}
-	// looks tracks per-session image load counts in insertion order.
-	looks []look
+	// loaded counts native image loads per session and image.
+	loaded loads
 	// log records debug analysis entries when tools.vision.debug is enabled.
 	log *tools.Journal
 	// guard enforces file read restrictions against sensitive files.
 	guard *tools.Registry
 	// terminal supplies session command environments for running SVG rasterizers.
 	terminal *terminal.Terminal
-}
-
-type look struct {
-	session, image string
-	count          int
 }
 
 func Register(registry *tools.Registry, host *terminal.Terminal) {
@@ -181,9 +176,13 @@ func (r *registrant) Tools() []tools.Def {
 						"description": "Optional [x1, y1, x2, y2] crop in ORIGINAL-image pixel coordinates, applied before any downscaling, so the crop keeps full " +
 							"resolution. Load the full image first, then re-call with a region to zoom into small text or fine detail."},
 				}),
+			// Loading an image natively needs no question.
+			Guides:   []string{"question"},
 			Handler:  r.vision,
 			Effect:   tools.ReadOnly,
 			Parallel: true,
+			// A hosted profile reads its media only inside its own sandbox and only into memory.
+			Sandboxed: true,
 			// Assume availability when no auxiliary router is present (e.g. schema inspection).
 			Check: func(env *tools.Env) bool {
 				return env.Aux == nil || env.Aux.NativeImages(context.Background()) || env.Aux.Resolves(context.Background(), visionconfig.Task)
@@ -211,7 +210,10 @@ func (r *registrant) Tools() []tools.Def {
 					"video_url": tools.Property("string", "Video URL (http/https) or local file path to analyze."),
 					"question":  tools.Property("string", "Your specific question about the video. The AI will describe what happens in the video and answer your question."),
 				}),
-			Handler: r.video,
+			// Without a question the video is described in full.
+			Guides:    []string{"question"},
+			Handler:   r.video,
+			Sandboxed: true,
 			Check: func(env *tools.Env) bool {
 				return env.Config.GetBool(visionconfig.Video) && (env.Aux == nil || env.Aux.Resolves(context.Background(), visionconfig.VideoTask))
 			},
@@ -273,28 +275,39 @@ func (r *registrant) native(ctx context.Context, call *tools.Call, raw, question
 		return failure("image_url is required")
 	}
 	key := imageKey(call, source)
+	turn := attached(ctx, call)
+	if region == nil && turn.keys[key] {
+		return already()
+	}
 	limit := looks(call.Env)
 	if limit > 0 {
-		if refused := r.reserve(call.SessionID, key, limit); refused != "" {
+		if refused := r.loaded.reserve(call.SessionID, key, limit); refused != "" {
 			return refused
 		}
 	}
 	loaded := false
 	defer func() {
 		if !loaded && limit > 0 {
-			r.release(call.SessionID, key)
+			r.loaded.release(call.SessionID, key)
 		}
 	}()
 	if ctx.Err() != nil {
 		return failure("Interrupted")
 	}
 	data, mime, offset, cropped, err := r.prepare(ctx, call, source, region, true)
+	if err == nil {
+		call.Note("image_size_bytes", len(data))
+	}
 	if err != nil {
 		var refused *prepError
 		if errors.As(err, &refused) {
 			return failure(refused.text)
 		}
 		return failure("Native vision failed: " + err.Error())
+	}
+	// The same pixels may ride the message under a name the handles do not give, so compare content too.
+	if region == nil && turn.digests[sha256.Sum256(data)] {
+		return already()
 	}
 	budget := min(max(call.Env.Config.GetInt(visionconfig.EmbedTargetBytes), 64<<10), 4<<20)
 	var main provider.Route
@@ -306,8 +319,12 @@ func (r *registrant) native(ctx context.Context, call *tools.Call, raw, question
 	if known.Payload > 0 {
 		budget = min(budget, int(float64(known.Payload)*margin))
 	}
+	side := embedSide
+	if known.Side > 0 {
+		side = min(side, known.Side)
+	}
 	result := work(r, call, func() resizedResult {
-		out, kind, s, err := resize(data, mime, budget, known.Side, true)
+		out, kind, s, err := resize(data, mime, budget, side, true)
 		return resizedResult{out, kind, s, err}
 	})
 	if result.err != nil {
@@ -317,7 +334,7 @@ func (r *registrant) native(ctx context.Context, call *tools.Call, raw, question
 		return failure(tooLarge(size(len(result.data), result.mime), ceiling))
 	}
 	if limit <= 0 {
-		r.reserve(call.SessionID, key, 0)
+		r.loaded.reserve(call.SessionID, key, 0)
 	}
 	loaded = true
 	call.Media = append(call.Media, &sessionsv1.Media{MimeType: result.mime, Data: result.data})
@@ -366,6 +383,7 @@ func (r *registrant) describe(ctx context.Context, call *tools.Call, raw, region
 	if err != nil {
 		return "", "", err
 	}
+	call.Note("image_size_bytes", len(data))
 	call.Display = thumbnail(data)
 	if call.Env.Aux == nil {
 		return "", "", errors.New("no auxiliary model is configured for vision")
@@ -461,6 +479,7 @@ func (r *registrant) video(ctx context.Context, call *tools.Call) string {
 		if err != nil {
 			return "", "", err
 		}
+		call.Note("video_size_bytes", len(data))
 		if call.Env.Aux == nil {
 			return "", "", errors.New("no auxiliary model is configured for vision")
 		}
@@ -535,7 +554,10 @@ func (r *registrant) analyze(ctx context.Context, call *tools.Call, kind, source
 			ScaleNote string `json:"scale_note,omitempty"`
 		}{true, analysis, scaled}
 	}
-	r.log.Record(call.Env.Config, visionconfig.Debug, kind+"_analyze_tool", entry)
+	// A hosted profile's media never lands in this computer's debug logs.
+	if !call.Env.Hosted() {
+		r.log.Record(call.Env.Config, visionconfig.Debug, kind+"_analyze_tool", entry)
+	}
 	out, _ := json.MarshalIndent(body, "", "  ")
 	return string(out)
 }
@@ -549,48 +571,6 @@ func (r *registrant) model(call *tools.Call, kind string) string {
 		return cmp.Or(key(visionconfig.VideoTask), key(visionconfig.Task))
 	}
 	return key(visionconfig.Task)
-}
-
-// looks returns the per-image load limit for the session (0 means unlimited).
-func looks(env *tools.Env) int {
-	if env.Delegated != nil {
-		return max(env.Config.GetInt(visionconfig.SubagentLooks), 0)
-	}
-	return max(env.Config.GetInt(visionconfig.MaxCallsPerImage), 0)
-}
-
-// reserve increments the load count for (session, key) and returns a refusal message if limit is reached.
-func (r *registrant) reserve(session, key string, limit int) string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for i, seen := range r.looks {
-		if seen.session != session || seen.image != key {
-			continue
-		}
-		if limit > 0 && seen.count >= limit {
-			return failure(fmt.Sprintf("vision_analyze refused: this image has already been loaded into context %s in this session (region crops from the same "+
-				"file count too), and every native load re-sends the full image on each later API call. Answer from what you can already see, or ask the user. "+
-				"(limit %d)", strs.Count(seen.count, "time"), limit))
-		}
-		r.looks[i].count++
-		return ""
-	}
-	r.looks = append(r.looks, look{session: session, image: key, count: 1})
-	if len(r.looks) > remembered {
-		r.looks = r.looks[len(r.looks)-remembered:]
-	}
-	return ""
-}
-
-// release decrements the load count after a failed native image load.
-func (r *registrant) release(session, key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for i, seen := range r.looks {
-		if seen.session == session && seen.image == key && seen.count > 0 {
-			r.looks[i].count--
-		}
-	}
 }
 
 // imageKey returns a canonical identifier for an image source.

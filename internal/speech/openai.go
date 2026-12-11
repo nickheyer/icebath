@@ -24,9 +24,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// OpenAIBase is the default OpenAI API base URL.
-const OpenAIBase = "https://api.openai.com/v1"
-
 // OpenAI calls OpenAI-compatible audio endpoints with SDK-style retries and timeouts.
 type OpenAI struct {
 	Key     string
@@ -169,7 +166,11 @@ func (c OpenAI) Transcription(ctx context.Context, path string, fields [][2]stri
 
 // send executes an HTTP POST with retries on connection errors and retryable HTTP status codes.
 func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []byte, headers map[string]string) (*http.Response, error) {
-	endpoint := strings.TrimRight(cmp.Or(strings.TrimSpace(c.BaseURL), OpenAIBase), "/") + "/" + path
+	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	if base == "" {
+		return nil, errors.New("This speech service has no address. Set its Address in Settings › Voice.")
+	}
+	endpoint := base + "/" + path
 	timeout := cmp.Or(c.Timeout, 600*time.Second)
 	env := c.Env
 	if env == nil {

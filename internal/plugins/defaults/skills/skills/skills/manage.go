@@ -5,15 +5,16 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -330,7 +331,7 @@ func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (
 	// If the install path is unsafe, remove only the lockfile entry and leave files intact.
 	dir, invalid := r.installDir(entry.InstallPath, name)
 	if invalid == nil && fsx.Exists(dir) {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := fsx.RemoveTree(dir); err != nil {
 			return false, "", err
 		}
 	}
@@ -468,6 +469,86 @@ func ReadSnapshot(data []byte) (Snapshot, error) {
 	var out Snapshot
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\uFEFF")), &out); err != nil {
 		return Snapshot{}, err
+	}
+	return out, nil
+}
+
+// Imported reports what a snapshot import changed.
+type Imported struct {
+	// Taps added and listed skills installed.
+	Taps, Installed int
+	// Names of listed skills that failed to install.
+	Failed []string
+	// Installs staged for confirmation or waiting for a name.
+	Pending []*Pending
+}
+
+// Import adds the taps a snapshot lists and installs its skills, reporting progress through say. Without yes, installs that need
+// confirmation are staged and returned in Imported.Pending for Commit or Discard.
+func (h *Hub) Import(ctx context.Context, scope *skills.Scope, data []byte, force, yes bool, say Say) (Imported, error) {
+	if !utf8.Valid(data) {
+		return Imported{}, errors.New("The snapshot is not valid UTF-8 text.")
+	}
+	snap, err := ReadSnapshot(data)
+	if err != nil {
+		return Imported{}, errors.New("The snapshot is not valid JSON. Export a new one and try again.")
+	}
+	r := h.run(scope, say)
+	var out Imported
+	for _, tap := range snap.Taps {
+		if tap.Repo == "" {
+			continue
+		}
+		if _, err := h.Tap(ctx, scope, tap.Repo, tap.Path, false); err != nil {
+			return out, fmt.Errorf("Failed to add the skill tap %s: %s", tap.Repo, strs.Sentence(err.Error()))
+		}
+		out.Taps++
+	}
+	if out.Taps > 0 {
+		r.line(Dim, "Added %s.", strs.Count(out.Taps, "skill tap"))
+	}
+	if len(snap.Skills) == 0 {
+		r.line(Dim, "The snapshot does not list any skills to install.")
+		return out, nil
+	}
+	r.line(Heading, "Installing %s from the snapshot...", strs.Count(len(snap.Skills), "skill"))
+	for _, skill := range snap.Skills {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if skill.Identifier == "" {
+			r.line(Warn, "Skipped %s, which has no identifier.", cmp.Or(skill.Name, "a skill without a name"))
+			continue
+		}
+		label := cmp.Or(skill.Name, skill.Identifier)
+		r.line(Heading, "%s", label)
+		req := Install{Identifier: skill.Identifier, Category: skill.Category, Force: force, Yes: yes}
+		// Keep the name given to a URL-installed skill whose SKILL.md has none.
+		if skill.Source == "url" {
+			req.Name = skill.Name
+		}
+		attempt, err := h.Stage(ctx, scope, req, say)
+		if err != nil {
+			return out, err
+		}
+		switch attempt.Outcome {
+		case Installed:
+			out.Installed++
+		case Staged, NeedsName:
+			if attempt.Pending != nil {
+				out.Pending = append(out.Pending, attempt.Pending)
+			}
+		case Failed:
+			out.Failed = append(out.Failed, label)
+		}
+	}
+	switch {
+	case len(out.Failed) > 0:
+		r.line(Bad, "Some snapshot skills failed to install (see above): %s.", strings.Join(out.Failed, ", "))
+	case len(out.Pending) > 0:
+		r.line(Warn, "%s waiting for confirmation before installing.", strs.Agreeing(len(out.Pending), "skill", "is", "are"))
+	default:
+		r.line(Good, "Installed every skill in the snapshot.")
 	}
 	return out, nil
 }

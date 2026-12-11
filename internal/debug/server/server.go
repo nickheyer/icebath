@@ -31,8 +31,13 @@ func (s *service) Collect(ctx context.Context, request *debugv1.CollectRequest) 
 	if err != nil {
 		return nil, err
 	}
-	bundle := s.debug.Collect(ctx, cfg, int(request.GetLines()), request.GetAlone())
-	response := &debugv1.CollectResponse{Token: bundle.Token, Notice: s.debug.Notice()}
+	var bundle debug.Bundle
+	if request.GetFull() {
+		bundle = s.debug.Collect(ctx, cfg, int(request.GetLines()), request.GetAlone())
+	} else {
+		bundle = s.debug.Summarize(ctx, cfg, int(request.GetLines()))
+	}
+	response := &debugv1.CollectResponse{Token: bundle.Token, Notice: s.debug.Notice(bundle.Full), Full: bundle.Full}
 	for _, part := range bundle.Parts {
 		response.Parts = append(response.Parts, &debugv1.Part{Title: part.Title, Text: part.Text})
 	}

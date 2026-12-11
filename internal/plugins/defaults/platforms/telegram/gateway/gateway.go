@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,11 +21,17 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -45,6 +53,9 @@ const (
 	pollSlack   = 15 * time.Second
 )
 
+// settleWait bounds the getUpdates call that confirms the fetched updates before a restart.
+const settleWait = 30 * time.Second
+
 // API request timeouts for standard calls and file uploads.
 const (
 	callLimit   = 30 * time.Second
@@ -54,11 +65,11 @@ const (
 // albumWait bounds how long the bot waits for additional photos in a Telegram media group.
 const albumWait = 1200 * time.Millisecond
 
-// Thresholds for coalescing split multi-message pastes from Telegram clients.
+// Split pastes: a text chunk of at least pasteFloor UTF-16 units is part of a long paste Telegram split, and waits at least pasteWait for
+// its continuation.
 const (
-	pasteFloor  = 4000
-	pasteWait   = 1500 * time.Millisecond
-	pasteSettle = 300 * time.Millisecond
+	pasteFloor = 4000
+	pasteWait  = 2 * time.Second
 )
 
 // Maximum short flood-wait duration and retry count handled inline per API call.
@@ -90,19 +101,41 @@ const hint = "You are on Telegram. Standard Markdown renders as rich text: bold,
 	"and long messages are split automatically. To send a file, put MEDIA:/absolute/path on its own line: images send as photos, audio " +
 	"plays inline (or as a voice note with [[audio_as_voice]]), and other files send as documents."
 
-// Register adds the Telegram platform to the gateway registry.
-func Register(registry *gateway.Registry, sounds *speech.Speech) {
+// Hosts holds the core services the Telegram connection uses beyond the gateway: speech for media probing and spoken mentions, and the
+// provider, credential, model, session, and command registries behind the inline /model and choice pickers, and the terminal whose
+// filtered environment gmail triage scripts run with. Any of them may be nil.
+type Hosts struct {
+	Speech      *speech.Speech
+	Providers   *provider.Registry
+	Credentials *credentials.Registry
+	Models      *models.Registry
+	Sessions    *sessions.Registry
+	Slash       *slash.Registry
+	Terminal    *terminal.Terminal
+}
+
+// tokenShape is the form of a Telegram bot token: the bot's numeric ID, a colon, and a secret of at least 30 characters.
+var tokenShape = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]{30,}$`)
+
+// Register adds the Telegram platform and its button actions to the gateway registry.
+func Register(registry *gateway.Registry, hosts *Hosts) {
+	if hosts == nil {
+		hosts = &Hosts{}
+	}
+	registry.Register(triage{})
 	registry.Register(gateway.Platform{
 		Name:        telegramconfig.Name,
+		IDFree:      true,
 		Title:       "Telegram",
 		About:       "Your Telegram bot",
 		VoiceFormat: "ogg",
 		Limit:       messageLimit,
 		Measure:     markup.UTF16,
-		Render:      func(markdown string) string { return markup.Render(markdown, markup.HTML) },
+		Render:      render,
 		Buttons:     true,
 		MostButtons: buttonsMost,
 		MostFiles:   albumMost,
+		MostParts:   splitMost,
 		Hint:        hint,
 		HintOf: func(cfg *config.Config) string {
 			if cfg.GetBool(telegramconfig.Rich) {
@@ -111,9 +144,12 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 			return hint
 		},
 		Access: telegramconfig.Shape,
-		Ready:  func(cfg *config.Config) bool { return strings.TrimSpace(cfg.GetString(telegramconfig.Token)) != "" },
+		// A malformed token counts as missing, so setup shows the app as incomplete instead of a connection that keeps failing.
+		Ready: func(cfg *config.Config) bool {
+			return tokenShape.MatchString(strings.TrimSpace(cfg.GetString(telegramconfig.Token)))
+		},
 		Connect: func(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
-			return connect(ctx, link, sounds)
+			return connect(ctx, link, hosts)
 		},
 		SharedThreads: true,
 	})
@@ -129,6 +165,7 @@ type bot struct {
 	// local is true when talking to a self-hosted Bot API server.
 	local  bool
 	speech *speech.Speech
+	hosts  *Hosts
 
 	topics *topics
 	riches *sayings
@@ -164,10 +201,42 @@ type bot struct {
 	carrying []string
 	// Callback query metadata keyed by token for long acknowledgement replies (send.go).
 	presses map[string]pressed
-	stop    context.CancelFunc
-	done    chan struct{}
-	hooks   bool
-	secret  string
+	// Parts of long replies already delivered, keyed by delivery, so a retry sends only the rest (parts.go).
+	resumes map[string]*resumed
+	// Buttons of posted cards, binding each press to the message that carries its button (cards.go).
+	cards *cards
+	// Live location shares and the position of the last refresh that became input (location.go).
+	shares  map[string]share
+	sharing []string
+	// Open /model and choice pickers keyed by chat and message (picker.go).
+	pickers map[string]*picker
+	// Pending one-time code cards for the browser vault (vault.go).
+	codes *codes
+	// arrivals numbers held inbound messages so they are redispatched in arrival order (held.go).
+	arrivals int64
+	// keeping serializes reading and rewriting the file of held inbound messages (held.go).
+	keeping sync.Mutex
+	// ready is closed once connect has redispatched held messages, so a webhook update never overtakes them.
+	ready chan struct{}
+	// checked is when an out-of-band identity recheck last ran (addressing.go).
+	checked time.Time
+	// Whether incoming messages need a reply, keyed by chat and message, oldest first (addressing.go).
+	expects   map[string]bool
+	expecting []string
+	stop      context.CancelFunc
+	// done is closed once the current poll returned, or at connect for a webhook. Guarded by mu, since a poll stopped for a restart
+	// cutover is started again when the restart does not go ahead.
+	done   chan struct{}
+	hooks  bool
+	secret string
+	// running is the context of the connection, which a resumed poll runs under.
+	running context.Context
+	// pollStop stops the current poll alone, offset is the next update ID it fetches, settled is set while a restart cutover holds the
+	// poll stopped, and quit is set once the poll ended for good (token revoked or taken over). All guarded by mu.
+	pollStop context.CancelFunc
+	offset   int64
+	settled  bool
+	quit     bool
 }
 
 // answer is the JSON envelope returned by Telegram Bot API calls.
@@ -213,6 +282,26 @@ func (f *failure) final() bool {
 		}
 	}
 	return false
+}
+
+// gone reports whether the failure proves the bot lost the whole chat for good: it was blocked or removed, the user is deactivated, it
+// may not post there, or the chat does not exist. A missing topic, thread or message leaves the chat itself reachable.
+func (f *failure) gone() bool {
+	said := strings.ToLower(f.Description)
+	has := func(marks ...string) bool {
+		return slices.ContainsFunc(marks, func(mark string) bool { return strings.Contains(said, mark) })
+	}
+	switch {
+	case f.Code == http.StatusForbidden:
+		return true
+	case f.Code != http.StatusBadRequest:
+		return false
+	case has("bot was blocked", "blocked by the user", "user is deactivated", "not enough rights", "have no rights", "not a member",
+		"forbidden"):
+		return true
+	}
+	return has("chat not found") && !has("message to edit not found", "message to reply not found", "thread not found", "topic_deleted",
+		"message_id_invalid")
 }
 
 // topicless reports whether the failure indicates a deleted or missing forum topic.
@@ -399,18 +488,21 @@ func (c *cloaked) Error() string { return c.text }
 func (c *cloaked) Unwrap() error { return c.cause }
 
 // connect authenticates the Telegram bot and starts either webhook serving or long polling.
-func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (gateway.Connection, error) {
+func connect(ctx context.Context, link *gateway.Link, hosts *Hosts) (gateway.Connection, error) {
 	token := strings.TrimSpace(link.Config.GetString(telegramconfig.Token))
 	base, files := addresses(link.Config.GetString(telegramconfig.BaseURL), link.Config.GetString(telegramconfig.FileURL), token)
 	own := telegrams(base)
 	discover := link.Config.GetBool(telegramconfig.Discover)
 	// Reuse the Telegram proxy and fallback IP routes across both API calls and webhooks.
 	env, ways := reach(link.Config, link.Env(), base, link.Log())
-	b := &bot{link: link, base: base, files: files, token: token, client: caller(env, ways), local: !own, speech: sounds,
+	b := &bot{link: link, base: base, files: files, token: token, client: caller(env, ways), local: !own, speech: hosts.Speech, hosts: hosts,
 		held: map[string]*held{}, joined: map[string]string{}, opened: map[string]opening{}, reminded: map[string]time.Time{},
 		answering: map[string]bool{}, turns: map[string]*turn{}, rests: map[string]time.Time{}, retyped: map[string]time.Time{},
 		spelled: map[string]string{}, forums: map[int64]bool{}, moved: map[string]string{}, carried: map[string]string{},
-		done: make(chan struct{}), topics: book(ctx, link), riches: recall(filepath.Join(link.Folder(), "rich.json"))}
+		resumes: map[string]*resumed{}, cards: &cards{}, shares: map[string]share{}, pickers: map[string]*picker{}, codes: &codes{},
+		done: make(chan struct{}), ready: make(chan struct{}), topics: book(ctx, link), riches: recall(filepath.Join(link.Folder(), "rich.json"))}
+	// Webhook updates wait until held messages are redispatched, and never wait past connect, which closes ready on every path.
+	defer close(b.ready)
 	id, err := b.who(ctx)
 	if err != nil {
 		if refused, ok := errors.AsType[*failure](err); ok && (refused.Code == http.StatusUnauthorized || refused.Code == http.StatusNotFound) {
@@ -425,21 +517,25 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 	}
 	b.id = id
 	running, stop := context.WithCancel(link.Context())
-	b.stop = stop
+	b.stop, b.running = stop, running
 	drop := link.Config.GetBool(telegramconfig.DropPending)
+	// Inbound messages a previous connection held when it closed are older than any update fetched from here on, so they are redispatched
+	// once nothing can fail the connection any more and before the first new update is taken.
 	if hook := strings.TrimSpace(link.Config.GetString(telegramconfig.WebhookURL)); hook != "" {
 		if err := b.hooked(ctx, hook, drop); err != nil {
 			stop()
 			return nil, later(err)
 		}
 		close(b.done)
+		b.redispatch()
 	} else {
 		// Polling requires clearing any previously registered webhook.
 		if err := b.call(ctx, "deleteWebhook", map[string]any{"drop_pending_updates": drop}, nil); err != nil {
 			stop()
 			return nil, later(err)
 		}
-		go b.poll(running)
+		b.redispatch()
+		b.polling()
 	}
 	go b.refresh(running)
 	// Create configured topics asynchronously because topic creation can be slow.
@@ -510,13 +606,27 @@ func (b *bot) offsetPath() string {
 	return filepath.Join(b.link.Folder(), "offset-"+strconv.FormatInt(b.id, 10))
 }
 
-// poll long-polls Telegram getUpdates until ctx is canceled or the token is revoked or conflicted.
-func (b *bot) poll(ctx context.Context) {
-	defer close(b.done)
-	var offset int64
-	if info, err := os.Stat(b.offsetPath()); err == nil && time.Since(info.ModTime()) < offsetFor {
-		if data, err := os.ReadFile(b.offsetPath()); err == nil {
-			offset, _ = strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+// polling starts a long poll of getUpdates under the connection's context, one that a restart cutover can stop on its own.
+func (b *bot) polling() {
+	polled, stop := context.WithCancel(b.running)
+	done := make(chan struct{})
+	b.mu.Lock()
+	b.pollStop, b.done = stop, done
+	b.mu.Unlock()
+	go b.poll(polled, done)
+}
+
+// poll long-polls Telegram getUpdates until ctx is canceled or the token is revoked or conflicted, and closes done when it returns.
+func (b *bot) poll(ctx context.Context, done chan struct{}) {
+	defer close(done)
+	b.mu.Lock()
+	offset := b.offset
+	b.mu.Unlock()
+	if offset == 0 {
+		if info, err := os.Stat(b.offsetPath()); err == nil && time.Since(info.ModTime()) < offsetFor {
+			if data, err := os.ReadFile(b.offsetPath()); err == nil {
+				offset, _ = strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+			}
 		}
 	}
 	failed := 0
@@ -533,10 +643,14 @@ func (b *bot) poll(ctx context.Context) {
 			if refused, ok := errors.AsType[*failure](err); ok {
 				switch refused.Code {
 				case http.StatusUnauthorized:
+					b.quitPolling()
 					b.link.Lost(errors.New("Telegram revoked the bot token. Copy a new token from @BotFather into Token in /settings telegram."))
 					return
 				case http.StatusConflict:
-					b.link.Lost(errors.New("Another client is already polling Telegram for this bot token. Stop it or configure a separate bot token."))
+					b.quitPolling()
+					// Usually icebath's own earlier long poll, which Telegram ends by itself; the gateway waits it out before giving up.
+					b.link.Lost(gateway.Contend(errors.New("Another client is already polling Telegram for this bot token. Stop it or " +
+						"configure a separate bot token.")))
 					return
 				}
 			}
@@ -560,9 +674,76 @@ func (b *bot) poll(ctx context.Context) {
 			b.took(u)
 		}
 		if len(batch) > 0 {
+			b.mu.Lock()
+			b.offset = offset
+			b.mu.Unlock()
 			fsx.Write(b.offsetPath(), []byte(strconv.FormatInt(offset, 10)), 0o600)
 		}
 	}
+}
+
+// quitPolling records that the poll ends for good, so a restart cutover that does not go ahead starts no new one.
+func (b *bot) quitPolling() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.quit = true
+}
+
+// SettleInput stops the getUpdates poll for a restart cutover, confirms the offset of the updates fetched so far with one getUpdates
+// call, so the next server neither loses nor fetches them again, and hands the messages still batched to their sessions. A poll request
+// cut short leaves its updates unconfirmed, and Telegram delivers them to the next poll. A webhook connection only hands over its batches,
+// since Telegram delivers an unanswered webhook update again.
+func (b *bot) SettleInput(ctx context.Context) error {
+	if b.hooks {
+		b.flush()
+		return nil
+	}
+	b.mu.Lock()
+	stop, done, settled := b.pollStop, b.done, b.settled
+	b.settled = true
+	b.mu.Unlock()
+	if !settled && stop != nil {
+		stop()
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		b.ResumeInput(context.WithoutCancel(ctx))
+		return ctx.Err()
+	}
+	b.mu.Lock()
+	offset := b.offset
+	b.mu.Unlock()
+	if offset > 0 {
+		// The returned update, if any, is not confirmed by this call and stays with Telegram for the next poll.
+		var ignored []update
+		if err := b.do(ctx, "getUpdates", settleWait, func(ctx context.Context, into *answer) error {
+			return wire.JSON(ctx, b.client, http.MethodPost, b.base+"/getUpdates", nil,
+				map[string]any{"offset": offset, "limit": 1, "timeout": 0, "allowed_updates": updates}, into)
+		}, &ignored); err != nil {
+			b.ResumeInput(context.WithoutCancel(ctx))
+			return fmt.Errorf("Telegram did not confirm the updates fetched before the restart: %w", err)
+		}
+	}
+	b.flush()
+	return nil
+}
+
+// ResumeInput starts the getUpdates poll again after a restart cutover that did not go ahead. Updates that arrived meanwhile are still
+// waiting with Telegram, so none is lost.
+func (b *bot) ResumeInput(context.Context) error {
+	b.mu.Lock()
+	settled, quit := b.settled, b.quit
+	b.settled = false
+	b.mu.Unlock()
+	switch {
+	case !settled, b.hooks, quit:
+		return nil
+	case b.running.Err() != nil:
+		return errors.New("The Telegram connection closed while its input was settled for a restart, so polling was not resumed.")
+	}
+	b.polling()
+	return nil
 }
 
 // hooked starts the local webhook listener and registers the webhook URL and secret token with Telegram.
@@ -579,7 +760,11 @@ func (b *bot) hooked(ctx context.Context, hook string, drop bool) error {
 		return err
 	}
 	params := map[string]any{"url": hook, "allowed_updates": updates, "secret_token": b.secret, "drop_pending_updates": drop}
-	return b.call(ctx, "setWebhook", params, nil)
+	if err := b.call(ctx, "setWebhook", params, nil); err != nil {
+		return err
+	}
+	b.link.Served(hook)
+	return nil
 }
 
 // Posted handles an incoming Telegram webhook update after verifying the secret token header.
@@ -601,6 +786,12 @@ func (b *bot) Posted(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid Telegram update payload.", http.StatusBadRequest)
 		return
 	}
+	select {
+	case <-b.ready:
+	case <-r.Context().Done():
+		// Telegram delivers an unanswered update again, so nothing is lost.
+		return
+	}
 	b.took(u)
 	w.WriteHeader(http.StatusOK)
 }
@@ -612,18 +803,22 @@ func (b *bot) Identity() gateway.Person {
 	return gateway.Person{ID: strconv.FormatInt(b.id, 10), Name: b.name, Aliases: []string{"@" + b.username}, Bot: true}
 }
 
-// Close flushes pending batched messages, updates offline status, and stops polling while leaving webhooks registered.
+// Close stops polling first, so no update is acknowledged after the buffers drain, then dispatches or holds buffered messages, updates
+// offline status, and leaves webhooks registered.
 func (b *bot) Close() error {
+	if b.stop != nil {
+		b.stop()
+	}
+	b.mu.Lock()
+	done := b.done
+	b.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
 	b.flush()
 	leaving, cancel := context.WithTimeout(context.WithoutCancel(b.link.Context()), 5*time.Second)
 	b.status(leaving, false)
 	cancel()
-	if b.stop != nil {
-		b.stop()
-	}
-	select {
-	case <-b.done:
-	case <-time.After(5 * time.Second):
-	}
 	return nil
 }

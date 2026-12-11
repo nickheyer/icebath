@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -34,6 +35,19 @@ const keepEvery = 5 * time.Second
 
 // forwardLimit is the timeout when forwarding an event from the listener to a profile inbox.
 const forwardLimit = 30 * time.Second
+
+// How long a sender may take to send a request's headers and its whole body, and how long an idle kept-alive connection stays open, so
+// slow or stalled senders cannot hold the listener's connections.
+const (
+	headerWait = 10 * time.Second
+	readWait   = time.Minute
+	idleWait   = 2 * time.Minute
+)
+
+// served returns an HTTP server for handler with the listener's read and idle limits.
+func served(handler http.Handler) *http.Server {
+	return &http.Server{Handler: handler, ReadHeaderTimeout: headerWait, ReadTimeout: readWait, IdleTimeout: idleWait}
+}
 
 // inboxClient posts events to profile inboxes without proxies or redirects so signed headers and secrets are never forwarded elsewhere.
 var inboxClient = &http.Client{Transport: &http.Transport{DialContext: httpx.Dial},
@@ -245,7 +259,7 @@ func (s *Service) inboxes(profiles []string) {
 			log.Warn().Err(err).Msg("Failed to open webhook inbox listener")
 			return
 		}
-		server := &http.Server{Handler: s.mux(false), ReadHeaderTimeout: 10 * time.Second}
+		server := served(s.mux(false))
 		s.inbox, s.inboxAddress = server, listener.Addr().String()
 		go server.Serve(listener)
 	}
@@ -325,7 +339,7 @@ func (s *Service) listen() {
 		release()
 		return
 	}
-	server := &http.Server{Handler: s.mux(true), ReadHeaderTimeout: 10 * time.Second}
+	server := served(s.mux(true))
 	s.mu.Lock()
 	s.public, s.lease = server, release
 	s.mu.Unlock()
@@ -394,7 +408,76 @@ func (s *Service) mux(public bool) http.Handler {
 	mux.HandleFunc("POST /p/{profile}/webhooks/{name}", func(w http.ResponseWriter, request *http.Request) {
 		s.handle(w, request, public)
 	})
+	mux.HandleFunc("/p/{profile}/{rest...}", func(w http.ResponseWriter, request *http.Request) {
+		s.shared(w, request, public)
+	})
 	return mux
+}
+
+// Base returns the external base URL of the shared listener while one is listening: the public address when set, otherwise the
+// listen address with a wildcard host shown as loopback. It returns "" while no process listens.
+func (s *Service) Base() string {
+	if !s.config.GetBool(webhooksconfig.Enabled) {
+		return ""
+	}
+	if listening, _, _, _, _ := s.standing(); !listening {
+		return ""
+	}
+	if public := strings.TrimRight(strings.TrimSpace(s.config.GetString(webhooksconfig.Public)), "/"); public != "" {
+		return public
+	}
+	return "http://" + reachable(s.wanted())
+}
+
+// shared serves /p/<profile>/<path> for chat apps a profile published on the shared listener: in this process when it runs the
+// profile, otherwise through the inbox of the process that does. The forwarded request keeps its method, headers, query and body, and
+// each chat app verifies it with that profile's own secrets.
+func (s *Service) shared(w http.ResponseWriter, request *http.Request, public bool) {
+	profile := request.PathValue("profile")
+	cfg, err := s.config.Of(profile)
+	if profile == "" || err != nil {
+		answer(w, http.StatusNotFound, map[string]any{"status": statusRefused, "reason": "Profile " + profile + " was not found."})
+		return
+	}
+	if s.host.Claimed(profile) {
+		s.mu.Lock()
+		ingress := s.ingress
+		s.mu.Unlock()
+		var handler http.Handler
+		if ingress != nil {
+			handler = ingress.Published(profile)
+		}
+		if handler == nil {
+			answer(w, http.StatusNotFound, map[string]any{"status": statusRefused,
+				"reason": "No chat app of profile " + profile + " serves this path."})
+			return
+		}
+		forwarded := request.Clone(request.Context())
+		forwarded.URL.Path, forwarded.URL.RawPath = "/"+request.PathValue("rest"), ""
+		forwarded.RequestURI = forwarded.URL.RequestURI()
+		handler.ServeHTTP(w, forwarded)
+		return
+	}
+	if !public {
+		answer(w, http.StatusServiceUnavailable, map[string]any{"status": statusFailed,
+			"reason": "This icebath instance no longer serves the profile. Retry the request."})
+		return
+	}
+	address, ok := inboxOf(cfg)
+	if !ok {
+		answer(w, http.StatusServiceUnavailable, map[string]any{"status": statusFailed,
+			"reason": "No icebath process is running profile " + profile + ". Retry later."})
+		return
+	}
+	target := &url.URL{Scheme: "http", Host: address}
+	proxy := &httputil.ReverseProxy{Transport: inboxClient.Transport, Rewrite: func(out *httputil.ProxyRequest) {
+		out.SetURL(target)
+		out.Out.Host = out.In.Host
+		out.SetXForwarded()
+	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		answer(w, http.StatusBadGateway, map[string]any{"status": statusFailed, "reason": "Profile runner did not respond. Retry the request."})
+	}}
+	proxy.ServeHTTP(w, request)
 }
 
 func answer(w http.ResponseWriter, status int, body map[string]any) {

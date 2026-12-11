@@ -21,6 +21,62 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Where a style comes from.
+type StyleSource int32
+
+const (
+	StyleSource_STYLE_SOURCE_UNSPECIFIED StyleSource = 0
+	// Style built into icebath.
+	StyleSource_STYLE_SOURCE_BUILTIN StyleSource = 1
+	// Style file in the profile's styles folder.
+	StyleSource_STYLE_SOURCE_PROFILE StyleSource = 2
+	// Style bundled by an enabled extension.
+	StyleSource_STYLE_SOURCE_EXTENSION StyleSource = 3
+)
+
+// Enum value maps for StyleSource.
+var (
+	StyleSource_name = map[int32]string{
+		0: "STYLE_SOURCE_UNSPECIFIED",
+		1: "STYLE_SOURCE_BUILTIN",
+		2: "STYLE_SOURCE_PROFILE",
+		3: "STYLE_SOURCE_EXTENSION",
+	}
+	StyleSource_value = map[string]int32{
+		"STYLE_SOURCE_UNSPECIFIED": 0,
+		"STYLE_SOURCE_BUILTIN":     1,
+		"STYLE_SOURCE_PROFILE":     2,
+		"STYLE_SOURCE_EXTENSION":   3,
+	}
+)
+
+func (x StyleSource) Enum() *StyleSource {
+	p := new(StyleSource)
+	*p = x
+	return p
+}
+
+func (x StyleSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StyleSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_app_v1_app_proto_enumTypes[0].Descriptor()
+}
+
+func (StyleSource) Type() protoreflect.EnumType {
+	return &file_icebath_app_v1_app_proto_enumTypes[0]
+}
+
+func (x StyleSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StyleSource.Descriptor instead.
+func (StyleSource) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{0}
+}
+
 type SkinsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Profile name; defaults to the active profile when empty.
@@ -122,8 +178,11 @@ func (x *Skin) GetData() []byte {
 }
 
 type SkinsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Skins         []*Skin                `protobuf:"bytes,1,rep,name=skins,proto3" json:"skins,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Skins []*Skin                `protobuf:"bytes,1,rep,name=skins,proto3" json:"skins,omitempty"`
+	// Content tag of the profile's skin files: 16 hex digits of a SHA-256 over each file's name and contents in name order, empty when
+	// the profile has none. The hello answer carries it without the files, so a reconnecting client tells an unchanged set apart.
+	Etag          string `protobuf:"bytes,2,opt,name=etag,proto3" json:"etag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +224,590 @@ func (x *SkinsResponse) GetSkins() []*Skin {
 	return nil
 }
 
+func (x *SkinsResponse) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
+}
+
+type WatchSkinsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Content tag the client already holds; the stream skips its first answer when the files still match it.
+	Etag          string `protobuf:"bytes,2,opt,name=etag,proto3" json:"etag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchSkinsRequest) Reset() {
+	*x = WatchSkinsRequest{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchSkinsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchSkinsRequest) ProtoMessage() {}
+
+func (x *WatchSkinsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchSkinsRequest.ProtoReflect.Descriptor instead.
+func (*WatchSkinsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *WatchSkinsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WatchSkinsRequest) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
+}
+
+// One style a profile can wear.
+type Style struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lowercase style name, the value the theme style setting takes.
+	Name   string      `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Source StyleSource `protobuf:"varint,2,opt,name=source,proto3,enum=icebath.app.v1.StyleSource" json:"source,omitempty"`
+	// Description from the style file; empty for built-in styles, whose descriptions the terminal app holds.
+	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// Extension that bundles the style; set only for extension styles.
+	Extension string `protobuf:"bytes,4,opt,name=extension,proto3" json:"extension,omitempty"`
+	// True for the profile's active style.
+	Active bool `protobuf:"varint,5,opt,name=active,proto3" json:"active,omitempty"`
+	// Profile file that holds the style, relative to the profile folder; set only for profile styles.
+	File          string `protobuf:"bytes,6,opt,name=file,proto3" json:"file,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Style) Reset() {
+	*x = Style{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Style) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Style) ProtoMessage() {}
+
+func (x *Style) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Style.ProtoReflect.Descriptor instead.
+func (*Style) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Style) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Style) GetSource() StyleSource {
+	if x != nil {
+		return x.Source
+	}
+	return StyleSource_STYLE_SOURCE_UNSPECIFIED
+}
+
+func (x *Style) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *Style) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+func (x *Style) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *Style) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+type StylesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StylesRequest) Reset() {
+	*x = StylesRequest{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StylesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StylesRequest) ProtoMessage() {}
+
+func (x *StylesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StylesRequest.ProtoReflect.Descriptor instead.
+func (*StylesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *StylesRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type StylesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Built-in styles first, then profile styles, then extension styles, each group in name order. A profile style hides an extension
+	// style of the same name.
+	Styles []*Style `protobuf:"bytes,1,rep,name=styles,proto3" json:"styles,omitempty"`
+	// Name of the active style.
+	Active        string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StylesResponse) Reset() {
+	*x = StylesResponse{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StylesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StylesResponse) ProtoMessage() {}
+
+func (x *StylesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StylesResponse.ProtoReflect.Descriptor instead.
+func (*StylesResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *StylesResponse) GetStyles() []*Style {
+	if x != nil {
+		return x.Styles
+	}
+	return nil
+}
+
+func (x *StylesResponse) GetActive() string {
+	if x != nil {
+		return x.Active
+	}
+	return ""
+}
+
+type WearRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Style to wear, matched without regard to case.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WearRequest) Reset() {
+	*x = WearRequest{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WearRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WearRequest) ProtoMessage() {}
+
+func (x *WearRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WearRequest.ProtoReflect.Descriptor instead.
+func (*WearRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *WearRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WearRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type WearResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lowercase name of the style the profile wears now.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WearResponse) Reset() {
+	*x = WearResponse{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WearResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WearResponse) ProtoMessage() {}
+
+func (x *WearResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WearResponse.ProtoReflect.Descriptor instead.
+func (*WearResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *WearResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type PaintRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Style to change; the active style when empty.
+	Style string `protobuf:"bytes,2,opt,name=style,proto3" json:"style,omitempty"`
+	// Color key under colors in a style file, for example "accent" or "text_dim".
+	Part string `protobuf:"bytes,3,opt,name=part,proto3" json:"part,omitempty"`
+	// New color as #rrggbb.
+	Color         string `protobuf:"bytes,4,opt,name=color,proto3" json:"color,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PaintRequest) Reset() {
+	*x = PaintRequest{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PaintRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PaintRequest) ProtoMessage() {}
+
+func (x *PaintRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PaintRequest.ProtoReflect.Descriptor instead.
+func (*PaintRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *PaintRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *PaintRequest) GetStyle() string {
+	if x != nil {
+		return x.Style
+	}
+	return ""
+}
+
+func (x *PaintRequest) GetPart() string {
+	if x != nil {
+		return x.Part
+	}
+	return ""
+}
+
+func (x *PaintRequest) GetColor() string {
+	if x != nil {
+		return x.Color
+	}
+	return ""
+}
+
+type PaintResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the style that holds the new color.
+	Style string `protobuf:"bytes,1,opt,name=style,proto3" json:"style,omitempty"`
+	// Style file written, relative to the profile folder.
+	File string `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
+	// True when the color went into a new or existing "<style>-custom" copy, which became the active style.
+	Forked        bool `protobuf:"varint,3,opt,name=forked,proto3" json:"forked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PaintResponse) Reset() {
+	*x = PaintResponse{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PaintResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PaintResponse) ProtoMessage() {}
+
+func (x *PaintResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PaintResponse.ProtoReflect.Descriptor instead.
+func (*PaintResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *PaintResponse) GetStyle() string {
+	if x != nil {
+		return x.Style
+	}
+	return ""
+}
+
+func (x *PaintResponse) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *PaintResponse) GetForked() bool {
+	if x != nil {
+		return x.Forked
+	}
+	return false
+}
+
+type TipsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Leave out the tips about what only the terminal window has, such as its keys, layout and styles, for a client without them.
+	Chat          bool `protobuf:"varint,1,opt,name=chat,proto3" json:"chat,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TipsRequest) Reset() {
+	*x = TipsRequest{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TipsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TipsRequest) ProtoMessage() {}
+
+func (x *TipsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TipsRequest.ProtoReflect.Descriptor instead.
+func (*TipsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *TipsRequest) GetChat() bool {
+	if x != nil {
+		return x.Chat
+	}
+	return false
+}
+
+type TipsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Short tips about icebath's features, in catalog order.
+	Tips []string `protobuf:"bytes,1,rep,name=tips,proto3" json:"tips,omitempty"`
+	// Example prompts for an empty message box, in catalog order.
+	Placeholders  []string `protobuf:"bytes,2,rep,name=placeholders,proto3" json:"placeholders,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TipsResponse) Reset() {
+	*x = TipsResponse{}
+	mi := &file_icebath_app_v1_app_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TipsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TipsResponse) ProtoMessage() {}
+
+func (x *TipsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_app_v1_app_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TipsResponse.ProtoReflect.Descriptor instead.
+func (*TipsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_app_v1_app_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *TipsResponse) GetTips() []string {
+	if x != nil {
+		return x.Tips
+	}
+	return nil
+}
+
+func (x *TipsResponse) GetPlaceholders() []string {
+	if x != nil {
+		return x.Placeholders
+	}
+	return nil
+}
+
 var File_icebath_app_v1_app_proto protoreflect.FileDescriptor
 
 const file_icebath_app_v1_app_proto_rawDesc = "" +
@@ -174,12 +817,58 @@ const file_icebath_app_v1_app_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\".\n" +
 	"\x04Skin\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\";\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"O\n" +
 	"\rSkinsResponse\x12*\n" +
-	"\x05skins\x18\x01 \x03(\v2\x14.icebath.app.v1.SkinR\x05skins2R\n" +
+	"\x05skins\x18\x01 \x03(\v2\x14.icebath.app.v1.SkinR\x05skins\x12\x12\n" +
+	"\x04etag\x18\x02 \x01(\tR\x04etag\"A\n" +
+	"\x11WatchSkinsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04etag\x18\x02 \x01(\tR\x04etag\"\xb0\x01\n" +
+	"\x05Style\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x123\n" +
+	"\x06source\x18\x02 \x01(\x0e2\x1b.icebath.app.v1.StyleSourceR\x06source\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\x12\x1c\n" +
+	"\textension\x18\x04 \x01(\tR\textension\x12\x16\n" +
+	"\x06active\x18\x05 \x01(\bR\x06active\x12\x12\n" +
+	"\x04file\x18\x06 \x01(\tR\x04file\")\n" +
+	"\rStylesRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"W\n" +
+	"\x0eStylesResponse\x12-\n" +
+	"\x06styles\x18\x01 \x03(\v2\x15.icebath.app.v1.StyleR\x06styles\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\tR\x06active\";\n" +
+	"\vWearRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\"\n" +
+	"\fWearResponse\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"h\n" +
+	"\fPaintRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05style\x18\x02 \x01(\tR\x05style\x12\x12\n" +
+	"\x04part\x18\x03 \x01(\tR\x04part\x12\x14\n" +
+	"\x05color\x18\x04 \x01(\tR\x05color\"Q\n" +
+	"\rPaintResponse\x12\x14\n" +
+	"\x05style\x18\x01 \x01(\tR\x05style\x12\x12\n" +
+	"\x04file\x18\x02 \x01(\tR\x04file\x12\x16\n" +
+	"\x06forked\x18\x03 \x01(\bR\x06forked\"!\n" +
+	"\vTipsRequest\x12\x12\n" +
+	"\x04chat\x18\x01 \x01(\bR\x04chat\"F\n" +
+	"\fTipsResponse\x12\x12\n" +
+	"\x04tips\x18\x01 \x03(\tR\x04tips\x12\"\n" +
+	"\fplaceholders\x18\x02 \x03(\tR\fplaceholders*{\n" +
+	"\vStyleSource\x12\x1c\n" +
+	"\x18STYLE_SOURCE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14STYLE_SOURCE_BUILTIN\x10\x01\x12\x18\n" +
+	"\x14STYLE_SOURCE_PROFILE\x10\x02\x12\x1a\n" +
+	"\x16STYLE_SOURCE_EXTENSION\x10\x032\xb9\x03\n" +
 	"\n" +
 	"AppService\x12D\n" +
-	"\x05Skins\x12\x1c.icebath.app.v1.SkinsRequest\x1a\x1d.icebath.app.v1.SkinsResponseB\xb6\x01\n" +
+	"\x05Skins\x12\x1c.icebath.app.v1.SkinsRequest\x1a\x1d.icebath.app.v1.SkinsResponse\x12P\n" +
+	"\n" +
+	"WatchSkins\x12!.icebath.app.v1.WatchSkinsRequest\x1a\x1d.icebath.app.v1.SkinsResponse0\x01\x12G\n" +
+	"\x06Styles\x12\x1d.icebath.app.v1.StylesRequest\x1a\x1e.icebath.app.v1.StylesResponse\x12A\n" +
+	"\x04Wear\x12\x1b.icebath.app.v1.WearRequest\x1a\x1c.icebath.app.v1.WearResponse\x12D\n" +
+	"\x05Paint\x12\x1c.icebath.app.v1.PaintRequest\x1a\x1d.icebath.app.v1.PaintResponse\x12A\n" +
+	"\x04Tips\x12\x1b.icebath.app.v1.TipsRequest\x1a\x1c.icebath.app.v1.TipsResponseB\xb6\x01\n" +
 	"\x12com.icebath.app.v1B\bAppProtoP\x01Z<github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1;appv1\xa2\x02\x03IAX\xaa\x02\x0eIcebath.App.V1\xca\x02\x0eIcebath\\App\\V1\xe2\x02\x1aIcebath\\App\\V1\\GPBMetadata\xea\x02\x10Icebath::App::V1b\x06proto3"
 
 var (
@@ -194,21 +883,45 @@ func file_icebath_app_v1_app_proto_rawDescGZIP() []byte {
 	return file_icebath_app_v1_app_proto_rawDescData
 }
 
-var file_icebath_app_v1_app_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_icebath_app_v1_app_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_icebath_app_v1_app_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_icebath_app_v1_app_proto_goTypes = []any{
-	(*SkinsRequest)(nil),  // 0: icebath.app.v1.SkinsRequest
-	(*Skin)(nil),          // 1: icebath.app.v1.Skin
-	(*SkinsResponse)(nil), // 2: icebath.app.v1.SkinsResponse
+	(StyleSource)(0),          // 0: icebath.app.v1.StyleSource
+	(*SkinsRequest)(nil),      // 1: icebath.app.v1.SkinsRequest
+	(*Skin)(nil),              // 2: icebath.app.v1.Skin
+	(*SkinsResponse)(nil),     // 3: icebath.app.v1.SkinsResponse
+	(*WatchSkinsRequest)(nil), // 4: icebath.app.v1.WatchSkinsRequest
+	(*Style)(nil),             // 5: icebath.app.v1.Style
+	(*StylesRequest)(nil),     // 6: icebath.app.v1.StylesRequest
+	(*StylesResponse)(nil),    // 7: icebath.app.v1.StylesResponse
+	(*WearRequest)(nil),       // 8: icebath.app.v1.WearRequest
+	(*WearResponse)(nil),      // 9: icebath.app.v1.WearResponse
+	(*PaintRequest)(nil),      // 10: icebath.app.v1.PaintRequest
+	(*PaintResponse)(nil),     // 11: icebath.app.v1.PaintResponse
+	(*TipsRequest)(nil),       // 12: icebath.app.v1.TipsRequest
+	(*TipsResponse)(nil),      // 13: icebath.app.v1.TipsResponse
 }
 var file_icebath_app_v1_app_proto_depIdxs = []int32{
-	1, // 0: icebath.app.v1.SkinsResponse.skins:type_name -> icebath.app.v1.Skin
-	0, // 1: icebath.app.v1.AppService.Skins:input_type -> icebath.app.v1.SkinsRequest
-	2, // 2: icebath.app.v1.AppService.Skins:output_type -> icebath.app.v1.SkinsResponse
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	2,  // 0: icebath.app.v1.SkinsResponse.skins:type_name -> icebath.app.v1.Skin
+	0,  // 1: icebath.app.v1.Style.source:type_name -> icebath.app.v1.StyleSource
+	5,  // 2: icebath.app.v1.StylesResponse.styles:type_name -> icebath.app.v1.Style
+	1,  // 3: icebath.app.v1.AppService.Skins:input_type -> icebath.app.v1.SkinsRequest
+	4,  // 4: icebath.app.v1.AppService.WatchSkins:input_type -> icebath.app.v1.WatchSkinsRequest
+	6,  // 5: icebath.app.v1.AppService.Styles:input_type -> icebath.app.v1.StylesRequest
+	8,  // 6: icebath.app.v1.AppService.Wear:input_type -> icebath.app.v1.WearRequest
+	10, // 7: icebath.app.v1.AppService.Paint:input_type -> icebath.app.v1.PaintRequest
+	12, // 8: icebath.app.v1.AppService.Tips:input_type -> icebath.app.v1.TipsRequest
+	3,  // 9: icebath.app.v1.AppService.Skins:output_type -> icebath.app.v1.SkinsResponse
+	3,  // 10: icebath.app.v1.AppService.WatchSkins:output_type -> icebath.app.v1.SkinsResponse
+	7,  // 11: icebath.app.v1.AppService.Styles:output_type -> icebath.app.v1.StylesResponse
+	9,  // 12: icebath.app.v1.AppService.Wear:output_type -> icebath.app.v1.WearResponse
+	11, // 13: icebath.app.v1.AppService.Paint:output_type -> icebath.app.v1.PaintResponse
+	13, // 14: icebath.app.v1.AppService.Tips:output_type -> icebath.app.v1.TipsResponse
+	9,  // [9:15] is the sub-list for method output_type
+	3,  // [3:9] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_icebath_app_v1_app_proto_init() }
@@ -221,13 +934,14 @@ func file_icebath_app_v1_app_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_app_v1_app_proto_rawDesc), len(file_icebath_app_v1_app_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   3,
+			NumEnums:      1,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_icebath_app_v1_app_proto_goTypes,
 		DependencyIndexes: file_icebath_app_v1_app_proto_depIdxs,
+		EnumInfos:         file_icebath_app_v1_app_proto_enumTypes,
 		MessageInfos:      file_icebath_app_v1_app_proto_msgTypes,
 	}.Build()
 	File_icebath_app_v1_app_proto = out.File

@@ -17,10 +17,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Reserved delivery address keywords for local-only retention and reply-to-origin routing.
+// Reserved delivery address keywords for local-only retention, reply-to-origin routing, and every home destination.
 const (
 	Local      = "local"
 	FromOrigin = "origin"
+	// All reaches the home destination of every Home target whose bare address is valid when the delivery is made, such as the home
+	// chat of each chat app that has one.
+	All = "all"
+)
+
+// Run attempt delivery outcomes in the ledger. A run that queued deliveries carries the summary of their states; a run that queued none
+// says why with OutcomeSilent, OutcomeWithheld or OutcomeLocal.
+const (
+	OutcomeDelivered = "delivered"
+	OutcomePartly    = "partly delivered"
+	OutcomeWaiting   = "waiting"
+	OutcomeUnknown   = "unknown"
+	OutcomeGivenUp   = "given up"
+	// OutcomeSilent marks a run that had nothing to send, such as a silent check.
+	OutcomeSilent = "silent"
+	// OutcomeWithheld marks a failure notice held back because its incident was acknowledged or already reported within its cooldown.
+	OutcomeWithheld = "withheld"
+	// OutcomeLocal marks a run that delivers only to its saved output.
+	OutcomeLocal = "local"
 )
 
 // Target defines a delivery destination type identified by the prefix of an address (e.g., session:<id> or file:~/digest.md).
@@ -40,6 +59,17 @@ type Target struct {
 	// Keyed indicates the target deduplicates deliveries by Delivery.ID, allowing safe retries after an interrupted send. Non-keyed targets
 	// are not retried automatically if a send is interrupted mid-flight.
 	Keyed bool
+	// Ready returns why the target cannot send from this process right now, such as its chat app being disconnected, or empty when it
+	// can. Deliveries wait without using a try until a process where the target is ready sends them; call Runner.Wake when it becomes
+	// ready. Nil means always ready.
+	Ready func(cfg *config.Config) string
+	// Chat returns the destination an address suffix resolves to, such as a chat id for an empty suffix that means the home chat, without
+	// any network call. A destination proven gone is known by it under every address that reaches it. Nil, or an empty result, names the
+	// destination by the suffix itself.
+	Chat func(cfg *config.Config, rest string) string
+	// Home reports that the bare kind reaches a home destination, so the All address includes the target whenever Check accepts an empty
+	// suffix.
+	Home bool
 }
 
 // Delivery is a run output payload queued for delivery.
@@ -60,6 +90,15 @@ type Delivery struct {
 	Bare bool `json:"bare,omitempty"`
 	// Masked indicates Title and Text were already egress-masked at creation time.
 	Masked bool `json:"masked,omitempty"`
+	// From is the session the run's job was created from, so a chat target can tell a delivery back to the chat that asked for it from
+	// one to another chat, or empty when the run has no such origin.
+	From string `json:"from,omitempty"`
+	// Mirror asks a chat target to also add the delivered text to the receiving chat's conversation, so a reply there continues from
+	// it: true always, false never, nil as the target's own settings decide for the chat the job came from and home chats.
+	Mirror *bool `json:"mirror,omitempty"`
+	// Spread marks a delivery the runner fanned out from the All address to a target's home destination, which nobody addressed by
+	// name, so a chat target never mirrors it into the chat's conversation, opens a thread for it, or seeds a session with it.
+	Spread bool `json:"spread,omitempty"`
 }
 
 // Heading returns the user-facing heading for this delivery, or empty for non-failure bare deliveries.
@@ -129,10 +168,59 @@ func (r *Runner) target(cfg *config.Config, kind string) *Target {
 	return nil
 }
 
+// homes returns the bare addresses that All reaches for cfg now: every Home target whose empty suffix passes its Check.
+func (r *Runner) homes(cfg *config.Config) []string {
+	var out []string
+	for _, target := range r.Targets(cfg) {
+		if !target.Home {
+			continue
+		}
+		if target.Check != nil && target.Check(cfg, "") != nil {
+			continue
+		}
+		out = append(out, target.Kind)
+	}
+	return out
+}
+
+// expand replaces All in addresses with the home destinations it reaches now, dropping duplicates of addresses already listed.
+func (r *Runner) expand(cfg *config.Config, addresses []string) []string {
+	out, _ := r.spread(cfg, addresses)
+	return out
+}
+
+// spread is expand that also returns the addresses only All reached, which nobody listed by name.
+func (r *Runner) spread(cfg *config.Config, addresses []string) ([]string, map[string]bool) {
+	if !slices.Contains(addresses, All) {
+		return addresses, nil
+	}
+	var out []string
+	fanned := map[string]bool{}
+	for _, address := range addresses {
+		reached := []string{address}
+		if address == All {
+			reached = r.homes(cfg)
+		}
+		for _, one := range reached {
+			if !slices.Contains(out, one) {
+				out = append(out, one)
+			}
+			if address == All && !slices.Contains(addresses, one) {
+				fanned[one] = true
+			}
+		}
+	}
+	return out, fanned
+}
+
 // Check validates a comma-separated list of delivery addresses against cfg.
 func (r *Runner) Check(cfg *config.Config, addresses string) error {
 	for _, address := range Split(addresses) {
-		if address == Local || address == FromOrigin {
+		if address == All && len(r.homes(cfg)) == 0 {
+			return errors.New("\"all\" reaches every home chat, and no delivery target has a home chat set. Set a home chat for a chat " +
+				"app, or pick another delivery target.")
+		}
+		if address == Local || address == FromOrigin || address == All {
 			continue
 		}
 		kind, rest, _ := strings.Cut(address, ":")
@@ -154,7 +242,7 @@ func (r *Runner) Check(cfg *config.Config, addresses string) error {
 
 // kinds returns all valid target prefixes and reserved address keywords for cfg.
 func (r *Runner) kinds(cfg *config.Config) []string {
-	kinds := []string{FromOrigin, Local}
+	kinds := []string{FromOrigin, Local, All}
 	for _, target := range r.Targets(cfg) {
 		kinds = append(kinds, target.Kind)
 	}
@@ -168,9 +256,26 @@ func (r *Runner) deliverOne(ctx context.Context, cfg *config.Config, address str
 	kind, rest, _ := strings.Cut(address, ":")
 	target := r.target(cfg, kind)
 	if target == nil {
-		return Permanent(fmt.Errorf("Unknown delivery target %q.", kind))
+		return Permanent(fmt.Errorf("No delivery target named %q is available in this profile, so nothing was sent there: the chat app or "+
+			"plugin that provides it is not enabled. Enable it, or change where this result is delivered.", kind))
 	}
-	return target.Deliver(ctx, cfg, rest, delivery)
+	// Targets may report success for an empty message without sending anything, so an empty result is never handed to one.
+	if strings.TrimSpace(delivery.Text) == "" {
+		return Permanent(errors.New("The result is empty, so nothing was sent."))
+	}
+	// A destination proven gone is not sent to again until its mark expires, a send there succeeds, or it is revived.
+	key, chat := deadKey(cfg, target, rest)
+	if entry, dead := r.deadAt(cfg, key); dead {
+		return deadRefusal(entry)
+	}
+	err := target.Deliver(ctx, cfg, rest, delivery)
+	switch {
+	case err == nil, isPartly(err):
+		r.unbury(cfg, key)
+	case isGone(err):
+		r.buried(cfg, key, target.Kind, chat, address, err)
+	}
+	return err
 }
 
 // keyed reports whether the target for address deduplicates deliveries by ID.
@@ -180,24 +285,44 @@ func (r *Runner) keyed(cfg *config.Config, address string) bool {
 	return target != nil && target.Keyed
 }
 
-// downed returns a hold reason if the service backing address was manually stopped, or empty otherwise.
+// downed returns a hold reason if the service backing address was manually stopped or its target cannot send from this process right
+// now, or empty otherwise.
 func (r *Runner) downed(cfg *config.Config, address string) string {
 	kind, _, _ := strings.Cut(address, ":")
 	for _, registrant := range r.all() {
 		deliverer, ok := registrant.(Deliverer)
-		if !ok || !slices.ContainsFunc(deliverer.Targets(cfg), func(t Target) bool { return strings.EqualFold(t.Kind, kind) }) {
+		if !ok {
 			continue
 		}
-		starter, ok := registrant.(Starter)
-		if !ok {
-			return ""
+		targets := deliverer.Targets(cfg)
+		at := slices.IndexFunc(targets, func(t Target) bool { return strings.EqualFold(t.Kind, kind) })
+		if at < 0 {
+			continue
 		}
-		if service := starter.Service(); r.marked(service.Name) {
-			return service.Title + " was stopped by a user, so deliveries to " + kind + " are waiting until it is started."
+		if starter, ok := registrant.(Starter); ok {
+			if service := starter.Service(); r.marked(service.Name) {
+				return service.Title + " was stopped by a user, so deliveries to " + kind + " are waiting until it is started."
+			}
+		}
+		if ready := targets[at].Ready; ready != nil {
+			return ready(cfg)
 		}
 		return ""
 	}
 	return ""
+}
+
+// unready reports whether address waits only because its target cannot send from this process, as opposed to a stopped service.
+func (r *Runner) unready(cfg *config.Config, address string) bool {
+	kind, _, _ := strings.Cut(address, ":")
+	target := r.target(cfg, kind)
+	return target != nil && target.Ready != nil && target.Ready(cfg) != ""
+}
+
+// Wake runs the delivery keeper now, for a target that just became ready, such as a chat app that reconnected, so the deliveries
+// waiting on it go out without waiting for the next sweep.
+func (r *Runner) Wake() {
+	r.nudge()
 }
 
 // permanent wraps a non-retryable delivery error.
@@ -215,7 +340,46 @@ func Permanent(err error) error {
 
 func isPermanent(err error) bool {
 	var p permanent
-	return errors.As(err, &p)
+	return errors.As(err, &p) || isGone(err)
+}
+
+// partly wraps the note of a delivery whose payload arrived while a part of it did not, such as an attachment that was withheld or
+// failed to upload after the text posted.
+type partly struct{ error }
+
+func (p partly) Unwrap() error { return p.error }
+
+// Partly marks a delivery whose payload arrived while part of it did not, with err saying which part. The delivery is recorded as
+// delivered and never sent again, so nothing posts twice, and the note is kept on it and reported as the delivery's problem.
+func Partly(err error) error {
+	if err == nil {
+		return nil
+	}
+	return partly{err}
+}
+
+func isPartly(err error) bool {
+	_, ok := errors.AsType[partly](err)
+	return ok
+}
+
+// unconfirmed wraps a delivery error after which the payload may still have reached the target.
+type unconfirmed struct{ error }
+
+func (u unconfirmed) Unwrap() error { return u.error }
+
+// Unconfirmed marks err as a send that may have landed, such as a timeout or a lost answer after the request left. The delivery is
+// recorded as unknown and never retried, so a replay cannot post it twice. Keyed targets deduplicate by ID and are retried anyway.
+func Unconfirmed(err error) error {
+	if err == nil {
+		return nil
+	}
+	return unconfirmed{err}
+}
+
+func isUnconfirmed(err error) bool {
+	_, ok := errors.AsType[unconfirmed](err)
+	return ok
 }
 
 // later wraps a delivery error with a target-requested retry delay (for example, HTTP 429 Retry-After or chat flood waits).
@@ -259,6 +423,9 @@ type Sending struct {
 	Held string `json:"held,omitempty"`
 	// Failure reports whether this delivery contains a run failure notice.
 	Failure bool `json:"failure,omitempty"`
+	// Dropped reports that someone dropped the delivery before it was sent, such as by stopping the run that queued it, so nothing
+	// refused it.
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 // Settled reports whether no further delivery attempts will occur.
@@ -286,14 +453,69 @@ type batch struct {
 	run         *Run
 	parcels     []*parcel
 	settled     func(problems string)
+	// each receives the final state of every parcel once all settle, for Send.
+	each func(sent []Sending)
 }
 
 // Deliver queues and sends delivery to every address in addresses. Deliveries persist to disk before the first attempt so retries survive
 // restarts. Paused profiles and stopped services hold deliveries without retrying, and settled is called in-process once all parcels finish.
 func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, delivery Delivery, settled func(problems string)) {
-	call := &batch{id: strs.Random(12), profile: cfg.Profile(), run: run, settled: settled}
+	r.deliver(&batch{id: strs.Random(12), profile: cfg.Profile(), run: run, settled: settled}, cfg, addresses, delivery)
+}
+
+// Send is Deliver reporting the final state of the delivery to each address, in address order, once every one settles, so a caller can
+// tell which destinations refused it. A delivery that addresses nowhere but local reports an empty list at once.
+func (r *Runner) Send(run *Run, cfg *config.Config, addresses string, delivery Delivery, settled func(sent []Sending)) {
+	r.deliver(&batch{id: strs.Random(12), profile: cfg.Profile(), run: run, each: settled}, cfg, addresses, delivery)
+}
+
+// Problems formats the user-facing problems of the settled deliveries in sent: each failure, and each delivery that arrived incomplete.
+// It is empty when every delivery arrived whole.
+func Problems(sent []Sending) string {
+	var out []string
+	for _, sending := range sent {
+		switch {
+		case !sending.Delivered:
+			out = append(out, Problem(sending.Address, sending.Err))
+		case sending.Err != "":
+			out = append(out, Partial(sending.Address, sending.Err))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// Expand returns the addresses in a comma list with All replaced by the home destinations it reaches now and duplicates dropped.
+func (r *Runner) Expand(cfg *config.Config, addresses string) []string {
+	return r.expand(cfg, Split(addresses))
+}
+
+// Reaches returns the destination an address reaches, as the target kind and the chat its suffix resolves to, so two addresses can be
+// compared for reaching the same chat. It returns the address itself for a reserved keyword or an unknown target kind.
+func (r *Runner) Reaches(cfg *config.Config, address string) string {
+	kind, rest, _ := strings.Cut(address, ":")
+	target := r.target(cfg, kind)
+	if target == nil {
+		return address
+	}
+	key, _ := deadKey(cfg, target, rest)
+	return key
+}
+
+// deliver queues and sends the batch's delivery to every address in addresses.
+func (r *Runner) deliver(call *batch, cfg *config.Config, addresses string, delivery Delivery) {
+	if r.queue(call, cfg, addresses, delivery) {
+		r.send(call, cfg)
+	}
+}
+
+// queue saves the batch's delivery to every address in addresses before anything is sent, reserving each deliverable row for this
+// process so another process's keeper leaves it to the first try here. It reports whether the batch has rows left for send; a batch
+// with nothing to send, or one that could not be saved and went to in-memory retries, is settled or handled here.
+func (r *Runner) queue(call *batch, cfg *config.Config, addresses string, delivery Delivery) bool {
+	run, settled := call.run, call.settled
 	held, now := r.Held(call.profile), time.Now()
-	for _, address := range Split(addresses) {
+	reached, fanned := r.spread(cfg, Split(addresses))
+	for _, address := range reached {
 		if address == Local {
 			continue
 		}
@@ -302,7 +524,7 @@ func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, deliver
 		if run != nil {
 			p.run = run.ID
 		}
-		p.delivery.ID = p.id
+		p.delivery.ID, p.delivery.Spread = p.id, fanned[address]
 		p.sending = &Sending{ID: p.id, Address: address, Failure: delivery.Failure}
 		if why := cmp.Or(held, r.downed(cfg, address)); why != "" {
 			p.sending.Held, p.sending.Next = why, now
@@ -313,7 +535,10 @@ func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, deliver
 		if settled != nil {
 			settled("")
 		}
-		return
+		if call.each != nil {
+			call.each(nil)
+		}
+		return false
 	}
 	r.mu.Lock()
 	if run != nil {
@@ -325,14 +550,23 @@ func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, deliver
 	if err := r.enqueue(cfg, call); err != nil {
 		log.Warn().Str("profile", call.profile).Err(err).Msg("Failed to save deliveries to disk, so retries are limited to this process")
 		r.loose(cfg, call)
-		return
+		return false
 	}
+	return true
+}
+
+// send makes the first try of every queued row of the batch that is not held, claiming each row from its reservation first, then
+// settles the batch or leaves it to background retries.
+func (r *Runner) send(call *batch, cfg *config.Config) {
 	ctx := context.Background()
-	if run != nil {
-		ctx = context.WithoutCancel(run.ctx)
+	if call.run != nil {
+		ctx = context.WithoutCancel(call.run.ctx)
 	}
 	for _, p := range call.parcels {
-		if p.sending.Held == "" {
+		if p.sending.Held != "" {
+			continue
+		}
+		if r.claimOwn(cfg, p) {
 			r.tried(cfg, p, r.deliverOne(ctx, cfg, p.address, p.delivery))
 		}
 	}
@@ -343,21 +577,28 @@ func (r *Runner) Deliver(run *Run, cfg *config.Config, addresses string, deliver
 // tried updates the delivery queue, ledger, and in-memory Sending state after an attempt, notifying followers and users on permanent failure.
 func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 	now := time.Now()
-	sending := Sending{ID: p.id, Address: p.address, Tries: p.tries + 1, Delivered: err == nil, Failure: p.delivery.Failure}
-	state, status, outcome := DeliveryDelivered, AttemptCompleted, "delivered"
-	if err != nil {
-		sending.Err = strs.Full(err.Error())
-		state, status, outcome = DeliveryFailed, AttemptFailed, "given up"
+	sending := Sending{ID: p.id, Address: p.address, Tries: p.tries + 1, Delivered: err == nil || isPartly(err), Failure: p.delivery.Failure}
+	state, status, outcome := DeliveryDelivered, AttemptCompleted, OutcomeDelivered
+	switch {
+	case isPartly(err):
+		// The payload arrived, so it is never sent again; the note says which part did not.
+		sending.Err = strs.Full(keptError(cfg.Profile(), err.Error()))
+	case err != nil:
+		sending.Err = strs.Full(keptError(cfg.Profile(), err.Error()))
+		state, status, outcome = DeliveryFailed, AttemptFailed, OutcomeGivenUp
 		wait := backoff(cfg, sending.Tries, err)
 		giveUp := cfg.GetDuration(runnerconfig.DeliveryGiveUp)
 		switch {
+		case isUnconfirmed(err) && !p.keyed:
+			state, status, outcome, sending.Unknown = DeliveryUnknown, AttemptUnknown, OutcomeUnknown, true
+			sending.Err += " It may have arrived, so it was not sent again to avoid a duplicate."
 		case isPermanent(err):
 		case sending.Tries >= cfg.GetInt(runnerconfig.DeliveryTries):
 			sending.Err += " Abandoned after " + strs.Count(sending.Tries, "try") + "."
 		case giveUp > 0 && now.Add(wait).Sub(p.created) > giveUp:
 			sending.Err += " Abandoned after exceeding the " + strs.Span(giveUp) + " retry window."
 		default:
-			state, outcome, sending.Next = DeliveryWaiting, "waiting", now.Add(wait)
+			state, outcome, sending.Next = DeliveryWaiting, OutcomeWaiting, now.Add(wait)
 		}
 	}
 	r.ledgered(cfg.Profile(), "delivery", func(tx *sql.Tx) error {
@@ -365,8 +606,8 @@ func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 			WHERE id = ? AND state = ?`, state, sending.Tries, stamp(sending.Next), sending.Err, stamp(now), p.id, DeliverySending); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("UPDATE attempts SET status = ?, finished_at = ?, error = ?, outcome = ? WHERE id = ?", status, stamp(now),
-			sending.Err, outcome, p.attempt); err != nil {
+		if _, err := tx.Exec("UPDATE attempts SET status = ?, finished_at = ?, error = ?, outcome = ? WHERE id = ? AND status = ?", status,
+			stamp(now), sending.Err, outcome, p.attempt, AttemptClaimed); err != nil {
 			return err
 		}
 		return summarize(tx, p.run)
@@ -379,8 +620,13 @@ func (r *Runner) tried(cfg *config.Config, p *parcel, err error) Sending {
 	if sending.Settled() {
 		r.followed(func(follower Follower) { follower.Delivered(p.source, sending) })
 	}
-	if state == DeliveryFailed {
+	switch {
+	case state == DeliveryFailed:
 		r.Tell(cfg, "Delivery failed for "+strs.Filled(p.title, "a run")+". "+Problem(p.address, sending.Err))
+	case state == DeliveryUnknown:
+		r.Tell(cfg, "Delivery status for "+strs.Filled(p.title, "a run")+" to "+p.address+" is unknown. "+sending.Err)
+	case sending.Err != "":
+		r.Tell(cfg, "Delivery for "+strs.Filled(p.title, "a run")+" was incomplete. "+Partial(p.address, sending.Err))
 	}
 	return sending
 }
@@ -402,8 +648,20 @@ func (r *Runner) settleBatch(call *batch) {
 	if call.run != nil {
 		r.save(call.run)
 	}
-	if !open && call.settled != nil {
+	if open {
+		return
+	}
+	if call.settled != nil {
 		call.settled(r.undelivered(sendings))
+	}
+	if call.each != nil {
+		r.mu.Lock()
+		sent := make([]Sending, len(sendings))
+		for i, sending := range sendings {
+			sent[i] = *sending
+		}
+		r.mu.Unlock()
+		call.each(sent)
 	}
 }
 
@@ -430,19 +688,22 @@ func backoff(cfg *config.Config, tries int, err error) time.Duration {
 // undelivered formats failure summaries for any unsettled or failed deliveries, or empty if all succeeded.
 func (r *Runner) undelivered(sendings []*Sending) string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []string
-	for _, sending := range sendings {
-		if !sending.Delivered {
-			out = append(out, Problem(sending.Address, sending.Err))
-		}
+	sent := make([]Sending, len(sendings))
+	for i, sending := range sendings {
+		sent[i] = *sending
 	}
-	return strings.Join(out, " ")
+	r.mu.Unlock()
+	return Problems(sent)
 }
 
 // Problem formats a user-facing delivery failure message for address and reason.
 func Problem(address, why string) string {
 	return "Delivery to " + address + " failed. " + strs.Full(why)
+}
+
+// Partial formats a user-facing message for a delivery to address that arrived without the part why describes.
+func Partial(address, why string) string {
+	return "Delivery to " + address + " arrived incomplete. " + strs.Full(why)
 }
 
 // loose handles in-memory delivery retries when saving the delivery queue to disk fails.
@@ -498,10 +759,15 @@ func (r *Runner) loose(cfg *config.Config, call *batch) {
 // looseTry records an in-memory delivery attempt without disk persistence.
 func (r *Runner) looseTry(cfg *config.Config, p *parcel, err error) Sending {
 	r.mu.Lock()
-	sending := Sending{ID: p.id, Address: p.address, Tries: p.sending.Tries + 1, Delivered: err == nil, Failure: p.delivery.Failure}
+	sending := Sending{ID: p.id, Address: p.address, Tries: p.sending.Tries + 1, Delivered: err == nil || isPartly(err),
+		Failure: p.delivery.Failure}
 	if err != nil {
 		sending.Err = strs.Full(err.Error())
 		switch {
+		case isPartly(err):
+		case isUnconfirmed(err) && !p.keyed:
+			sending.Unknown = true
+			sending.Err += " It may have arrived, so it was not sent again to avoid a duplicate."
 		case isPermanent(err):
 		case sending.Tries >= cfg.GetInt(runnerconfig.DeliveryTries):
 			sending.Err += " Abandoned after " + strs.Count(sending.Tries, "try") + "."
@@ -514,7 +780,10 @@ func (r *Runner) looseTry(cfg *config.Config, p *parcel, err error) Sending {
 	if sending.Settled() {
 		r.followed(func(follower Follower) { follower.Delivered(p.source, sending) })
 	}
-	if err != nil && sending.Next.IsZero() {
+	switch {
+	case err != nil && sending.Delivered:
+		r.Tell(cfg, "Delivery for "+strs.Filled(p.title, "a run")+" was incomplete. "+Partial(p.address, sending.Err))
+	case err != nil && sending.Next.IsZero():
 		r.Tell(cfg, "Delivery failed for "+strs.Filled(p.title, "a run")+". "+Problem(p.address, sending.Err))
 	}
 	return sending

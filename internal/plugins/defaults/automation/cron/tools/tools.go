@@ -3,6 +3,8 @@ package tools
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -107,6 +109,24 @@ func (r registrant) Tools() []tools.Def {
 				"value":            str("For note: notepad entry value (empty string deletes the key)."),
 				"title":            str("For suggest: short title for the suggested job."),
 				"description":      str("For suggest: one-sentence explanation of why the user might want this job."),
+				"wrap": map[string]any{"type": "string", "enum": []string{server.WrapOn, server.WrapOff, server.WrapInherit},
+					"description": "Whether delivered results start with the job name as a heading: on, off, or inherit to follow the jobs setting."},
+				"mirror": map[string]any{"type": "string", "enum": []string{server.WrapOn, server.WrapOff, server.WrapInherit},
+					"description": "Whether chats that receive the result also get it in their conversation, so the user can reply and you " +
+						"have it in context: on for conversational jobs such as briefings, off for alerts, or inherit to follow each chat's " +
+						"settings. Results sent to every chat at once never join a conversation."},
+				"reason": str("For pause and cancel: short reason recorded on the job or the stopped run."),
+				"include_disabled": map[string]any{"type": "boolean",
+					"description": "For list: include paused and completed jobs. Defaults to true."},
+				"triage": map[string]any{"type": "object", "description": "Scores the JSON items the job script prints against a rule with " +
+					"the helper model and keeps only those at or above threshold; when none qualify the run stays quiet. Needs script. " +
+					"Pass empty criteria on update to remove it.",
+					"properties": map[string]any{
+						"criteria":  str("Plain-language rule for which items matter."),
+						"threshold": map[string]any{"type": "integer", "description": "Lowest score from 0 to 10 to keep. Defaults to 7."},
+						"format": map[string]any{"type": "string", "enum": []string{server.TriageText, server.TriageJSON},
+							"description": "Shape of the kept items. Defaults to text."},
+					}},
 			}),
 		Handler: tools.Bind(r.handle),
 		Check: func(env *tools.Env) bool {
@@ -120,7 +140,62 @@ func (r registrant) Tools() []tools.Def {
 		Summary: func(args map[string]any, content string, _, _ int) string {
 			return "[" + Name + "] " + tools.SummaryText(args, "action", "?") + tools.SummaryFailure(content)
 		},
+	}, {
+		Name:    TriageName,
+		Toolset: toolset,
+		Title:   "Triage items",
+		About:   "Score collected items against a rule and keep the ones that matter",
+		Group:   "Planning",
+		Icon:    tools.IconPlan,
+		Schema: tools.Schema("Score a batch of collected items (emails, feed entries, alerts) against a plain-language rule with the "+
+			"helper model, and return only the items scoring at or above threshold, each with its score and a short reason. "+
+			"An empty result means nothing qualifies: in a scheduled job, answer with "+runner.Silent+" so nobody is notified. Give each "+
+			"item a title, subject, summary or text field, and an id, url or message_id so it can be recognized.",
+			[]string{"items", "criteria"},
+			map[string]any{
+				"items": map[string]any{"type": "array", "items": map[string]any{"type": "object"},
+					"description": "Items to score, as objects."},
+				"criteria":  str("Plain-language rule for which items matter."),
+				"threshold": map[string]any{"type": "integer", "description": "Lowest score from 0 to 10 to keep. Defaults to 7."},
+				"format": map[string]any{"type": "string", "enum": []string{server.TriageText, server.TriageJSON},
+					"description": "Shape of the kept items. Defaults to text."},
+			}),
+		Handler: tools.Bind(r.triage),
+		Effect:  tools.ReadOnly,
+		Search:  tools.Rare,
+		Summary: func(args map[string]any, content string, _, _ int) string {
+			return "[" + TriageName + "]" + tools.SummaryFailure(content)
+		},
 	}}
+}
+
+// TriageName is the tool that scores collected items against a rule.
+const TriageName = server.TriageTool
+
+type triageCall struct {
+	Items     json.RawMessage `json:"items"`
+	Criteria  string          `json:"criteria"`
+	Threshold int             `json:"threshold"`
+	Format    string          `json:"format"`
+}
+
+// triage scores the given items and returns the ones that matter, or a note that none qualify.
+func (r registrant) triage(ctx context.Context, call *tools.Call, in triageCall) (string, error) {
+	raw := strings.TrimSpace(string(in.Items))
+	// Items sent as a JSON string holding the list are read the same way as the list itself.
+	var quoted string
+	if json.Unmarshal(in.Items, &quoted) == nil {
+		raw = quoted
+	}
+	kept, err := r.scheduler.TriageItems(ctx, call.Env.Config, raw, server.Triage{Criteria: in.Criteria, Threshold: in.Threshold,
+		Format: in.Format})
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(kept) == "" {
+		return tools.JSON(map[string]any{"kept": 0, "note": "No item meets the rule."}), nil
+	}
+	return kept, nil
 }
 
 type input struct {
@@ -130,8 +205,8 @@ type input struct {
 	Schedule        *string   `json:"schedule"`
 	Name            *string   `json:"name"`
 	Repeat          *int      `json:"repeat"`
-	Deliver         *string   `json:"deliver"`
-	FailureDeliver  *string   `json:"failure_deliver"`
+	Deliver         *targets  `json:"deliver"`
+	FailureDeliver  *targets  `json:"failure_deliver"`
 	Skills          *[]string `json:"skills"`
 	Model           *string   `json:"model"`
 	Provider        *string   `json:"provider"`
@@ -157,6 +232,35 @@ type input struct {
 	Value           string    `json:"value"`
 	Title           string    `json:"title"`
 	Description     string    `json:"description"`
+	Wrap            *string   `json:"wrap"`
+	Mirror          *string   `json:"mirror"`
+	Reason          string    `json:"reason"`
+	IncludeDisabled *bool     `json:"include_disabled"`
+	Triage          *triage   `json:"triage"`
+}
+
+// targets reads a delivery target sent as a comma-separated string or, as some clients send it, as a list of targets.
+type targets string
+
+func (t *targets) UnmarshalJSON(data []byte) error {
+	var list []string
+	if json.Unmarshal(data, &list) == nil {
+		*t = targets(strings.Join(strs.List(list), ","))
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return errors.New("A delivery target is a string such as origin, or a list of targets such as [\"origin\", \"notice\"].")
+	}
+	*t = targets(text)
+	return nil
+}
+
+// triage is the scoring stage for a job script's JSON items.
+type triage struct {
+	Criteria  string `json:"criteria"`
+	Threshold int    `json:"threshold"`
+	Format    string `json:"format"`
 }
 
 // untilOf parses an optional until timestamp in the profile's timezone.
@@ -188,13 +292,29 @@ func length(field string, text *string) (*time.Duration, error) {
 }
 
 // spec converts tool input into a scheduler Spec.
-func (in input) spec(call *tools.Call, job *server.Job) (server.Spec, error) {
-	spec := server.Spec{Name: in.Name, Prompt: in.Prompt, Schedule: in.Schedule, Repeat: in.Repeat, Deliver: in.Deliver,
-		FailureDeliver: in.FailureDeliver, Skills: in.Skills, Model: in.Model, Provider: in.Provider, Script: in.Script,
+func (in input) spec(ctx context.Context, s *server.Scheduler, call *tools.Call, job *server.Job) (server.Spec, error) {
+	spec := server.Spec{Name: in.Name, Prompt: in.Prompt, Schedule: in.Schedule, Repeat: in.Repeat, Deliver: (*string)(in.Deliver),
+		FailureDeliver: (*string)(in.FailureDeliver), Skills: in.Skills, Model: in.Model, Provider: in.Provider, Script: in.Script,
 		Interpreter: in.Interpreter, NoAgent: in.NoAgent, ContextFrom: in.ContextFrom, Toolsets: in.EnabledToolsets, Workdir: in.Workdir,
-		Timezone: in.Timezone, Attach: in.Attach, Pinned: in.Pinned, Speed: in.Speed}
+		Timezone: in.Timezone, Attach: in.Attach, Pinned: in.Pinned, Speed: in.Speed, Wrap: in.Wrap, Mirror: in.Mirror}
 	if job == nil {
 		spec.Paused, spec.PausedReason = in.Paused, in.PausedReason
+		// Jobs created from an app that files results into the inbox go there unless the agent named a target.
+		noAgent := in.NoAgent != nil && *in.NoAgent
+		spec.Deliver = s.InboxDefault(ctx, call.Env.Config, call.Env.Platform, call.SessionID, spec.Deliver, noAgent)
+	} else if spec.Name != nil && strings.TrimSpace(*spec.Name) == "" {
+		// A blank name on update is a no-op, so resending the whole schema with empty defaults keeps the name.
+		spec.Name = nil
+	}
+	if in.Triage != nil {
+		spec.Triage = &server.Triage{Criteria: in.Triage.Criteria, Threshold: in.Triage.Threshold, Format: in.Triage.Format}
+	}
+	// A chat user saving a job binds it to their limits in that chat; a scheduled run's job keeps the limits of the job that runs it.
+	switch author := call.Env.Author; {
+	case tools.Scheduled(call.Env.Platform):
+		spec.Author, spec.Place = s.CreatorLimits(ctx, call.Env.Config, call.SessionID)
+	case author.ID != "":
+		spec.Author, spec.Place = &author, call.Env.Platform
 	}
 	if in.CatchUp != nil {
 		word := server.CatchUpSkip
@@ -231,6 +351,12 @@ func (in input) spec(call *tools.Call, job *server.Job) (server.Spec, error) {
 		reading := server.Reading(from, continuity)
 		spec.ContextFrom = &reading
 	}
+	if tools.Scheduled(call.Env.Platform) {
+		// A scheduled run's session ends with the run, so "origin" names the chat the creating job delivers to instead.
+		spec.Deliver = s.CreatorDeliver(ctx, call.Env.Config, call.SessionID, spec.Deliver, job == nil)
+		spec.FailureDeliver = s.CreatorDeliver(ctx, call.Env.Config, call.SessionID, spec.FailureDeliver, false)
+		return spec, nil
+	}
 	if job == nil {
 		spec.Origin = &runner.Origin{Session: call.SessionID}
 	}
@@ -240,7 +366,8 @@ func (in input) spec(call *tools.Call, job *server.Job) (server.Spec, error) {
 func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (string, error) {
 	cfg := call.Env.Config
 	s := r.scheduler
-	if tools.Scheduled(call.Env.Platform) && in.Action != "list" && in.Action != "note" {
+	// A scheduled run manages jobs only when the profile lets the agent schedule; otherwise a job could keep scheduling more of itself.
+	if tools.Scheduled(call.Env.Platform) && in.Action != "list" && in.Action != "note" && !cfg.GetBool(cronconfig.AgentScheduling) {
 		return tools.JSON(map[string]any{"error": "Scheduled job runs cannot manage other scheduled jobs.",
 			"hint": "Complete the assigned task and return the result."}), nil
 	}
@@ -252,16 +379,26 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		}
 		out := make([]map[string]any, 0, len(jobs))
 		for _, job := range jobs {
+			if in.IncludeDisabled != nil && !*in.IncludeDisabled && !job.Runnable() {
+				continue
+			}
 			item := summary(cfg, job, s.Running(cfg, job.ID))
 			if h := s.Holding(cfg, job); h != nil {
 				item["held"] = h.Said()
 			}
 			out = append(out, item)
 		}
-		return tools.JSON(map[string]any{"jobs": out, "count": len(out)}), nil
+		listed := map[string]any{"jobs": out, "count": len(out)}
+		if len(out) > 0 && !s.Scheduled(cfg) {
+			listed["warning"] = unserved(true)
+		}
+		return tools.JSON(listed), nil
 	case "create":
-		spec, err := in.spec(call, nil)
+		spec, err := in.spec(ctx, s, call, nil)
 		if err != nil {
+			return "", err
+		}
+		if err := readable(s, cfg, spec.ContextFrom); err != nil {
 			return "", err
 		}
 		// Pause agent-created jobs for review when configured.
@@ -278,7 +415,17 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 			message = fmt.Sprintf("Created %q %s. Its results go to %s. %s", job.Title(), job.Schedule.Display, job.Deliver,
 				pausing.CreatedNotice)
 		}
-		return tools.JSON(map[string]any{"success": true, "job": summary(cfg, job, false), "message": message}), nil
+		if job.Deliver == runner.Local && strs.Deref((*string)(in.Deliver)) != runner.Local {
+			message += " " + localOnly
+		}
+		created := map[string]any{"success": true, "job": summary(cfg, job, false), "message": message}
+		if notes := guidance(s, cfg, job, in.Deliver); len(notes) > 0 {
+			created["guidance"] = notes
+		}
+		if !s.Scheduled(cfg) {
+			created["warning"] = unserved(false)
+		}
+		return tools.JSON(created), nil
 	case "update":
 		jobs, err := s.List(cfg)
 		if err != nil {
@@ -288,21 +435,28 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		if err != nil {
 			return "", err
 		}
-		spec, err := in.spec(call, found)
+		spec, err := in.spec(ctx, s, call, found)
 		if err != nil {
+			return "", err
+		}
+		if err := readable(s, cfg, spec.ContextFrom); err != nil {
 			return "", err
 		}
 		job, err := s.Edit(ctx, cfg, found.ID, spec)
 		if err != nil {
 			return "", err
 		}
-		return tools.JSON(map[string]any{"success": true, "job": summary(cfg, job, s.Running(cfg, job.ID))}), nil
+		updated := map[string]any{"success": true, "job": summary(cfg, job, s.Running(cfg, job.ID))}
+		if notes := guidance(s, cfg, job, in.Deliver); len(notes) > 0 {
+			updated["guidance"] = notes
+		}
+		return tools.JSON(updated), nil
 	case "pause":
 		until, err := untilOf(cfg, in.Until)
 		if err != nil {
 			return "", err
 		}
-		job, err := s.PauseUntil(ctx, cfg, in.JobID, "Paused by the agent", until)
+		job, err := s.PauseUntil(ctx, cfg, in.JobID, strs.Filled(in.Reason, "Paused by the agent"), until)
 		return result(cfg, job, err, "Paused")
 	case "resume":
 		at, err := untilOf(cfg, in.Until)
@@ -312,35 +466,112 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		job, err := s.ResumeAt(ctx, cfg, in.JobID, at)
 		return result(cfg, job, err, "Resumed")
 	case "remove":
-		job, err := s.Remove(ctx, cfg, in.JobID)
+		// A job's own run that removes it, once its work is done, finishes and still delivers its result.
+		job, err := s.RemoveFrom(ctx, cfg, in.JobID, call.SessionID)
 		return result(cfg, job, err, "Removed")
 	case "run":
 		job, err := s.Job(ctx, cfg, in.JobID)
 		if err != nil {
 			return "", err
 		}
-		if err := s.Fire(ctx, cfg, job.ID, strs.Deref(in.Prompt)); err != nil {
+		// One-time context from a chat user binds this run to their limits in that chat, as a job they made would be.
+		var author *tools.Author
+		if chatter := call.Env.Author; chatter.ID != "" && !tools.Scheduled(call.Env.Platform) {
+			author = &chatter
+		}
+		err = s.FireReporting(ctx, cfg, job.ID, strs.Deref(in.Prompt), call.SessionID, author, call.Env.Platform)
+		if err != nil && !errors.Is(err, server.Queued) {
 			return "", err
 		}
-		return tools.JSON(map[string]any{"success": true, "name": job.Name, "message": "Job is running in the background. Its result will be sent to its delivery target; do not wait for it."}), nil
+		message := "Job is running in the background. Its result goes to its delivery target, and a short report of how it went is " +
+			"added to this chat when it finishes. Do not wait or poll; carry on."
+		switch {
+		case err != nil && call.SessionID != "":
+			message = "Job is already running, so this run is queued and starts as soon as the current run ends. Its result goes to " +
+				"its delivery target, and a short report of how it went is added to this chat when it finishes. Do not wait or poll; carry on."
+		case err != nil:
+			message = "Job is already running, so this run is queued and starts as soon as the current run ends. Its result will be " +
+				"sent to its delivery target; do not wait for it."
+		case call.SessionID == "":
+			message = "Job is running in the background. Its result will be sent to its delivery target; do not wait for it."
+		}
+		return tools.JSON(map[string]any{"success": true, "name": job.Name, "message": message}), nil
 	case "cancel":
-		job, err := s.Job(ctx, cfg, in.JobID)
+		// The same stop as /cron stop: a queued run-now is dropped, runs stop in any icebath process, and waiting deliveries are dropped.
+		stopped, err := s.Stop(cfg, in.JobID, in.Reason)
 		if err != nil {
 			return "", err
 		}
-		return tools.JSON(map[string]any{"success": true, "name": job.Name, "stopped": s.Cancel(cfg, job.ID) > 0}), nil
+		return tools.JSON(map[string]any{"success": true, "name": stopped.Job.Title(), "stopped": len(stopped.Runs) > 0 || stopped.Dequeued,
+			"message": stopped.Message()}), nil
 	case "note":
 		return note(ctx, s, cfg, in)
 	case "suggest":
 		g, err := s.Suggest(ctx, cfg, server.Suggestion{Title: cmp.Or(strings.TrimSpace(in.Title), strs.Deref(in.Name)),
 			Description: in.Description, Schedule: strs.Deref(in.Schedule), Prompt: strs.Deref(in.Prompt), Name: strs.Deref(in.Name),
-			Deliver: strs.Deref(in.Deliver)})
+			Deliver: strs.Deref((*string)(in.Deliver))})
 		if err != nil {
 			return "", err
 		}
 		return tools.JSON(map[string]any{"success": true, "suggestion_id": g.ID, "name": g.Title, "message": "Suggestion added under Jobs for the user to accept or dismiss. Nothing is scheduled until accepted."}), nil
 	}
 	return "", fmt.Errorf("Unknown action %q. Valid actions: %s.", in.Action, strs.Or(actions))
+}
+
+// readable checks that every job a context list reads from exists, so a typo fails the create or update instead of every run.
+func readable(s *server.Scheduler, cfg *config.Config, from *[]string) error {
+	if from == nil {
+		return nil
+	}
+	jobs, err := s.List(cfg)
+	if err != nil {
+		return err
+	}
+	for _, ref := range *from {
+		if ref = strings.TrimSpace(ref); ref == "" || strings.EqualFold(ref, "self") {
+			continue
+		}
+		if _, err := server.Find(jobs, ref); err != nil {
+			return fmt.Errorf("context_from names %q, which does not match one job: %s", ref, strs.Full(err.Error()))
+		}
+	}
+	return nil
+}
+
+// localOnly tells the agent that a job delivers nowhere, so it does not promise the user a delivery that never happens.
+const localOnly = "This job only saves its output on this computer: nobody is told when it runs. Set deliver to origin, notice, a chat " +
+	"or the inbox if the user expects to hear from it."
+
+// unserved warns the agent that no icebath runs this profile's schedules, so saved jobs will not fire yet.
+func unserved(plural bool) string {
+	return server.Unserved(plural) + " Tell the user it is scheduled but not active yet."
+}
+
+// guidance explains how the job's mode and the delivery targets the call named behave, once, in the create and update responses rather
+// than in the schema.
+func guidance(s *server.Scheduler, cfg *config.Config, job *server.Job, asked *targets) []string {
+	var notes []string
+	if job.MonitorScript != "" || job.MonitorURL != "" {
+		notes = append(notes, "Monitor mode: the source runs first on each run and its output is compared byte for byte. Unchanged output "+
+			"skips the agent, and changed output adds the change to the prompt. The first run always runs as the baseline, so the source "+
+			"must print stable output without timestamps or random ordering.")
+	}
+	if job.NoAgent {
+		notes = append(notes, "Agentless mode: the script output is delivered as is, and empty output sends nothing, so the script should "+
+			"stay quiet when there is nothing to report. A failing exit or a timeout sends a failure alert. Prompt and skills are ignored.")
+	}
+	if job.Triage != nil {
+		notes = append(notes, fmt.Sprintf("Triage: the script must print a JSON list of items or an object with an items list. The helper "+
+			"model scores them against the rule and keeps only items scoring %d or more; when none qualify the run stays quiet.",
+			job.Triage.Threshold))
+	}
+	if strings.EqualFold(job.Deliver, server.Inbox) {
+		notes = append(notes, "Inbox delivery: each run's own session is filed into the profile inbox as an unread result.")
+	}
+	if asked != nil {
+		notes = append(notes, s.DeliverNotes(cfg, string(*asked))...)
+	}
+	return notes
 }
 
 func note(ctx context.Context, s *server.Scheduler, cfg *config.Config, in input) (string, error) {
@@ -417,6 +648,58 @@ func summary(cfg *config.Config, job *server.Job, running bool) map[string]any {
 	}
 	if job.PausedReason != "" {
 		out["paused_reason"] = job.PausedReason
+	}
+	if wrap := job.WrapWord(); wrap != "" {
+		out["wrap"] = wrap
+	}
+	if mirror := job.MirrorWord(); mirror != "" {
+		out["mirror"] = mirror
+	}
+	if job.Triage != nil {
+		out["triage"] = map[string]any{"criteria": job.Triage.Criteria, "threshold": job.Triage.Threshold, "format": job.Triage.Format}
+	}
+	if job.LastFireError != "" {
+		out["last_fire_error"] = job.LastFireError
+	}
+	// The remaining settings are listed only when the job sets them, so the agent can tell what an update would change.
+	if job.FailureDeliver != "" {
+		out["failure_deliver"] = job.FailureDeliver
+	}
+	if !job.PausedAt.IsZero() && !job.Enabled {
+		out["paused_at"] = job.PausedAt.Format(time.RFC3339)
+	}
+	if job.NoAgent {
+		out["no_agent"] = true
+	}
+	if job.Interpreter != "" {
+		out["interpreter"] = job.Interpreter
+	}
+	if job.Workdir != "" {
+		out["workdir"] = job.Workdir
+	}
+	if job.Timezone != "" {
+		out["timezone"] = job.Timezone
+	}
+	if job.ReasoningEffort != "" {
+		out["reasoning_effort"] = job.ReasoningEffort
+	}
+	if job.EnabledToolsets != nil {
+		out["enabled_toolsets"] = *job.EnabledToolsets
+	}
+	if reads := job.Reads(); len(reads) > 0 {
+		out["context_from"] = reads
+	}
+	if job.Continuity() {
+		out["continuity"] = true
+	}
+	if word := job.CatchUpWord(); word != "" {
+		out["catch_up"] = word == server.CatchUpRun
+	}
+	if job.Grace > 0 {
+		out["grace"] = strs.Span(job.Grace)
+	}
+	if !job.Queued.IsZero() {
+		out["queued_run"] = job.Queued.Format(time.RFC3339)
 	}
 	// Include pending retry or quota hold details when active.
 	if job.Retry != nil {

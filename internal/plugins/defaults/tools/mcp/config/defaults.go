@@ -26,6 +26,8 @@ func Register(cfg *config.Config) {
 				Entry: &config.Entry{Noun: "server", Fields: ServerFields()}, Supplies: supply},
 			{Key: Lent, Title: "Session servers", About: "Tool servers supplied by another program for one session.", Default: "",
 				Internal: true},
+			{Key: Bundled, Title: "Extension servers", About: "Your changes to MCP servers that extensions bring.", Default: map[string]any{},
+				Internal: true, Custom: true, Entry: &config.Entry{Noun: "extension"}},
 			{Key: Values, Title: "Values", About: "Values and secrets referenced as ${NAME} in server settings.",
 				Help: "An environment variable with the same name overrides the saved value.", Default: map[string]any{}, Custom: true,
 				Entry: &config.Entry{Noun: "value", Fields: []config.Setting{
@@ -278,6 +280,8 @@ func groups() []group {
 		{OAuth, "Sign-in", "OAuth client and sign-in addresses", reached, []config.Setting{
 			{Key: "client_id", Title: "Client", About: "Client ID supplied by the server.", Default: ""},
 			{Key: "client_secret", Title: "Secret", About: "Your client secret for the server.", Default: "", Secret: true},
+			{Key: "issuer", Title: "Issuer", About: "Address of the sign-in server the client belongs to.",
+				Help: "Leave empty to sign in where the MCP server sends you.", Default: "", Empty: true},
 			{Key: "scope", Title: "Scopes", About: "The permissions icebath asks for, separated by spaces.", Default: ""},
 			{Key: "flow", Title: "Approval", About: "Where you approve icebath.", Default: "browser", Options: config.Options(
 				config.Option{Value: "browser", Title: "Browser", About: "In the browser on this computer"},

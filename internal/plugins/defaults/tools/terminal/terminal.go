@@ -16,6 +16,6 @@ func Register(registries *plugins.Registries) {
 	registerHooks(registries.Hooks)
 	prompt.Register(registries.Prompt, host, registries.Desktop.Host())
 	slash.Register(registries.Slash, registries.Sessions, host, registries.Tools)
-	server.Register(registries.Server, registries.Config, registries.Sessions, host)
+	server.Register(registries.Server, registries.Config, registries.Sessions, host, registries.Approvals.Host())
 	registerBackup(registries.Backup)
 }

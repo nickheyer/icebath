@@ -33,6 +33,7 @@ func (specs) Specs() []provider.Spec {
 		DefaultMaxTokens:   32000,
 		ModelsDevID:        "moonshotai",
 		MetadataHostnames:  []string{"api.kimi.com"},
+		Endpoints:          []provider.Endpoint{coding},
 		Billing:            []provider.Billing{{Label: "Moonshot AI", URL: "https://platform.moonshot.ai/console/pay"}},
 	}, {
 		Name:               kimicodingconfig.CNName,

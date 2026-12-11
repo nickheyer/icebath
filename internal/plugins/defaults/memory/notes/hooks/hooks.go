@@ -30,6 +30,10 @@ func Register(registry *hooks.Registry, host *memory.Registry, stores *sessions.
 
 // Hooks registers memory lifecycle handlers using the session's active config.
 func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
+	// A hosted profile's memory lives on its sandbox, so no hook reads or writes this computer's notes or services for it.
+	if memory.Hosted(cfg) {
+		return nil
+	}
 	host := h.memory.Host()
 	return []hooks.Hook{
 		{Point: hooks.PreLLMCall, Name: "memory[recall]", Owner: "memory", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
@@ -37,7 +41,16 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 			if !ok || p.Parent != nil {
 				return nil, nil
 			}
-			h.reviews.Preempt(ctx, cfg, p.Session)
+			// A turn no person asked for lets the session's own review finish before it preempts it (hooks.BackgroundWait). That wait runs
+			// once every hook allowed the message, on the turn's own goroutine, so it never counts against this hook's time limit.
+			if _, waits := hooks.BackgroundWait(ctx); waits {
+				p.Cleared(func(ctx context.Context) *hooks.Result {
+					h.reviews.Preempt(ctx, cfg, p.Session)
+					return nil
+				})
+			} else {
+				h.reviews.Preempt(ctx, cfg, p.Session)
+			}
 			if strings.TrimSpace(p.Message) == "" || !h.reviews.Personal(ctx, cfg, p.Session) {
 				return nil, nil
 			}

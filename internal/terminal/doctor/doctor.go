@@ -2,6 +2,10 @@ package doctor
 
 import (
 	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +27,8 @@ func Register(host *doctor.Doctor, tm *terminal.Terminal) {
 
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	out := []doctor.Check{{Name: "terminal.place", Title: "Where commands run", Area: doctor.AreaTools, Order: 20, Limit: 45 * time.Second,
-		Run: c.place}}
+		Run: c.place}, {Name: "terminal.scratch", Title: "Scratch folder", Area: doctor.AreaStorage, Order: 40, Limit: time.Minute,
+		Run: scratch}}
 	if backend, err := c.terminal.Configured(cfg); err == nil && backend.Remote {
 		out = append(out, doctor.Check{Name: "terminal.machine", Title: "Machine commands run on", Area: doctor.AreaTools, Order: 21,
 			Reach: doctor.Online, Limit: time.Minute, Run: c.machine})
@@ -80,4 +85,45 @@ func (c checks) machine(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	return []doctor.Finding{{Status: doctor.Fail, Text: backend.Title + " is not responding to commands", Key: "silent",
 		Fix: "Check " + backend.Title + " address and credentials in /sandbox, and verify the machine is running."}}, nil
+}
+
+// cacheHog is the size at which a cache folder no prune covers gets a warning.
+const cacheHog = 1 << 30
+
+// pruned lists the cache folders a prune already reaps.
+var pruned = []string{"scratch", "terminal"}
+
+// scratch reports the scratch folder tools get as TMPDIR, its size and idle prune age, entries the prune cannot remove as this user,
+// and cache folders outside every prune that reached cacheHog, since nothing ever reclaims those. A TMPDIR the user or the system set to
+// another folder is shown, not judged.
+func scratch(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	dir := cfg.ProfileDir(cfg.Profile())
+	folder := terminal.Scratch(dir)
+	if folder == "" {
+		folder = filepath.Join(dir, "cache", "scratch")
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The scratch folder cannot be created", Detail: folder, Key: "missing",
+			Fix: "Make " + filepath.Dir(folder) + " writable by the user icebath runs as."}}, nil
+	}
+	out := []doctor.Finding{{Status: doctor.Good, Text: "Tools use the scratch folder as TMPDIR", Key: "scratch",
+		Detail: strs.Bytes(terminal.Usage(ctx, folder)) + ", entries removed after " + strs.Span(terminal.ScratchIdle) + " idle"}}
+	for _, stuck := range terminal.Stuck(ctx, folder) {
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The prune cannot remove " + stuck.Name, Detail: stuck.Why,
+			Key: "stuck:" + stuck.Name, Fix: "Remove " + filepath.Join(folder, stuck.Name) + " as the user that owns its files."})
+	}
+	cache := filepath.Join(dir, "cache")
+	entries, _ := os.ReadDir(cache)
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || slices.Contains(pruned, entry.Name()) {
+			continue
+		}
+		if used := terminal.Usage(ctx, filepath.Join(cache, entry.Name())); used >= cacheHog {
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "cache/" + entry.Name() + " takes " + strs.Bytes(used) +
+				" and nothing prunes it", Key: "hog:" + entry.Name(),
+				Fix: "Move task files under cache/scratch so they are pruned, or delete the folder when it is no longer needed."})
+		}
+	}
+	if tmp := os.Getenv("TMPDIR"); tmp != "" && filepath.Clean(tmp) != folder {
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "TMPDIR is set to " + tmp + ", so icebath leaves it alone", Key: "tmpdir"})
+	}
+	return out, ctx.Err()
 }

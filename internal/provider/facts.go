@@ -71,6 +71,8 @@ type Facts struct {
 	Canonical string `json:"canonical,omitempty"`
 	// Repo is the model's Hugging Face repository.
 	Repo string `json:"repo,omitempty"`
+	// About is a short description from the provider's listing or a configured model catalog.
+	About string `json:"about,omitempty"`
 
 	// Window, MaxInput, and MaxOutput are token limits.
 	Window    int `json:"window,omitempty"`
@@ -120,6 +122,8 @@ type Facts struct {
 	Deprecated bool      `json:"deprecated,omitempty"`
 	Default    bool      `json:"default,omitempty"`
 	Released   time.Time `json:"released,omitzero"`
+	// Trains is true when the provider's listing says the vendor may train on prompts and responses sent to the model.
+	Trains bool `json:"trains,omitempty"`
 
 	// Refused maps rejected request fields to their learned remedy.
 	Refused map[string]string `json:"refused,omitempty"`
@@ -150,6 +154,7 @@ func (f *Facts) Fill(other Facts) {
 	text(&f.Vendor, other.Vendor)
 	text(&f.Canonical, other.Canonical)
 	text(&f.Repo, other.Repo)
+	text(&f.About, other.About)
 	size(&f.Window, other.Window)
 	size(&f.MaxInput, other.MaxInput)
 	size(&f.MaxOutput, other.MaxOutput)
@@ -197,6 +202,7 @@ func (f *Facts) Fill(other Facts) {
 	f.Gated = f.Gated || other.Gated
 	f.Deprecated = f.Deprecated || other.Deprecated
 	f.Default = f.Default || other.Default
+	f.Trains = f.Trains || other.Trains
 	if f.Released.IsZero() {
 		f.Released = other.Released
 	}

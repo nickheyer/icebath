@@ -50,6 +50,18 @@ const (
 	BotsServiceUnpauseProcedure = "/icebath.plugins.bots.v1.BotsService/Unpause"
 	// BotsServiceCommandProcedure is the procedure name of the BotsService's Command RPC.
 	BotsServiceCommandProcedure = "/icebath.plugins.bots.v1.BotsService/Command"
+	// BotsServiceDeliveriesProcedure is the procedure name of the BotsService's Deliveries RPC.
+	BotsServiceDeliveriesProcedure = "/icebath.plugins.bots.v1.BotsService/Deliveries"
+	// BotsServiceSyncProcedure is the procedure name of the BotsService's Sync RPC.
+	BotsServiceSyncProcedure = "/icebath.plugins.bots.v1.BotsService/Sync"
+	// BotsServiceDrainProcedure is the procedure name of the BotsService's Drain RPC.
+	BotsServiceDrainProcedure = "/icebath.plugins.bots.v1.BotsService/Drain"
+	// BotsServiceOutboxProcedure is the procedure name of the BotsService's Outbox RPC.
+	BotsServiceOutboxProcedure = "/icebath.plugins.bots.v1.BotsService/Outbox"
+	// BotsServiceReplyProcedure is the procedure name of the BotsService's Reply RPC.
+	BotsServiceReplyProcedure = "/icebath.plugins.bots.v1.BotsService/Reply"
+	// BotsServiceDeliverProcedure is the procedure name of the BotsService's Deliver RPC.
+	BotsServiceDeliverProcedure = "/icebath.plugins.bots.v1.BotsService/Deliver"
 )
 
 var (
@@ -144,6 +156,48 @@ var (
 			Procedure:  BotsServiceCommandProcedure,
 		}
 	})
+	botsServiceDeliveriesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Deliveries"),
+			Procedure:  BotsServiceDeliveriesProcedure,
+		}
+	})
+	botsServiceSyncSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Sync"),
+			Procedure:  BotsServiceSyncProcedure,
+		}
+	})
+	botsServiceDrainSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Drain"),
+			Procedure:  BotsServiceDrainProcedure,
+		}
+	})
+	botsServiceOutboxSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Outbox"),
+			Procedure:  BotsServiceOutboxProcedure,
+		}
+	})
+	botsServiceReplySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Reply"),
+			Procedure:  BotsServiceReplyProcedure,
+		}
+	})
+	botsServiceDeliverSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_bots_v1_bots_proto.Services().ByName("BotsService").Methods().ByName("Deliver"),
+			Procedure:  BotsServiceDeliverProcedure,
+		}
+	})
 )
 
 // BotsServiceClient is a client for the icebath.plugins.bots.v1.BotsService service.
@@ -174,12 +228,45 @@ type BotsServiceClient interface {
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
 	// Executes a /bots slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Lists the unsettled messages a bot sent to its local teammates, newest first, with what each teammate is doing with them.
+	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
+	// Replaces the bots a relaying client reaches on its other connections so bots here can message them.
+	Sync(context.Context, *v1.SyncRequest) (*v1.SyncResponse, error)
+	// Claims every relayed message waiting for the client, replaying claimed messages that have no reply yet, oldest first.
+	Drain(context.Context, *v1.DrainRequest) (*v1.DrainResponse, error)
+	// Streams the number of relayed messages waiting for the client and of claimed ones to stop, once at start and again whenever they
+	// change.
+	Outbox(context.Context, *v1.OutboxRequest) (BotsServiceOutboxClientStream, error)
+	// Records the reply or error a relaying client got for a relayed message; the first answer stands.
+	Reply(context.Context, *v1.ReplyRequest) (*v1.ReplyResponse, error)
+	// Admits a message a relaying client carries from a bot on another connection and returns its receipt.
+	Deliver(context.Context, *v1.DeliverRequest) (*v1.DeliverResponse, error)
 }
 
 // NewBotsServiceClient constructs a client for the icebath.plugins.bots.v1.BotsService service.
 // Multiple service clients may share a single connect.Client.
 func NewBotsServiceClient(client *connect.Client) BotsServiceClient {
 	return &botsServiceClient{client: client}
+}
+
+// BotsServiceOutboxClientStream is the client stream for the BotsService's Outbox RPC.
+type BotsServiceOutboxClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s BotsServiceOutboxClientStream) Receive() (*v1.OutboxResponse, error) {
+	var res v1.OutboxResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s BotsServiceOutboxClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // BotsServiceHandler is an implementation of the icebath.plugins.bots.v1.BotsService service.
@@ -210,6 +297,19 @@ type BotsServiceHandler interface {
 	Unpause(context.Context, *v1.UnpauseRequest) (*v1.UnpauseResponse, error)
 	// Executes a /bots slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Lists the unsettled messages a bot sent to its local teammates, newest first, with what each teammate is doing with them.
+	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
+	// Replaces the bots a relaying client reaches on its other connections so bots here can message them.
+	Sync(context.Context, *v1.SyncRequest) (*v1.SyncResponse, error)
+	// Claims every relayed message waiting for the client, replaying claimed messages that have no reply yet, oldest first.
+	Drain(context.Context, *v1.DrainRequest) (*v1.DrainResponse, error)
+	// Streams the number of relayed messages waiting for the client and of claimed ones to stop, once at start and again whenever they
+	// change.
+	Outbox(context.Context, *v1.OutboxRequest, BotsServiceOutboxServerStream) error
+	// Records the reply or error a relaying client got for a relayed message; the first answer stands.
+	Reply(context.Context, *v1.ReplyRequest) (*v1.ReplyResponse, error)
+	// Admits a message a relaying client carries from a bot on another connection and returns its receipt.
+	Deliver(context.Context, *v1.DeliverRequest) (*v1.DeliverResponse, error)
 }
 
 // RegisterBotsServiceHandler registers svc as the icebath.plugins.bots.v1.BotsService
@@ -230,7 +330,28 @@ func RegisterBotsServiceHandler(server *connect.Server, svc BotsServiceHandler) 
 		connect.Method{Spec: botsServiceResendSpec(), Handler: adapter.resend},
 		connect.Method{Spec: botsServiceUnpauseSpec(), Handler: adapter.unpause},
 		connect.Method{Spec: botsServiceCommandSpec(), Handler: adapter.command},
+		connect.Method{Spec: botsServiceDeliveriesSpec(), Handler: adapter.deliveries},
+		connect.Method{Spec: botsServiceSyncSpec(), Handler: adapter.sync},
+		connect.Method{Spec: botsServiceDrainSpec(), Handler: adapter.drain},
+		connect.Method{Spec: botsServiceOutboxSpec(), Handler: adapter.outbox},
+		connect.Method{Spec: botsServiceReplySpec(), Handler: adapter.reply},
+		connect.Method{Spec: botsServiceDeliverSpec(), Handler: adapter.deliver},
 	)
+}
+
+// BotsServiceOutboxServerStream is the server stream for the BotsService's Outbox RPC.
+type BotsServiceOutboxServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s BotsServiceOutboxServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s BotsServiceOutboxServerStream) Send(res *v1.OutboxResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedBotsServiceHandler returns CodeUnimplemented from all methods.
@@ -286,6 +407,30 @@ func (UnimplementedBotsServiceHandler) Unpause(context.Context, *v1.UnpauseReque
 
 func (UnimplementedBotsServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Command is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Deliveries is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Sync(context.Context, *v1.SyncRequest) (*v1.SyncResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Sync is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Drain(context.Context, *v1.DrainRequest) (*v1.DrainResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Drain is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Outbox(context.Context, *v1.OutboxRequest, BotsServiceOutboxServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Outbox is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Reply(context.Context, *v1.ReplyRequest) (*v1.ReplyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Reply is not implemented")
+}
+
+func (UnimplementedBotsServiceHandler) Deliver(context.Context, *v1.DeliverRequest) (*v1.DeliverResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.bots.v1.BotsService.Deliver is not implemented")
 }
 
 type botsServiceClient struct {
@@ -391,6 +536,54 @@ func (c *botsServiceClient) Unpause(ctx context.Context, req *v1.UnpauseRequest)
 func (c *botsServiceClient) Command(ctx context.Context, req *v1.CommandRequest) (*v1.CommandResponse, error) {
 	var res v1.CommandResponse
 	if err := c.client.CallUnary(ctx, botsServiceCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *botsServiceClient) Deliveries(ctx context.Context, req *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error) {
+	var res v1.DeliveriesResponse
+	if err := c.client.CallUnary(ctx, botsServiceDeliveriesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *botsServiceClient) Sync(ctx context.Context, req *v1.SyncRequest) (*v1.SyncResponse, error) {
+	var res v1.SyncResponse
+	if err := c.client.CallUnary(ctx, botsServiceSyncSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *botsServiceClient) Drain(ctx context.Context, req *v1.DrainRequest) (*v1.DrainResponse, error) {
+	var res v1.DrainResponse
+	if err := c.client.CallUnary(ctx, botsServiceDrainSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *botsServiceClient) Outbox(ctx context.Context, req *v1.OutboxRequest) (BotsServiceOutboxClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, botsServiceOutboxSpec(), req)
+	if err != nil {
+		return BotsServiceOutboxClientStream{}, err
+	}
+	return BotsServiceOutboxClientStream{stream: stream}, nil
+}
+
+func (c *botsServiceClient) Reply(ctx context.Context, req *v1.ReplyRequest) (*v1.ReplyResponse, error) {
+	var res v1.ReplyResponse
+	if err := c.client.CallUnary(ctx, botsServiceReplySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *botsServiceClient) Deliver(ctx context.Context, req *v1.DeliverRequest) (*v1.DeliverResponse, error) {
+	var res v1.DeliverResponse
+	if err := c.client.CallUnary(ctx, botsServiceDeliverSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -548,6 +741,74 @@ func (h botsServiceHandler) command(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Command(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h botsServiceHandler) deliveries(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeliveriesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Deliveries(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h botsServiceHandler) sync(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SyncRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Sync(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h botsServiceHandler) drain(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DrainRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Drain(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h botsServiceHandler) outbox(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OutboxRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Outbox(ctx, &req, BotsServiceOutboxServerStream{stream: stream})
+}
+
+func (h botsServiceHandler) reply(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReplyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Reply(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h botsServiceHandler) deliver(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeliverRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Deliver(ctx, &req)
 	if err != nil {
 		return err
 	}

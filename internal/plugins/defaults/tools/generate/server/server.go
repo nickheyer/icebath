@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	generatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1/generatev1connect"
 )
@@ -19,10 +20,12 @@ type service struct {
 	config    *config.Config
 	services  *generation.Generation
 	providers *provider.Registry
+	// journal is the image debug log shared with image_generate.
+	journal *tools.Journal
 }
 
-func Register(registry *server.Registry, cfg *config.Config, services *generation.Generation, providers *provider.Registry) {
-	registry.Register(&service{config: cfg, services: services, providers: providers})
+func Register(registry *server.Registry, cfg *config.Config, services *generation.Generation, providers *provider.Registry, journal *tools.Journal) {
+	registry.Register(&service{config: cfg, services: services, providers: providers, journal: journal})
 }
 
 func (s *service) Mount(services *connect.Server) {

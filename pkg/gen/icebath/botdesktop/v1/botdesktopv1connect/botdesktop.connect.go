@@ -44,6 +44,10 @@ const (
 	DesktopServiceSwitchProcedure = "/icebath.botdesktop.v1.DesktopService/Switch"
 	// DesktopServiceWatchProcedure is the procedure name of the DesktopService's Watch RPC.
 	DesktopServiceWatchProcedure = "/icebath.botdesktop.v1.DesktopService/Watch"
+	// DesktopServiceViewProcedure is the procedure name of the DesktopService's View RPC.
+	DesktopServiceViewProcedure = "/icebath.botdesktop.v1.DesktopService/View"
+	// DesktopServiceObserveProcedure is the procedure name of the DesktopService's Observe RPC.
+	DesktopServiceObserveProcedure = "/icebath.botdesktop.v1.DesktopService/Observe"
 )
 
 var (
@@ -117,6 +121,20 @@ var (
 			Procedure:  DesktopServiceWatchProcedure,
 		}
 	})
+	desktopServiceViewSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("View"),
+			Procedure:  DesktopServiceViewProcedure,
+		}
+	})
+	desktopServiceObserveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_botdesktop_v1_botdesktop_proto.Services().ByName("DesktopService").Methods().ByName("Observe"),
+			Procedure:  DesktopServiceObserveProcedure,
+		}
+	})
 )
 
 // DesktopServiceClient is a client for the icebath.botdesktop.v1.DesktopService service.
@@ -141,6 +159,10 @@ type DesktopServiceClient interface {
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchReply, error)
 	// Streams screen lifecycle and lease changes.
 	Watch(context.Context, *v1.WatchRequest) (DesktopServiceWatchClientStream, error)
+	// Bridges a viewer to the screen's RFB connection. The first input names the profile and viewer, later inputs carry the viewer's RFB bytes, and outputs carry the screen's RFB bytes. Input reaches the screen only while the viewer holds the control lease.
+	View(context.Context) (DesktopServiceViewClientStream, error)
+	// Issues a single-use ticket, valid for 30 seconds, that opens the WebSocket viewer route for one viewer of a running screen.
+	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveReply, error)
 }
 
 // NewDesktopServiceClient constructs a client for the icebath.botdesktop.v1.DesktopService service.
@@ -189,6 +211,42 @@ func (s DesktopServiceWatchClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// DesktopServiceViewClientStream is the client stream for the DesktopService's View RPC.
+type DesktopServiceViewClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s DesktopServiceViewClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s DesktopServiceViewClientStream) Send(req *v1.ViewInput) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s DesktopServiceViewClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s DesktopServiceViewClientStream) Receive() (*v1.ViewOutput, error) {
+	var res v1.ViewOutput
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s DesktopServiceViewClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // DesktopServiceHandler is an implementation of the icebath.botdesktop.v1.DesktopService service.
 type DesktopServiceHandler interface {
 	// Returns the current screen state and lease holder.
@@ -211,6 +269,10 @@ type DesktopServiceHandler interface {
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchReply, error)
 	// Streams screen lifecycle and lease changes.
 	Watch(context.Context, *v1.WatchRequest, DesktopServiceWatchServerStream) error
+	// Bridges a viewer to the screen's RFB connection. The first input names the profile and viewer, later inputs carry the viewer's RFB bytes, and outputs carry the screen's RFB bytes. Input reaches the screen only while the viewer holds the control lease.
+	View(context.Context, DesktopServiceViewServerStream) error
+	// Issues a single-use ticket, valid for 30 seconds, that opens the WebSocket viewer route for one viewer of a running screen.
+	Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveReply, error)
 }
 
 // RegisterDesktopServiceHandler registers svc as the icebath.botdesktop.v1.DesktopService
@@ -228,6 +290,8 @@ func RegisterDesktopServiceHandler(server *connect.Server, svc DesktopServiceHan
 		connect.Method{Spec: desktopServicePasswordSpec(), Handler: adapter.password},
 		connect.Method{Spec: desktopServiceSwitchSpec(), Handler: adapter._switch},
 		connect.Method{Spec: desktopServiceWatchSpec(), Handler: adapter.watch},
+		connect.Method{Spec: desktopServiceViewSpec(), Handler: adapter.view},
+		connect.Method{Spec: desktopServiceObserveSpec(), Handler: adapter.observe},
 	)
 }
 
@@ -258,6 +322,30 @@ func (s DesktopServiceWatchServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s DesktopServiceWatchServerStream) Send(res *v1.Change) error {
+	return s.stream.Send(res)
+}
+
+// DesktopServiceViewServerStream is the server stream for the DesktopService's View RPC.
+type DesktopServiceViewServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s DesktopServiceViewServerStream) Receive() (*v1.ViewInput, error) {
+	var req v1.ViewInput
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s DesktopServiceViewServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s DesktopServiceViewServerStream) Send(res *v1.ViewOutput) error {
 	return s.stream.Send(res)
 }
 
@@ -302,6 +390,14 @@ func (UnimplementedDesktopServiceHandler) Switch(context.Context, *v1.SwitchRequ
 
 func (UnimplementedDesktopServiceHandler) Watch(context.Context, *v1.WatchRequest, DesktopServiceWatchServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "icebath.botdesktop.v1.DesktopService.Watch is not implemented")
+}
+
+func (UnimplementedDesktopServiceHandler) View(context.Context, DesktopServiceViewServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.botdesktop.v1.DesktopService.View is not implemented")
+}
+
+func (UnimplementedDesktopServiceHandler) Observe(context.Context, *v1.ObserveRequest) (*v1.ObserveReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.botdesktop.v1.DesktopService.Observe is not implemented")
 }
 
 type desktopServiceClient struct {
@@ -386,6 +482,22 @@ func (c *desktopServiceClient) Watch(ctx context.Context, req *v1.WatchRequest) 
 		return DesktopServiceWatchClientStream{}, err
 	}
 	return DesktopServiceWatchClientStream{stream: stream}, nil
+}
+
+func (c *desktopServiceClient) View(ctx context.Context) (DesktopServiceViewClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, desktopServiceViewSpec())
+	if err != nil {
+		return DesktopServiceViewClientStream{}, err
+	}
+	return DesktopServiceViewClientStream{stream: stream}, nil
+}
+
+func (c *desktopServiceClient) Observe(ctx context.Context, req *v1.ObserveRequest) (*v1.ObserveReply, error) {
+	var res v1.ObserveReply
+	if err := c.client.CallUnary(ctx, desktopServiceObserveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type desktopServiceHandler struct{ svc DesktopServiceHandler }
@@ -500,4 +612,20 @@ func (h desktopServiceHandler) watch(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return h.svc.Watch(ctx, &req, DesktopServiceWatchServerStream{stream: stream})
+}
+
+func (h desktopServiceHandler) view(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.View(ctx, DesktopServiceViewServerStream{stream: stream})
+}
+
+func (h desktopServiceHandler) observe(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ObserveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Observe(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

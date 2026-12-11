@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -43,7 +45,7 @@ const pythonEnvironment = "Python environment"
 // Standard remediation hints for uv failures.
 const (
 	retryDownloadRemedy = "Verify network and proxy access to the URL in the error, then try again."
-	timeoutHint         = "If a package mirror is required, set index-url in pip.conf. On slow connections, increase UV_HTTP_TIMEOUT."
+	timeoutHint         = "If a package mirror is required, set index-url in pip.conf or UV_INDEX_URL. On slow connections, lower UV_CONCURRENT_DOWNLOADS (for example to 1) or increase UV_HTTP_TIMEOUT."
 	undatedHint         = "The package index omitted upload timestamps, which icebath requires to skip releases newer than 3 days. " +
 		"Set index-url in pip.conf or UV_INDEX_URL to https://pypi.org/simple or a compliant mirror, then try again."
 	compilerRemedy = "%s. Install a C/C++ compiler (e.g., `sudo apt install build-essential` on Debian/Ubuntu/WSL, " +
@@ -116,7 +118,7 @@ func (h *Packages) pyenv(ctx context.Context, cfg *config.Config, dest string, b
 	if base == nil {
 		base = h.spawned(cfg)
 	}
-	env, err := uvBase(base)
+	env, err := uvBase(base, python)
 	if err != nil {
 		return nil, err
 	}
@@ -125,18 +127,51 @@ func (h *Packages) pyenv(ctx context.Context, cfg *config.Config, dest string, b
 			env[k] = v
 		}
 	}
+	h.prependGit(env)
 	return &pyenv{uv: uvBin, python: python, dest: dest, cache: h.uvCache(), env: env, report: r, logs: h.logsDir(cfg), verbose: verbose(cfg)}, nil
 }
 
-// uvBase strips conflicting Python and uv environment variables from base and bridges pip index settings.
-func uvBase(base map[string]string) (map[string]string, error) {
+// prependGit puts icebath's installed Git first on env's PATH without installing it, so uv can fetch git-sourced requirements on
+// machines without a system Git. An environment that deliberately carries an empty PATH stays empty.
+func (h *Packages) prependGit(env map[string]string) {
+	key := pathKey(env)
+	if env[key] == "" {
+		return
+	}
+	var dirs []string
+	for _, diff := range h.diffs([]string{Git}) {
+		dirs = append(dirs, diff.Path...)
+	}
+	if len(dirs) == 0 {
+		return
+	}
+	fold := func(dir string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(filepath.Clean(dir))
+		}
+		return filepath.Clean(dir)
+	}
+	seen := map[string]bool{}
+	var ordered []string
+	for _, dir := range append(dirs, filepath.SplitList(env[key])...) {
+		if dir != "" && !seen[fold(dir)] {
+			seen[fold(dir)] = true
+			ordered = append(ordered, dir)
+		}
+	}
+	env[key] = strings.Join(ordered, string(os.PathListSeparator))
+}
+
+// uvBase strips conflicting Python and uv environment variables from base and bridges pip index settings, including the pip
+// configuration inside the installation prefix of python.
+func uvBase(base map[string]string, python string) (map[string]string, error) {
 	env := map[string]string{}
 	for k, v := range base {
 		if !strings.HasPrefix(k, "PYTHON") && k != "VIRTUAL_ENV" && (!strings.HasPrefix(k, "UV_") || forwarded(k)) {
 			env[k] = v
 		}
 	}
-	bridged, err := bridgedIndex(base)
+	bridged, err := bridgedIndex(base, pythonPrefix(python))
 	if err != nil {
 		return nil, err
 	}
@@ -148,6 +183,7 @@ func uvBase(base map[string]string) (map[string]string, error) {
 var uvForwarded = map[string]bool{
 	"UV_INDEX_URL": true, "UV_EXTRA_INDEX_URL": true, "UV_DEFAULT_INDEX": true, "UV_INDEX": true, "UV_NO_INDEX": true, "UV_FIND_LINKS": true,
 	"UV_INDEX_STRATEGY": true, "UV_KEYRING_PROVIDER": true, "UV_NATIVE_TLS": true, "UV_INSECURE_HOST": true, "UV_HTTP_TIMEOUT": true,
+	"UV_CONCURRENT_DOWNLOADS": true, "UV_HTTP_RETRIES": true,
 }
 
 func forwarded(key string) bool { return uvForwarded[key] || strings.HasPrefix(key, "UV_INDEX_") }
@@ -155,14 +191,26 @@ func forwarded(key string) bool { return uvForwarded[key] || strings.HasPrefix(k
 // redirect reports whether key redirects package index resolution away from PyPI.
 func redirect(key string) bool {
 	switch key {
-	case "UV_NATIVE_TLS", "UV_INSECURE_HOST", "UV_HTTP_TIMEOUT":
+	case "UV_NATIVE_TLS", "UV_INSECURE_HOST", "UV_HTTP_TIMEOUT", "UV_CONCURRENT_DOWNLOADS", "UV_HTTP_RETRIES":
 		return false
 	}
 	return forwarded(key)
 }
 
-// bridgedIndex translates PIP_INDEX_URL and pip.conf index-url settings into UV_* equivalents.
-func bridgedIndex(env map[string]string) (map[string]string, error) {
+// pythonPrefix returns the installation prefix (sys.prefix) of a standalone interpreter, or "" when python is unknown.
+func pythonPrefix(python string) string {
+	if python == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Dir(python)
+	}
+	return filepath.Dir(filepath.Dir(python))
+}
+
+// bridgedIndex translates PIP_INDEX_URL and pip.conf index-url settings into UV_* equivalents. prefix is the interpreter's
+// installation prefix, whose own pip configuration pip reads after the user's.
+func bridgedIndex(env map[string]string, prefix string) (map[string]string, error) {
 	settings := map[string]string{}
 	for k, v := range env {
 		if forwarded(k) {
@@ -173,7 +221,7 @@ func bridgedIndex(env map[string]string) (map[string]string, error) {
 		index := strings.TrimSpace(env["PIP_INDEX_URL"])
 		if index == "" {
 			var err error
-			if index, err = pipConfIndex(env); err != nil {
+			if index, err = pipConfIndex(env, prefix); err != nil {
 				return nil, err
 			}
 		}
@@ -189,8 +237,9 @@ func bridgedIndex(env map[string]string) (map[string]string, error) {
 	return settings, nil
 }
 
-// pipConfIndex reads the global index-url setting from pip configuration files.
-func pipConfIndex(env map[string]string) (string, error) {
+// pipConfIndex reads the global index-url setting from pip configuration files in pip's precedence order: global, user (skipped when
+// PIP_CONFIG_FILE names an existing file), the interpreter prefix's own file, then PIP_CONFIG_FILE; the last file setting it wins.
+func pipConfIndex(env map[string]string, prefix string) (string, error) {
 	home, _ := os.UserHomeDir()
 	explicit := env["PIP_CONFIG_FILE"]
 	if explicit == os.DevNull {
@@ -224,6 +273,13 @@ func pipConfIndex(env map[string]string) (string, error) {
 	if explicit == "" || !fsx.IsFile(explicit) {
 		files = append(files, user...)
 	}
+	if prefix != "" {
+		name := "pip.conf"
+		if runtime.GOOS == "windows" {
+			name = "pip.ini"
+		}
+		files = append(files, filepath.Join(prefix, name))
+	}
 	if explicit != "" {
 		files = append(files, explicit)
 	}
@@ -242,10 +298,9 @@ func pipConfIndex(env map[string]string) (string, error) {
 			case strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]"):
 				section = line[1 : len(line)-1]
 			case section == "global":
-				if key, value, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(key), "index-url") {
-					index = strings.TrimSpace(value)
-				} else if key, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(key), "index-url") {
-					index = strings.TrimSpace(value)
+				// pip's configparser takes whichever of = and : comes first as the delimiter, so the URL's own colon never splits it.
+				if cut := strings.IndexAny(line, "=:"); cut > 0 && strings.EqualFold(strings.TrimSpace(line[:cut]), "index-url") {
+					index = strings.TrimSpace(line[cut+1:])
 				}
 			}
 		}
@@ -421,9 +476,19 @@ func (e *pyenv) lock(ctx context.Context, project string, upgrade bool, timeout 
 	return nil
 }
 
+// compileBytecode reports whether uv sync should byte-compile every installed package up front. On POSIX that avoids a stall on
+// first import; on Windows eager compilation writes tens of thousands of .pyc files under real-time antivirus scanning, which costs far
+// more than Python compiling the modules it imports lazily.
+func compileBytecode() bool {
+	return runtime.GOOS != "windows"
+}
+
 // sync installs the locked project into the venv, retrying without bytecode compilation if that step fails.
 func (e *pyenv) sync(ctx context.Context, project string, timeout time.Duration) error {
-	args := []string{"sync", "--frozen", "--all-packages", "--python", e.python, "--compile-bytecode"}
+	args := []string{"sync", "--frozen", "--all-packages", "--python", e.python}
+	if compileBytecode() {
+		args = append(args, "--compile-bytecode")
+	}
 	r, err := e.recovering(ctx, "sync", func() (uvResult, error) {
 		r, err := e.run(ctx, args, project, cmp.Or(timeout, defaultUVTimeout))
 		if err != nil || !bytecodeFailure(r) {
@@ -744,6 +809,9 @@ func (h *Packages) generation(ctx context.Context, cfg *config.Config, name, roo
 		}
 		python = fsx.Resolved(bin)
 	}
+	if err := h.headroom(root, name, reporter(r)); err != nil {
+		return "", err
+	}
 	generation := filepath.Join(root, "gen-"+strs.Random(16))
 	if err := os.Mkdir(generation, 0o777); err != nil {
 		return "", err
@@ -771,6 +839,52 @@ func (h *Packages) generation(ctx context.Context, cfg *config.Config, name, roo
 	return got, nil
 }
 
+// rebuildHeadroom is the free space a new environment generation needs beyond what the shared uv cache already holds: its bytecode,
+// the build's temporary files, and the first writes of whatever runs from it.
+const rebuildHeadroom = 256 << 20
+
+// headroom refuses to start a generation build on a volume too full to finish it. When the volume is that full, the shared uv cache
+// is deleted first: nothing reads it outside a build, every generation holds its own copies of its files, and it refills on demand.
+func (h *Packages) headroom(root, name string, r Reporter) error {
+	free, _, ok := fsx.Disk(filepath.Dir(root))
+	if !ok || free >= rebuildHeadroom {
+		return nil
+	}
+	if fsx.IsDir(h.uvCache()) {
+		r.Line(fmt.Sprintf("Only %s is free; deleting the Python package cache to make room.", strs.Size(float64(free))), ToneWarn)
+		if err := removeTree(h.uvCache()); err != nil {
+			return err
+		}
+		if free, _, ok = fsx.Disk(filepath.Dir(root)); !ok || free >= rebuildHeadroom {
+			return nil
+		}
+	}
+	return Failure(name, fmt.Sprintf("Only %s is free on the disk holding %s, and building a Python environment needs at least %s.",
+		strs.Size(float64(free)), root, strs.Size(rebuildHeadroom)), "Free disk space, then try again.")
+}
+
+// probeImports imports each module in the interpreter, isolated from the caller's environment, so a set whose packages installed but
+// cannot load (a missing shared library, a broken native extension) is caught before it is selected.
+func probeImports(ctx context.Context, python string, modules []string, env map[string]string) error {
+	if len(modules) == 0 {
+		return nil
+	}
+	quoted, _ := json.Marshal(modules)
+	script := "import importlib, json, sys\nfor name in json.loads(sys.argv[1]):\n    importlib.import_module(name)\n"
+	out, err := run(ctx, command{argv: []string{python, "-I", "-c", script, string(quoted)}, env: env, timeout: 2 * time.Minute})
+	if err != nil {
+		return err
+	}
+	if out.code != 0 {
+		said := strings.TrimSpace(out.stderr)
+		if lines := strings.Split(said, "\n"); len(lines) > 0 {
+			said = lines[len(lines)-1]
+		}
+		return fmt.Errorf("importing %s failed: %s", strs.And(modules), said)
+	}
+	return nil
+}
+
 // invalid represents an invalid environment request error.
 type invalid string
 
@@ -782,6 +896,13 @@ type EnvironmentOptions struct {
 	Name string
 	// Pinned or bounded PEP 508 requirement specifiers.
 	Requirements []string
+	// Python sets whose requirements the environment also installs.
+	Sets []string
+	// Directory of a project whose locked dependencies (pyproject.toml and uv.lock) the environment installs instead, without the
+	// project itself. Any edit to either file selects a fresh generation.
+	Project string
+	// Optional dependency extras and dependency groups of Project installed as well.
+	Extras, Groups []string
 	// Bypasses LazyInstalls when user-initiated.
 	Explicit bool
 	// Overall resolution and install timeout (defaults to 30m).
@@ -809,6 +930,22 @@ func (h *Packages) Environment(ctx context.Context, cfg *config.Config, opts Env
 	root, err := environmentRoot(cfg, opts.Name)
 	if err != nil {
 		return "", err
+	}
+	if opts.Project != "" {
+		if len(opts.Sets) > 0 || len(opts.Requirements) > 0 {
+			return "", invalid("a locked project environment installs only the project's locked dependencies, so it takes no sets or requirements")
+		}
+		return h.projectEnvironment(ctx, cfg, root, opts)
+	}
+	if len(opts.Extras) > 0 || len(opts.Groups) > 0 {
+		return "", invalid("extras and dependency groups belong to a locked project, so give the project they come from")
+	}
+	for _, name := range opts.Sets {
+		e, ok := h.extra(name)
+		if !ok {
+			return "", h.unknownExtra(name)
+		}
+		opts.Requirements = append(slices.Clone(opts.Requirements), e.Requires...)
 	}
 	return h.environmentAt(ctx, cfg, root, opts)
 }
@@ -844,6 +981,73 @@ func (h *Packages) environmentAt(ctx context.Context, cfg *config.Config, root s
 		return h.buildProject(ctx, cfg, generation, python, opts.Explicit, opts.Timeout, false, opts.Report)
 	}
 	inputs := map[string]any{"requirements": requirements}
+	return h.generation(ctx, cfg, opts.Name, root, inputs, maps.Clone(inputs), build, opts.Explicit, opts.Executable, opts.Report)
+}
+
+// projectEnvironment makes an isolated environment of a project's locked dependencies current at root. The project is never
+// installed or modified, and the identity covers the bytes of its manifest and lock.
+func (h *Packages) projectEnvironment(ctx context.Context, cfg *config.Config, root string, opts EnvironmentOptions) (string, error) {
+	project, err := filepath.Abs(opts.Project)
+	if err != nil {
+		return "", err
+	}
+	manifests := map[string]any{}
+	var manifest []byte
+	for _, name := range []string{"pyproject.toml", "uv.lock"} {
+		data, err := os.ReadFile(filepath.Join(project, name))
+		if err != nil {
+			return "", invalid("a locked project environment needs " + filepath.Join(project, name))
+		}
+		if name == "pyproject.toml" {
+			manifest = data
+		}
+		sum := sha256.Sum256(data)
+		manifests[name] = hex.EncodeToString(sum[:])
+	}
+	var doc struct {
+		Project struct {
+			Name string `toml:"name"`
+		} `toml:"project"`
+	}
+	if err := toml.Unmarshal(manifest, &doc); err != nil || strings.TrimSpace(doc.Project.Name) == "" {
+		return "", invalid("the locked project's pyproject.toml in " + project + " names no project")
+	}
+	extras, groups := slices.Sorted(slices.Values(strs.Unique(opts.Extras))), slices.Sorted(slices.Values(strs.Unique(opts.Groups)))
+	build := func(generation, python string) (string, error) {
+		e, err := h.pyenv(ctx, cfg, filepath.Join(generation, "venv"), nil, opts.Explicit, opts.Report)
+		if err != nil {
+			return "", err
+		}
+		e.python = python
+		if err := e.create(ctx); err != nil {
+			return "", err
+		}
+		// With every workspace member selected, uv has no single project for --no-install-project to drop, so the root is also named
+		// explicitly; the members and every dependency still install.
+		args := []string{"sync", "--frozen", "--all-packages", "--python", e.python, "--no-install-project", "--no-install-package",
+			doc.Project.Name}
+		if compileBytecode() {
+			args = append(args, "--compile-bytecode")
+		}
+		for _, extra := range extras {
+			args = append(args, "--extra", extra)
+		}
+		for _, group := range groups {
+			args = append(args, "--group", group)
+		}
+		r, err := e.recovering(ctx, "sync", func() (uvResult, error) { return e.run(ctx, args, project, cmp.Or(opts.Timeout, defaultUVTimeout)) })
+		if err != nil {
+			return "", err
+		}
+		if r.code != 0 {
+			return "", classify("sync", r)
+		}
+		if err := e.check(ctx); err != nil {
+			return "", err
+		}
+		return e.executable(), nil
+	}
+	inputs := map[string]any{"project": project, "manifests": manifests, "extras": extras, "groups": groups}
 	return h.generation(ctx, cfg, opts.Name, root, inputs, maps.Clone(inputs), build, opts.Explicit, opts.Executable, opts.Report)
 }
 

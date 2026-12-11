@@ -10,11 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -48,6 +51,16 @@ type Spec struct {
 	Speed *string
 	// Writable lists directories job runs may modify without confirmation, in addition to the session directory.
 	Writable *[]string
+	// Wrap overrides the jobs heading setting: "on", "off", or "inherit" (or empty) to follow the setting.
+	Wrap *string
+	// Mirror overrides whether receiving chats also get results in their conversation: "on", "off", or "inherit" (or empty).
+	Mirror *string
+	// Triage sets the scoring stage for the script output; a Triage with empty Criteria clears it.
+	Triage *Triage
+	// Author is the chat user saving the job from the chat app whose tool surface is Place, or nil for the local user or a client. A save
+	// by a chat user binds the job to that user's limits there (Job.Author); a save without one keeps the limits the job has.
+	Author *tools.Author
+	Place  string
 }
 
 // maxJobs is the maximum number of scheduled jobs per profile.
@@ -129,7 +142,7 @@ func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, sp
 			case changed.State == Completed:
 				err = errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 			default:
-				err = resume(&changed, now, zone(cfg))
+				err = resume(&changed, now, zone(cfg), cfg.GetDuration(cronconfig.Grace))
 			}
 			if err != nil {
 				return nil, err
@@ -272,6 +285,10 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	if spec.Origin != nil {
 		job.Origin = spec.Origin
 	}
+	if spec.Author != nil && spec.Author.ID != "" {
+		author := *spec.Author
+		job.Author, job.Place = &author, spec.Place
+	}
 	origin := runner.Origin{}
 	if job.Origin != nil {
 		origin = *job.Origin
@@ -321,15 +338,23 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	if job.Workdir != "" && !filepath.IsAbs(fsx.ExpandHome(job.Workdir)) {
 		return errors.New("Working directory must be an absolute path, such as ~/projects/site.")
 	}
+	var script, monitor string
 	if job.Script != "" {
-		if _, err := s.host.Script(cfg, job.Script, job.Interpreter); err != nil {
+		argv, err := s.host.Script(cfg, job.Script, job.Interpreter)
+		if err != nil {
 			return err
 		}
+		script = argv[len(argv)-1]
 	}
 	if job.MonitorScript != "" {
-		if _, err := s.host.Script(cfg, job.MonitorScript, job.Interpreter); err != nil {
+		argv, err := s.host.Script(cfg, job.MonitorScript, job.Interpreter)
+		if err != nil {
 			return err
 		}
+		monitor = argv[len(argv)-1]
+	}
+	if refusal := s.lifecycle(cfg, job.Prompt, script, monitor); refusal != "" {
+		return errors.New(refusal)
 	}
 	if job.MonitorScript != "" && job.MonitorURL != "" {
 		return errors.New("Monitor can watch either a script or a URL, not both.")
@@ -339,6 +364,47 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	}
 	if job.NoAgent && job.Attach {
 		return errors.New("Agentless jobs cannot attach to a persistent session.")
+	}
+	if job.NoAgent && inboxes(job.Deliver, job.FailureDeliver) {
+		return errInboxScript
+	}
+	if spec.Wrap != nil {
+		switch word := strings.ToLower(trimmed(spec.Wrap)); word {
+		case "", WrapInherit:
+			job.Wrap = nil
+		case WrapOn, WrapOff:
+			wrap := word == WrapOn
+			job.Wrap = &wrap
+		default:
+			return fmt.Errorf("Invalid heading value %q: must be on, off, or inherit.", word)
+		}
+	}
+	if spec.Mirror != nil {
+		switch word := strings.ToLower(trimmed(spec.Mirror)); word {
+		case "", WrapInherit:
+			job.Mirror = nil
+		case WrapOn, WrapOff:
+			mirror := word == WrapOn
+			job.Mirror = &mirror
+		default:
+			return fmt.Errorf("Invalid conversation value %q: must be on, off, or inherit.", word)
+		}
+	}
+	if spec.Triage != nil {
+		stage := *spec.Triage
+		// An edit that only changes the rule keeps the threshold and format already set.
+		if job.Triage != nil {
+			stage.Threshold = cmp.Or(stage.Threshold, job.Triage.Threshold)
+			stage.Format = cmp.Or(stage.Format, job.Triage.Format)
+		}
+		triage, err := triageOf(stage)
+		if err != nil {
+			return err
+		}
+		job.Triage = triage
+	}
+	if job.Triage != nil && job.Script == "" {
+		return errors.New("Triage scores the items a job script prints, so the job needs a script.")
 	}
 	if job.Prompt == "" && len(job.Skills) == 0 && !job.NoAgent {
 		return errors.New("Job requires a prompt or at least one skill.")
@@ -358,7 +424,25 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 			return err
 		}
 		schedule.Hash = job.ID
+		// An edit that changes the schedule kind re-derives the repeat default create gives each kind, unless it sets repeat itself: a
+		// one-time job made recurring would otherwise stop after one run, and a recurring job made one-time would never complete.
+		if !creating && spec.Repeat == nil && schedule.Kind != job.Schedule.Kind {
+			switch {
+			case schedule.Kind == KindOnce && job.Repeat.Times == nil:
+				once := 1
+				job.Repeat.Times = &once
+			case job.Schedule.Kind == KindOnce && job.Repeat.Times != nil && *job.Repeat.Times == 1:
+				job.Repeat.Times = nil
+			}
+		}
 		job.Schedule = schedule
+		// A one-time job set past its grace window would be retired at the next check, so the time must be in the future unless the
+		// job opts into catching up.
+		if schedule.Kind == KindOnce && (job.CatchUp == nil || !*job.CatchUp) &&
+			time.Since(schedule.RunAt) > grace(job, cfg.GetDuration(cronconfig.Grace), loc) {
+			return fmt.Errorf("%s has already passed, so a one-time job cannot be scheduled for it. Pick a future time, or set catch-up "+
+				"to run so it runs once now.", schedule.RunAt.In(loc).Format("Mon 2 Jan 2006 15:04"))
+		}
 		if schedule.Kind == KindOnce && spec.Repeat == nil && creating {
 			once := 1
 			job.Repeat.Times = &once
@@ -375,16 +459,40 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 			job.NextRunAt = next
 		}
 		job.unpark()
+		// The new schedule supersedes an instant dispatched under the old one, so a run that never started cannot hand it back.
+		job.Fired = time.Time{}
 	} else if spec.Timezone != nil && job.Schedule.Kind == KindCron && job.Runnable() {
 		// Recompute next run when the timezone changes on an active cron job.
 		next, err := NextRun(job.Schedule, time.Time{}, time.Now(), jobZone(job, zone(cfg)), job.Repeat.Completed)
 		if err != nil {
 			return err
 		}
-		job.NextRunAt = next
+		job.NextRunAt, job.Fired = next, time.Time{}
 		job.unpark()
 	}
 	return nil
+}
+
+// Guarding hands the scheduler the approvals host whose lifecycle guard refuses jobs that would stop or restart the server.
+func (s *Scheduler) Guarding(guard *approvals.Approvals) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approvals = guard
+}
+
+// lifecycle returns why a job whose prompt, script or monitor script (resolved paths, empty when absent) would stop, restart or uninstall
+// the server cannot be saved, or empty when it may be saved. A script the guard cannot scan is refused too.
+func (s *Scheduler) lifecycle(cfg *config.Config, prompt, script, monitor string) string {
+	s.mu.Lock()
+	guard := s.approvals
+	s.mu.Unlock()
+	if guard == nil {
+		return ""
+	}
+	if refusal := guard.CronJob(cfg, prompt, script); refusal != "" || monitor == "" {
+		return refusal
+	}
+	return guard.CronJob(cfg, "", monitor)
 }
 
 // Pause pauses the job matching ref with an optional reason.
@@ -398,7 +506,7 @@ func (s *Scheduler) Resume(ctx context.Context, cfg *config.Config, ref string) 
 		if job.State == Completed {
 			return errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 		}
-		return resume(job, time.Now(), zone(cfg))
+		return resume(job, time.Now(), zone(cfg), cfg.GetDuration(cronconfig.Grace))
 	})
 	if err != nil {
 		return nil, err
@@ -425,6 +533,13 @@ func (s *Scheduler) change(ctx context.Context, cfg *config.Config, ref string, 
 
 // Remove deletes the job matching ref, cleans up its stored state, and cancels any active run.
 func (s *Scheduler) Remove(ctx context.Context, cfg *config.Config, ref string) (*Job, error) {
+	return s.RemoveFrom(ctx, cfg, ref, "")
+}
+
+// RemoveFrom deletes the job matching ref like Remove, asked for from session. When session is a live run of that same job, such as a
+// job told to remove itself once its work is done, the run is not stopped: it finishes, and its result is still delivered although
+// there is no job left to book it on.
+func (s *Scheduler) RemoveFrom(ctx context.Context, cfg *config.Config, ref, session string) (*Job, error) {
 	store := storeOf(cfg)
 	var gone *Job
 	err := store.Change(ctx, func(jobs []*Job) ([]*Job, error) {
@@ -440,9 +555,35 @@ func (s *Scheduler) Remove(ctx context.Context, cfg *config.Config, ref string) 
 	}
 	store.forget(gone.ID)
 	s.forgetIncidents(ctx, cfg, gone.ID)
-	s.host.CancelOf(cfg.Profile(), Source, gone.ID, "Job was removed.")
+	if s.ownRun(cfg, gone.ID, session) {
+		s.mu.Lock()
+		s.removing[cfg.Profile()+"/"+gone.ID] = true
+		s.mu.Unlock()
+	} else {
+		s.host.CancelOf(cfg.Profile(), Source, gone.ID, "Job was removed.")
+	}
 	s.changed(cfg)
 	return gone, nil
+}
+
+// ownRun reports whether session is the session of a live run of job id.
+func (s *Scheduler) ownRun(cfg *config.Config, id, session string) bool {
+	if session == "" {
+		return false
+	}
+	return slices.ContainsFunc(s.host.Live(cfg.Profile()), func(record runner.Record) bool {
+		return record.Source == Source && record.Origin == id && record.Session == session
+	})
+}
+
+// removedBySelf reports, once, whether job id was removed by its own run (RemoveFrom), so that run delivers its result.
+func (s *Scheduler) removedBySelf(cfg *config.Config, id string) bool {
+	key := cfg.Profile() + "/" + id
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := s.removing[key]
+	delete(s.removing, key)
+	return removed
 }
 
 // List returns all profile jobs with runnable jobs ordered by next run time first.
@@ -476,9 +617,9 @@ func (s *Scheduler) Running(cfg *config.Config, id string) bool {
 	return storeOf(cfg).busy(id)
 }
 
-// Cancel requests cancellation for any active run of job id and returns the number canceled.
-func (s *Scheduler) Cancel(cfg *config.Config, id string) int {
-	return s.host.CancelOf(cfg.Profile(), Source, id, "Job run was canceled.")
+// Served reports whether an icebath process on this computer runs cfg's schedules, so saved jobs will fire.
+func (s *Scheduler) Served(cfg *config.Config) bool {
+	return s.host.Served(cfg.Profile())
 }
 
 // Note sets or removes a key in the job's persistent notepad.
@@ -489,6 +630,16 @@ func (s *Scheduler) Note(ctx context.Context, cfg *config.Config, id, key, value
 // Notes returns all entries in the job's persistent notepad.
 func (s *Scheduler) Notes(ctx context.Context, cfg *config.Config, id string) (map[string]string, error) {
 	return storeOf(cfg).Notes(ctx, id)
+}
+
+// Entries returns the job's notepad entries with when each was last set.
+func (s *Scheduler) Entries(ctx context.Context, cfg *config.Config, id string) (map[string]Note, error) {
+	return storeOf(cfg).Entries(ctx, id)
+}
+
+// History returns the job's most recent run and delivery attempts from the run ledger, newest first, at most limit of them.
+func (s *Scheduler) History(cfg *config.Config, id string, limit int) ([]runner.Attempt, error) {
+	return s.host.Attempts(cfg, runner.Query{Source: Source, Origin: id, Limit: limit})
 }
 
 // Suggest adds a pending job suggestion for the user to accept or dismiss.

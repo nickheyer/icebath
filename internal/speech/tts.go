@@ -612,7 +612,9 @@ func (j *Job) join(ctx context.Context, paths []string, output string, bubble bo
 	var entries strings.Builder
 	mp3 := true
 	for _, p := range paths {
-		entries.WriteString("file " + strs.Quote(absolute(p)) + "\n")
+		entries.WriteString("file ")
+		entries.WriteString(strs.Quote(absolute(p)))
+		entries.WriteByte('\n')
 		mp3 = mp3 && strings.ToLower(filepath.Ext(p)) == ".mp3"
 	}
 	if err := os.WriteFile(list, []byte(entries.String()), 0o666); err != nil {
@@ -742,25 +744,29 @@ type leases struct {
 	generation int
 }
 
-// Acquire preloads the configured voice and keeps it warm until all active leases are released.
-func (s *Speech) Acquire(ctx context.Context, job *Job, lease string) {
+// Acquire preloads the configured voice and keeps it warm until all active leases are released. It returns the warm-up outcome and the
+// number of leases held when the lease was taken.
+func (s *Speech) Acquire(ctx context.Context, job *Job, lease string) (Warmed, int) {
 	s.leases.mu.Lock()
 	s.cancelUnload()
 	if s.leases.held == nil {
 		s.leases.held = map[string]bool{}
 	}
 	s.leases.held[lease] = true
+	holders := len(s.leases.held)
 	s.leases.mu.Unlock()
-	s.warm(ctx, job)
+	warmed := s.warmVoice(ctx, job)
 	s.leases.mu.Lock()
 	defer s.leases.mu.Unlock()
 	if len(s.leases.held) == 0 {
 		s.scheduleUnload(ctx, job)
 	}
+	return warmed, holders
 }
 
-// Drop releases lease and starts the keep-warm timer once no active leases remain.
-func (s *Speech) Drop(ctx context.Context, job *Job, lease string) {
+// Drop releases lease, starts the keep-warm timer once no active leases remain, and returns the number of leases still held. Dropping a
+// lease that was never taken changes nothing.
+func (s *Speech) Drop(ctx context.Context, job *Job, lease string) int {
 	s.leases.mu.Lock()
 	defer s.leases.mu.Unlock()
 	held := s.leases.held[lease]
@@ -768,6 +774,7 @@ func (s *Speech) Drop(ctx context.Context, job *Job, lease string) {
 	if held && len(s.leases.held) == 0 {
 		s.scheduleUnload(ctx, job)
 	}
+	return len(s.leases.held)
 }
 
 func (s *Speech) cancelUnload() {
@@ -797,20 +804,6 @@ func (s *Speech) scheduleUnload(ctx context.Context, job *Job) {
 		s.leases.timer = nil
 		s.release(bound, job)
 	})
-}
-
-// warm invokes the Warm hook for the configured voice.
-func (s *Speech) warm(ctx context.Context, job *Job) {
-	voice, _ := job.speaker()
-	if voice.Warm == nil {
-		return
-	}
-	started := time.Now()
-	if err := voice.Warm(ctx, job); err != nil {
-		log.Warn().Msgf("[TTS] warm-up for %s failed: %s", voice.Name, err)
-		return
-	}
-	log.Info().Msgf("[TTS] warm-up %s in %dms", voice.Name, time.Since(started).Milliseconds())
 }
 
 // release invokes Release hooks on resident voices and the currently configured voice.

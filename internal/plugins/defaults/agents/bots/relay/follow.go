@@ -203,6 +203,8 @@ func (f *follow) author() tools.Author {
 	switch {
 	case d.Author.Kind == mail.FromBot && d.Author.Profile != "":
 		id = tools.BotID(d.Author.Profile, "")
+	case d.Author.Kind == mail.FromPeer && d.Author.Via != "":
+		id = tools.BotID(d.Author.Handle, d.Author.Via)
 	case d.Author.Kind == mail.FromPeer && d.Author.Origin != "":
 		id = tools.BotID(d.Author.Handle, d.Author.Origin)
 	case d.Author.Kind == mail.FromPerson && d.Author.Profile != "":
@@ -252,6 +254,12 @@ func (f *follow) session(ctx context.Context) (string, error) {
 	chat, err := r.Chat(ctx, d.Target, true)
 	if err != nil {
 		return "", err
+	}
+	// Deliver where the Bot Session continues after compaction.
+	if store, err := r.host.Store(r.config.In(d.Target)); err == nil {
+		if tip, err := store.Tip(ctx, chat.GetId()); err == nil && tip != "" {
+			return tip, nil
+		}
 	}
 	return chat.GetId(), nil
 }
@@ -357,12 +365,27 @@ func (f *follow) conclude(ctx context.Context, reply runner.Reply) {
 	if lost {
 		return
 	}
-	ruled := f.judge(reply, began)
+	ruled := f.reconsider(ctx, f.judge(reply, began), reply)
 	if ruled.again {
 		f.requeue(ctx, ruled.cut)
 		return
 	}
 	f.end(ctx, ruled.end)
+}
+
+// reconsider refines a verdict with what the reply's transcript shows: a transient failure is not retried while the failed message is
+// still the open tail of the session (the retry would merge into it), and a silent end after the bot wrote its answer elsewhere relays
+// those last words.
+func (f *follow) reconsider(ctx context.Context, ruled verdict, reply runner.Reply) verdict {
+	if ruled.again && !ruled.cut && f.openTail(ctx, reply) {
+		return verdict{end: mail.End{Status: mail.Failed, Reason: reason(reply), Error: strs.Full(reply.Failure)}}
+	}
+	if !ruled.again && ruled.end.Status == mail.Settled && ruled.end.Silent {
+		if words := f.lastWords(ctx, reply); words != "" {
+			ruled.end = mail.End{Status: mail.Settled, Reply: Forgotten + words}
+		}
+	}
+	return ruled
 }
 
 // Releases the delivery back to the queue; cut indicates the process stopped before the reply began.

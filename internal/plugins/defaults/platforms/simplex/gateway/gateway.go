@@ -66,6 +66,7 @@ const hint = "You are on SimpleX Chat. Use *bold*, _italic_, ~strikethrough~, an
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         simplexconfig.Name,
+		IDFree:       true,
 		Title:        "SimpleX",
 		About:        "Your SimpleX Chat profile",
 		VoiceFormat:  "m4a",
@@ -453,7 +454,13 @@ func (c *client) command(ctx context.Context, text string) (answer, error) {
 			return answer{}, gateway.ErrOffline
 		}
 		if strings.Contains(strings.ToLower(got.Type), "error") {
-			return got, &refusal{said: strs.Line(string(got.Error))}
+			var cause struct {
+				Store struct {
+					Type string `json:"type"`
+				} `json:"storeError"`
+			}
+			json.Unmarshal(got.Error, &cause)
+			return got, &refusal{said: strs.Line(string(got.Error)), store: cause.Store.Type}
 		}
 		return got, nil
 	case <-ctx.Done():
@@ -469,7 +476,11 @@ func (c *client) command(ctx context.Context, text string) (answer, error) {
 }
 
 // refusal represents a simplex-chat command error.
-type refusal struct{ said string }
+type refusal struct {
+	said string
+	// The kind of store error simplex-chat reported, such as contactNotFound, or empty for any other error.
+	store string
+}
 
 func (r *refusal) Error() string {
 	return "SimpleX error: " + strs.Filled(r.said, "no reason given")
@@ -740,9 +751,14 @@ func target(chat gateway.Chat) (string, error) {
 	return "@" + id, nil
 }
 
-// settled wraps simplex-chat command refusals in gateway.Refuse.
+// settled wraps simplex-chat command refusals in gateway.Refuse. A contact or group the client no longer has is lost for good, so
+// scheduled deliveries stop trying it until it is reached again.
 func settled(err error) error {
-	if _, refused := errors.AsType[*refusal](err); refused {
+	refused, ok := errors.AsType[*refusal](err)
+	switch {
+	case ok && (refused.store == "contactNotFound" || refused.store == "groupNotFound"):
+		return gateway.RefuseGone(err)
+	case ok:
 		return gateway.Refuse(err)
 	}
 	return err
@@ -1123,3 +1139,7 @@ func (c *client) Describe(ctx context.Context, id string) (gateway.Chat, error) 
 	}
 	return chat, nil
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a chat with one contact; groups arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (c *client) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

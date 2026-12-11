@@ -14,6 +14,14 @@ service SetupService {
   rpc Prove(ProveRequest) returns (ProveResponse);
   // Previews or applies the blank-slate preset by disabling optional features.
   rpc Blank(BlankRequest) returns (BlankResponse);
+  // Answers whether first-run setup is due for a profile, from a cached answer that every progress or settings change refreshes.
+  rpc State(StateRequest) returns (StateResponse);
+  // Begins or resumes the first run that a client drives step by step, and returns the plan to show.
+  rpc Start(StartRequest) returns (PlanResponse);
+  // Ends the open first run, skipping every step still waiting, and tells every watching window.
+  rpc Skip(SkipRequest) returns (SkipResponse);
+  // Streams the first-run state now and again each time it changes, including when a run ends in any window.
+  rpc Watch(WatchRequest) returns (stream StateResponse);
 }
 
 // Individual onboarding setup step contributed by a feature.
@@ -78,11 +86,16 @@ message PlanRequest {
 message PlanResponse {
   repeated Step steps = 1;
   Progress progress = 2;
+  // Indicates that Start returned a run already in progress instead of beginning a new one.
+  bool resumed = 3;
+  // Human-readable summary of what the action changed, when it did more than record progress.
+  string said = 4;
 }
 
 message MarkRequest {
   string profile = 1;
-  // Progress action: "view", "skip", "unskip", "gone", "way", "finish", or "again".
+  // Progress action: "view", "skip", "unskip", "gone", "way", "finish", "again", "offered" (the personalization offer was
+  // shown), or "reset" (back up the profile settings file, restore default settings, and restart setup).
   string mark = 2;
   // Target step ID or selected onboarding path.
   string about = 3;
@@ -111,6 +124,56 @@ message BlankResponse {
   repeated Blanked blanks = 1;
   // Summary of applied changes when apply=true.
   string said = 2;
+}
+
+message StateRequest {
+  // Target profile name; defaults to the calling window's profile if empty.
+  string profile = 1;
+}
+
+// First-run state for a profile, cheap to ask on every launch.
+message StateResponse {
+  string profile = 1;
+  // Indicates that setup should open: a run is in progress, a required step is not configured, or no run was ever started or finished
+  // and this OS user has never used icebath on this computer.
+  bool due = 2;
+  // Indicates that no required step is missing, so the agent can reply.
+  bool ready = 3;
+  // Indicates that the calling window proved it is the desktop app on this machine.
+  bool local = 4;
+  // Step ID the run should show next, or empty when nothing is waiting.
+  string current = 5;
+  // Selected setup mode.
+  string way = 6;
+  google.protobuf.Timestamp started = 7;
+  google.protobuf.Timestamp finished = 8;
+  // Set on a Watch message when a run just ended: "finished", "skipped", or "replaced".
+  string ended = 9;
+}
+
+message StartRequest {
+  string profile = 1;
+  // The client's once-per-launch start: a run left open when the app closed starts over instead of resuming.
+  bool fresh_launch = 2;
+  // Starts a new run even when one is open or finished, replacing it.
+  bool rerun = 3;
+  // Setup mode to choose for the run, or empty to keep the current mode.
+  string way = 4;
+}
+
+message SkipRequest {
+  string profile = 1;
+}
+
+message SkipResponse {
+  // Indicates that a run was open and is now ended.
+  bool skipped = 1;
+  repeated Step steps = 2;
+  Progress progress = 3;
+}
+
+message WatchRequest {
+  string profile = 1;
 }
 
 // Single setting disabled by the blank-slate preset.

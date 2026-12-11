@@ -24,7 +24,7 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 	if name, model := agent.Answers().Main(settings); name != "acme" || model != "${ICEBATH_TEST_DEFAULT_MODEL}" {
 		t.Errorf("Answers().Main() = (%q, %q), want provider %q and literal %q", name, model, "acme", "${ICEBATH_TEST_DEFAULT_MODEL}")
 	}
-	said, err := agent.Status(id)
+	said, err := agent.Status(id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 		t.Errorf("Answers().Main() returned %q, want ${ICEBATH_TEST_MAIN_MODEL}", model)
 	}
 	// Existing session retains its bound literal model reference after profile changes.
-	if said, err = agent.Status(id); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") ||
+	if said, err = agent.Status(id, true); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_DEFAULT_MODEL}`") ||
 		strings.Contains(said, "${ICEBATH_TEST_MAIN_MODEL}") || strings.Contains(said, "`a3`") {
 		t.Errorf("existing session /status = %q, err=%v", said, err)
 	}
@@ -51,7 +51,7 @@ func TestModelsAreToldAsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if said, err = agent.Status(made.GetId()); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_MAIN_MODEL}`") || strings.Contains(said, "`a2`") {
+	if said, err = agent.Status(made.GetId(), true); err != nil || !strings.Contains(said, "`${ICEBATH_TEST_MAIN_MODEL}`") || strings.Contains(said, "`a2`") {
 		t.Errorf("new session /status = %q, err=%v", said, err)
 	}
 	session, err := store.Get(context.Background(), made.GetId())

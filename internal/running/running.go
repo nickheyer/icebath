@@ -120,6 +120,12 @@ type Process struct {
 	OOMGroup int64  `json:"oom_group,omitempty"`
 	OOMHost  int64  `json:"oom_host,omitempty"`
 	Cgroup   uint64 `json:"cgroup,omitempty"`
+	// Resident, Total, Available, and Swap store the last sampled own resident memory, host total and available memory, and swap in
+	// use, in bytes (0 when unread), so the next start can show them as evidence for an unclean exit.
+	Resident  int64 `json:"resident,omitempty"`
+	Total     int64 `json:"mem_total,omitempty"`
+	Available int64 `json:"mem_available,omitempty"`
+	Swap      int64 `json:"swap_used,omitempty"`
 	// Sampled is the timestamp of the last memory/liveness heartbeat.
 	Sampled time.Time `json:"sampled,omitzero"`
 }

@@ -2034,7 +2034,8 @@ func (rd *reading) catted(w *walk, args []string, depth int) *printed {
 						p.cut = true
 						continue
 					}
-					text.WriteString(*written + "\n")
+					text.WriteString(*written)
+					text.WriteByte('\n')
 					items = append(items, strings.Fields(*written)...)
 					continue
 				}
@@ -2045,7 +2046,8 @@ func (rd *reading) catted(w *walk, args []string, depth int) *printed {
 					rd.bigFiles = append(rd.bigFiles, full)
 				}
 				if ok {
-					text.WriteString(content + "\n")
+					text.WriteString(content)
+					text.WriteByte('\n')
 					items = append(items, strings.Fields(content)...)
 				}
 			}
@@ -3654,7 +3656,9 @@ func patternExpression(pattern string) string {
 			if strings.HasPrefix(class, "!") {
 				class = "^" + class[1:]
 			}
-			b.WriteString("[" + strings.ReplaceAll(class, `\`, `\\`) + "]")
+			b.WriteByte('[')
+			b.WriteString(strings.ReplaceAll(class, `\`, `\\`))
+			b.WriteByte(']')
 			i += end + 1
 		case '\\':
 			if i+1 < len(pattern) {

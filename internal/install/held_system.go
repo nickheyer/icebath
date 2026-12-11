@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -98,6 +100,9 @@ func alpineVersion(db, name string) (string, bool) {
 		case ours && strings.HasPrefix(line, "V:"):
 			return strings.TrimPrefix(line, "V:"), true
 		}
+	}
+	if err := lines.Err(); err != nil {
+		log.Debug().Err(err).Str("database", db).Msg("Failed to read the package database to its end")
 	}
 	return "", false
 }

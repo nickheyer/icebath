@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/api"
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
@@ -17,7 +18,7 @@ func Register(host *status.Status, ah *api.API) {
 	host.Register(report{api: ah})
 }
 
-// Sections reports HTTP API status, model name, concurrency limit, CORS origins, and route count.
+// Sections reports HTTP API status, model name, concurrency limit, CORS origins, route count, and today's traffic.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -39,6 +40,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			row.Rows = append(row.Rows, status.Row{Label: "Models", Value: "Clients can request any provider model"})
 		}
 		row.Rows = append(row.Rows, status.Row{Label: "Routes", Value: strs.Count(len(r.api.Routes()), "route")})
+		today := r.api.Metrics(cfg.Profile())
+		if today.Requests > 0 {
+			row.Rows = append(row.Rows, status.Row{Label: "Today", Value: strs.Count(int(today.Requests), "request") + ", " +
+				strs.Count(int(today.Tokens), "token") + ", 95% answered within " + today.P95.Round(time.Millisecond).String()})
+		}
+		if !today.Last.IsZero() {
+			row.Rows = append(row.Rows, status.Row{Label: "Last request", Value: today.Last.Local().Format(time.DateTime)})
+		}
 	}
 	return []status.Section{{Name: status.Server, Rows: []status.Row{row}}}
 }

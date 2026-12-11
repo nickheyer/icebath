@@ -17,6 +17,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -252,12 +253,28 @@ func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Ins
 		return Instance{}, fmt.Errorf("Unknown provider kind %s.", kind)
 	}
 	id, title = strings.ToLower(strings.TrimSpace(id)), strings.TrimSpace(title)
+	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	taken := func(name string) bool { return providers(cfg).View(name).Exists() }
 	switch {
 	case id != "" && !config.Named(id):
 		return Instance{}, fmt.Errorf("%q is not a valid provider name. Use lowercase letters, digits, dashes, or underscores.", id)
 	case id != "" && taken(id):
 		return Instance{}, fmt.Errorf("Profile already contains a provider named %s.", id)
+	}
+	// A server already added under this kind and address is reused unless a new name is asked for, so adding it again does not leave
+	// two providers for one server.
+	if spec.Own() && address != "" {
+		for _, instance := range r.Every(cfg) {
+			same := func(written string) bool { return strings.EqualFold(strings.TrimRight(written, "/"), address) }
+			if id == "" && instance.Spec.Name == spec.Name && (same(instance.Address.As) || same(instance.Address.Read)) {
+				return instance, nil
+			}
+		}
+		if title == "" {
+			title = addressTitle(address)
+		}
+	}
+	switch {
 	case id == "" && title != "":
 		id = providerconfig.KeyOf(title, spec.Name, taken)
 	case id == "":
@@ -267,7 +284,7 @@ func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Ins
 	if title != "" {
 		entry[providerconfig.Title] = title
 	}
-	if address = strings.TrimRight(strings.TrimSpace(address), "/"); address != "" {
+	if address != "" {
 		if err := WrittenAddress(cfg, address); err != nil {
 			return Instance{}, err
 		}
@@ -277,6 +294,23 @@ func (r *Registry) Add(cfg *config.Config, kind, id, title, address string) (Ins
 		return Instance{}, err
 	}
 	return r.instance(cfg, cfg.Reading(), id), nil
+}
+
+// addressTitle names a server by its address: "Local (host:port)" for this machine, otherwise its host and port.
+func addressTitle(address string) string {
+	shown := address
+	if _, rest, cut := strings.Cut(shown, "://"); cut {
+		shown = rest
+	}
+	shown, _, _ = strings.Cut(shown, "/")
+	shown = shown[strings.LastIndexByte(shown, '@')+1:]
+	if shown == "" {
+		return ""
+	}
+	if httpx.Loopback(httpx.BaseHost(address)) {
+		return "Local (" + shown + ")"
+	}
+	return shown
 }
 
 // standing lists account metadata fields preserved across credential updates.

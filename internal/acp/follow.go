@@ -94,6 +94,19 @@ func (e *editor) tell(f *following, event Event) {
 		f.current = event.Continued
 		f.mu.Unlock()
 	}
+	if event.Renewed != "" {
+		// The session was ended for a new one, which the editor goes on with under the same editor session.
+		f.mu.Lock()
+		f.current, f.writing, f.streamed, f.thought = event.Renewed, "", false, false
+		size := f.size
+		f.mu.Unlock()
+		e.abandon(f)
+		// Nothing is in the new session's context yet.
+		if size > 0 {
+			e.update(f, acp.SessionUpdate{Usage: &acp.UsageUpdate{Size: size}})
+		}
+		e.refresh(e.ctx, f)
+	}
 	if notice := strings.TrimSpace(event.Notice); notice != "" {
 		e.say(f, notice)
 	}
@@ -110,6 +123,9 @@ func (e *editor) tell(f *following, event Event) {
 	}
 	if state := event.State; state != nil {
 		if state.Window > 0 {
+			f.mu.Lock()
+			f.size = int(state.Window)
+			f.mu.Unlock()
 			told := &acp.UsageUpdate{Size: int(state.Window), Used: int(state.Used)}
 			if state.Cost > 0 {
 				told.Cost = &acp.Cost{Amount: state.Cost, Currency: "USD"}
@@ -236,7 +252,8 @@ func (e *editor) approve(f *following, waiting []Approval) {
 	}
 }
 
-// permit prompts the editor for one approval decision, defaulting to deny on cancellation.
+// permit prompts the editor for one approval decision. A card the editor dismissed, or an editor that went away, is no answer: the
+// prompt stays open for whoever can still answer it, and it is shown again the next time the session lists it.
 func (e *editor) permit(ctx context.Context, f *following, approval Approval) {
 	card := e.host.asked(approval)
 	request := acp.RequestPermissionRequest{SessionID: f.id, ToolCall: card}
@@ -250,18 +267,18 @@ func (e *editor) permit(ctx context.Context, f *following, approval Approval) {
 	_, waits := f.asking[approvalKey+approval.ID]
 	delete(f.asking, approvalKey+approval.ID)
 	f.mu.Unlock()
-	choice := approvals.Deny
+	choice, answered := approvals.Deny, false
 	if err == nil && !answer.Outcome.Cancelled && slices.ContainsFunc(approval.Choices, func(c Choice) bool { return c.Value == answer.Outcome.OptionID }) {
-		choice = answer.Outcome.OptionID
+		choice, answered = answer.Outcome.OptionID, true
 	}
 	// Marks the approval card as completed when approved, or failed otherwise.
 	closed := &acp.ToolCallUpdate{ToolCallID: card.ToolCallID, Status: acp.ToolFailed}
-	if waits && choice != approvals.Deny {
+	if waits && answered && choice != approvals.Deny {
 		closed.Status = acp.ToolCompleted
 	}
 	e.update(f, acp.SessionUpdate{ToolCallUpdate: closed})
-	if !waits {
-		// Already answered elsewhere or cancelled.
+	if !waits || !answered {
+		// Already answered elsewhere, withdrawn, or not answered at all.
 		return
 	}
 	if err := f.window.Approve(approval.ID, choice); err != nil {
@@ -303,23 +320,20 @@ func (e *editor) question(f *following, asked *Questions) {
 	}
 	for _, question := range fresh {
 		// Prefix questions from extensions or other non-agent sources with their sender name.
-		said := "The agent asked: " + question.Text
 		if asked.From != "" {
 			question.Text = strs.Capital(asked.From) + " asks: " + question.Text
-			said = question.Text
 		}
 		go func() {
 			key := questionKey + asked.ID + ":" + question.ID
-			values, shown := e.ask(asking[question.ID], f, question, forms)
+			values, answered := e.ask(asking[question.ID], f, question, forms)
 			f.mu.Lock()
 			_, waits := f.asking[key]
 			delete(f.asking, key)
 			f.mu.Unlock()
-			if !waits {
+			// A question the editor gave no answer to stays open for whoever can still answer it, and it is asked again the next
+			// time the session lists it.
+			if !waits || !answered {
 				return
-			}
-			if !shown {
-				e.say(f, said+"\nThis editor cannot show the question, so it went unanswered.")
 			}
 			if err := f.window.Answer(asked.ID, question.ID, values); err != nil {
 				e.say(f, strs.Full(err.Error()))
@@ -328,7 +342,12 @@ func (e *editor) question(f *following, asked *Questions) {
 	}
 }
 
-// ask asks the editor one question and returns the user's answer, or nil if skipped. Returns false if the editor cannot display it.
+// skipOption is the card choice that skips a question.
+const skipOption = "skip"
+
+// ask asks the editor one question. It returns the answer, nil for a skipped question, and false when the editor gave no answer: the
+// request failed or came back with something that is no choice of the question. A form the person declined or cancelled, and a
+// card the person dismissed, skip the question.
 func (e *editor) ask(ctx context.Context, f *following, question Question, forms bool) ([]string, bool) {
 	if forms {
 		schema := map[string]any{"type": "string"}
@@ -341,26 +360,31 @@ func (e *editor) ask(ctx context.Context, f *following, question Question, forms
 		var answer acp.ElicitationResponse
 		err := e.conn.Call(ctx, acp.MethodElicitationCreate, acp.ElicitationRequest{SessionID: f.id, Mode: "form", Message: question.Text,
 			RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"answer": schema}, "required": []string{"answer"}}}, &answer)
-		if err != nil || answer.Action != "accept" {
+		switch {
+		case err != nil:
+			return nil, false
+		case answer.Action == "decline" || answer.Action == "cancel":
 			return nil, true
+		case answer.Action != "accept":
+			return nil, false
 		}
 		switch given := answer.Content["answer"].(type) {
 		case string:
 			return []string{given}, true
 		case []any:
-			var picked []string
+			picked := make([]string, 0, len(given))
 			for _, each := range given {
-				if text, ok := each.(string); ok {
-					picked = append(picked, text)
+				text, ok := each.(string)
+				if !ok {
+					return nil, false
 				}
+				picked = append(picked, text)
 			}
 			return picked, true
 		}
-		return nil, true
-	}
-	if len(question.Choices) == 0 {
 		return nil, false
 	}
+	// An editor without forms shows the question as a card, with a choice for each offered answer and one that skips it.
 	title := question.Text
 	block := acp.TextBlock(question.Text)
 	card := acp.ToolCallUpdate{ToolCallID: "question-" + question.ID, Title: &title, Kind: acp.KindOther, Status: acp.ToolPending,
@@ -369,13 +393,18 @@ func (e *editor) ask(ctx context.Context, f *following, question Question, forms
 	for i, choice := range question.Choices {
 		request.Options = append(request.Options, acp.PermissionOption{OptionID: "choice-" + strconv.Itoa(i), Name: choice, Kind: acp.AllowOnce})
 	}
-	request.Options = append(request.Options, acp.PermissionOption{OptionID: "skip", Name: "Skip", Kind: acp.RejectOnce})
+	request.Options = append(request.Options, acp.PermissionOption{OptionID: skipOption, Name: "Skip", Kind: acp.RejectOnce})
 	var answer acp.RequestPermissionResponse
 	err := e.conn.Call(ctx, acp.MethodSessionRequestPermission, request, &answer)
 	var picked []string
-	if err == nil && !answer.Outcome.Cancelled {
+	answered := false
+	switch {
+	case err != nil:
+	case answer.Outcome.Cancelled || answer.Outcome.OptionID == skipOption:
+		answered = true
+	default:
 		if index, err := strconv.Atoi(strings.TrimPrefix(answer.Outcome.OptionID, "choice-")); err == nil && index >= 0 && index < len(question.Choices) {
-			picked = []string{question.Choices[index]}
+			picked, answered = []string{question.Choices[index]}, true
 		}
 	}
 	closed := &acp.ToolCallUpdate{ToolCallID: card.ToolCallID, Status: acp.ToolFailed}
@@ -383,5 +412,5 @@ func (e *editor) ask(ctx context.Context, f *following, question Question, forms
 		closed.Status = acp.ToolCompleted
 	}
 	e.update(f, acp.SessionUpdate{ToolCallUpdate: closed})
-	return picked, true
+	return picked, answered
 }

@@ -24,6 +24,10 @@ service DesktopService {
   rpc Switch(SwitchRequest) returns (SwitchReply);
   // Streams screen lifecycle and lease changes.
   rpc Watch(WatchRequest) returns (stream Change);
+  // Bridges a viewer to the screen's RFB connection. The first input names the profile and viewer, later inputs carry the viewer's RFB bytes, and outputs carry the screen's RFB bytes. Input reaches the screen only while the viewer holds the control lease.
+  rpc View(stream ViewInput) returns (stream ViewOutput);
+  // Issues a single-use ticket, valid for 30 seconds, that opens the WebSocket viewer route for one viewer of a running screen.
+  rpc Observe(ObserveRequest) returns (ObserveReply);
 }
 
 message StatusRequest {
@@ -132,6 +136,60 @@ message Change {
     // Updated control lease after a takeover or release.
     Lease lease = 2;
   }
+}
+
+// One message from a viewer on the View stream.
+message ViewInput {
+  oneof kind {
+    // First message of the stream: the screen to view and the viewer that may hold the control lease.
+    ViewOpen open = 1;
+    // Raw RFB bytes from the viewer. Keyboard, pointer, clipboard and resize messages reach the screen only while this viewer holds the lease.
+    bytes data = 2;
+    // The viewer closed its window on purpose, which returns control to the agent when this viewer holds it.
+    bool close = 3;
+  }
+}
+
+message ViewOpen {
+  // Target profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Viewer ID used with Take and Release.
+  string viewer = 2;
+}
+
+// One message from the screen on the View stream.
+message ViewOutput {
+  oneof kind {
+    // Raw RFB bytes from the screen.
+    bytes data = 1;
+    // Why the server ended the stream; it is the last message.
+    ViewEnd end = 2;
+  }
+}
+
+message ViewEnd {
+  // "control_taken" when another viewer took control from this one, "desktop_gone" when the screen stopped or cannot be reached, or "protocol" when the viewer sent bytes the input gate cannot frame.
+  string reason = 1;
+  // Human-readable detail.
+  string detail = 2;
+}
+
+message ObserveRequest {
+  string profile = 1;
+  // Viewer ID the ticket is bound to; a fresh one is issued when empty.
+  string viewer = 2;
+}
+
+message ObserveReply {
+  // Single-use ticket passed as the ticket query parameter of the WebSocket viewer route.
+  string ticket = 1;
+  // Path of the WebSocket viewer route.
+  string path = 2;
+  // Viewer ID the ticket is bound to; pass it to Take and Release.
+  string viewer = 3;
+  Screen status = 4;
+  // Seconds until the ticket expires.
+  int32 expires_in = 5;
 }
 
 // Current screen control lease.

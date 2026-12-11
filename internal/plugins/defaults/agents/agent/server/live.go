@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -72,9 +73,21 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 			watchers += n
 		}
 		// Mark as waiting when pending approvals or user prompts exist.
-		waiting := len(a.approvals.Pending(id)) > 0 || r.waitsOnUser()
-		live := &agentv1.LiveSession{SessionId: id, Busy: r.busy, Waiting: waiting,
-			Watchers: int32(watchers), Holder: r.holder, Mine: a.mayWrite(r, window, own), Profile: r.profile, Surface: r.surface, Failed: r.failed,
+		approving := len(a.approvals.Pending(id)) > 0
+		waiting := approving || r.waitsOnUser()
+		// Name what the session waits on: an approval first, then the agent's questions, then an exhausted account.
+		waitingOn := ""
+		switch {
+		case approving:
+			waitingOn = promptApproval
+		case r.questions != nil:
+			waitingOn = promptQuestions
+		case r.heldOn != "":
+			waitingOn = "account"
+		}
+		live := &agentv1.LiveSession{SessionId: id, Busy: r.busy, Waiting: waiting, WaitingOn: waitingOn,
+			Watchers: int32(watchers), Holder: r.holder, Profile: r.profile, Surface: r.surface, Failed: r.failed,
+			Mine:     a.mayWrite(r, window, own) || r.holder != "" && server.Attached(ctx, id),
 			Activity: r.activityNow(), ProviderTitle: r.routed.provider, Model: r.routed.model}
 		c := r.child
 		r.mu.Unlock()
@@ -219,31 +232,38 @@ func (a *Agent) ShutIdle(id string) error {
 
 // Edit truncates the session at message, optionally resends text, and returns the number of removed display messages.
 func (a *Agent) Edit(ctx context.Context, id string, message int64, text string, interrupted bool) (int, error) {
+	removed, _, err := a.edit(ctx, id, message, text, interrupted)
+	return removed, err
+}
+
+// edit rewinds the session to message, resends text when it is not empty, and returns how many messages were removed with the hint
+// naming the files the rewound replies changed. A rewind that resends carries no hint, because the new reply works on those files.
+func (a *Agent) edit(ctx context.Context, id string, message int64, text string, interrupted bool) (int, *agentv1.UndoHint, error) {
 	r, err := a.run(id)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	store, err := a.store()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	r.mu.Lock()
 	busy := r.busy
 	r.mu.Unlock()
 	if busy {
-		return 0, errors.New("A reply is still running. Stop it first, then change your message.")
+		return 0, nil, errors.New("A reply is still running. Stop it first, then change your message.")
 	}
 	history, sent, err := a.sent(r)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	at := slices.IndexFunc(sent, func(m *sessionsv1.Message) bool { return m.GetId() == message })
 	if at < 0 {
-		return 0, connect.NewError(connect.CodeFailedPrecondition, "That message is no longer in the session, so nothing was changed.")
+		return 0, nil, connect.NewError(connect.CodeFailedPrecondition, "That message is no longer in the session, so nothing was changed.")
 	}
 	shown, err := store.Messages(a.ctx, id, sessions.Display)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	removed := 0
 	for _, m := range shown {
@@ -251,8 +271,12 @@ func (a *Agent) Edit(ctx context.Context, id string, message int64, text string,
 			removed++
 		}
 	}
-	if _, err := a.takeBack(r, history, at, message, false); err != nil || strings.TrimSpace(text) == "" {
-		return removed, err
+	since := a.spanStart(r, sent[at])
+	if _, err := a.takeBack(r, history, at, message, false); err != nil {
+		return removed, nil, err
 	}
-	return removed, a.Message(ctx, id, text, false, interrupted)
+	if strings.TrimSpace(text) == "" {
+		return removed, a.undoFiles(r, since), nil
+	}
+	return removed, nil, a.Message(ctx, id, text, false, interrupted)
 }

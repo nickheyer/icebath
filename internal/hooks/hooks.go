@@ -42,6 +42,7 @@ const (
 	PostAuxiliaryCall               = "post_auxiliary_call"
 	TransformAPIErrorClassification = "transform_api_error_classification"
 	SessionStart                    = "on_session_start"
+	SessionOpen                     = "on_session_open"
 	SessionEnd                      = "on_session_end"
 	SessionFinalize                 = "on_session_finalize"
 	SessionReset                    = "on_session_reset"
@@ -95,12 +96,12 @@ type Point struct {
 // points maps hook point names to their execution policies.
 var points = func() map[string]Point {
 	bounded := []string{PostToolCall, TransformTerminalOutput, TransformToolResult, TransformLLMOutput, PreLLMCall, PostLLMCall, PreAPIRequest,
-		PostAPIRequest, APIRequestError, PreAuxiliaryCall, PostAuxiliaryCall, PreVerify, SessionStart, SessionEnd, PostGatewayAdmission, PreCommand,
-		PostCompaction, CompactionMarked, GatewayStartup, AccountExhausted, CronIncident, PreGatewayDispatch, AgentLoopStopped}
+		PostAPIRequest, APIRequestError, PreAuxiliaryCall, PostAuxiliaryCall, PreVerify, SessionStart, SessionOpen, SessionEnd, PostGatewayAdmission,
+		PreCommand, PostCompaction, CompactionMarked, GatewayStartup, AccountExhausted, CronIncident, PreGatewayDispatch, AgentLoopStopped}
 	all := []string{PreToolCall, PostToolCall, TransformTerminalOutput, TransformToolResult, TransformLLMOutput, PreLLMCall, PostLLMCall,
 		StreamStart, StreamDelta, StreamEnd, InterimMessage, PreVerify, PreAPIRequest, PostAPIRequest, APIRequestError, PreAuxiliaryCall,
-		PostAuxiliaryCall, TransformAPIErrorClassification, SessionStart, SessionEnd, SessionFinalize, SessionReset, SessionMove, SessionDelete,
-		SkillLifecycle,
+		PostAuxiliaryCall, TransformAPIErrorClassification, SessionStart, SessionOpen, SessionEnd, SessionFinalize, SessionReset, SessionMove,
+		SessionDelete, SkillLifecycle,
 		SubagentStart, SubagentProgress, SubagentStop, PreGatewayDispatch, PostGatewayAdmission, AgentLoopStopped, PreApprovalRequest, PostApprovalResponse,
 		HumanInputRequest, HumanInputResolved, RoomMemberActivity, PreTranscription, KanbanTaskClaimed, KanbanTaskCompleted, KanbanTaskBlocked,
 		KanbanWorkerSpawned, KanbanWorkerExited, KanbanWorkerStaleClaim, KanbanTaskUpdated, KanbanDispatchTick, GatewayPlatformEvent, PreCommand,
@@ -250,6 +251,13 @@ type Hooks struct {
 	// Failures already logged at warning level so repeats log at debug.
 	reported map[failure]bool
 	streams  streams
+	// life ends when the process settles its hooks at shutdown; end cancels it
+	life context.Context
+	end  context.CancelFunc
+	// late counts session close and reset callbacks still running after their caller moved on
+	late sync.WaitGroup
+	// settled is set once Settle ran, after which no callback starts in the background
+	settled bool
 }
 
 // slot identifies a callback on a specific hook point.
@@ -275,6 +283,7 @@ const (
 
 func New(cfg *config.Config) *Hooks {
 	h := &Hooks{suppressed: map[slot]time.Time{}, running: map[gate]*struct{}{}, abandoned: map[slot]map[gate]bool{}, reported: map[failure]bool{}}
+	h.life, h.end = context.WithCancel(context.Background())
 	h.Registry.host = h
 	h.streams.workers = map[slot]*worker{}
 	hooksconfig.Register(cfg)

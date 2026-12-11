@@ -175,6 +175,11 @@ func (b *bot) post(ctx context.Context, place gateway.Chat, body map[string]any,
 		body["message"] = strings.TrimSpace("Original thread was deleted, so this reply is posted in the channel.\n\n" + text)
 		err = b.call(ctx, http.MethodPost, "/posts", body, &posted)
 	}
+	// A refused post that is not about its thread root means the bot may not post in the channel or the channel is gone: it lost the
+	// channel for good, so scheduled deliveries stop trying it until it is reached again.
+	if refused, ok := errors.AsType[*rejection](err); ok && !rootless(err) {
+		return "", gateway.RefuseGone(refused)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -323,3 +328,7 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	}
 	return response.Body, nil
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a D channel with one person; G channels arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

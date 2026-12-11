@@ -67,7 +67,9 @@ var (
 
 // DebugServiceClient is a client for the icebath.debug.v1.DebugService service.
 type DebugServiceClient interface {
-	// Collects a redacted debug report for the profile, stores it under a share token, and returns the user disclosure notice.
+	// Collects a debug report for the profile, stores it under a share token, and returns the user disclosure notice. The default is
+	// the allowlisted public summary (versions, names icebath ships, setting names and error counts, never log or message text); full
+	// asks for the masked report with log tails and full logs instead.
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
 	// Uploads the collected report parts for a token to the first available paste service.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
@@ -85,7 +87,9 @@ func NewDebugServiceClient(client *connect.Client) DebugServiceClient {
 
 // DebugServiceHandler is an implementation of the icebath.debug.v1.DebugService service.
 type DebugServiceHandler interface {
-	// Collects a redacted debug report for the profile, stores it under a share token, and returns the user disclosure notice.
+	// Collects a debug report for the profile, stores it under a share token, and returns the user disclosure notice. The default is
+	// the allowlisted public summary (versions, names icebath ships, setting names and error counts, never log or message text); full
+	// asks for the masked report with log tails and full logs instead.
 	Collect(context.Context, *v1.CollectRequest) (*v1.CollectResponse, error)
 	// Uploads the collected report parts for a token to the first available paste service.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)

@@ -81,26 +81,15 @@ func (j *Job) Provider(kind string) string {
 	return look()
 }
 
-// OpenAIAudioKey is the dedicated env var preferred by OpenAI audio services over OPENAI_API_KEY.
-const OpenAIAudioKey = "VOICE_TOOLS_OPENAI_KEY"
-
-// OpenAIKey returns the OpenAI audio API key from OpenAIAudioKey, OPENAI_API_KEY, or a connected OpenAI account.
-func (j *Job) OpenAIKey() string {
-	if key := j.Getenv(OpenAIAudioKey); key != "" {
-		return key
-	}
-	return j.KeyAuth("OPENAI_API_KEY", provider.AuthAPIKey, "openai")
+// Accounts is what a speech plugin needs to resolve its own provider's sign-in credentials.
+type Accounts struct {
+	Providers   *provider.Registry
+	Credentials *credentials.Registry
+	// Reading is true for a status survey, which looks credentials up without refreshing an expired sign-in.
+	Reading bool
 }
 
-// XAI returns xAI bearer credentials, preferring the API key when preferKey is true and refreshing sign-in tokens outside surveys.
-func (j *Job) XAI(preferKey bool) (web.XAI, bool) {
-	if j.survey != nil {
-		return web.ViewXAIBearer(j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
-	}
-	return web.XAIBearer(j.context(), j.Speech.providers, j.Speech.credentials, j.Config, preferKey)
-}
-
-// RenewXAI refreshes the profile's Grok sign-in credentials after an authentication failure.
-func (j *Job) RenewXAI(ctx context.Context) error {
-	return web.RenewXAI(ctx, j.Speech.providers, j.Speech.credentials, j.Config)
+// Accounts returns the job's provider and credential registries and the context a credential refresh runs under.
+func (j *Job) Accounts() (context.Context, Accounts) {
+	return j.context(), Accounts{Providers: j.Speech.providers, Credentials: j.Speech.credentials, Reading: j.survey != nil}
 }

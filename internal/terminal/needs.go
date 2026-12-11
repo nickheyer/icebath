@@ -55,8 +55,13 @@ func (s *Spec) variables(skillset *skills.Registry) map[string]string {
 }
 
 // ChildEnv builds the host command environment using the session client's toolchain and skill-requested variables.
+// Credentials the session's chat platform entitles it to pass credential filtering, since they are that platform's own.
 func (s *Spec) ChildEnv(skillset *skills.Registry) map[string]string {
-	return s.Terminal.childEnv(s.Config, s.Terminal.Client(s.Config, s.Session).Toolchain(s.Config.Environ()), nil, s.variables(skillset))
+	extra := map[string]string{}
+	for name, value := range s.Terminal.Entitled(s.Config, s.Terminal.seat(s.Config, s.Session)) {
+		extra[forcePrefix+name] = value
+	}
+	return s.Terminal.childEnv(s.Config, s.Terminal.Client(s.Config, s.Session).Toolchain(s.Config.Environ()), extra, s.variables(skillset))
 }
 
 // SyncFiles enumerates local files to sync under base in a remote sandbox, skipping excluded skill subdirs and stale generated media.

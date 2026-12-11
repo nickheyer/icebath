@@ -10,6 +10,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/spf13/cast"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
@@ -26,11 +28,14 @@ const (
 
 // workers bounds concurrent fan-out requests. historyMost and historyOf bound a2a_history message counts.
 // shownOf truncates each recalled message to fit model context limits with a " ...[truncated]" suffix.
+// skillsShown and talksShown bound the skills a2a_discover lists and the conversations a2a_list lists.
 const (
 	workers     = 6
 	historyMost = 200
 	historyOf   = 50
 	shownOf     = 1000
+	skillsShown = 20
+	talksShown  = 25
 )
 
 // whereNamed describes the settings location for configured peers.
@@ -107,6 +112,9 @@ func discover(ctx context.Context, call *tools.Call) string {
 	}
 	card, err := peer.Card(ctx, cfg, peer.Timeout)
 	if err != nil {
+		if refused, answered := errors.AsType[*a2a.CardRefused](err); answered {
+			return fmt.Sprintf("Error: refusing the Agent Card at %s: %s. Its endpoints and skills are not shown.", peer.Shown(), refused.Reason)
+		}
 		if status, answered := errors.AsType[*a2a.Status](err); answered {
 			return fmt.Sprintf("Error: discovery failed: HTTP %d from %s.", status.Code, peer.Shown())
 		}
@@ -141,7 +149,7 @@ func discover(ctx context.Context, call *tools.Call) string {
 		"URL: " + a2a.Endpoint(peer.Shown(), card), "Protocol: " + protocol,
 		fmt.Sprintf("Streaming: %t  Push: %t  Auth required: %s", can["streaming"] == true, can["pushNotifications"] == true, secured),
 		fmt.Sprintf("Skills (%d):", len(skills))}
-	for _, each := range skills {
+	for _, each := range skills[:min(len(skills), skillsShown)] {
 		skill, _ := each.(map[string]any)
 		lines = append(lines, fmt.Sprintf("  - %s: %s", shown(skill, "name", shown(skill, "id", "?")), shown(skill, "description", "")))
 	}
@@ -161,6 +169,9 @@ func failure(agent string, err error) string {
 	}
 	if refused, answered := errors.AsType[*a2a.Refused](err); answered {
 		return refused.Said
+	}
+	if _, answered := errors.AsType[*a2a.CardRefused](err); answered {
+		return "Error: " + err.Error() + "."
 	}
 	return fmt.Sprintf("Error: call to %q failed: %s.", agent, err)
 }
@@ -217,7 +228,7 @@ func (r registrant) list(_ context.Context, call *tools.Call) string {
 	}
 	if kept := a2a.Conversations(cfg); len(kept) > 0 {
 		lines = append(lines, "", fmt.Sprintf("Persisted conversations (%d), recall with a2a_history:", len(kept)))
-		for _, each := range kept {
+		for _, each := range kept[:min(len(kept), talksShown)] {
 			lines = append(lines, "  - "+each)
 		}
 	}
@@ -235,8 +246,8 @@ func history(_ context.Context, call *tools.Call) string {
 		return `Error: "context_id" is required (see a2a_list for known conversations).`
 	}
 	limit := historyOf
-	if given, ok := call.Args["limit"].(float64); ok && given >= 1 {
-		limit = int(min(given, historyMost))
+	if given, err := cast.ToIntE(call.Args["limit"]); err == nil && given != 0 {
+		limit = max(1, min(given, historyMost))
 	}
 	said := a2a.Conversation(call.Env.Config, talk, limit)
 	if len(said) == 0 {

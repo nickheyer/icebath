@@ -197,6 +197,9 @@ type Run struct {
 	// Session resume count and completed goal turns.
 	Resumes, Turns int
 	MaxRuntime     time.Duration
+	// Lease of a hand-claimed run, renewed by each heartbeat, and when it runs out; zero for runs icebath started.
+	Lease          time.Duration
+	Expires        time.Time
 	Heartbeat      time.Time
 	Started, Ended time.Time
 	// Terminal outcome, summary, and error; empty while running.
@@ -274,8 +277,8 @@ const taskColumns = "id, title, body, assignee, status, priority, created_by, cr
 	"role, project, writable"
 
 // SQL columns matching scanRun field order.
-const runColumns = "id, task_id, profile, lane, claim, session, resumes, turns, max_runtime, heartbeat_at, started_at, ended_at, " +
-	"outcome, summary, metadata, error"
+const runColumns = "id, task_id, profile, lane, claim, session, resumes, turns, max_runtime, lease, expires, heartbeat_at, started_at, " +
+	"ended_at, outcome, summary, metadata, error"
 
 // scanner abstracts *sql.Row and *sql.Rows for row scanning helpers.
 type scanner interface{ Scan(dest ...any) error }
@@ -309,15 +312,15 @@ func scanTask(row scanner) (Task, error) {
 // scanRun scans a row selected with runColumns into a Run.
 func scanRun(row scanner) (Run, error) {
 	var r Run
-	var runtime, started int64
-	var heartbeat, ended sql.NullInt64
+	var runtime, lease, started int64
+	var expires, heartbeat, ended sql.NullInt64
 	var metadata string
-	err := row.Scan(&r.ID, &r.Task, &r.Profile, &r.Lane, &r.Claim, &r.Session, &r.Resumes, &r.Turns, &runtime, &heartbeat, &started, &ended,
-		&r.Outcome, &r.Summary, &metadata, &r.Error)
+	err := row.Scan(&r.ID, &r.Task, &r.Profile, &r.Lane, &r.Claim, &r.Session, &r.Resumes, &r.Turns, &runtime, &lease, &expires, &heartbeat,
+		&started, &ended, &r.Outcome, &r.Summary, &metadata, &r.Error)
 	if err != nil {
 		return Run{}, err
 	}
-	r.MaxRuntime = time.Duration(runtime) * time.Second
+	r.MaxRuntime, r.Lease, r.Expires = time.Duration(runtime)*time.Second, time.Duration(lease)*time.Second, timeOf(expires)
 	r.Heartbeat, r.Started, r.Ended = timeOf(heartbeat), time.Unix(started, 0), timeOf(ended)
 	r.Metadata = jsonMap(metadata)
 	return r, nil

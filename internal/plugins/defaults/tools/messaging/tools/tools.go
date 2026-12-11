@@ -138,6 +138,12 @@ func (r registrant) run(ctx context.Context, call *tools.Call) string {
 		if posted.Told {
 			out["mirrored"] = true
 		}
+		// The text went out but an attachment did not, so the send is not reported as a success.
+		if len(posted.Dropped) > 0 {
+			out["success"], out["partial_success"], out["media_dropped"] = false, true, posted.Dropped
+			out["error"] = fmt.Sprintf("Delivery incomplete: the text was sent, but not %s (see media_dropped).",
+				strs.Count(len(posted.Dropped), "requested attachment"))
+		}
 		return tools.JSON(out)
 	}
 	return failed("Unknown action %q. Use send, list, react or unreact.", action)

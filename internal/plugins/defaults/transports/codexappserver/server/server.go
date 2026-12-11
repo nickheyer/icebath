@@ -137,8 +137,11 @@ func Use(ctx context.Context, codex *codexapptransport.Codex, providers *provide
 		}
 		settings, folder, commands = seated.Config, seated.Folder, seated.Commands
 	}
-	kind := provider.ModeForURL(instance.Spec.BaseURL)
-	if spec, known := providers.Spec(instance.Spec.Name); known && kind == "" {
+	claim := providers.Claim(instance.Spec.BaseURL)
+	var kind provider.APIMode
+	if claim.Claimed {
+		kind = claim.Mode
+	} else if spec, known := providers.Spec(instance.Spec.Name); known {
 		kind = spec.Mode
 	}
 	own := settings.GetString(codexappconfig.SignIn) == codexappconfig.ByCodex

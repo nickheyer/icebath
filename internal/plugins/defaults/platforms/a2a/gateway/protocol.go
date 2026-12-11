@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -43,11 +44,12 @@ const (
 	errUntrusted     = -32052
 )
 
-// Turn-tracking TTL, completed task retention cap, and rate-limiter window.
+// Turn-tracking TTL, completed task retention cap, rate-limiter window, and the most messages kept in one task's history.
 const (
-	turnsFor   = time.Hour
-	endedTasks = 500
-	rateWindow = time.Minute
+	turnsFor    = time.Hour
+	endedTasks  = 500
+	rateWindow  = time.Minute
+	taskHistory = 200
 )
 
 // ended reports whether state is a terminal A2A task state.
@@ -176,8 +178,11 @@ func said(params object) string {
 			chunks = append(chunks, words)
 		} else if address := text(part["url"]); address != "" {
 			chunks = append(chunks, fileNote(first(part["filename"], part["name"]), address, first(part["mediaType"], part["mimeType"])))
-		} else if file, ok := part["file"].(object); ok && text(file["fileWithUri"]) != "" {
-			chunks = append(chunks, fileNote(file["name"], text(file["fileWithUri"]), file["mimeType"]))
+		} else if file, ok := part["file"].(object); ok && text(first(file["fileWithUri"], file["uri"])) != "" {
+			chunks = append(chunks, fileNote(file["name"], text(first(file["fileWithUri"], file["uri"])), file["mimeType"]))
+		} else if file, ok := part["file"].(object); ok && text(first(file["fileWithBytes"], file["bytes"])) != "" {
+			chunks = append(chunks, fileNote(file["name"], fmt.Sprintf("%d bytes base64-encoded", len(text(first(file["fileWithBytes"],
+				file["bytes"])))), file["mimeType"]))
 		} else if raw, ok := part["raw"].(string); ok {
 			chunks = append(chunks, fileNote(part["filename"], fmt.Sprintf("%d bytes base64-encoded", len(raw)), part["mediaType"]))
 		} else if data := part["data"]; data != nil {
@@ -264,7 +269,7 @@ func (l *limiter) allow(who string) bool {
 	return true
 }
 
-// task holds the state and push configuration for a single A2A task.
+// task holds the state, message history and push configuration for a single A2A task.
 type task struct {
 	ID, Context, Peer string
 	State, Reply      string
@@ -272,14 +277,40 @@ type task struct {
 	Ended             time.Time
 	// Push callback URL and its config ID.
 	Push, PushID string
+	// Messages exchanged in the task, oldest first: the peer's request, interim agent status messages, and the final reply.
+	History []any
 }
 
-func (t task) view(artifacts bool) object {
+// view formats the task for a JSON-RPC response with at most history recent messages: a negative history means no limit and zero
+// leaves the history out.
+func (t task) view(artifacts bool, history int) object {
 	at := t.Created
 	if !t.Ended.IsZero() {
 		at = t.Ended
 	}
-	return shown(t.ID, t.Context, t.State, t.Reply, at, artifacts)
+	out := shown(t.ID, t.Context, t.State, t.Reply, at, artifacts)
+	if history != 0 && len(t.History) > 0 {
+		kept := t.History
+		if history > 0 && len(kept) > history {
+			kept = kept[len(kept)-history:]
+		}
+		out["history"] = slices.Clone(kept)
+	}
+	return out
+}
+
+// historyLength reads the A2A historyLength request field: -1 when unset (no limit), otherwise the non-negative count asked for.
+func historyLength(value any) int {
+	switch held := value.(type) {
+	case float64:
+		return max(0, int(held))
+	case string:
+		var asked int
+		if _, err := fmt.Sscan(held, &asked); err == nil {
+			return max(0, asked)
+		}
+	}
+	return -1
 }
 
 func (t task) pushView() object {
@@ -300,10 +331,14 @@ func newTasks() *tasks {
 	return &tasks{held: map[string]*task{}, watching: map[string][]chan struct{}{}, made: make(chan struct{}, 1)}
 }
 
-func (s *tasks) create(id, context, peer string) task {
+// create stores a new submitted task whose history starts with the peer's request message, when there is one.
+func (s *tasks) create(id, context, peer string, asked object) task {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	made := &task{ID: id, Context: context, Peer: peer, State: submitted, Created: time.Now()}
+	if len(asked) > 0 {
+		made.History = []any{recorded(asked, id, context)}
+	}
 	s.held[id] = made
 	s.order = append(s.order, id)
 	select {
@@ -320,6 +355,63 @@ func (s *tasks) get(id string) (task, bool) {
 		return *found, true
 	}
 	return task{}, false
+}
+
+// note appends an agent message to a non-terminal task's history, dropping the oldest messages past taskHistory.
+func (s *tasks) note(id, said string) {
+	if said == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if found := s.held[id]; found != nil && !ended(found.State) {
+		found.History = appendHistory(found.History, found.ID, found.Context, said)
+	}
+}
+
+// recorded copies a peer's request message for a task history without inline file bytes, which a history kept for hundreds of tasks
+// must not hold.
+func recorded(asked object, id, context string) object {
+	request := maps.Clone(asked)
+	request["taskId"], request["contextId"] = id, context
+	if role := text(request["role"]); role == "" || role == "user" {
+		request["role"] = "ROLE_USER"
+	}
+	parts, _ := asked["parts"].([]any)
+	if parts == nil {
+		return request
+	}
+	kept := make([]any, len(parts))
+	for i, one := range parts {
+		part, ok := one.(object)
+		if !ok {
+			kept[i] = one
+			continue
+		}
+		part = maps.Clone(part)
+		delete(part, "raw")
+		if file, ok := part["file"].(object); ok {
+			file = maps.Clone(file)
+			delete(file, "bytes")
+			delete(file, "fileWithBytes")
+			part["file"] = file
+		}
+		kept[i] = part
+	}
+	request["parts"] = kept
+	return request
+}
+
+// appendHistory adds an agent message for task id to history, keeping at most taskHistory messages. A trimmed history gets a fresh
+// array, because copies handed out by get still share the old one.
+func appendHistory(history []any, id, context, said string) []any {
+	message := textMessage(said, context)
+	message["taskId"] = id
+	history = append(history, message)
+	if len(history) > taskHistory {
+		history = slices.Clone(history[len(history)-taskHistory:])
+	}
+	return history
 }
 
 // set updates a non-terminal task's state.
@@ -340,6 +432,9 @@ func (s *tasks) complete(id, state, reply string) (task, bool) {
 		return task{}, false
 	}
 	found.State, found.Reply, found.Ended = state, reply, time.Now()
+	if reply != "" {
+		found.History = appendHistory(found.History, found.ID, found.Context, reply)
+	}
 	waiting := s.watching[id]
 	delete(s.watching, id)
 	over := -endedTasks

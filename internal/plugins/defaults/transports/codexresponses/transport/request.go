@@ -54,6 +54,8 @@ type prepared struct {
 	allTurns bool
 	// True for OpenAI's official Codex backend, where identity headers take precedence.
 	official bool
+	// True when a provider kind declares that the route's address takes only Chat Completions requests.
+	chatOnly bool
 	// Send zstd-compressed request body.
 	compress bool
 	// Request asks for the flex service tier.
@@ -95,7 +97,20 @@ const fieldTurns = "reasoning.context"
 
 // backend reports whether the route targets ChatGPT's Codex backend.
 func (c *client) backend(spec, hosted provider.Spec) bool {
-	return hosted.ResponsesIssuer == "codex_backend" || spec.ResponsesIssuer == "codex_backend" || provider.OfficialCodex(c.route.BaseURL)
+	return issued(spec, hosted) || c.claim().SignIn
+}
+
+// issued reports whether either spec marks encrypted items as issued by ChatGPT's Codex backend.
+func issued(spec, hosted provider.Spec) bool {
+	return hosted.ResponsesIssuer == "codex_backend" || spec.ResponsesIssuer == "codex_backend"
+}
+
+// claim returns what the registered provider kinds declare about the route's address.
+func (c *client) claim() provider.Claim {
+	if c.r.providers == nil {
+		return provider.Claim{Mode: provider.ModeChatCompletions}
+	}
+	return c.r.providers.Claim(c.route.BaseURL)
 }
 
 // shape initializes a prepared request with its specs, settings, model facts, and call context.
@@ -104,8 +119,9 @@ func (c *client) shape(ctx context.Context, request *provider.Request, known *tr
 	spec, hosted := c.kinds(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
 	p := &prepared{request: request, route: c.route, spec: spec, hosted: hosted, settings: settings, cfg: cfg}
-	p.official = provider.OfficialCodex(c.route.BaseURL)
-	p.codex = c.backend(spec, hosted)
+	claim := c.claim()
+	p.official, p.chatOnly = claim.SignIn, claim.Claimed && claim.Mode == provider.ModeChatCompletions
+	p.codex = p.official || issued(spec, hosted)
 	p.xai = hosted.ResponsesIssuer == "xai_responses" || spec.ResponsesIssuer == "xai_responses"
 	p.issuer = issuerOf(p)
 	model := cmp.Or(request.Model, c.route.Model)
@@ -128,7 +144,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p := c.shape(ctx, request, known)
 	cfg, spec, hosted, settings, model := p.cfg, p.spec, p.hosted, p.settings, p.call.Model
 	known = p.knowledge
-	if provider.ModeForURL(c.route.BaseURL) == provider.ModeChatCompletions {
+	if p.chatOnly {
 		return nil, fmt.Errorf("%s only accepts Chat Completions requests. Set its request format to chat completions in /providers.", cmp.Or(spec.Label(), c.route.Provider))
 	}
 
@@ -320,7 +336,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p.header = header
 	p.limits = transport.Limits{Config: cfg, Settings: settings, Model: model, Local: c.route.Local, Tokens: p.tokens, Deadline: request.Deadline,
 		Floor: known.Floor()}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Classify: request.Classify, Sent: body, Known: known}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Kinds: c.r.providers, Classify: request.Classify, Sent: body,
+		Known: known}
 	return p, nil
 }
 

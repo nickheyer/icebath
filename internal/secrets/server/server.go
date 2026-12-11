@@ -66,7 +66,7 @@ func (s *service) sources(ctx context.Context, cfg *config.Config, fresh bool, p
 }
 
 func (s *service) Sources(ctx context.Context, request *secretsv1.SourcesRequest) (*secretsv1.SourcesResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (s *service) Sources(ctx context.Context, request *secretsv1.SourcesRequest
 }
 
 func (s *service) Reload(ctx context.Context, request *secretsv1.ReloadRequest) (*secretsv1.SourcesResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (s *service) label(cfg *config.Config, name string) string {
 }
 
 func (s *service) Switch(ctx context.Context, request *secretsv1.SwitchRequest) (*secretsv1.ChangeResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (s *service) Switch(ctx context.Context, request *secretsv1.SwitchRequest) 
 }
 
 func (s *service) Bind(ctx context.Context, request *secretsv1.BindRequest) (*secretsv1.ChangeResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (s *service) Bind(ctx context.Context, request *secretsv1.BindRequest) (*se
 }
 
 func (s *service) Unbind(ctx context.Context, request *secretsv1.UnbindRequest) (*secretsv1.ChangeResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (s *service) Unbind(ctx context.Context, request *secretsv1.UnbindRequest) 
 }
 
 func (s *service) Reorder(ctx context.Context, request *secretsv1.ReorderRequest) (*secretsv1.ChangeResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (s *service) Reorder(ctx context.Context, request *secretsv1.ReorderRequest
 }
 
 func (s *service) Forget(ctx context.Context, request *secretsv1.ForgetRequest) (*secretsv1.ChangeResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (s *service) Forget(ctx context.Context, request *secretsv1.ForgetRequest) 
 }
 
 func (s *service) Preview(ctx context.Context, request *secretsv1.PreviewRequest) (*secretsv1.PreviewResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

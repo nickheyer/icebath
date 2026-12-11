@@ -22,16 +22,22 @@ type Resident[T Model] struct {
 
 // Load returns the cached model for key, or loads and caches it while evicting the least recently used entry if over residentMax.
 func (r *Resident[T]) Load(key string, load func() (T, error)) (T, error) {
+	model, _, err := r.Get(key, load)
+	return model, err
+}
+
+// Get works like Load and also reports whether the model was already cached.
+func (r *Resident[T]) Get(key string, load func() (T, error)) (T, bool, error) {
 	r.mu.Lock()
 	if model, ok := r.held[key]; ok {
 		r.keys = append(slices.DeleteFunc(r.keys, func(k string) bool { return k == key }), key)
 		r.mu.Unlock()
-		return model, nil
+		return model, true, nil
 	}
 	r.mu.Unlock()
 	model, err := load()
 	if err != nil {
-		return model, err
+		return model, false, err
 	}
 	r.mu.Lock()
 	if r.held == nil {
@@ -52,7 +58,7 @@ func (r *Resident[T]) Load(key string, load func() (T, error)) (T, error) {
 	for _, old := range evicted {
 		go old.Close()
 	}
-	return model, nil
+	return model, false, nil
 }
 
 // Clear closes all cached models and returns the number of evicted models.

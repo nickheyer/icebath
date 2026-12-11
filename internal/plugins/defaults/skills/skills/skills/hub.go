@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +94,16 @@ func (h *Hub) Remote(cfg *config.Config) string {
 		}
 	}
 	return ""
+}
+
+// Withheld returns the names in names that skill commands on this host never receive because the profile consumes them as icebath-managed
+// credentials.
+func (h *Hub) Withheld(cfg *config.Config, names []string) []string {
+	host := h.terminal.Host()
+	if host == nil || len(names) == 0 {
+		return nil
+	}
+	return host.Consumed(cfg, names)
 }
 
 // Tone indicates the semantic severity of a hub output line.
@@ -235,38 +248,71 @@ type response struct {
 // ok reports whether the response succeeded with 200 OK and was not truncated.
 func (r *response) ok() bool { return r != nil && r.status == http.StatusOK && !r.over }
 
-// get executes a GET request through the configured HTTP client.
+// get executes a GET request. Every hop, the first included, is checked against URL safety and website policy, credential headers
+// never follow a redirect to another origin, and query parameters apply to the first hop only. With follow set, up to maxRedirects
+// redirects are followed; otherwise a redirect response is returned as is. A refused hop fails with *blockedError, which callers
+// must not retry, and a host that does not resolve fails with *unresolvedError, which is transient.
 func (r *reach) get(ctx context.Context, raw string, q request) (*response, error) {
 	if q.timeout == 0 {
 		q.timeout = defaultTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, q.timeout)
 	defer cancel()
+	current, query := raw, q.query
+	for range maxRedirects + 1 {
+		if err := r.check(ctx, current); err != nil {
+			return nil, err
+		}
+		resp, err := r.once(ctx, current, query, hopHeaders(q.header, raw, current), q.limit)
+		if err != nil {
+			return nil, err
+		}
+		location := resp.header.Get("Location")
+		if !q.follow || !redirects[resp.status] || location == "" {
+			return resp, nil
+		}
+		base, err := url.Parse(current)
+		if err != nil {
+			return nil, &blockedError{url: current, why: "it is not a valid address"}
+		}
+		next, err := base.Parse(location)
+		if err != nil {
+			return nil, &blockedError{url: current, why: "it redirects to a malformed address"}
+		}
+		current, query = next.String(), nil
+	}
+	log.Warn().Msg("Skills Hub fetch exceeded redirect limit for " + raw)
+	return nil, fmt.Errorf("more than %d redirects from %s", maxRedirects, raw)
+}
+
+// once performs a single GET of raw without following redirects and reads the body up to limit (maxBody when zero).
+func (r *reach) once(ctx context.Context, raw string, query url.Values, header map[string]string, limit int64) (*response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
-		return nil, err
+		return nil, &blockedError{url: raw, why: "it is not a valid address"}
 	}
-	if len(q.query) > 0 {
+	if len(query) > 0 {
 		values := req.URL.Query()
-		for name, list := range q.query {
+		for name, list := range query {
 			values[name] = list
 		}
 		req.URL.RawQuery = values.Encode()
 	}
 	req.Header.Set("User-Agent", provider.UserAgent("icebath"))
-	for name, value := range q.header {
+	for name, value := range header {
 		req.Header.Set(name, value)
 	}
-	client := r.direct
-	if q.follow {
-		client = r.follow
-	}
-	resp, err := client.Do(req)
+	resp, err := r.direct.Do(req)
 	if err != nil {
+		if _, refused := errors.AsType[*web.BlockedError](err); refused {
+			if unresolvable(ctx, raw) {
+				return nil, &unresolvedError{url: raw}
+			}
+			return nil, &blockedError{url: raw, why: err.Error()}
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
-	limit := q.limit
 	if limit == 0 {
 		limit = maxBody
 	}
@@ -281,6 +327,87 @@ func (r *reach) get(ctx context.Context, raw string, q request) (*response, erro
 		return &response{status: resp.StatusCode, header: resp.Header, body: body[:limit], over: true}, nil
 	}
 	return &response{status: resp.StatusCode, header: resp.Header, body: body}, nil
+}
+
+// blockedError reports a hop refused by URL safety or website policy.
+type blockedError struct {
+	url, why string
+}
+
+func (e *blockedError) Error() string {
+	return "Skills Hub refused " + e.url + " because " + e.why + "."
+}
+
+// unresolvedError reports a host that did not resolve, a transient failure unlike a policy refusal.
+type unresolvedError struct {
+	url string
+}
+
+func (e *unresolvedError) Error() string { return "DNS resolution failed for " + e.url + "." }
+
+// policyRefusal reports whether err is a policy refusal that retrying cannot change.
+func policyRefusal(err error) bool {
+	_, blocked := errors.AsType[*blockedError](err)
+	return blocked
+}
+
+// credentialHeaders lists request headers that stay on the origin of the first hop.
+var credentialHeaders = []string{"authorization", "proxy-authorization", "cookie"}
+
+// hopHeaders returns header for a hop to hop, dropping credential headers when hop's origin (scheme, host, port) differs from
+// origin's, so a token never rides a redirect to another host.
+func hopHeaders(header map[string]string, origin, hop string) map[string]string {
+	if len(header) == 0 || sameOrigin(origin, hop) {
+		return header
+	}
+	out := make(map[string]string, len(header))
+	for name, value := range header {
+		if !slices.Contains(credentialHeaders, strings.ToLower(name)) {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+// sameOrigin reports whether a and b share scheme, host, and port, filling in the scheme's default port.
+func sameOrigin(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			return "80"
+		case "https":
+			return "443"
+		}
+		return ""
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub)
+}
+
+// unresolvable reports whether raw names a host that does not resolve, so its refusal is a transient DNS failure. A host refused by
+// name (a cloud metadata host or an ambiguous authority) stays a refusal even when it does not resolve.
+func unresolvable(ctx context.Context, raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || web.AlwaysBlocked(raw) {
+		return false
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	_, err = net.DefaultResolver.LookupHost(ctx, host)
+	_, dns := errors.AsType[*net.DNSError](err)
+	return dns
 }
 
 // getJSON fetches raw and unmarshals a 200 OK JSON response into v.
@@ -306,54 +433,37 @@ func (r *reach) getText(ctx context.Context, raw string, q request) (string, boo
 // redirects lists HTTP status codes treated as redirects.
 var redirects = map[int]bool{301: true, 302: true, 303: true, 307: true, 308: true}
 
-// maxRedirects caps redirect hops in guarded.
+// maxRedirects caps the redirect hops a hub fetch follows.
 const maxRedirects = 5
 
-// allowed checks raw against SSRF and website blocklist rules when cfg is present.
-func (r *reach) allowed(raw string) bool {
+// check refuses raw when it fails URL safety or website policy, reporting a host that does not resolve as transient instead.
+func (r *reach) check(ctx context.Context, raw string) error {
 	if r.cfg == nil {
-		return true
+		return nil
 	}
 	if !web.SafeURL(r.cfg, raw) {
+		if unresolvable(ctx, raw) {
+			return &unresolvedError{url: raw}
+		}
 		log.Warn().Msg("Blocked unsafe Skills Hub URL: " + raw)
-		return false
+		return &blockedError{url: raw, why: "it is not a safe public address"}
 	}
 	if block := web.Blocked(r.cfg, raw); block != nil {
 		log.Info().Msgf("Blocked Skills Hub fetch for %s by rule %s", block.Host, block.Rule)
-		return false
+		return &blockedError{url: raw, why: "website policy blocks " + block.Host}
 	}
-	return true
+	return nil
 }
 
-// guarded fetches raw while validating the initial URL and every redirect target against safety and blocklist rules.
+// guarded fetches raw, following checked redirects, and returns nil on any refusal or transport failure.
 func (r *reach) guarded(ctx context.Context, raw string, q request) *response {
-	current := raw
-	for range maxRedirects + 1 {
-		if !r.allowed(current) {
-			return nil
-		}
-		q.follow = false
-		resp, err := r.get(ctx, current, q)
-		if err != nil {
-			log.Debug().Str("url", current).Err(err).Msg("Skills Hub fetch failed")
-			return nil
-		}
-		if !redirects[resp.status] {
-			return resp
-		}
-		location := resp.header.Get("Location")
-		base, err := url.Parse(current)
-		if location == "" || err != nil {
-			return nil
-		}
-		next, err := base.Parse(location)
-		if err != nil {
-			return nil
-		}
-		current, q.query = next.String(), nil
+	q.follow = true
+	resp, err := r.get(ctx, raw, q)
+	if err != nil {
+		log.Debug().Str("url", raw).Err(err).Msg("Skills Hub fetch failed")
+		return nil
 	}
-	log.Warn().Msg("Skills Hub fetch exceeded redirect limit for " + raw)
-	return nil
+	return resp
 }
 
 // fetch performs a guarded GET and returns the body on 200 OK.

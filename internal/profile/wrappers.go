@@ -229,11 +229,11 @@ func makeAlias(folder, name, target string) (string, error) {
 	}
 	if runtime.GOOS == "windows" {
 		// Use setlocal so ICEBATH_HOME does not leak into the caller's shell.
-		err = fsx.Write(path, []byte(fmt.Sprintf("@echo off\r\nsetlocal\r\nrem %s %s in %s\r\nset \"%s=%s\"\r\n\"%s\" -p %s %%*\r\n", aliasMarker,
-			profile, folder, home.Variable, folder, exe, profile)), 0o644)
+		err = fsx.Write(path, fmt.Appendf(nil, "@echo off\r\nsetlocal\r\nrem %s %s in %s\r\nset \"%s=%s\"\r\n\"%s\" -p %s %%*\r\n", aliasMarker,
+			profile, folder, home.Variable, folder, exe, profile), 0o644)
 	} else {
-		err = fsx.Write(path, []byte(fmt.Sprintf("#!/bin/sh\n# %s %s in %s\n%s=%s exec %s -p %s \"$@\"\n", aliasMarker, profile, folder,
-			home.Variable, strs.Quote(folder), strs.Quote(exe), profile)), 0o755)
+		err = fsx.Write(path, fmt.Appendf(nil, "#!/bin/sh\n# %s %s in %s\n%s=%s exec %s -p %s \"$@\"\n", aliasMarker, profile, folder,
+			home.Variable, strs.Quote(folder), strs.Quote(exe), profile), 0o755)
 	}
 	if err != nil {
 		return "", fmt.Errorf("Could not write shell command %s: %s.", path, failure(err))

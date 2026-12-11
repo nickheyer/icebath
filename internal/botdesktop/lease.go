@@ -55,6 +55,16 @@ func (l Lease) Hash() string {
 
 func leasePath(cfg *config.Config) string { return filepath.Join(StateDir(cfg), "lease.json") }
 
+// unreadableViewer is the viewer named by a lease read from an unreadable or corrupt file, which keeps the agent blocked until the next
+// write repairs the file.
+const unreadableViewer = "unreadable-lease"
+
+// Controls reports whether viewer holds the human lease. The viewer an unreadable lease names never controls the screen, so no client
+// gains input by choosing that ID while the file is damaged.
+func (l Lease) Controls(viewer string) bool {
+	return l.Holder == Human && viewer != "" && viewer != unreadableViewer && l.Viewer == viewer
+}
+
 // readLease reads the lease file, defaulting to Agent if missing or Human if unreadable.
 func readLease(path string) Lease {
 	raw, err := os.ReadFile(path)
@@ -62,7 +72,7 @@ func readLease(path string) Lease {
 		return Lease{Holder: Agent, Since: now()}
 	}
 	corrupt := func(reason string) Lease {
-		return Lease{Holder: Human, Viewer: "unreadable-lease", Since: now(), Reason: reason}
+		return Lease{Holder: Human, Viewer: unreadableViewer, Since: now(), Reason: reason}
 	}
 	if err != nil {
 		return corrupt("lease file unreadable")
@@ -114,6 +124,9 @@ func (d *Desktop) transition(cfg *config.Config, mutate func(*Lease) bool) (Leas
 
 // Take transfers desktop control to viewer, keeping existing control by the same viewer.
 func (d *Desktop) Take(cfg *config.Config, viewer, reason string) (Lease, error) {
+	if viewer == unreadableViewer {
+		return Lease{}, errors.New("That viewer ID is reserved. Take control with another viewer ID.")
+	}
 	d.Touch(cfg)
 	return d.transition(cfg, func(l *Lease) bool {
 		if l.Holder == Human && l.Viewer == viewer {

@@ -1,0 +1,407 @@
+package setup
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+)
+
+// How a first run ended, as Change.Ended and the Watch stream name it.
+const (
+	EndFinished = "finished"
+	EndSkipped  = "skipped"
+	EndReplaced = "replaced"
+)
+
+// dueWait bounds how long a State reader waits for a boot computation still working out the answer before it answers live.
+const dueWait = 8 * time.Second
+
+// bootTries is how many times an answer is worked out again when the progress file moved while it was worked out.
+const bootTries = 2
+
+// State is the first-run answer a client asks on every launch.
+type State struct {
+	Profile string
+	// Due is true when setup should open: a run is in progress, a required step is not configured, or no run was ever started or
+	// finished and this OS user has never used icebath on this computer.
+	Due bool
+	// Ready is true when no required step is missing, so the agent can reply.
+	Ready bool
+	// Current is the step the run shows next, or empty when nothing waits.
+	Current string
+	Way     string
+	// Started and Finished are when the run started and finished, zero when not reached.
+	Started, Finished time.Time
+}
+
+// Change tells listeners that a profile's first-run state may have moved. An empty Profile means every profile may have moved, as a
+// settings change can. Ended names how a run ended when one did.
+type Change struct {
+	Profile, Ended string
+}
+
+// listener is one Listen subscription.
+type listener struct {
+	fn func(Change)
+}
+
+// Listen calls fn whenever a profile's first-run state may have moved, until stop is called. fn runs on the changing goroutine and
+// must not block.
+func (s *Setup) Listen(fn func(Change)) (stop func()) {
+	l := &listener{fn: fn}
+	s.lmu.Lock()
+	if s.listeners == nil {
+		s.listeners = map[*listener]struct{}{}
+	}
+	s.listeners[l] = struct{}{}
+	s.lmu.Unlock()
+	return sync.OnceFunc(func() {
+		s.lmu.Lock()
+		delete(s.listeners, l)
+		s.lmu.Unlock()
+	})
+}
+
+// changed forgets the cached answer the change makes stale and tells every listener.
+func (s *Setup) changed(c Change) {
+	s.dues.forget(c.Profile)
+	s.lmu.Lock()
+	fns := make([]func(Change), 0, len(s.listeners))
+	for l := range s.listeners {
+		fns = append(fns, l.fn)
+	}
+	s.lmu.Unlock()
+	for _, fn := range fns {
+		fn(c)
+	}
+}
+
+// dues caches each profile's first-run answer. Every writer that can move an answer forgets it, settings changes forget them all, and a
+// stamp of the progress file catches edits no writer in this process saw. An answer is cached only when the progress file held still
+// while it was worked out and no writer landed meanwhile, so an answer computed while a change landed never sits as current.
+type dues struct {
+	mu sync.Mutex
+	// generation counts writes; an answer worked out across a write is not cached.
+	generation uint64
+	kept       map[string]keptDue
+	// following is true once settings changes are followed, without which nothing is cached.
+	following bool
+	// boot is closed when the boot computation finished, and nil when none was started.
+	boot chan struct{}
+}
+
+// keptDue is one cached answer with the progress file stamp it was worked out against.
+type keptDue struct {
+	state State
+	stamp string
+}
+
+// follow forgets every cached answer whenever any settings or secrets file changes, until ctx ends.
+func (d *dues) follow(ctx context.Context, cfg *config.Config, changed func()) {
+	d.mu.Lock()
+	if d.following {
+		d.mu.Unlock()
+		return
+	}
+	d.following = true
+	d.mu.Unlock()
+	stop := cfg.Follow(changed)
+	context.AfterFunc(ctx, func() {
+		stop()
+		d.mu.Lock()
+		d.following, d.kept = false, nil
+		d.generation++
+		d.mu.Unlock()
+	})
+}
+
+// forget drops the cached answer for profile, or every answer when profile is empty.
+func (d *dues) forget(profile string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.generation++
+	if profile == "" {
+		d.kept = nil
+		return
+	}
+	delete(d.kept, profile)
+}
+
+// begin marks a boot computation as running, so readers wait for it from now on, and returns the call that finishes it.
+func (d *dues) begin() func(work func()) {
+	done := make(chan struct{})
+	d.mu.Lock()
+	d.boot = done
+	d.mu.Unlock()
+	return func(work func()) {
+		defer close(done)
+		work()
+	}
+}
+
+// await waits for a running boot computation, at most dueWait or until ctx ends.
+func (d *dues) await(ctx context.Context) {
+	d.mu.Lock()
+	boot := d.boot
+	d.mu.Unlock()
+	if boot == nil {
+		return
+	}
+	timer := time.NewTimer(dueWait)
+	defer timer.Stop()
+	select {
+	case <-boot:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+}
+
+// cached returns the answer kept for profile when it still matches stamp, the generation a fresh computation starts from, and whether
+// answers are cached at all.
+func (d *dues) cached(profile, stamp string) (State, bool, uint64, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if k, ok := d.kept[profile]; ok && d.following && k.stamp == stamp {
+		return k.state, true, d.generation, true
+	}
+	return State{}, false, d.generation, d.following
+}
+
+// store caches state for profile when no write landed since generation and the progress file held still between before and after.
+func (d *dues) store(state State, generation uint64, before, after string) bool {
+	if before != after {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.following || generation != d.generation {
+		return false
+	}
+	if d.kept == nil {
+		d.kept = map[string]keptDue{}
+	}
+	d.kept[state.Profile] = keptDue{state: state, stamp: after}
+	return true
+}
+
+// stamp identifies the progress file's current version by size and modification time.
+func stamp(cfg *config.Config) string {
+	info, err := os.Stat(path(cfg))
+	if err != nil {
+		return ""
+	}
+	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+// State answers whether first-run setup is due for cfg's profile. A boot computation still running is waited for (bounded), a cached
+// answer that still holds is returned at once, and otherwise the answer is worked out live and cached.
+func (s *Setup) State(ctx context.Context, cfg *config.Config) State {
+	s.dues.await(ctx)
+	return s.answer(ctx, cfg)
+}
+
+// answer returns the cached answer for cfg's profile, or works it out and caches it. A boot computation calls it directly, since it
+// must not wait for itself.
+func (s *Setup) answer(ctx context.Context, cfg *config.Config) State {
+	var state State
+	for range bootTries {
+		before := stamp(cfg)
+		kept, ok, generation, caching := s.dues.cached(cfg.Profile(), before)
+		if ok {
+			return kept
+		}
+		var stored bool
+		if state, stored = s.work(ctx, cfg, generation, before); stored || !caching || ctx.Err() != nil {
+			return state
+		}
+	}
+	return state
+}
+
+// work computes cfg's answer and caches it when nothing moved meanwhile, reporting whether it was cached.
+func (s *Setup) work(ctx context.Context, cfg *config.Config, generation uint64, before string) (State, bool) {
+	steps, progress := s.Standing(ctx, cfg)
+	plan := firstrun.Make(steps, progress)
+	state := State{Profile: cfg.Profile(), Due: due(plan, progress), Ready: len(plan.Needs) == 0, Current: plan.Current, Way: plan.Way,
+		Started: progress.Started, Finished: progress.Finished}
+	if ctx.Err() != nil {
+		return state, false
+	}
+	return state, s.dues.store(state, generation, before, stamp(cfg))
+}
+
+// due reports whether setup should open: a run is in progress, a required step is not configured, or, with no choice made yet (no run
+// started or finished), this OS user has never used icebath on this computer.
+func due(plan firstrun.Plan, progress firstrun.Progress) bool {
+	if plan.Due {
+		return true
+	}
+	return !plan.Finished && plan.Current != "" && progress.Started.IsZero() && freshInstall()
+}
+
+// freshInstall reports whether this OS user has never used icebath on this computer, from every data folder the machine names and a
+// marker no setting moves, so a profile added to a used install never counts as a first install.
+func freshInstall() bool {
+	_, used := install.Used()
+	return !used
+}
+
+// markUsed records this computer as used, so a chat or a key added later never makes it look like a first install again.
+func markUsed() {
+	if err := install.MarkUsed(); err != nil {
+		log.Debug().Err(err).Msg("Failed to record that icebath was used on this computer")
+	}
+}
+
+// Start begins or resumes the first run a client drives. A finished run is never reopened by a late start; rerun replaces any run, and
+// a client's once-per-launch freshLaunch start begins again instead of resuming a run its app was closed on. way, when set, chooses
+// the setup mode for the run. resumed reports that a run already in progress was returned.
+func (s *Setup) Start(ctx context.Context, cfg *config.Config, freshLaunch, rerun bool, way string) ([]firstrun.Step, firstrun.Progress,
+	bool, error) {
+	if way != "" && !firstrun.Way(way) {
+		return nil, firstrun.Progress{}, false, fmt.Errorf("Setup mode %q is invalid. Available modes: %s.", way, strs.And(firstrun.Ways))
+	}
+	steps := s.Look(ctx, cfg)
+	s.mu.Lock()
+	progress, err := read(cfg)
+	if err != nil {
+		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
+	}
+	now := time.Now().UTC()
+	open, ended, resumed := progress.Open(), "", false
+	switch {
+	case rerun:
+		if open {
+			ended = EndReplaced
+		}
+		progress.Again(now)
+	case !progress.Finished.IsZero():
+		s.mu.Unlock()
+		return steps, progress, false, nil
+	case freshLaunch && open:
+		ended = EndReplaced
+		progress.Again(now)
+	case open:
+		resumed = true
+	default:
+		progress.Begin(now)
+	}
+	if way != "" {
+		progress.Choose(way, now)
+	}
+	err = write(cfg, progress)
+	s.mu.Unlock()
+	if err != nil {
+		return steps, progress, resumed, err
+	}
+	s.changed(Change{Profile: cfg.Profile(), Ended: ended})
+	return steps, progress, resumed, nil
+}
+
+// Skip ends the open first run, skipping every step still waiting. skipped is false when no run was open or due, and nothing changed.
+func (s *Setup) Skip(ctx context.Context, cfg *config.Config) (bool, []firstrun.Step, firstrun.Progress, error) {
+	steps := s.Look(ctx, cfg)
+	s.mu.Lock()
+	progress, err := read(cfg)
+	if err != nil {
+		log.Warn().Err(err).Msg("Treating unreadable setup progress as empty")
+	}
+	plan := firstrun.Make(steps, progress)
+	if !progress.Open() && !due(plan, progress) {
+		s.mu.Unlock()
+		return false, steps, progress, nil
+	}
+	now := time.Now().UTC()
+	for _, row := range plan.Left() {
+		progress.Skip(row.Step.ID, now)
+	}
+	progress.Finish(now)
+	err = write(cfg, progress)
+	s.mu.Unlock()
+	if err != nil {
+		return false, steps, progress, err
+	}
+	markUsed()
+	s.changed(Change{Profile: cfg.Profile(), Ended: EndSkipped})
+	return true, steps, progress, nil
+}
+
+// desktop records the local desktop app's connections in this process.
+type desktop struct {
+	// seen is true after the first connection, and settled once a fresh install's record was written or found unneeded.
+	seen, settled bool
+}
+
+// Desktop runs the first-run work for the launch profile when this machine's desktop app connects. The first connection in this
+// process records a fresh install, so setup stays due until a run ends even when this launch misses it, and works out the due answer
+// in the background, so the app's first State call waits for it instead of competing with the rest of startup. The server outlives app
+// launches, so a later connection retries a record an earlier one could not write.
+func (s *Setup) Desktop() {
+	s.dmu.Lock()
+	first, settled := !s.desktop.seen, s.desktop.settled
+	s.desktop.seen = true
+	s.dmu.Unlock()
+	if !first && settled {
+		return
+	}
+	cfg, ctx := s.config, s.lifetime()
+	finish := func(work func()) { work() }
+	if first {
+		finish = s.dues.begin()
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error().Any("panic", r).Msg("First-run desktop work panicked")
+			}
+		}()
+		finish(func() {
+			if !settled {
+				if err := s.latch(cfg); err != nil {
+					log.Warn().Err(err).Str("profile", cfg.Profile()).Msg("Failed to record a fresh install for first-run setup")
+				} else {
+					s.dmu.Lock()
+					s.desktop.settled = true
+					s.dmu.Unlock()
+				}
+			}
+			if first {
+				s.answer(ctx, cfg)
+			}
+		})
+	}()
+}
+
+// latch starts the first run on a computer this OS user never used icebath on, so setup stays due until a run ends even when this
+// launch misses it. The run is recorded first, then the computer is marked used, so a chat or a key added before setup runs does not
+// take setup away.
+func (s *Setup) latch(cfg *config.Config) error {
+	if !freshInstall() {
+		return nil
+	}
+	s.mu.Lock()
+	progress, err := read(cfg)
+	if err != nil || !progress.Started.IsZero() || !progress.Finished.IsZero() {
+		s.mu.Unlock()
+		return nil
+	}
+	progress.Begin(time.Now().UTC())
+	err = write(cfg, progress)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	markUsed()
+	s.changed(Change{Profile: cfg.Profile()})
+	return nil
+}

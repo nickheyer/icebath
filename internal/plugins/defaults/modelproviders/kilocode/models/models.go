@@ -1,8 +1,6 @@
 package models
 
 import (
-	"context"
-	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -14,8 +12,6 @@ import (
 
 // Extra metadata keys stored on Kilo Code model rows.
 const (
-	// ExtraTrains is true when the model's provider may train on the prompts sent to it.
-	ExtraTrains = "trains_on_input"
 	// ExtraRetires is the date the gateway stops serving the model.
 	ExtraRetires = "retires_on"
 	// ExtraModerated is true when the gateway's top provider moderates the model's requests.
@@ -33,12 +29,8 @@ const (
 	ExtraReasoningPrice = "reasoning_price"
 )
 
-// training is the warning kind for models that may train on prompts.
-const training = "training"
-
 func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: kilocodeconfig.Name, Read: Read})
-	registry.Register(guard{})
 }
 
 // Read extracts Kilo gateway-specific metadata from a model listing entry.
@@ -76,7 +68,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 		extra[ExtraRetires] = retires
 	}
 	if trains, ok := item["mayTrainOnYourPrompts"].(bool); ok {
-		extra[ExtraTrains] = trains
+		facts.Trains = trains
 	}
 	if top, ok := item["top_provider"].(map[string]any); ok {
 		if moderated, stated := top["is_moderated"].(bool); stated {
@@ -135,32 +127,6 @@ func reasoned(item map[string]any, reasoning *provider.Reasoning) {
 	if slices.Contains(reasoning.Efforts, "none") {
 		reasoning.Toggle = true
 	}
-}
-
-// guard warns when a selected model may train on user prompts.
-type guard struct{}
-
-func (guard) Kinds() []string {
-	return []string{kilocodeconfig.Name}
-}
-
-// Guard returns a lasting warning if the selected Kilo gateway model may train on prompts.
-func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []models.Warning {
-	if strings.TrimSpace(pick.Route.Model) == "" {
-		return nil
-	}
-	// Also check non-kilocode routes that point at the Kilo gateway host.
-	if pick.Route.Spec != kilocodeconfig.Name && env.Host.Kind(pick.Route.BaseURL) != kilocodeconfig.Name {
-		return nil
-	}
-	facts := env.Host.Facts(ctx, env.Config, pick.Route)
-	if trains, _ := facts.Extra[ExtraTrains].(bool); !trains {
-		return nil
-	}
-	text := fmt.Sprintf("%s reports that %s's provider may use your prompts and responses for model training. Do not "+
-		"send confidential or sensitive data unless you accept that risk.", kilocodeconfig.Title,
-		pick.Route.Model)
-	return []models.Warning{{Kind: training, Title: "Data-training model", Text: text, Lasting: true}}
 }
 
 // perMillion converts a per-token price into a per-million-token decimal string.

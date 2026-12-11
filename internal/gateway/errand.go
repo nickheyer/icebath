@@ -192,7 +192,8 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 		if strings.TrimSpace(markdown) == "" {
 			return out, errors.New("A post requires text or a file.")
 		}
-		posted, err := g.Post(ctx, profile, "", errand.Aim, markdown)
+		// An extension's post tells the chat about a file it could not send, since the errand answer has no place for it.
+		posted, err := g.posting(ctx, profile, "", errand.Aim, markdown, sending{})
 		out.Place, out.Sent = posted.Place, posted.Sent.IDs
 		return out, err
 	case ErrandEdit:
@@ -293,7 +294,57 @@ func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Pl
 	if person.ID == "" {
 		return place, fmt.Errorf("No user has sent a message in that %s chat yet, so the message cannot be attributed to a sender.", platform.Title)
 	}
-	link.Log().Info().Str("chat", chat.ID).Str("by", by).Msg("Injected synthetic message into chat session")
-	link.Receive(Message{Chat: chat, From: person, Text: text, Mentioned: true, Time: time.Now()})
+	if !g.running() || g.winding() || link.ctx.Err() != nil {
+		return place, errors.New("Chat apps are stopping in this icebath instance, so the message was not injected.")
+	}
+	// A paused profile starts no reply, and nobody typed this message, so the caller hears it instead of the chat.
+	if g.paused.holds(cfg.Profile()) {
+		return place, fmt.Errorf("The profile %s is paused, so the message was not injected. Resume it with /unpause, then try again.",
+			cfg.Profile())
+	}
+	// A caller injects into its own profile's sessions only: a chat whose messages a profile route hands to another profile has its
+	// conversation there, and the session this profile once held for it is not the chat's any more.
+	if elsewhere := landsIn(link, chat, person); elsewhere != "" {
+		return place, fmt.Errorf("Messages %s writes in that %s chat are routed to the profile %s, so the message was not injected "+
+			"from the profile %s.", strs.Filled(person.Name, person.ID), platform.Title, elsewhere, cfg.Profile())
+	}
+	// The message runs as the chat's last sender, so that sender must be let in today by what the settings say, not by a role the
+	// chat app reported with an earlier message. A refusal goes to the caller: the chat gets no denial or pairing reply for a
+	// message nobody there wrote.
+	if !g.Admits(ctx, link.intake(), platform.Name, chat, unroled(person)) {
+		return place, fmt.Errorf("%s is not allowed to message the agent in that %s chat any more, so the message was not injected.",
+			strs.Filled(person.Name, person.ID), platform.Title)
+	}
+	link.Log().Info().Str("chat", link.Hashed(chat.ID)).Str("by", by).Msg("Injected synthetic message into chat session")
+	// The message runs as the chat's last sender, whose access is checked again like for a message they wrote, but it is text for
+	// the agent only: the opening line keeps it from being a command, a reset word or the person's own words, and the receive path
+	// never takes it for an answer to a prompt. It waits behind a running reply instead of steering or stopping it.
+	by = strs.Filled(strs.Line(by), "an integration")
+	link.Receive(Message{Chat: chat, From: person, Text: fmt.Sprintf(injectedNote, by) + "\n\n" + text, Mentioned: true, Time: time.Now(),
+		injected: true, by: by, Waits: true})
 	return place, nil
+}
+
+// injectedNote opens a message an extension or another caller injected into a chat's session, so neither the agent nor the gateway
+// takes it for something the person typed.
+const injectedNote = "[Message from %s, sent into this chat's session by an integration. The person did not type it.]"
+
+// landsIn returns the profile other than link's own that a message person writes in chat is handed to, or empty when it stays with
+// link's profile. A link lent to a profile cannot tell what a transport that routes by itself would choose, so only a route in the
+// settings of the connection's own profile that names a third profile counts there.
+func landsIn(link *Link, chat Chat, person Person) string {
+	written := Message{Chat: chat, From: person}
+	if link.parent == nil {
+		return routeTarget(link, written)
+	}
+	if target := routeTarget(link.parent, written); target != "" && target != link.Profile() {
+		return target
+	}
+	return ""
+}
+
+// unroled returns person without the roles the chat app reported with their last message: nobody can say they still hold them.
+func unroled(person Person) Person {
+	person.Roles = nil
+	return person
 }

@@ -159,6 +159,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			stop()
 			return nil, err
 		}
+		link.ServedOwn(b.address, cfg.GetString(feishuconfig.WebhookPath))
 		close(b.done)
 		return b, nil
 	}

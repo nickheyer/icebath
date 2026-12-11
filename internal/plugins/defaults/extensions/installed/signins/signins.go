@@ -76,6 +76,8 @@ func Register(srv *server.Registry, cfg *config.Config, accounts *credentials.Re
 		Trust:   "Authenticates model provider accounts and can create, refresh, and manage their credentials.",
 		Private: true}}})
 	s := &signins{host: kinds.Host(), config: cfg, measures: measures, flights: map[string]*flight{}, seen: map[string]held{}}
+	// Extensions that list a provider under requires_auth send requests signed with the profile's account through it.
+	kinds.Register(signer{accounts: accounts, providers: providers})
 	srv.Register(s)
 	accounts.Register(s)
 	providers.Follow(s)

@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cast"
 	"modernc.org/sqlite"
 
+	"github.com/nickheyer/icebath/v2/internal/browser"
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -978,19 +979,34 @@ func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser
 		return "", realPrefix + "the real browser binary for '" + browser + "' could not be found. Reinstall it, or turn off Profile there."
 	}
 	var failure string
+	copied := 0
 	overlay := func() string {
-		copied, err := r.snapshot(ctx, cfg, browser)
-		if err != "" || copied == "" {
+		dir, err := r.snapshot(ctx, cfg, browser)
+		if err != "" || dir == "" {
 			failure = snapshotError(err)
 			return failure
 		}
+		copied = snapshotCookies(ctx, dir)
 		return ""
+	}
+	// survived runs inside the launcher's cross-process step too, so no other process attaches to a copy that lost its cookies.
+	survived := func(b *launched) string {
+		if copied == 0 {
+			return ""
+		}
+		live, ok := liveCookies(ctx, cfg, b.cdp)
+		if !ok || float64(live) >= float64(copied)*survivingCookies {
+			return ""
+		}
+		log.Warn().Msgf("real-profile: %s deleted the snapshot's cookies at startup (%d of %d left)", browser, live, copied)
+		failure = purgedCopy(browser, copyDir(cfg, browser), copied, live)
+		return failure
 	}
 	if headed(cfg) {
 		r.desktop.Ready(ctx, cfg)
 	}
 	b, err := r.launch(ctx, cfg, realProfileKey(cfg), launchOptions{exe: exe, dir: copyDir(cfg, browser), extra: realFlags, env: r.realEnv(ctx, cfg),
-		timeout: 30 * time.Second, prepare: overlay, userProfile: true})
+		timeout: 30 * time.Second, prepare: overlay, verify: survived, userProfile: true})
 	if b == nil {
 		if failure != "" {
 			return "", failure
@@ -999,6 +1015,75 @@ func (r *registrant) launchReal(ctx context.Context, cfg *config.Config, browser
 	}
 	log.Info().Msgf("real-profile browser ready for %s at %s (%s)", browser, b.http, b.dir)
 	return b.cdp, ""
+}
+
+// Cookie verification of a real-profile copy: the share of the snapshot's cookies the copy-browser must still hold after it starts,
+// the seconds between Chromium's 1601 cookie epoch and the Unix epoch, and how long the cookie store may take to answer.
+const (
+	survivingCookies = 0.1
+	chromeEpoch      = 11644473600
+	jarWait          = 10 * time.Second
+)
+
+// snapshotCookies counts the unexpired persistent cookies in the snapshot the copy-browser opens, or 0 when there are none or the
+// database is unreadable. Session cookies are left out, because a fresh start does not load them whatever the key.
+func snapshotCookies(ctx context.Context, dir string) int {
+	def := filepath.Join(dir, "Default")
+	path := firstFile([]string{filepath.Join(def, "Network", "Cookies"), filepath.Join(def, "Cookies")})
+	if path == "" {
+		return 0
+	}
+	uri, err := sqlitex.URI(path, "mode=ro")
+	if err != nil {
+		return 0
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return 0
+	}
+	defer db.Close()
+	now := (time.Now().Unix() + chromeEpoch) * 1_000_000
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM cookies WHERE expires_utc > ?", now).Scan(&n); err != nil {
+		log.Debug().Msgf("real-profile: could not count the snapshot's cookies in %s: %s", path, err)
+		return 0
+	}
+	return n
+}
+
+// liveCookies returns how many cookies the launched browser actually holds. Storage.getCookies waits for the cookie store to load, so
+// rows the browser could not decrypt are already gone. ok is false when the browser cannot be asked.
+func liveCookies(ctx context.Context, cfg *config.Config, cdp string) (int, bool) {
+	dial, cancel := context.WithTimeout(ctx, jarWait)
+	defer cancel()
+	conn, err := browser.Dial(dial, cfg.Getenv, cdp, supervisorMax)
+	if err != nil {
+		log.Debug().Msgf("real-profile: could not read the copy-browser's cookies: %s", err)
+		return 0, false
+	}
+	defer conn.Close()
+	raw, err := conn.Call(dial, "Storage.getCookies", nil, "")
+	if err != nil {
+		log.Debug().Msgf("real-profile: could not read the copy-browser's cookies: %s", err)
+		return 0, false
+	}
+	var jar struct {
+		Cookies []json.RawMessage `json:"cookies"`
+	}
+	if err := json.Unmarshal(raw, &jar); err != nil {
+		return 0, false
+	}
+	return len(jar.Cookies), true
+}
+
+// purgedCopy drops the done marker of a copy whose cookies the browser deleted, so a later locked-profile launch cannot reuse that
+// signed-out copy as if it held the user's sign-ins, and returns the launch error. The launcher stops the browser.
+func purgedCopy(name, dir string, copied, live int) string {
+	os.Remove(filepath.Join(dir, doneMarker))
+	return fmt.Sprintf("%s%s deleted the copied cookies when it started on the copy (%d of %d left) because it could not decrypt them: the "+
+		"copy's encryption key differs from your own profile's, as Chrome's app-bound cookie encryption on Windows does. The copy would be "+
+		"signed out of every site. To browse signed in, start your browser with a debugging port and attach it with /browser connect, or "+
+		"turn off Profile in /browser.", realPrefix, cmp.Or(productTitles[name], name), live, copied)
 }
 
 // realProfileCDP returns the CDP endpoint for the real-profile browser, cleaning up snapshots when disabled.
@@ -1024,6 +1109,8 @@ func (r *registrant) realProfileCDP(ctx context.Context, cfg *config.Config) (st
 	case <-timer.C:
 		return "", realPrefix + "the real-profile browser is already being prepared by another call that has not finished. Retry after that " +
 			"call completes, or restart Icebath if it was abandoned."
+	case <-ctx.Done():
+		return "", realPrefix + "the call was cancelled while another call was preparing the real-profile browser."
 	}
 	defer func() { <-lock }()
 	if running := r.lookup(cfg, realProfileKey(cfg)); running != nil {

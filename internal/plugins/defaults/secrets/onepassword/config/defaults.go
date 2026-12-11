@@ -9,6 +9,7 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "op_cache.json"}}})
 	cfg.Register(config.Sections{
 		{
 			Key:    Key,

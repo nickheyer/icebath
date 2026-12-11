@@ -3,6 +3,7 @@ package terminals
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/device"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/local"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/modal"
@@ -19,4 +20,5 @@ func Register(registries *plugins.Registries) {
 	daytona.Register(registries)
 	vercel.Register(registries)
 	ssh.Register(registries)
+	device.Register(registries)
 }

@@ -5,11 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -154,30 +152,6 @@ func packageManagers() []string {
 		return []string{"apk"}
 	}
 	return []string{"dnf", "yum", "apt-get", "zypper", "pacman", "apk"}
-}
-
-// npmRun executes an npm subcommand in dir with a 15-minute timeout, capturing output to a log on failure.
-func npmRun(ctx context.Context, runner *Runner, npm, dir, logs, verb string, args ...string) *InstallError {
-	ctx, cancel := context.WithTimeout(ctx, 900*time.Second)
-	defer cancel()
-	cmd := runner.Command(ctx, npm, append([]string{verb}, args...)...)
-	cmd.Dir = dir
-	cmd.WaitDelay = time.Second
-	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
-	err := cmd.Run()
-	said := strings.ToValidUTF8(output.String(), "�")
-	if ctx.Err() == context.DeadlineExceeded {
-		return &InstallError{Package: "npm", Cause: "Timed out after 15 minutes.", Remedy: "none", Log: keepLog(logs, "npm-"+verb, said)}
-	}
-	exit, ok := errors.AsType[*exec.ExitError](err)
-	if err != nil && !ok {
-		return &InstallError{Package: "npm", Cause: "Failed to run: " + err.Error(), Remedy: "none"}
-	}
-	if err == nil {
-		return nil
-	}
-	return &InstallError{Package: "npm", Cause: fmt.Sprintf("Exited with code %d.", exit.ExitCode()), Remedy: "none", Log: keepLog(logs, "npm-"+verb, said)}
 }
 
 // treesPath returns the path to node-trees.json for the active profile.

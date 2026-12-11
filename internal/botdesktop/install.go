@@ -115,16 +115,18 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 		free := probe.Run() == nil
 		cancel()
 		if !free {
-			// Check for a configured or cached sudo password before prompting.
-			given := d.terminal.SudoKnown(cfg, "")
-			if given == "" {
-				var err error
-				if given, err = password(); err != nil {
-					return Installed{}, err
+			// A configured password, even the empty one, is piped without asking; otherwise the cached one, then a prompt.
+			given, configured := terminal.SudoConfigured(cfg)
+			if !configured {
+				if given = d.terminal.SudoKnown(cfg, ""); given == "" {
+					var err error
+					if given, err = password(); err != nil {
+						return Installed{}, err
+					}
 				}
-			}
-			if given == "" {
-				return Installed{Code: Cancelled, Reason: "Installation cancelled: no sudo password provided."}, nil
+				if given == "" {
+					return Installed{Code: Cancelled, Reason: "Installation cancelled: no sudo password provided."}, nil
+				}
 			}
 			argv = append([]string{"sudo", "-S", "-p", ""}, argv[1:]...)
 			stdin = given + "\n"
@@ -162,6 +164,11 @@ func (d *Desktop) Install(ctx context.Context, cfg *config.Config, claimed bool,
 			}
 			mu.Unlock()
 			line(text)
+		}
+		// A line too long to scan stops the scanner; the rest is drained so the installer never blocks on a full pipe.
+		if err := scanner.Err(); err != nil {
+			line("Installer output could not be read past this point: " + err.Error())
+			io.Copy(io.Discard, reader)
 		}
 	}()
 	// Build the install result and log failures.

@@ -9,6 +9,7 @@ package serverv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	anypb "google.golang.org/protobuf/types/known/anypb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -22,6 +23,114 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type HostingRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HostingRequest) Reset() {
+	*x = HostingRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostingRequest) ProtoMessage() {}
+
+func (x *HostingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostingRequest.ProtoReflect.Descriptor instead.
+func (*HostingRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{0}
+}
+
+type HostingEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A terminal window hosts the settings folder's sessions in its own process. False for a server.
+	Window bool `protobuf:"varint,1,opt,name=window,proto3" json:"window,omitempty"`
+	// Process ID of the host.
+	Pid int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
+	// Set on the last event: the host stops serving the settings folder.
+	Leaving bool `protobuf:"varint,3,opt,name=leaving,proto3" json:"leaving,omitempty"`
+	// Set on the last event when a server of the settings folder took the folder over from the window that hosted it.
+	Replaced      bool `protobuf:"varint,4,opt,name=replaced,proto3" json:"replaced,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HostingEvent) Reset() {
+	*x = HostingEvent{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostingEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostingEvent) ProtoMessage() {}
+
+func (x *HostingEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostingEvent.ProtoReflect.Descriptor instead.
+func (*HostingEvent) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *HostingEvent) GetWindow() bool {
+	if x != nil {
+		return x.Window
+	}
+	return false
+}
+
+func (x *HostingEvent) GetPid() int64 {
+	if x != nil {
+		return x.Pid
+	}
+	return 0
+}
+
+func (x *HostingEvent) GetLeaving() bool {
+	if x != nil {
+		return x.Leaving
+	}
+	return false
+}
+
+func (x *HostingEvent) GetReplaced() bool {
+	if x != nil {
+		return x.Replaced
+	}
+	return false
+}
+
 type HealthRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -30,7 +139,7 @@ type HealthRequest struct {
 
 func (x *HealthRequest) Reset() {
 	*x = HealthRequest{}
-	mi := &file_icebath_server_v1_server_proto_msgTypes[0]
+	mi := &file_icebath_server_v1_server_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -42,7 +151,7 @@ func (x *HealthRequest) String() string {
 func (*HealthRequest) ProtoMessage() {}
 
 func (x *HealthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_server_v1_server_proto_msgTypes[0]
+	mi := &file_icebath_server_v1_server_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -55,7 +164,7 @@ func (x *HealthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthRequest.ProtoReflect.Descriptor instead.
 func (*HealthRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{0}
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{2}
 }
 
 type HealthResponse struct {
@@ -73,7 +182,7 @@ type HealthResponse struct {
 
 func (x *HealthResponse) Reset() {
 	*x = HealthResponse{}
-	mi := &file_icebath_server_v1_server_proto_msgTypes[1]
+	mi := &file_icebath_server_v1_server_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -85,7 +194,7 @@ func (x *HealthResponse) String() string {
 func (*HealthResponse) ProtoMessage() {}
 
 func (x *HealthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_server_v1_server_proto_msgTypes[1]
+	mi := &file_icebath_server_v1_server_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -98,7 +207,7 @@ func (x *HealthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthResponse.ProtoReflect.Descriptor instead.
 func (*HealthResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{1}
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *HealthResponse) GetWell() bool {
@@ -143,7 +252,7 @@ type Problem struct {
 
 func (x *Problem) Reset() {
 	*x = Problem{}
-	mi := &file_icebath_server_v1_server_proto_msgTypes[2]
+	mi := &file_icebath_server_v1_server_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -155,7 +264,7 @@ func (x *Problem) String() string {
 func (*Problem) ProtoMessage() {}
 
 func (x *Problem) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_server_v1_server_proto_msgTypes[2]
+	mi := &file_icebath_server_v1_server_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -168,7 +277,7 @@ func (x *Problem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Problem.ProtoReflect.Descriptor instead.
 func (*Problem) Descriptor() ([]byte, []int) {
-	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{2}
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Problem) GetName() string {
@@ -192,11 +301,1075 @@ func (x *Problem) GetWhy() string {
 	return ""
 }
 
+type PingRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PingRequest) Reset() {
+	*x = PingRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PingRequest) ProtoMessage() {}
+
+func (x *PingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
+func (*PingRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{5}
+}
+
+type PingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pong          bool                   `protobuf:"varint,1,opt,name=pong,proto3" json:"pong,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PingResponse) Reset() {
+	*x = PingResponse{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PingResponse) ProtoMessage() {}
+
+func (x *PingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PingResponse.ProtoReflect.Descriptor instead.
+func (*PingResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PingResponse) GetPong() bool {
+	if x != nil {
+		return x.Pong
+	}
+	return false
+}
+
+type CapabilitiesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CapabilitiesRequest) Reset() {
+	*x = CapabilitiesRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CapabilitiesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CapabilitiesRequest) ProtoMessage() {}
+
+func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CapabilitiesRequest.ProtoReflect.Descriptor instead.
+func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{7}
+}
+
+type CapabilitiesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Named features this server enforces or accepts, contributed by its services, sorted.
+	Features []string `protobuf:"bytes,1,rep,name=features,proto3" json:"features,omitempty"`
+	// This server answers Hello.
+	ResumedHandshake bool `protobuf:"varint,2,opt,name=resumed_handshake,json=resumedHandshake,proto3" json:"resumed_handshake,omitempty"`
+	// Server-to-client request kinds this server may send to a client that answers them, sorted.
+	Requests []string `protobuf:"bytes,3,rep,name=requests,proto3" json:"requests,omitempty"`
+	// This server keeps Activity reports for the calling window.
+	ClientActivity bool `protobuf:"varint,4,opt,name=client_activity,json=clientActivity,proto3" json:"client_activity,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CapabilitiesResponse) Reset() {
+	*x = CapabilitiesResponse{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CapabilitiesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CapabilitiesResponse) ProtoMessage() {}
+
+func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CapabilitiesResponse.ProtoReflect.Descriptor instead.
+func (*CapabilitiesResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *CapabilitiesResponse) GetFeatures() []string {
+	if x != nil {
+		return x.Features
+	}
+	return nil
+}
+
+func (x *CapabilitiesResponse) GetResumedHandshake() bool {
+	if x != nil {
+		return x.ResumedHandshake
+	}
+	return false
+}
+
+func (x *CapabilitiesResponse) GetRequests() []string {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+func (x *CapabilitiesResponse) GetClientActivity() bool {
+	if x != nil {
+		return x.ClientActivity
+	}
+	return false
+}
+
+// A client naming itself. Attribution only: it grants nothing.
+type Client struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1-64 characters of a-z, 0-9, ".", "_" or "-", starting with a letter or digit.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// 1-64 printable ASCII characters without spaces, or empty.
+	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	// desktop, webapp, tui or mobile. Another kind is kept off the label rather than refused.
+	Kind          string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Client) Reset() {
+	*x = Client{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Client) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Client) ProtoMessage() {}
+
+func (x *Client) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Client.ProtoReflect.Descriptor instead.
+func (*Client) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Client) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Client) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *Client) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+// The user's own computer that a desktop client on another machine offers for execution. Mode off withdraws it and carries only
+// device_id.
+type Device struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable per-install ID of 8-64 characters of A-Z, a-z, 0-9, "_" or "-".
+	DeviceId string `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// ask, always or off.
+	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	// windows, macos or linux.
+	Os string `protobuf:"bytes,3,opt,name=os,proto3" json:"os,omitempty"`
+	// Human-readable OS name and version.
+	OsVersion string `protobuf:"bytes,4,opt,name=os_version,json=osVersion,proto3" json:"os_version,omitempty"`
+	Arch      string `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`
+	Hostname  string `protobuf:"bytes,6,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	Username  string `protobuf:"bytes,7,opt,name=username,proto3" json:"username,omitempty"`
+	// Native home folder.
+	Home string `protobuf:"bytes,8,opt,name=home,proto3" json:"home,omitempty"`
+	// The shell device commands run with.
+	Shell string `protobuf:"bytes,9,opt,name=shell,proto3" json:"shell,omitempty"`
+	// False when no POSIX shell was found on the device.
+	ShellAvailable bool `protobuf:"varint,10,opt,name=shell_available,json=shellAvailable,proto3" json:"shell_available,omitempty"`
+	// Default working folder and temporary folder, in the form the device shell understands.
+	Cwd     string `protobuf:"bytes,11,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	TempDir string `protobuf:"bytes,12,opt,name=temp_dir,json=tempDir,proto3" json:"temp_dir,omitempty"`
+	// The device can drive its own desktop apps.
+	ComputerUse   bool   `protobuf:"varint,13,opt,name=computer_use,json=computerUse,proto3" json:"computer_use,omitempty"`
+	AppVersion    string `protobuf:"bytes,14,opt,name=app_version,json=appVersion,proto3" json:"app_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Device) Reset() {
+	*x = Device{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Device) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Device) ProtoMessage() {}
+
+func (x *Device) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Device.ProtoReflect.Descriptor instead.
+func (*Device) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Device) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *Device) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *Device) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *Device) GetOsVersion() string {
+	if x != nil {
+		return x.OsVersion
+	}
+	return ""
+}
+
+func (x *Device) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *Device) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *Device) GetUsername() string {
+	if x != nil {
+		return x.Username
+	}
+	return ""
+}
+
+func (x *Device) GetHome() string {
+	if x != nil {
+		return x.Home
+	}
+	return ""
+}
+
+func (x *Device) GetShell() string {
+	if x != nil {
+		return x.Shell
+	}
+	return ""
+}
+
+func (x *Device) GetShellAvailable() bool {
+	if x != nil {
+		return x.ShellAvailable
+	}
+	return false
+}
+
+func (x *Device) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *Device) GetTempDir() string {
+	if x != nil {
+		return x.TempDir
+	}
+	return ""
+}
+
+func (x *Device) GetComputerUse() bool {
+	if x != nil {
+		return x.ComputerUse
+	}
+	return false
+}
+
+func (x *Device) GetAppVersion() string {
+	if x != nil {
+		return x.AppVersion
+	}
+	return ""
+}
+
+type DeclareRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The client answers server-to-client requests such as approvals and questions. Absent keeps the last declaration.
+	ServerRequests *bool `protobuf:"varint,1,opt,name=server_requests,json=serverRequests,proto3,oneof" json:"server_requests,omitempty"`
+	// The client is the desktop app on this machine. It counts only on a connection that redeemed a ticket minted over this machine's
+	// private control channel.
+	DesktopLocal *bool `protobuf:"varint,2,opt,name=desktop_local,json=desktopLocal,proto3,oneof" json:"desktop_local,omitempty"`
+	// Which client this window is, kept for the window's life. A malformed client refuses the whole call before anything applies.
+	Client *Client `protobuf:"bytes,3,opt,name=client,proto3,oneof" json:"client,omitempty"`
+	// The user's computer this window can act on. Absent keeps the last declaration; mode off withdraws it.
+	Device        *Device `protobuf:"bytes,4,opt,name=device,proto3,oneof" json:"device,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeclareRequest) Reset() {
+	*x = DeclareRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeclareRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeclareRequest) ProtoMessage() {}
+
+func (x *DeclareRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeclareRequest.ProtoReflect.Descriptor instead.
+func (*DeclareRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *DeclareRequest) GetServerRequests() bool {
+	if x != nil && x.ServerRequests != nil {
+		return *x.ServerRequests
+	}
+	return false
+}
+
+func (x *DeclareRequest) GetDesktopLocal() bool {
+	if x != nil && x.DesktopLocal != nil {
+		return *x.DesktopLocal
+	}
+	return false
+}
+
+func (x *DeclareRequest) GetClient() *Client {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *DeclareRequest) GetDevice() *Device {
+	if x != nil {
+		return x.Device
+	}
+	return nil
+}
+
+type DeclareResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Server-to-client request kinds this server may send, sorted.
+	Requests []string `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	// Named features this server enforces or accepts, sorted.
+	Features []string `protobuf:"bytes,2,rep,name=features,proto3" json:"features,omitempty"`
+	// This server keeps Activity reports for the calling window.
+	ClientActivity bool `protobuf:"varint,3,opt,name=client_activity,json=clientActivity,proto3" json:"client_activity,omitempty"`
+	// The desktop_local declaration counted for this window.
+	DesktopLocal  bool `protobuf:"varint,4,opt,name=desktop_local,json=desktopLocal,proto3" json:"desktop_local,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeclareResponse) Reset() {
+	*x = DeclareResponse{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeclareResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeclareResponse) ProtoMessage() {}
+
+func (x *DeclareResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeclareResponse.ProtoReflect.Descriptor instead.
+func (*DeclareResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *DeclareResponse) GetRequests() []string {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+func (x *DeclareResponse) GetFeatures() []string {
+	if x != nil {
+		return x.Features
+	}
+	return nil
+}
+
+func (x *DeclareResponse) GetClientActivity() bool {
+	if x != nil {
+		return x.ClientActivity
+	}
+	return false
+}
+
+func (x *DeclareResponse) GetDesktopLocal() bool {
+	if x != nil {
+		return x.DesktopLocal
+	}
+	return false
+}
+
+type HelloRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The client's declaration, applied exactly as Declare applies it.
+	Declare *DeclareRequest `protobuf:"bytes,1,opt,name=declare,proto3" json:"declare,omitempty"`
+	// Session ID to the last event sequence this client observed. At most 256 entries.
+	Watermarks map[string]int64 `protobuf:"bytes,2,rep,name=watermarks,proto3" json:"watermarks,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Session ID to that session's own epoch when the client holds one. At most 256 entries.
+	Epochs map[string]string `protobuf:"bytes,3,rep,name=epochs,proto3" json:"epochs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Session ID to the owning profile when the session belongs to another profile than the window's. At most 256 entries.
+	Profiles      map[string]string `protobuf:"bytes,4,rep,name=profiles,proto3" json:"profiles,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HelloRequest) Reset() {
+	*x = HelloRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HelloRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HelloRequest) ProtoMessage() {}
+
+func (x *HelloRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HelloRequest.ProtoReflect.Descriptor instead.
+func (*HelloRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *HelloRequest) GetDeclare() *DeclareRequest {
+	if x != nil {
+		return x.Declare
+	}
+	return nil
+}
+
+func (x *HelloRequest) GetWatermarks() map[string]int64 {
+	if x != nil {
+		return x.Watermarks
+	}
+	return nil
+}
+
+func (x *HelloRequest) GetEpochs() map[string]string {
+	if x != nil {
+		return x.Epochs
+	}
+	return nil
+}
+
+func (x *HelloRequest) GetProfiles() map[string]string {
+	if x != nil {
+		return x.Profiles
+	}
+	return nil
+}
+
+type HelloResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The answer Declare gives for the same declaration.
+	Declared     *DeclareResponse      `protobuf:"bytes,1,opt,name=declared,proto3" json:"declared,omitempty"`
+	Capabilities *CapabilitiesResponse `protobuf:"bytes,2,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Health       *HealthResponse       `protobuf:"bytes,3,opt,name=health,proto3" json:"health,omitempty"`
+	// Canonical state contributed by the server's services, one typed part per contributor.
+	Parts []*anypb.Any `protobuf:"bytes,4,rep,name=parts,proto3" json:"parts,omitempty"`
+	// Contributors that could not answer. One refusal never costs the other parts their answer.
+	Refused       []*Refusal `protobuf:"bytes,5,rep,name=refused,proto3" json:"refused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HelloResponse) Reset() {
+	*x = HelloResponse{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HelloResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HelloResponse) ProtoMessage() {}
+
+func (x *HelloResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HelloResponse.ProtoReflect.Descriptor instead.
+func (*HelloResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *HelloResponse) GetDeclared() *DeclareResponse {
+	if x != nil {
+		return x.Declared
+	}
+	return nil
+}
+
+func (x *HelloResponse) GetCapabilities() *CapabilitiesResponse {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *HelloResponse) GetHealth() *HealthResponse {
+	if x != nil {
+		return x.Health
+	}
+	return nil
+}
+
+func (x *HelloResponse) GetParts() []*anypb.Any {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *HelloResponse) GetRefused() []*Refusal {
+	if x != nil {
+		return x.Refused
+	}
+	return nil
+}
+
+// A hello contributor that could not answer.
+type Refusal struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Contributor name.
+	Part string `protobuf:"bytes,1,opt,name=part,proto3" json:"part,omitempty"`
+	// Sentence explaining the failure.
+	Why           string `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Refusal) Reset() {
+	*x = Refusal{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Refusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Refusal) ProtoMessage() {}
+
+func (x *Refusal) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Refusal.ProtoReflect.Descriptor instead.
+func (*Refusal) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *Refusal) GetPart() string {
+	if x != nil {
+		return x.Part
+	}
+	return ""
+}
+
+func (x *Refusal) GetWhy() string {
+	if x != nil {
+		return x.Why
+	}
+	return ""
+}
+
+type ActivityRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every session this client shows right now: the window's whole statement. At most 16 IDs of at most 256 characters each.
+	Sessions []string `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// Seconds since the user's last input, by the client's clock source.
+	IdleSeconds float64 `protobuf:"fixed64,2,opt,name=idle_seconds,json=idleSeconds,proto3" json:"idle_seconds,omitempty"`
+	// system for the OS idle clock, page for input inside the client window only.
+	Basis string `protobuf:"bytes,3,opt,name=basis,proto3" json:"basis,omitempty"`
+	// The client can get the user's attention for these sessions itself. Absent means true.
+	CanAlert *bool `protobuf:"varint,4,opt,name=can_alert,json=canAlert,proto3,oneof" json:"can_alert,omitempty"`
+	// The user is gone now (screen locked, machine suspending). It clears the window's reports.
+	Away          bool `protobuf:"varint,5,opt,name=away,proto3" json:"away,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivityRequest) Reset() {
+	*x = ActivityRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivityRequest) ProtoMessage() {}
+
+func (x *ActivityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivityRequest.ProtoReflect.Descriptor instead.
+func (*ActivityRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ActivityRequest) GetSessions() []string {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *ActivityRequest) GetIdleSeconds() float64 {
+	if x != nil {
+		return x.IdleSeconds
+	}
+	return 0
+}
+
+func (x *ActivityRequest) GetBasis() string {
+	if x != nil {
+		return x.Basis
+	}
+	return ""
+}
+
+func (x *ActivityRequest) GetCanAlert() bool {
+	if x != nil && x.CanAlert != nil {
+		return *x.CanAlert
+	}
+	return false
+}
+
+func (x *ActivityRequest) GetAway() bool {
+	if x != nil {
+		return x.Away
+	}
+	return false
+}
+
+type ActivityResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivityResponse) Reset() {
+	*x = ActivityResponse{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivityResponse) ProtoMessage() {}
+
+func (x *ActivityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivityResponse.ProtoReflect.Descriptor instead.
+func (*ActivityResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{17}
+}
+
+type ViewersRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile owning the session; empty uses the window's profile.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	SessionId     string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewersRequest) Reset() {
+	*x = ViewersRequest{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewersRequest) ProtoMessage() {}
+
+func (x *ViewersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewersRequest.ProtoReflect.Descriptor instead.
+func (*ViewersRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ViewersRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ViewersRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type ViewersResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per window showing the session right now.
+	Viewers       []*Viewer `protobuf:"bytes,1,rep,name=viewers,proto3" json:"viewers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ViewersResponse) Reset() {
+	*x = ViewersResponse{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ViewersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ViewersResponse) ProtoMessage() {}
+
+func (x *ViewersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ViewersResponse.ProtoReflect.Descriptor instead.
+func (*ViewersResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ViewersResponse) GetViewers() []*Viewer {
+	if x != nil {
+		return x.Viewers
+	}
+	return nil
+}
+
+// A window showing a session.
+type Viewer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client name and kind the window declared, empty when it declared none.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Seconds since the user's last input there, absent when none was seen for this session.
+	IdleSeconds *float64 `protobuf:"fixed64,3,opt,name=idle_seconds,json=idleSeconds,proto3,oneof" json:"idle_seconds,omitempty"`
+	// input for input this server saw, system or page for a client report, empty when none was seen.
+	Basis string `protobuf:"bytes,4,opt,name=basis,proto3" json:"basis,omitempty"`
+	// Whether that client can get the user's attention itself, absent while no report of that window counts for this session.
+	CanAlert      *bool `protobuf:"varint,5,opt,name=can_alert,json=canAlert,proto3,oneof" json:"can_alert,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Viewer) Reset() {
+	*x = Viewer{}
+	mi := &file_icebath_server_v1_server_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Viewer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Viewer) ProtoMessage() {}
+
+func (x *Viewer) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_server_v1_server_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Viewer.ProtoReflect.Descriptor instead.
+func (*Viewer) Descriptor() ([]byte, []int) {
+	return file_icebath_server_v1_server_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *Viewer) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Viewer) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Viewer) GetIdleSeconds() float64 {
+	if x != nil && x.IdleSeconds != nil {
+		return *x.IdleSeconds
+	}
+	return 0
+}
+
+func (x *Viewer) GetBasis() string {
+	if x != nil {
+		return x.Basis
+	}
+	return ""
+}
+
+func (x *Viewer) GetCanAlert() bool {
+	if x != nil && x.CanAlert != nil {
+		return *x.CanAlert
+	}
+	return false
+}
+
 var File_icebath_server_v1_server_proto protoreflect.FileDescriptor
 
 const file_icebath_server_v1_server_proto_rawDesc = "" +
 	"\n" +
-	"\x1eicebath/server/v1/server.proto\x12\x11icebath.server.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x0f\n" +
+	"\x1eicebath/server/v1/server.proto\x12\x11icebath.server.v1\x1a\x19google/protobuf/any.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x10\n" +
+	"\x0eHostingRequest\"n\n" +
+	"\fHostingEvent\x12\x16\n" +
+	"\x06window\x18\x01 \x01(\bR\x06window\x12\x10\n" +
+	"\x03pid\x18\x02 \x01(\x03R\x03pid\x12\x18\n" +
+	"\aleaving\x18\x03 \x01(\bR\aleaving\x12\x1a\n" +
+	"\breplaced\x18\x04 \x01(\bR\breplaced\"\x0f\n" +
 	"\rHealthRequest\"\xa8\x01\n" +
 	"\x0eHealthResponse\x12\x12\n" +
 	"\x04well\x18\x01 \x01(\bR\x04well\x12\x18\n" +
@@ -206,9 +1379,110 @@ const file_icebath_server_v1_server_proto_rawDesc = "" +
 	"\aProblem\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x10\n" +
-	"\x03why\x18\x03 \x01(\tR\x03why2^\n" +
+	"\x03why\x18\x03 \x01(\tR\x03why\"\r\n" +
+	"\vPingRequest\"\"\n" +
+	"\fPingResponse\x12\x12\n" +
+	"\x04pong\x18\x01 \x01(\bR\x04pong\"\x15\n" +
+	"\x13CapabilitiesRequest\"\xa4\x01\n" +
+	"\x14CapabilitiesResponse\x12\x1a\n" +
+	"\bfeatures\x18\x01 \x03(\tR\bfeatures\x12+\n" +
+	"\x11resumed_handshake\x18\x02 \x01(\bR\x10resumedHandshake\x12\x1a\n" +
+	"\brequests\x18\x03 \x03(\tR\brequests\x12'\n" +
+	"\x0fclient_activity\x18\x04 \x01(\bR\x0eclientActivity\"J\n" +
+	"\x06Client\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\"\xf8\x02\n" +
+	"\x06Device\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x0e\n" +
+	"\x02os\x18\x03 \x01(\tR\x02os\x12\x1d\n" +
+	"\n" +
+	"os_version\x18\x04 \x01(\tR\tosVersion\x12\x12\n" +
+	"\x04arch\x18\x05 \x01(\tR\x04arch\x12\x1a\n" +
+	"\bhostname\x18\x06 \x01(\tR\bhostname\x12\x1a\n" +
+	"\busername\x18\a \x01(\tR\busername\x12\x12\n" +
+	"\x04home\x18\b \x01(\tR\x04home\x12\x14\n" +
+	"\x05shell\x18\t \x01(\tR\x05shell\x12'\n" +
+	"\x0fshell_available\x18\n" +
+	" \x01(\bR\x0eshellAvailable\x12\x10\n" +
+	"\x03cwd\x18\v \x01(\tR\x03cwd\x12\x19\n" +
+	"\btemp_dir\x18\f \x01(\tR\atempDir\x12!\n" +
+	"\fcomputer_use\x18\r \x01(\bR\vcomputerUse\x12\x1f\n" +
+	"\vapp_version\x18\x0e \x01(\tR\n" +
+	"appVersion\"\x94\x02\n" +
+	"\x0eDeclareRequest\x12,\n" +
+	"\x0fserver_requests\x18\x01 \x01(\bH\x00R\x0eserverRequests\x88\x01\x01\x12(\n" +
+	"\rdesktop_local\x18\x02 \x01(\bH\x01R\fdesktopLocal\x88\x01\x01\x126\n" +
+	"\x06client\x18\x03 \x01(\v2\x19.icebath.server.v1.ClientH\x02R\x06client\x88\x01\x01\x126\n" +
+	"\x06device\x18\x04 \x01(\v2\x19.icebath.server.v1.DeviceH\x03R\x06device\x88\x01\x01B\x12\n" +
+	"\x10_server_requestsB\x10\n" +
+	"\x0e_desktop_localB\t\n" +
+	"\a_clientB\t\n" +
+	"\a_device\"\x97\x01\n" +
+	"\x0fDeclareResponse\x12\x1a\n" +
+	"\brequests\x18\x01 \x03(\tR\brequests\x12\x1a\n" +
+	"\bfeatures\x18\x02 \x03(\tR\bfeatures\x12'\n" +
+	"\x0fclient_activity\x18\x03 \x01(\bR\x0eclientActivity\x12#\n" +
+	"\rdesktop_local\x18\x04 \x01(\bR\fdesktopLocal\"\xe3\x03\n" +
+	"\fHelloRequest\x12;\n" +
+	"\adeclare\x18\x01 \x01(\v2!.icebath.server.v1.DeclareRequestR\adeclare\x12O\n" +
+	"\n" +
+	"watermarks\x18\x02 \x03(\v2/.icebath.server.v1.HelloRequest.WatermarksEntryR\n" +
+	"watermarks\x12C\n" +
+	"\x06epochs\x18\x03 \x03(\v2+.icebath.server.v1.HelloRequest.EpochsEntryR\x06epochs\x12I\n" +
+	"\bprofiles\x18\x04 \x03(\v2-.icebath.server.v1.HelloRequest.ProfilesEntryR\bprofiles\x1a=\n" +
+	"\x0fWatermarksEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\x1a9\n" +
+	"\vEpochsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
+	"\rProfilesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xb9\x02\n" +
+	"\rHelloResponse\x12>\n" +
+	"\bdeclared\x18\x01 \x01(\v2\".icebath.server.v1.DeclareResponseR\bdeclared\x12K\n" +
+	"\fcapabilities\x18\x02 \x01(\v2'.icebath.server.v1.CapabilitiesResponseR\fcapabilities\x129\n" +
+	"\x06health\x18\x03 \x01(\v2!.icebath.server.v1.HealthResponseR\x06health\x12*\n" +
+	"\x05parts\x18\x04 \x03(\v2\x14.google.protobuf.AnyR\x05parts\x124\n" +
+	"\arefused\x18\x05 \x03(\v2\x1a.icebath.server.v1.RefusalR\arefused\"/\n" +
+	"\aRefusal\x12\x12\n" +
+	"\x04part\x18\x01 \x01(\tR\x04part\x12\x10\n" +
+	"\x03why\x18\x02 \x01(\tR\x03why\"\xaa\x01\n" +
+	"\x0fActivityRequest\x12\x1a\n" +
+	"\bsessions\x18\x01 \x03(\tR\bsessions\x12!\n" +
+	"\fidle_seconds\x18\x02 \x01(\x01R\vidleSeconds\x12\x14\n" +
+	"\x05basis\x18\x03 \x01(\tR\x05basis\x12 \n" +
+	"\tcan_alert\x18\x04 \x01(\bH\x00R\bcanAlert\x88\x01\x01\x12\x12\n" +
+	"\x04away\x18\x05 \x01(\bR\x04awayB\f\n" +
+	"\n" +
+	"_can_alert\"\x12\n" +
+	"\x10ActivityResponse\"I\n" +
+	"\x0eViewersRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"F\n" +
+	"\x0fViewersResponse\x123\n" +
+	"\aviewers\x18\x01 \x03(\v2\x19.icebath.server.v1.ViewerR\aviewers\"\xaf\x01\n" +
+	"\x06Viewer\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12&\n" +
+	"\fidle_seconds\x18\x03 \x01(\x01H\x00R\vidleSeconds\x88\x01\x01\x12\x14\n" +
+	"\x05basis\x18\x04 \x01(\tR\x05basis\x12 \n" +
+	"\tcan_alert\x18\x05 \x01(\bH\x01R\bcanAlert\x88\x01\x01B\x0f\n" +
+	"\r_idle_secondsB\f\n" +
+	"\n" +
+	"_can_alert2\x9e\x05\n" +
 	"\rServerService\x12M\n" +
-	"\x06Health\x12 .icebath.server.v1.HealthRequest\x1a!.icebath.server.v1.HealthResponseB\xce\x01\n" +
+	"\x06Health\x12 .icebath.server.v1.HealthRequest\x1a!.icebath.server.v1.HealthResponse\x12G\n" +
+	"\x04Ping\x12\x1e.icebath.server.v1.PingRequest\x1a\x1f.icebath.server.v1.PingResponse\x12_\n" +
+	"\fCapabilities\x12&.icebath.server.v1.CapabilitiesRequest\x1a'.icebath.server.v1.CapabilitiesResponse\x12P\n" +
+	"\aDeclare\x12!.icebath.server.v1.DeclareRequest\x1a\".icebath.server.v1.DeclareResponse\x12J\n" +
+	"\x05Hello\x12\x1f.icebath.server.v1.HelloRequest\x1a .icebath.server.v1.HelloResponse\x12S\n" +
+	"\bActivity\x12\".icebath.server.v1.ActivityRequest\x1a#.icebath.server.v1.ActivityResponse\x12P\n" +
+	"\aViewers\x12!.icebath.server.v1.ViewersRequest\x1a\".icebath.server.v1.ViewersResponse\x12O\n" +
+	"\aHosting\x12!.icebath.server.v1.HostingRequest\x1a\x1f.icebath.server.v1.HostingEvent0\x01B\xce\x01\n" +
 	"\x15com.icebath.server.v1B\vServerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1;serverv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Server.V1\xca\x02\x11Icebath\\Server\\V1\xe2\x02\x1dIcebath\\Server\\V1\\GPBMetadata\xea\x02\x13Icebath::Server::V1b\x06proto3"
 
 var (
@@ -223,23 +1497,71 @@ func file_icebath_server_v1_server_proto_rawDescGZIP() []byte {
 	return file_icebath_server_v1_server_proto_rawDescData
 }
 
-var file_icebath_server_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_icebath_server_v1_server_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_icebath_server_v1_server_proto_goTypes = []any{
-	(*HealthRequest)(nil),         // 0: icebath.server.v1.HealthRequest
-	(*HealthResponse)(nil),        // 1: icebath.server.v1.HealthResponse
-	(*Problem)(nil),               // 2: icebath.server.v1.Problem
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
+	(*HostingRequest)(nil),        // 0: icebath.server.v1.HostingRequest
+	(*HostingEvent)(nil),          // 1: icebath.server.v1.HostingEvent
+	(*HealthRequest)(nil),         // 2: icebath.server.v1.HealthRequest
+	(*HealthResponse)(nil),        // 3: icebath.server.v1.HealthResponse
+	(*Problem)(nil),               // 4: icebath.server.v1.Problem
+	(*PingRequest)(nil),           // 5: icebath.server.v1.PingRequest
+	(*PingResponse)(nil),          // 6: icebath.server.v1.PingResponse
+	(*CapabilitiesRequest)(nil),   // 7: icebath.server.v1.CapabilitiesRequest
+	(*CapabilitiesResponse)(nil),  // 8: icebath.server.v1.CapabilitiesResponse
+	(*Client)(nil),                // 9: icebath.server.v1.Client
+	(*Device)(nil),                // 10: icebath.server.v1.Device
+	(*DeclareRequest)(nil),        // 11: icebath.server.v1.DeclareRequest
+	(*DeclareResponse)(nil),       // 12: icebath.server.v1.DeclareResponse
+	(*HelloRequest)(nil),          // 13: icebath.server.v1.HelloRequest
+	(*HelloResponse)(nil),         // 14: icebath.server.v1.HelloResponse
+	(*Refusal)(nil),               // 15: icebath.server.v1.Refusal
+	(*ActivityRequest)(nil),       // 16: icebath.server.v1.ActivityRequest
+	(*ActivityResponse)(nil),      // 17: icebath.server.v1.ActivityResponse
+	(*ViewersRequest)(nil),        // 18: icebath.server.v1.ViewersRequest
+	(*ViewersResponse)(nil),       // 19: icebath.server.v1.ViewersResponse
+	(*Viewer)(nil),                // 20: icebath.server.v1.Viewer
+	nil,                           // 21: icebath.server.v1.HelloRequest.WatermarksEntry
+	nil,                           // 22: icebath.server.v1.HelloRequest.EpochsEntry
+	nil,                           // 23: icebath.server.v1.HelloRequest.ProfilesEntry
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
+	(*anypb.Any)(nil),             // 25: google.protobuf.Any
 }
 var file_icebath_server_v1_server_proto_depIdxs = []int32{
-	3, // 0: icebath.server.v1.HealthResponse.since:type_name -> google.protobuf.Timestamp
-	2, // 1: icebath.server.v1.HealthResponse.problems:type_name -> icebath.server.v1.Problem
-	0, // 2: icebath.server.v1.ServerService.Health:input_type -> icebath.server.v1.HealthRequest
-	1, // 3: icebath.server.v1.ServerService.Health:output_type -> icebath.server.v1.HealthResponse
-	3, // [3:4] is the sub-list for method output_type
-	2, // [2:3] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	24, // 0: icebath.server.v1.HealthResponse.since:type_name -> google.protobuf.Timestamp
+	4,  // 1: icebath.server.v1.HealthResponse.problems:type_name -> icebath.server.v1.Problem
+	9,  // 2: icebath.server.v1.DeclareRequest.client:type_name -> icebath.server.v1.Client
+	10, // 3: icebath.server.v1.DeclareRequest.device:type_name -> icebath.server.v1.Device
+	11, // 4: icebath.server.v1.HelloRequest.declare:type_name -> icebath.server.v1.DeclareRequest
+	21, // 5: icebath.server.v1.HelloRequest.watermarks:type_name -> icebath.server.v1.HelloRequest.WatermarksEntry
+	22, // 6: icebath.server.v1.HelloRequest.epochs:type_name -> icebath.server.v1.HelloRequest.EpochsEntry
+	23, // 7: icebath.server.v1.HelloRequest.profiles:type_name -> icebath.server.v1.HelloRequest.ProfilesEntry
+	12, // 8: icebath.server.v1.HelloResponse.declared:type_name -> icebath.server.v1.DeclareResponse
+	8,  // 9: icebath.server.v1.HelloResponse.capabilities:type_name -> icebath.server.v1.CapabilitiesResponse
+	3,  // 10: icebath.server.v1.HelloResponse.health:type_name -> icebath.server.v1.HealthResponse
+	25, // 11: icebath.server.v1.HelloResponse.parts:type_name -> google.protobuf.Any
+	15, // 12: icebath.server.v1.HelloResponse.refused:type_name -> icebath.server.v1.Refusal
+	20, // 13: icebath.server.v1.ViewersResponse.viewers:type_name -> icebath.server.v1.Viewer
+	2,  // 14: icebath.server.v1.ServerService.Health:input_type -> icebath.server.v1.HealthRequest
+	5,  // 15: icebath.server.v1.ServerService.Ping:input_type -> icebath.server.v1.PingRequest
+	7,  // 16: icebath.server.v1.ServerService.Capabilities:input_type -> icebath.server.v1.CapabilitiesRequest
+	11, // 17: icebath.server.v1.ServerService.Declare:input_type -> icebath.server.v1.DeclareRequest
+	13, // 18: icebath.server.v1.ServerService.Hello:input_type -> icebath.server.v1.HelloRequest
+	16, // 19: icebath.server.v1.ServerService.Activity:input_type -> icebath.server.v1.ActivityRequest
+	18, // 20: icebath.server.v1.ServerService.Viewers:input_type -> icebath.server.v1.ViewersRequest
+	0,  // 21: icebath.server.v1.ServerService.Hosting:input_type -> icebath.server.v1.HostingRequest
+	3,  // 22: icebath.server.v1.ServerService.Health:output_type -> icebath.server.v1.HealthResponse
+	6,  // 23: icebath.server.v1.ServerService.Ping:output_type -> icebath.server.v1.PingResponse
+	8,  // 24: icebath.server.v1.ServerService.Capabilities:output_type -> icebath.server.v1.CapabilitiesResponse
+	12, // 25: icebath.server.v1.ServerService.Declare:output_type -> icebath.server.v1.DeclareResponse
+	14, // 26: icebath.server.v1.ServerService.Hello:output_type -> icebath.server.v1.HelloResponse
+	17, // 27: icebath.server.v1.ServerService.Activity:output_type -> icebath.server.v1.ActivityResponse
+	19, // 28: icebath.server.v1.ServerService.Viewers:output_type -> icebath.server.v1.ViewersResponse
+	1,  // 29: icebath.server.v1.ServerService.Hosting:output_type -> icebath.server.v1.HostingEvent
+	22, // [22:30] is the sub-list for method output_type
+	14, // [14:22] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_icebath_server_v1_server_proto_init() }
@@ -247,13 +1569,16 @@ func file_icebath_server_v1_server_proto_init() {
 	if File_icebath_server_v1_server_proto != nil {
 		return
 	}
+	file_icebath_server_v1_server_proto_msgTypes[11].OneofWrappers = []any{}
+	file_icebath_server_v1_server_proto_msgTypes[16].OneofWrappers = []any{}
+	file_icebath_server_v1_server_proto_msgTypes[20].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_server_v1_server_proto_rawDesc), len(file_icebath_server_v1_server_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

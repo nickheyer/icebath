@@ -59,8 +59,11 @@ type Report struct {
 	Wsl               bool     `json:"wsl_chain,omitempty"`
 	WslNote           string   `json:"wsl_note,omitempty"`
 	Detached          bool     `json:"detached,omitempty"`
-	Note              string   `json:"note,omitempty"`
-	TimeoutNote       string   `json:"timeout_note,omitempty"`
+	// Listed because it belongs to the caller's conversation (a subagent's or the delegating agent's process), not its own session.
+	SessionScoped bool   `json:"session_scoped,omitempty"`
+	Closed        string `json:"closed,omitempty"`
+	Note          string `json:"note,omitempty"`
+	TimeoutNote   string `json:"timeout_note,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -97,27 +100,85 @@ func uptime(j *Job) *int {
 	return ptr(int(time.Since(j.StartedAt).Seconds()))
 }
 
-// Poll returns the current status and recent output preview for job id.
+// Poll returns the current status and recent output preview for job id. It is read-only: seeing the exit does not count as reading the
+// result, so the completion notice still goes out.
 func (r *Jobs) Poll(cfg *config.Config, session, id string) *Report {
+	return r.poll(cfg, session, id, false)
+}
+
+// Handled polls job id like Poll and, once the job has exited, records that its result was handled, so its completion notice does not
+// start another turn.
+func (r *Jobs) Handled(cfg *config.Config, session, id string) *Report {
+	return r.poll(cfg, session, id, true)
+}
+
+func (r *Jobs) poll(cfg *config.Config, session, id string, acknowledge bool) *Report {
 	j := r.Get(cfg, session, id)
 	if j == nil || r.uncollectedGone(j) {
 		return notFound(id)
 	}
 	r.reconcile(j, true)
+	// Read the preview under the lock the reader appends and exits under, so the finalizing check describes the output returned.
 	j.mu.Lock()
 	preview := j.tailNoted(1000)
-	exited := j.exited
+	exited, finalizing := j.exited, j.finalizing()
 	report := j.headLocked()
 	if exited {
 		j.exitLocked(report)
 	}
+	if len(j.patterns) > 0 && !j.watchOff {
+		report.WatchPatterns, report.WatchHit = slices.Clone(j.patterns), ptr(j.watchHits > 0)
+	}
 	j.mu.Unlock()
+	// A preview taken before the reader's final drain is partial and never stands for the completion.
+	if exited && !finalizing {
+		r.observe(j.ID)
+		if acknowledge {
+			r.consume(j.ID)
+		}
+	}
 	report.Pid, report.Uptime, report.OutputPreview = j.Pid, uptime(j), &preview
-	if j.Detached {
+	if j.Detached && j.outputLog == "" {
 		report.Detached = true
 		report.Note = "Process recovered after restart; prior output history is unavailable"
 	}
 	return report
+}
+
+// Waiting reports whether a goal parked on job id should stay parked: the job still runs and, when it watches for patterns, none has
+// matched yet, since a long-lived watcher releases the goal on its trigger rather than on its exit. An unknown, exited or already
+// triggered job is not waited on, so a stale wait never wedges the goal.
+func (r *Jobs) Waiting(cfg *config.Config, session, id string) bool {
+	j := r.Get(cfg, session, id)
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return !j.exited && !(len(j.patterns) > 0 && !j.watchOff && j.watchHits > 0)
+}
+
+// Unread returns the finished jobs of session with completion notices whose result nobody read: no wait, log, kill or acknowledged poll,
+// and no poll that saw the exit. A subagent's process notices never reach its parent, so the parent learns of these from its result.
+func (r *Jobs) Unread(session string) []View {
+	r.mu.Lock()
+	var jobs []*Job
+	for _, j := range ordered(r.finished, func(j *Job) int64 { return j.finSeq }) {
+		if j.Session == session {
+			jobs = append(jobs, j)
+		}
+	}
+	r.mu.Unlock()
+	var views []View
+	for _, j := range jobs {
+		j.mu.Lock()
+		unread := j.notify && j.code != nil
+		j.mu.Unlock()
+		if unread && !r.read(j.ID) {
+			views = append(views, r.view(j))
+		}
+	}
+	return views
 }
 
 // Log returns lines of job output (trailing limit lines when offset is nil, or limit lines from offset).
@@ -175,8 +236,8 @@ func slice(start, stop, n int) (int, int) {
 	return a, max(a, b)
 }
 
-// Wait blocks until the job exits, the timeout expires, ctx is canceled, or yield returns true.
-func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string, timeout *int, yield func() bool) *Report {
+// Wait blocks until the job exits, the timeout expires, ctx is canceled, or interrupted reports a new user message.
+func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string, timeout *int, interrupted func() bool) *Report {
 	limit := cfg.GetDuration(terminalconfig.Timeout)
 	if timeout != nil && *timeout <= 0 {
 		return &Report{Status: "error", Error: fmt.Sprintf("timeout must be positive (got %d)", *timeout)}
@@ -212,7 +273,7 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 			r.consume(j.ID)
 		case ctx.Err() != nil:
 			report = &Report{Status: "interrupted", Command: j.Command, Output: &tail, Note: "Wait interrupted by a new user message"}
-		case yield != nil && yield():
+		case interrupted != nil && interrupted():
 			report = &Report{Status: "interrupted", Command: j.Command, Output: &tail, ProcessRunning: true,
 				Note: "Wait released by a new user message. The process is still running and you will be notified on exit. Respond to the " +
 					"user now."}
@@ -241,11 +302,17 @@ func (r *Jobs) Wait(ctx context.Context, cfg *config.Config, session, id string,
 
 // Kill terminates job id and its process tree, returning captured output.
 func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source string, consume bool) *Report {
-	source = cmp.Or(source, "process.kill")
 	j := r.Get(cfg, session, id)
 	if j == nil {
 		return notFound(id)
 	}
+	return r.kill(j, id, source, consume)
+}
+
+// kill terminates j and its process tree. Sweeps call it on the jobs they hold, which a lookup by ID could no longer find once the
+// profile's hosted setting changed.
+func (r *Jobs) kill(j *Job, id, source string, consume bool) *Report {
+	source = cmp.Or(source, "process.kill")
 	if j.Exited() {
 		stopped := r.stopScope(j)
 		j.mu.Lock()
@@ -289,11 +356,14 @@ func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source
 		r.consume(j.ID)
 	}
 	j.exited, j.code, j.reason, j.source = true, ptr(-15), "killed", source
+	j.stirLocked()
 	report := &Report{Status: "killed", SessionID: j.ID, CompletionReason: j.reason, TerminationSource: j.source, Output: &output, OutputCut: cut}
 	j.mu.Unlock()
 	// Moving to finished updates the checkpoint without this job.
 	if !r.moveToFinished(j, false) {
+		r.mu.Lock()
 		r.saveReceipt(j)
+		r.mu.Unlock()
 	}
 	return report
 }
@@ -306,7 +376,9 @@ func (r *Jobs) signal(j *Job, id string, consume bool) *Report {
 	case j.proc != nil:
 		r.terminate(j.Config, j.proc.Pid(), j.start, false)
 	case j.env != nil && j.Pid != 0:
-		j.env.Execute(context.Background(), fmt.Sprintf("kill %d 2>/dev/null", j.Pid), Exec{Timeout: 5 * time.Second, Raw: true})
+		// The job runs in its own process group (set -m at launch), so the whole group is signalled before the leader alone.
+		j.env.Execute(context.Background(), fmt.Sprintf("kill -- -%d 2>/dev/null || kill %d 2>/dev/null", j.Pid, j.Pid), Exec{Cwd: "/",
+			Timeout: 5 * time.Second, Raw: true})
 	case j.Detached && j.hostPid && j.Pid != 0:
 		if fate(j.Pid, j.start) != "running" {
 			stopped := r.stopScope(j)
@@ -647,15 +719,21 @@ func (r *Jobs) EOF(cfg *config.Config, session, id string) *Report {
 	return r.stdin(j, id, func(p *ptyProc) error { return p.SendEOF() }, func(*HostProc) error { return nil }, &Report{Status: "ok", Message: message})
 }
 
-// List returns reports for running and recently finished jobs (plus saved receipts when receipts is true); empty session lists all.
+// List returns reports for running and recently finished jobs (plus saved receipts when receipts is true) that session may act on: its
+// own, those of its conversation (a subagent's and the delegating agent's, flagged session_scoped) and those of the sessions it continues
+// after compression, so a process it can list is one it can act on. An empty session lists every job of cfg's profile.
 func (r *Jobs) List(cfg *config.Config, session string, receipts bool) []*Report {
+	type entry struct {
+		job         *Job
+		owner, root string
+	}
 	var order []string
-	jobs := map[string]*Job{}
+	jobs := map[string]entry{}
 	add := func(j *Job) {
-		if jobs[j.ID] == nil {
+		if _, seen := jobs[j.ID]; !seen {
 			order = append(order, j.ID)
 		}
-		jobs[j.ID] = j
+		jobs[j.ID] = entry{job: j, owner: j.Session, root: j.root}
 	}
 	if receipts && cfg != nil && session != "" {
 		for _, j := range r.receiptList(cfg, session, "") {
@@ -670,15 +748,21 @@ func (r *Jobs) List(cfg *config.Config, session string, receipts bool) []*Report
 		add(j)
 	}
 	r.mu.Unlock()
+	a := r.accessFor(cfg, session)
 	var out []*Report
 	for _, id := range order {
-		j := r.refresh(jobs[id])
-		if j == nil || r.uncollectedGone(j) || session != "" && j.Session != session {
+		e := jobs[id]
+		if !e.job.visible(cfg) || session != "" && !a.allows(e.owner, e.root) {
+			continue
+		}
+		j := r.refresh(e.job)
+		if j == nil || r.uncollectedGone(j) {
 			continue
 		}
 		r.reconcile(j, false)
 		j.mu.Lock()
 		report := j.headLocked()
+		report.SessionScoped = session != "" && e.owner != session && !a.owns(e.owner)
 		report.Command = j.Command
 		report.Cwd, report.Pid, report.Owner = j.Cwd, j.Pid, j.Session
 		report.StartedAt = j.StartedAt.Local().Format("2006-01-02T15:04:05")
@@ -712,18 +796,74 @@ func ordered(table map[string]*Job, seq func(*Job) int64) []*Job {
 	return out
 }
 
+// TurnStalled is the kill source for the background commands a reply started before it was given up for making no progress. It is a
+// cleanup like the end of a session, so a command started to outlive its session keeps running.
+const TurnStalled = "turn_stalled"
+
 // Kill sources triggered by session cleanup that preserve Persist jobs.
-var lifecycleSources = []string{"session_end"}
+var lifecycleSources = []string{"session_end", TurnStalled}
 
 // KillAll terminates running jobs for session (or all sessions if empty) and returns the count stopped.
 func (r *Jobs) KillAll(ctx context.Context, session, source string, consume bool) int {
 	return r.killWhere(ctx, func(j *Job) bool { return session == "" || j.Session == session }, source, consume)
 }
 
-// KillIn terminates running jobs for profile and session and returns the count stopped.
-func (r *Jobs) KillIn(ctx context.Context, profile, session string) int {
-	return r.killWhere(ctx, func(j *Job) bool { return j.Config != nil && j.Config.Profile() == profile && j.Session == session }, "process.stop",
-		false)
+// KillSince terminates the running jobs that session itself started in cfg's profile at or after since and before until, and returns
+// the count stopped. It is for a reply that was given up: the commands that reply started go with it, and those an earlier or a later
+// reply started stay. Only the session's own jobs count, through the sessions it continues after compression: a subagent that stalls
+// never stops what the agent that delegated to it or another subagent beside it started, and a subagent's own commands end with its
+// session. Their output is taken, so none of them reports into the session afterwards and starts the work again. An empty session
+// owns nothing, so nothing stops.
+func (r *Jobs) KillSince(ctx context.Context, cfg *config.Config, session string, since, until time.Time, source string) int {
+	if session == "" {
+		return 0
+	}
+	a := r.accessFor(cfg, session)
+	a.load()
+	return r.killWhere(ctx, func(j *Job) bool {
+		return j.visible(cfg) && j.Session != "" && (j.Session == session || a.owns(j.Session)) &&
+			!j.StartedAt.Before(since) && j.StartedAt.Before(until)
+	}, source, true)
+}
+
+// familyOf returns the test for the jobs of cfg's profile and hosted sandbox that belong to session: those it started, those of its
+// subagents and of the conversation it runs under, and, when it is the newest session of its compression chain, those of every earlier
+// session of that chain, so a process started before a compression or by a subagent stays the session's. A job that records no owner
+// belongs to no session's family. The chains are read here, so the test reads nothing while r.mu is held.
+func (r *Jobs) familyOf(cfg *config.Config, session string) func(*Job) bool {
+	a := r.accessFor(cfg, session)
+	a.load()
+	return func(j *Job) bool {
+		return j.visible(cfg) && (j.Session != "" || j.root != "") && a.allows(j.Session, j.root)
+	}
+}
+
+// Family returns Views of the jobs that belong to session in cfg's profile (see familyOf), oldest first. An empty session has no family.
+func (r *Jobs) Family(cfg *config.Config, session string) []View {
+	if session == "" {
+		return nil
+	}
+	match := r.familyOf(cfg, session)
+	r.mu.Lock()
+	jobs := append(ordered(r.finished, func(j *Job) int64 { return j.finSeq }), ordered(r.running, func(j *Job) int64 { return j.runSeq })...)
+	jobs = slices.DeleteFunc(jobs, func(j *Job) bool { return !match(j) })
+	r.mu.Unlock()
+	var views []View
+	for _, j := range jobs {
+		if j = r.refresh(j); j != nil {
+			views = append(views, r.view(j))
+		}
+	}
+	return views
+}
+
+// KillFamily terminates the running jobs that belong to session in cfg's profile (see familyOf) and returns the count stopped. An empty
+// session has no family, so nothing stops.
+func (r *Jobs) KillFamily(ctx context.Context, cfg *config.Config, session, source string, consume bool) int {
+	if session == "" {
+		return 0
+	}
+	return r.killWhere(ctx, r.familyOf(cfg, session), source, consume)
 }
 
 // killWhere terminates non-exited (or scope-pending) jobs matching match and returns the count stopped.
@@ -742,7 +882,7 @@ func (r *Jobs) killWhere(ctx context.Context, match func(*Job) bool, source stri
 	r.mu.Unlock()
 	count := 0
 	for _, j := range targets {
-		switch report := r.Kill(ctx, j.Config, j.Session, j.ID, source, consume); report.Status {
+		switch report := r.kill(j, j.ID, source, consume); report.Status {
 		case "killed", "already_exited":
 			if report.ScopeStopFailed == "" {
 				count++
@@ -788,6 +928,14 @@ type View struct {
 	Ended   time.Time
 	// Trailing portion of job output.
 	Tail string
+	// Hosted sandbox the job runs in, or empty for a job on this computer.
+	Sandbox string
+}
+
+// Of reports whether the job v describes belongs to cfg's profile and to the hosted sandbox the profile runs in now, so another agent's
+// process never shows.
+func (v View) Of(cfg *config.Config) bool {
+	return v.Profile == cfg.Profile() && v.Sandbox == SandboxKey(cfg)
 }
 
 // Views returns Views for session, or all sessions when empty.
@@ -822,7 +970,7 @@ func (r *Jobs) view(j *Job) View {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	view := View{ID: j.ID, Command: j.Command, Session: j.Session, Status: "running", Reason: j.reason, Code: j.code, Cwd: j.Cwd, Pid: j.Pid,
-		Started: j.StartedAt, Ended: j.exitedAt, Tail: j.shownLocked()}
+		Started: j.StartedAt, Ended: j.exitedAt, Tail: j.shownLocked(), Sandbox: j.sandbox}
 	if j.exited {
 		view.Status = "exited"
 	}
@@ -855,7 +1003,7 @@ func (r *Jobs) Forget(profile string) {
 	r.mu.Unlock()
 	for _, j := range jobs {
 		if !j.Exited() {
-			r.Kill(context.Background(), j.Config, j.Session, j.ID, "profile_deleted", true)
+			r.kill(j, j.ID, "profile_deleted", true)
 		}
 		r.mu.Lock()
 		delete(r.running, j.ID)

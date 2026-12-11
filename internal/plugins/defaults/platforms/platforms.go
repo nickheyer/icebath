@@ -5,6 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/dingtalk"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email"
@@ -62,4 +63,5 @@ func Register(registries *plugins.Registries) {
 	a2a.Register(registries)
 	buzz.Register(registries)
 	raft.Register(registries)
+	connector.Register(registries)
 }

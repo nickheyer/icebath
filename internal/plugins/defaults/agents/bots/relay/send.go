@@ -14,11 +14,15 @@ import (
 const MostWait = 10 * time.Minute
 
 // Compose builds a mail.Mail message from author to target bot, formatting sender attribution for local deliveries
-// and leaving peer deliveries raw for the receiving peer to format.
+// and leaving peer and relayed deliveries raw for the receiving icebath to format.
 func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	m := mail.Mail{ID: mail.NewID(), Author: from, Category: mail.Message, Message: message, Text: message}
-	if to.Peer != "" {
+	switch {
+	case to.Peer != "":
 		m.Peer, m.Bot = to.Peer, to.There
+		return m
+	case to.Link != "":
+		m.Link, m.Bot = to.Link, to.There
 		return m
 	}
 	m.Target = to.Profile
@@ -33,9 +37,12 @@ func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	return m
 }
 
-// Sender formats the sender's origin/handle address for remote messages.
+// Sender formats the sender's origin/handle address for remote messages, or handle@connection for a sender a client relayed.
 func Sender(from mail.Author) string {
-	if from.Origin != "" {
+	switch {
+	case from.Via != "":
+		return from.Handle + "@" + from.Via
+	case from.Origin != "":
 		return from.Origin + "/" + from.Handle
 	}
 	return from.Handle + " on an unknown icebath"
@@ -50,11 +57,36 @@ func (r *Relay) Send(ctx context.Context, m mail.Mail) (mail.Delivery, bool, err
 	if m.Wait == 0 && m.Category == mail.Message && (m.Author.Kind == mail.FromBot || m.Author.Kind == mail.FromPeer) {
 		m.Wait = r.queueWait(m.Target)
 	}
+	if m.Link != "" {
+		if err := r.reachable(ctx, m); err != nil {
+			return mail.Delivery{}, false, err
+		}
+	}
 	d, replayed, err := r.store.Admit(ctx, m, r.guard(m.Target))
 	if err == nil && d.Status == mail.Queued {
 		r.Wake()
 	}
 	return d, replayed, err
+}
+
+// Delivery returns the delivery for id, or mail.ErrNoDelivery.
+func (r *Relay) Delivery(ctx context.Context, id string) (mail.Delivery, error) {
+	return r.store.Delivery(ctx, id)
+}
+
+// Fan opens a fan-out group whose members are answered to bot's session together once they all end.
+func (r *Relay) Fan(ctx context.Context, id, bot, session string) error {
+	return r.store.Fan(ctx, id, bot, session)
+}
+
+// Unfan takes a delivery refused at admission out of its fan-out group.
+func (r *Relay) Unfan(ctx context.Context, id string) error {
+	return r.store.Unfan(ctx, id)
+}
+
+// Seal closes a fan-out group to new members.
+func (r *Relay) Seal(ctx context.Context, id string) error {
+	return r.store.Seal(ctx, id)
 }
 
 // Cancel stops a delivery with the given reason.
@@ -77,7 +109,7 @@ func (r *Relay) Cancel(ctx context.Context, id, why string) (mail.Delivery, erro
 	switch {
 	case cancelled:
 		f.tell(d)
-	case d.Peer == "" && d.Run != "":
+	case d.Peer == "" && d.Link == "" && d.Run != "":
 		r.host.CancelOf(d.Target, Source, origin(d.ID, d.Tries), why)
 	}
 	r.Wake()
@@ -101,7 +133,8 @@ func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 		return mail.Delivery{}, errors.New("Messages from remote bots can only be resent from their source icebath.")
 	}
 	again := found.Mail
-	again.ID, again.Wait = mail.NewID(), 0
+	// A resent message is answered on its own: its old fan-out group was already answered.
+	again.ID, again.Wait, again.Fan = mail.NewID(), 0, ""
 	d, _, err := r.Send(ctx, again)
 	return d, err
 }

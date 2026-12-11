@@ -16,7 +16,7 @@ type Call struct {
 // Calls parses tool_call arguments into an ordered slice of Call values or returns a model-facing error string.
 func Calls(raw string) ([]Call, string) {
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &top); err != nil || top == nil {
+	if err := json.Unmarshal([]byte(lenient(strings.TrimSpace(raw))), &top); err != nil || top == nil {
 		return nil, "tool_call requires 'calls' (an array of {name, arguments})"
 	}
 	listed := top["calls"]
@@ -29,6 +29,7 @@ func Calls(raw string) ([]Call, string) {
 	}
 	var text string
 	if json.Unmarshal(listed, &text) == nil {
+		text = lenient(text)
 		if !json.Valid([]byte(text)) {
 			var probe any
 			err := json.Unmarshal([]byte(text), &probe)
@@ -60,7 +61,7 @@ func Calls(raw string) ([]Call, string) {
 		if json.Unmarshal(arguments, &text) == nil {
 			if strings.TrimSpace(text) == "" {
 				arguments = nil
-			} else if trimmed := strings.TrimSpace(text); !json.Valid([]byte(trimmed)) {
+			} else if trimmed := lenient(strings.TrimSpace(text)); !json.Valid([]byte(trimmed)) {
 				var probe any
 				err := json.Unmarshal([]byte(trimmed), &probe)
 				return nil, fmt.Sprintf("tool_call calls[%d].arguments is not valid JSON: %s", i, reason(err))
@@ -81,6 +82,43 @@ func Calls(raw string) ([]Call, string) {
 		calls = append(calls, Call{Name: called, Arguments: compact.String()})
 	}
 	return calls, ""
+}
+
+// lenient escapes raw control characters inside the string literals of JSON text, so a payload a model sent with literal newlines or
+// tabs in long string values parses the way a non-strict JSON reader takes it. Text outside string literals is left alone.
+func lenient(text string) string {
+	if !strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 }) {
+		return text
+	}
+	var b strings.Builder
+	quoted, escaped := false, false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case !quoted:
+			quoted = c == '"'
+		case escaped:
+			escaped = false
+		case c == '\\':
+			escaped = true
+		case c == '"':
+			quoted = false
+		case c < 0x20:
+			switch c {
+			case '\n':
+				b.WriteString(`\n`)
+			case '\t':
+				b.WriteString(`\t`)
+			case '\r':
+				b.WriteString(`\r`)
+			default:
+				fmt.Fprintf(&b, `\u%04x`, c)
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 // empty reports whether value is absent or JSON null.

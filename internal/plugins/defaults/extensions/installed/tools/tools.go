@@ -146,7 +146,7 @@ func toolDef(guest *extensions.Guest, item extensions.Item[*protocolv1.Tool]) to
 			cwd = call.Env.Cwd
 		}
 		var answer protocolv1.ToolResult
-		err := guest.Call(ctx, kind, item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &answer,
+		err := guest.Call(extensions.ForSession(ctx, call.SessionID), kind, item.Key, &protocolv1.ToolRun{Args: args, Call: call.ToolCallID, Session: call.SessionID, Cwd: cwd}, &answer,
 			timeout)
 		if err != nil {
 			return tools.ErrorResult(err)

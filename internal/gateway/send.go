@@ -2,8 +2,11 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/silence"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -24,6 +28,12 @@ import (
 // Refusal wraps a permanent send error (such as a deleted chat or blocked bot) that should not be retried.
 type Refusal struct {
 	Err error
+	// Gone reports that the chat itself is gone for good (the bot was removed or blocked, the chat deleted), not one message or thread
+	// in it.
+	Gone bool
+	// Declined reports that whoever carries the chat app's messages refused the destination itself, such as a connector whose owner
+	// does not let this profile write there. What was refused is not sent to that chat another way.
+	Declined bool
 }
 
 func (r *Refusal) Error() string { return r.Err.Error() }
@@ -36,6 +46,24 @@ func Refuse(err error) error {
 		return nil
 	}
 	return &Refusal{Err: err}
+}
+
+// RefuseGone marks err as a refusal proving the chat itself is gone for good, so scheduled deliveries stop trying it until it is
+// reached again. Returns nil when err is nil.
+func RefuseGone(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Refusal{Err: err, Gone: true}
+}
+
+// Decline marks err as a refusal of the destination itself by whoever carries the chat app's messages. It is permanent like any
+// refusal, and nothing that was refused is sent to that chat another way. Returns nil when err is nil.
+func Decline(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Refusal{Err: err, Declined: true}
 }
 
 // mediaTag matches MEDIA: file references, optionally wrapped in quotes or backticks.
@@ -65,6 +93,19 @@ func MediaTags(markdown string, replace func(tag, named, cut string) string) str
 	})
 }
 
+// LocalFiles reports whether markdown attaches a file by a path on this computer with a MEDIA: tag, rather than by a web link. A caller
+// on another computer may attach only web links, since a path names a file of the server's computer.
+func LocalFiles(markdown string) bool {
+	found := false
+	MediaTags(markdown, func(tag, named, _ string) string {
+		if parsed, err := url.Parse(named); err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
+			found = true
+		}
+		return tag
+	})
+	return found
+}
+
 // kinds maps lowercase file extensions to gateway attachment kinds.
 var kinds = map[string]string{
 	".png": Image, ".jpg": Image, ".jpeg": Image, ".webp": Image, ".bmp": Image, ".heic": Image, ".avif": Image, ".tiff": Image,
@@ -84,6 +125,22 @@ func KindOf(name string) string {
 // media extracts deduplicated File attachments from MEDIA: tags in markdown
 // and replaces invalid or blocked references with error lines.
 func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
+	text, files, unsent := g.attachments(cfg, markdown)
+	return withUnsent(text, unsent), files
+}
+
+// withUnsent appends the lines saying which attachments were not sent, and why, to text for the people reading the chat.
+func withUnsent(text string, unsent []string) string {
+	if len(unsent) == 0 {
+		return text
+	}
+	return strings.TrimSpace(text + "\n\n" + strings.Join(unsent, "\n"))
+}
+
+// attachments extracts deduplicated File attachments from MEDIA: tags in markdown and removes the tags. Each reference that cannot be
+// sent (not absolute, missing, unreadable or barred) is returned as a sentence naming it and saying why.
+func (g *Gateway) attachments(cfg *config.Config, markdown string) (string, []File, []string) {
+	markdown = g.mend(cfg, markdown)
 	voiced, whole := strings.Contains(markdown, asVoice), strings.Contains(markdown, asDocument)
 	markdown = strings.NewReplacer(asVoice, "", asDocument, "").Replace(markdown)
 	var files []File
@@ -138,11 +195,12 @@ func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
 		}
 		return ""
 	})
-	text = strings.TrimSpace(blank.ReplaceAllString(text, "\n\n"))
-	if len(problems) > 0 {
-		text = strings.TrimSpace(text + "\n\n" + strings.Join(problems, "\n"))
+	// Image tags whose address names an image are sent as attachments too, so the image is not also shown as text.
+	text, pictured := pictures(text)
+	for _, file := range pictured {
+		add(file, file.URL)
 	}
-	return text, files
+	return strings.TrimSpace(blank.ReplaceAllString(text, "\n\n")), files, problems
 }
 
 // draft strips MEDIA: tags and directives for streaming drafts; in sandboxed profiles, files are resolved after completion (sandbox.go).
@@ -151,7 +209,7 @@ func (g *Gateway) draft(cfg *config.Config, markdown string) string {
 		text, _ := g.media(cfg, markdown)
 		return text
 	}
-	text := mediaTag.ReplaceAllString(strings.NewReplacer(asVoice, "", asDocument, "").Replace(markdown), "")
+	text := unpictured(mediaTag.ReplaceAllString(strings.NewReplacer(asVoice, "", asDocument, "").Replace(markdown), ""))
 	return strings.TrimSpace(blank.ReplaceAllString(text, "\n\n"))
 }
 
@@ -180,7 +238,14 @@ type sending struct {
 	private bool
 	to      Person
 	from    progress
+	// aside returns the attachments that were not sent to the caller in progress.missed, instead of telling the chat about them.
+	aside bool
+	// mentions are participants named natively on the first message of the post, whether or not the chat has seen them.
+	mentions []Mention
 }
+
+// errNothingLeft ends a post whose text was empty once its attachments were dropped, so nothing would reach the chat.
+var errNothingLeft = errors.New("no text or attachment was left to send")
 
 // progress tracks partial delivery state (voice clips, text parts, file bundles, and sealed copies) for resumable retries.
 type progress struct {
@@ -189,25 +254,46 @@ type progress struct {
 	Parts   int   `json:"parts,omitempty"`
 	Files   int   `json:"files,omitempty"`
 	// Files in the current bundle sent individually after a bundled send failed.
-	Singles int    `json:"singles,omitempty"`
-	Rich    bool   `json:"rich,omitempty"`
-	Thread  string `json:"thread,omitempty"`
+	Singles int  `json:"singles,omitempty"`
+	Rich    bool `json:"rich,omitempty"`
+	// Filed is set once the text went out whole as a reply file because it needed more messages than the chat app takes for one reply.
+	Filed  bool   `json:"filed,omitempty"`
+	Thread string `json:"thread,omitempty"`
 	// Header and footer text attached to the post (for example, thinking output or model attribution).
 	Above string `json:"above,omitempty"`
 	Below string `json:"below,omitempty"`
 	// Sealed local file copies keyed by original path for retry attempts.
 	Copies map[string]string `json:"copies,omitempty"`
+	// tried is set once this attempt started a request to the chat app, so a failure after it may have posted something.
+	tried bool
+	// missed says, one sentence per file, which attachments were withheld or failed to upload in this attempt.
+	missed []string
+}
+
+// landed reports whether any part of the post was delivered: a voice clip, a text part, the rich message, or a file.
+func (p progress) landed() bool {
+	return p.Voice > 0 || p.Parts > 0 || p.Rich || p.Filed || p.Files > 0 || p.Singles > 0
 }
 
 // posts redacts secrets, resolves media, seals local files, and delivers the message while returning resumable progress.
 func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown string, how sending, spoken ...File) (Sent, progress, error) {
 	// Redact secrets before media parsing or platform markup can obscure them.
-	text, named := g.media(link.Config, terminal.RedactChat(link.Config, markdown))
+	text, named, unsent := g.attachments(link.Config, terminal.RedactChat(link.Config, markdown))
+	if !how.aside {
+		text = withUnsent(text, unsent)
+	} else if strings.TrimSpace(text) == "" && len(named) == 0 && len(spoken) == 0 {
+		made := how.from
+		made.missed = unsent
+		return Sent{}, made, errNothingLeft
+	}
 	// Snapshot file metadata before sealing or reading bytes.
 	before := sentFilesOf(link.Config, named)
 	sealed := g.sealFiles(link.Config, named, how.from.Copies)
 	how.from.Copies = sealed.copies
 	sent, made, err := g.postSealed(ctx, link, chat, text, named, sealed, before, how, spoken...)
+	if how.aside {
+		made.missed = append(unsent, made.missed...)
+	}
 	var refusal *Refusal
 	keep := err != nil && !errors.As(err, &refusal) && how.from.Message != 0
 	g.unseal(link.Config, sealed, keep)
@@ -235,7 +321,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	defer drop()
 	files, drop := g.voiceNotes(ctx, link, sealed.files, false)
 	defer drop()
-	parts := link.split(text)
+	parts := link.split(chat, text)
 	calls := g.calls(ctx, link, chat, text)
 	mode := link.Config.GetString(gatewayconfig.ReplyMode(link.Platform.Name))
 	quoted := made.Voice > 0 || made.Parts > 0 || made.Rich
@@ -247,13 +333,34 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 		quoted = true
 		return how.reply
 	}
+	// Explicit mentions ride only the first message of the post, since WhatsApp notifies the people named on every message that carries
+	// them, so a post resumed after part of it landed carries none.
+	extra := how.mentions
+	if made.landed() {
+		extra = nil
+	}
+	naming := func(found []Mention) []Mention {
+		if len(extra) == 0 {
+			return found
+		}
+		out := slices.Clone(found)
+		for _, mention := range extra {
+			if !slices.ContainsFunc(out, func(known Mention) bool { return known.Person.ID == mention.Person.ID }) {
+				out = append(out, mention)
+			}
+		}
+		return out
+	}
 	var sent Sent
 	send := func(out Outgoing) error {
 		out.Silent, out.Role, out.Private, out.To = how.quiet, how.role, how.private, how.to
+		out.Mentions = naming(out.Mentions)
+		made.tried = true
 		posted, err := conn.Send(ctx, chat, out)
 		if err != nil {
 			return link.sayErr(err)
 		}
+		extra = nil
 		sent.IDs = append(sent.IDs, posted.IDs...)
 		if posted.Thread != "" && chat.Thread == "" {
 			chat.Thread, made.Thread = posted.Thread, posted.Thread
@@ -296,6 +403,23 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 			}
 		}
 	}
+	// A reply needing more messages than the chat app takes for one reply goes out whole as a file. A failed upload sends the
+	// messages as usual, so no text is lost either way.
+	if len(parts) > 0 && made.Parts == 0 && !made.Rich && (made.Filed || link.capped(len(parts))) {
+		if made.Filed {
+			parts = nil
+		} else {
+			was := quoted
+			made.tried = true
+			ids, err := g.filed(ctx, link, conn, chat, text, Outgoing{Reply: quote(), Silent: how.quiet, Role: how.role, Private: how.private,
+				To: how.to, Mentions: naming(nil)})
+			if err == nil {
+				sent.IDs, parts, made.Filed, extra = append(sent.IDs, ids...), nil, true, nil
+			} else {
+				quoted = was
+			}
+		}
+	}
 	// Send the full reply via Richer when supported and no parts have been sent yet.
 	if richer, ok := conn.(Richer); ok && len(parts) > 0 {
 		switch {
@@ -303,14 +427,15 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 			parts = nil
 		case made.Parts == 0:
 			was := quoted
+			made.tried = true
 			posted, done, err := richer.Rich(ctx, chat, "", text, Outgoing{Reply: quote(), Silent: how.quiet, Role: how.role,
-				Private: how.private, To: how.to, Mentions: calls})
+				Private: how.private, To: how.to, Mentions: naming(calls)})
 			switch {
 			case done && err != nil:
 				// Delivery status is unknown; fail so the retry path handles it without duplicating.
 				return sent, made, link.sayErr(err)
 			case done:
-				sent.IDs, parts, made.Rich = append(sent.IDs, posted.IDs...), nil, true
+				sent.IDs, parts, made.Rich, extra = append(sent.IDs, posted.IDs...), nil, true, nil
 				if posted.Thread != "" && chat.Thread == "" {
 					chat.Thread, made.Thread = posted.Thread, posted.Thread
 				}
@@ -337,9 +462,17 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	// Post an error notice when a file send fails, then continue with remaining files.
 	refused := func(file File, err error) {
 		failed = append(failed, fmt.Errorf("%s could not be sent: %w", file.Name, err))
+		// The caller's copy is redacted like the chat notice below, since a chat app's error can quote a tokenized address.
+		made.missed = append(made.missed, terminal.RedactChat(link.Config, fmt.Sprintf("The attachment %s was not sent: %s", file.Name,
+			strs.Full(link.sayErr(err).Error()))))
+		// A post from outside the chat reports the file to its caller instead of telling the chat.
+		if how.aside {
+			return
+		}
 		// Redact secrets from platform error strings (such as tokenized URLs).
 		said := fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named), strs.Full(err.Error()))
 		notice := Outgoing{Text: link.Platform.render(terminal.RedactChat(link.Config, said)), Silent: how.quiet, Private: how.private, To: how.to}
+		made.tried = true
 		if _, err := conn.Send(ctx, chat, notice); err != nil {
 			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("Failed to notify chat about undelivered reply file")
 		}
@@ -417,15 +550,20 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	if !how.private {
 		g.remember(context.WithoutCancel(ctx), link, place, before.reached(delivered))
 	}
+	// A chat reached again is no longer gone for scheduled deliveries.
+	if len(sent.IDs) > 0 && g.runner != nil {
+		g.runner.Reached(link.Config, link.Platform.Name, place.ID)
+	}
 	return sent, made, stopped
 }
 
 // fence matches opening or closing markdown code fences at the start of a line.
 var fence = regexp.MustCompile("(?m)^(```+|~~~+)([^\\n`]*)$")
 
-// split breaks markdown into platform-sized parts, appending (i/n) suffixes when multiple parts are needed.
-func (l *Link) split(markdown string) []string {
-	limit, render, measure := l.Platform.limit(l.Config), l.Platform.render, l.Platform.measure
+// split breaks markdown into parts sized for chat, appending (i/n) suffixes when multiple parts are needed.
+func (l *Link) split(chat Chat, markdown string) []string {
+	fit := l.fit(chat)
+	limit, render, measure := fit.Limit, l.Platform.render, fit.Measure
 	parts := Split(markdown, limit, render, measure)
 	if len(parts) < 2 {
 		return parts
@@ -485,10 +623,34 @@ func pieces(markdown string, limit int, render func(string) string, measure func
 		carry = ""
 		if open := opened(part); open != "" {
 			carry = open + "\n"
+		} else if head := tableHead(part, string(rest)); head != "" && (limit <= 0 || measure(render(head)) <= limit/2) {
+			carry = head + "\n"
 		}
 		out = append(out, closing(part))
 	}
 	return out
+}
+
+// tableSeparator matches the row under a pipe table's header, with at least one inner pipe so a lone rule never counts.
+var tableSeparator = regexp.MustCompile(`^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$`)
+
+// tableHead returns the header and separator rows of the pipe table part ends in when rest continues it, so the next part repeats them
+// and its rows still read under their column names, or "" when no table is cut.
+func tableHead(part, rest string) string {
+	if next, _, _ := strings.Cut(rest, "\n"); !strings.Contains(next, "|") {
+		return ""
+	}
+	lines := strings.Split(part, "\n")
+	for i := len(lines) - 1; i >= 1; i-- {
+		line := lines[i]
+		if !strings.Contains(line, "|") {
+			return ""
+		}
+		if tableSeparator.MatchString(line) && strings.Contains(lines[i-1], "|") {
+			return lines[i-1] + "\n" + line
+		}
+	}
+	return ""
 }
 
 // closing appends a closing fence if text ends inside an open code block.
@@ -539,7 +701,7 @@ func fenceOf(line string) string {
 func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 	var out []runner.Target
 	for _, platform := range g.Platforms(cfg) {
-		if !Wanted(cfg, platform) {
+		if !g.wanted(cfg, platform) {
 			continue
 		}
 		out = append(out, runner.Target{
@@ -553,9 +715,36 @@ func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 				_, err := g.address(cfg, platform, rest)
 				return err
 			},
+			Ready: func(cfg *config.Config) string {
+				return g.sendable(cfg, platform)
+			},
+			// The registry of gone destinations knows a chat under every address that reaches it, the home chat included.
+			Chat: func(cfg *config.Config, rest string) string {
+				chat, err := g.address(cfg, platform, rest)
+				if err != nil {
+					return ""
+				}
+				return chat.ID
+			},
+			// "all" fans out to this chat app's home chat whenever one is set.
+			Home: true,
 		})
 	}
 	return out
+}
+
+// sendable returns why this process cannot send deliveries to platform for cfg's profile right now, or empty once its link is connected.
+// The runner holds deliveries without using a try until a process where the link is connected claims them, and the link wakes the
+// runner when it connects (link.go).
+func (g *Gateway) sendable(cfg *config.Config, platform Platform) string {
+	link, ok := g.linked(cfg.Profile(), platform.Name)
+	if !ok {
+		return platform.Title + " is not connected in this icebath, so deliveries to it wait until it connects."
+	}
+	if _, err := link.connection(); err != nil {
+		return platform.Title + " is reconnecting, so deliveries to it wait until it is connected again."
+	}
+	return ""
 }
 
 // address parses a delivery target string into a Chat, falling back to the platform home chat.
@@ -584,9 +773,18 @@ func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest st
 	if err != nil {
 		return runner.Permanent(err)
 	}
+	// A result for the home chat goes to its job thread when one is set; an address naming its own thread keeps it.
+	home := strings.TrimSpace(rest) == ""
+	if thread := strings.TrimSpace(cfg.GetString(gatewayconfig.JobThread(platform.Name))); home && chat.Thread == "" && thread != "" {
+		chat.Thread = thread
+	}
 	link, ok := g.linked(cfg.Profile(), platform.Name)
 	if !ok {
 		return fmt.Errorf("%s is not connected in this icebath instance, so nothing was posted there.", platform.Title)
+	}
+	// A profile using another profile's bot delivers only to chats it may reach through it (profiles.go borrows).
+	if !g.borrows(link, chat) {
+		return runner.Permanent(errBorrowed(link))
 	}
 	if chat, err = g.named(ctx, link, chat); err != nil {
 		var refused *Refusal
@@ -595,6 +793,9 @@ func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest st
 		}
 		return err
 	}
+	// A result the chat may continue gets its own thread, or goes into the chat itself, before it is posted.
+	plan := g.jobPlan(ctx, link, chat, home, delivery)
+	chat = plan.chat
 	// Use the destination chat's language.
 	ctx = lang.With(ctx, g.chatLanguage(ctx, link, chat))
 	// Resolve sandbox paths in delivery output when sandboxing is enabled.
@@ -602,18 +803,253 @@ func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest st
 	if heading := delivery.Heading(); heading != "" {
 		text = "**" + heading + "**\n\n" + text
 	}
-	if _, err := g.post(ctx, link, chat, text, "", false); err != nil {
-		var refused *Refusal
-		if errors.As(err, &refused) {
-			return runner.Permanent(err)
+	// Bound the post so a stalled chat app never holds the delivery keeper; a post cut off by the bound may still arrive, so it is
+	// unconfirmed rather than retried (undelivered).
+	_, named := g.media(cfg, text)
+	posting, cancel := context.WithTimeout(ctx, deliverDeadline(named))
+	defer cancel()
+	sent, made, err := g.posts(posting, link, chat, text, sending{})
+	// Every part that landed is remembered, so a reply quoting it reads as a past report (quoted.go).
+	link.noteScheduled(chat, sent.IDs)
+	if err == nil {
+		g.jobMirrored(ctx, link, plan, delivery, sent.IDs)
+	}
+	// The text posted but an attachment did not: the delivery counts as made, never resent, and keeps the dropped files as its problem.
+	if err == nil && len(made.missed) > 0 {
+		return runner.Partly(errors.New(strings.Join(made.missed, " ")))
+	}
+	return undelivered(err, sent, made)
+}
+
+// resultPlan says how a scheduled result posted to chat becomes something a reply there can continue. A job's own choice
+// (Delivery.Mirror) decides; without one, the "Mirror job results" setting covers results for the home chat and for the chat the job came
+// from, and never a chat addressed explicitly; a result the "all" address fanned out is mirrored only into the chat the job came from.
+// A mirrored result gets a thread of its own (named after the job, unless it goes back to the thread the job was made in and Fresh thread
+// per run is off), or with Job result place set to the chat, it is posted in the chat itself; a chat app without threads mirrors it into
+// the chat's sessions.
+type resultPlan struct {
+	chat Chat
+	// Whether to mirror, into a thread opened for the result, or into the chat's own session.
+	mirror, opened, flat bool
+	// Sessions the chat's routes held before posting, and the person who made the job when known.
+	sessions []string
+	creator  Person
+}
+
+// jobPlan builds the plan for a delivery to chat.
+func (g *Gateway) jobPlan(ctx context.Context, link *Link, chat Chat, home bool, delivery runner.Delivery) resultPlan {
+	plan := resultPlan{chat: chat}
+	if strings.TrimSpace(delivery.Text) == "" || delivery.Failure {
+		return plan
+	}
+	g.mu.Lock()
+	routes := make([]*route, 0, len(g.routes))
+	for _, r := range g.routes {
+		routes = append(routes, r)
+	}
+	g.mu.Unlock()
+	origin := false
+	for _, r := range routes {
+		r.mu.Lock()
+		mine := r.Profile == link.Profile() && r.Platform == link.Platform.Name && r.Chat.ID == chat.ID
+		there, session, user := mine && r.Chat.Thread == chat.Thread, r.Session, r.User
+		r.mu.Unlock()
+		if delivery.From != "" && session == delivery.From && mine && (chat.Thread == "" || there) {
+			origin, plan.creator = true, user
 		}
-		// Respect platform rate-limit backoff when scheduling retries.
-		if later, ok := errors.AsType[*Later](err); ok {
-			return runner.Later(err, time.Until(later.Until))
+		if there && session != "" && !slices.Contains(plan.sessions, session) {
+			plan.sessions = append(plan.sessions, session)
 		}
+	}
+	plan.mirror = link.Config.GetBool(gatewayconfig.JobMirror) && (home || origin)
+	if delivery.Mirror != nil {
+		plan.mirror = *delivery.Mirror
+	}
+	// A result the "all" address fanned out to a home chat is mirrored only when that chat is the one the job came from.
+	if delivery.Spread && !origin {
+		plan.mirror = false
+	}
+	inChat := link.Config.GetString(gatewayconfig.JobSurface(link.Platform.Name)) == gatewayconfig.SurfaceChannel
+	// Posting in the chat itself is what makes a result continuable there, so the chat the job came from is seeded even with mirroring
+	// off.
+	if !plan.mirror && !(inChat && origin) {
+		return plan
+	}
+	if inChat {
+		// A group chat keeps a session per member, so the chat's own session is seeded only for a known creator.
+		if origin || chat.Kind == Direct || chat.Kind == "" {
+			plan.chat.Thread, plan.chat.Topic, plan.flat = "", "", true
+		}
+		return plan
+	}
+	fresh := origin && link.Config.GetBool(gatewayconfig.FreshThread(link.Platform.Name))
+	if chat.Thread != "" && !fresh {
+		return plan
+	}
+	conn, err := link.connection()
+	if err != nil {
+		return plan
+	}
+	threader, ok := conn.(Threader)
+	if !ok {
+		return plan
+	}
+	parent := chat
+	parent.Thread, parent.Topic = "", ""
+	name := "icebath \u2014 " + strs.Filled(delivery.Title, "Scheduled job")
+	thread, err := threader.Thread(ctx, parent, "", terminal.RedactChat(link.Config, name))
+	if err != nil || thread.Thread == "" {
+		if err != nil {
+			link.Log().Debug().Str("chat", link.Hashed(chat.ID)).Err(err).Msg("Could not open a thread for a job result; posting it in place")
+		}
+		return plan
+	}
+	plan.chat, plan.opened = merged(parent, thread), true
+	if plan.chat.Topic == "" {
+		plan.chat.Topic = name
+	}
+	return plan
+}
+
+// jobMirrored makes a delivered scheduled result something a reply can continue, as a turn labelled with what posted it: it seeds the
+// session of the thread opened for it or of the chat itself, or adds it to the sessions the chat's routes hold. posted holds the IDs of
+// the messages the result went out as. A failure never fails the delivery.
+func (g *Gateway) jobMirrored(ctx context.Context, link *Link, plan resultPlan, delivery runner.Delivery, posted []string) {
+	if !plan.mirror && !plan.flat || g.runs == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	note := g.postedBy(delivery) + "\n\n" + delivery.Text
+	sessions := plan.sessions
+	if plan.opened || plan.flat {
+		places := []Chat{plan.chat}
+		// A reply in the thread under a result posted in the chat itself keys to that thread, which the chat's own session never sees,
+		// so that thread is seeded too.
+		if plan.flat && link.Platform.ThreadedReplies && len(posted) > 0 && posted[0] != "" {
+			under := plan.chat
+			under.Thread = posted[0]
+			places = append(places, under)
+		}
+		sessions = nil
+		for _, place := range places {
+			// The seeded route is keyed exactly as a reply in that place resolves, so the reply continues this session.
+			r, err := g.route(ctx, link, Message{Chat: place, From: plan.creator})
+			if err != nil {
+				link.Log().Debug().Str("chat", link.Hashed(place.ID)).Err(err).Msg("Could not open a session for a job result")
+				continue
+			}
+			if plan.opened && shared(place) {
+				// Replies in the job's thread need no mention.
+				g.access.Engage(ctx, link.Config, link.Platform.Name, place.ID, place.Thread)
+			}
+			r.mu.Lock()
+			sessions = append(sessions, r.Session)
+			r.mu.Unlock()
+		}
+	}
+	for _, session := range sessions {
+		if session == "" {
+			continue
+		}
+		if err := g.runs.Note(ctx, session, note); err != nil {
+			link.Log().Debug().Str("session", session).Err(err).Msg("Could not add a scheduled job result to the chat's conversation")
+		}
+	}
+}
+
+// postedBy returns the label a mirrored result carries, such as [Webhook delivery: gh] or [Job delivery: nightly]: the title its run
+// source registered and the delivery's own name, so a reply in the chat knows where the text came from.
+func (g *Gateway) postedBy(delivery runner.Delivery) string {
+	kind := "Scheduled job"
+	if g.runner != nil && delivery.Source != "" {
+		for _, source := range g.runner.Sources() {
+			if strings.EqualFold(source.Name, delivery.Source) && strings.TrimSpace(source.Title) != "" {
+				kind = strings.TrimSpace(source.Title)
+				break
+			}
+		}
+	}
+	name := strings.TrimSpace(delivery.Title)
+	// A title that already starts with the kind, such as "Webhook gh", does not name it twice.
+	if len(name) > len(kind) && name[len(kind)] == ' ' && strings.EqualFold(name[:len(kind)], kind) {
+		name = strings.TrimSpace(name[len(kind):])
+	}
+	if name = strs.Filled(name, strings.TrimSpace(delivery.Origin)); name == "" {
+		return "[" + kind + " delivery]"
+	}
+	// The name is set by whoever made the job or route, so it is kept to one line inside the label.
+	return "[" + kind + " delivery: " + strings.Join(strings.Fields(name), " ") + "]"
+}
+
+// A scheduled delivery post may take deliverWait, widened by 1.5 times the time its local files take to upload at uploadRate bytes a
+// second and capped at deliverMost: a chat app answers an upload only once the file arrived, so a fixed bound would report a slow but
+// delivered file as failed.
+const (
+	deliverWait = time.Minute
+	deliverMost = time.Hour
+	uploadRate  = 128 << 10
+)
+
+// deliverDeadline returns how long a scheduled delivery post that attaches files may take.
+func deliverDeadline(files []File) time.Duration {
+	var size int64
+	for _, file := range files {
+		size += file.Size
+	}
+	if size <= 0 {
+		return deliverWait
+	}
+	upload := time.Duration(float64(size) / uploadRate * 1.5 * float64(time.Second))
+	return min(deliverMost, deliverWait+upload)
+}
+
+// undelivered maps a failed scheduled delivery post to the runner's retry classes. A post that delivered any part, or whose request
+// may have reached the chat app (a timeout, a reset, a lost answer), is unconfirmed, so the runner never replays it and posts it
+// twice. A refusal is permanent. A rate limit answered before anything posted waits for the time the chat app asked, and a failure
+// before any request left (disconnected, dial, name lookup or certificate failure) is retried on the normal backoff.
+func undelivered(err error, sent Sent, made progress) error {
+	if err == nil {
+		return nil
+	}
+	var refused *Refusal
+	switch later, waits := errors.AsType[*Later](err); {
+	case len(sent.IDs) > 0 || made.landed():
+		return runner.Unconfirmed(err)
+	case errors.As(err, &refused) && refused.Gone:
+		return runner.Gone(err)
+	case errors.As(err, &refused):
+		return runner.Permanent(err)
+	case waits:
+		return runner.Later(err, time.Until(later.Until))
+	case !made.tried || neverLeft(err):
 		return err
 	}
-	return nil
+	return runner.Unconfirmed(err)
+}
+
+// neverLeft reports whether err proves its request never reached the chat app: the link was disconnected, or the connection failed
+// before anything was written (a refused or timed out dial, a failed name lookup or proxy connect, a rejected certificate).
+func neverLeft(err error) bool {
+	if errors.Is(err, ErrOffline) {
+		return true
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return true
+	}
+	if op, ok := errors.AsType[*net.OpError](err); ok && (op.Op == "dial" || op.Op == "proxyconnect") {
+		return true
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[tls.RecordHeaderError](err)
+	return ok
 }
 
 // Say posts markdown to chat on the given profile and platform.
@@ -645,6 +1081,16 @@ func (g *Gateway) SayFrom(ctx context.Context, profile, name string, chat Chat, 
 	link, ok := g.linked(cfg.Profile(), platform.Name)
 	if !ok {
 		return Sent{}, fmt.Errorf("%s is not connected in this icebath instance, so nothing was posted there.", platform.Title)
+	}
+	// A profile using another profile's bot posts only to chats it may reach through it (profiles.go borrows).
+	if !g.borrows(link, chat) {
+		return Sent{}, errBorrowed(link)
+	}
+	// A post that only narrates silence would bounce between bots sharing the chat, so it is dropped. Scheduled run results go
+	// through Deliver and are always sent.
+	if cfg.GetBool(gatewayconfig.QuietNarration) && silence.Narration(markdown) {
+		link.Log().Warn().Str("chat", chat.ID).Int("length", len(markdown)).Msg("Dropped a post that only narrated silence")
+		return Sent{}, nil
 	}
 	chat, err := g.named(ctx, link, chat)
 	if err != nil {

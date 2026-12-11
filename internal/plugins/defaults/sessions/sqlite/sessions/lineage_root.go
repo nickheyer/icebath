@@ -13,7 +13,7 @@ import (
 // Local receipt lineage validation (root binding and hop rules). Completes lineageTip (guards.go); validTip enforces the shared rule.
 
 // resetMarker is the model_config key identifying which ended session a reset continuation replaces.
-const resetMarker = "_reset_from"
+const resetMarker = sessions.ResetFromKey
 
 // lineageRoot validates the receipt lineage start session, verifying adoption binding metadata when Adopted is set.
 func lineageRoot(ctx context.Context, q querier, receipt authority.Binding) error {

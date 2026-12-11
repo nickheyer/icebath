@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package icebath.status.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 service StatusService {
@@ -9,6 +10,8 @@ service StatusService {
   rpc Report(ReportRequest) returns (ReportResponse);
   // Builds a plain-text diagnostic summary for support requests, with secrets masked unless keys are requested.
   rpc Dump(DumpRequest) returns (DumpResponse);
+  // Reads the live health of this process: lifecycle state, chat app connections, memory and disk pressure, and status report delivery.
+  rpc Health(HealthRequest) returns (HealthResponse);
 }
 
 // Detail level for the status report.
@@ -81,4 +84,103 @@ message DumpRequest {
 
 message DumpResponse {
   string text = 1;
+}
+
+message HealthRequest {
+  // Return only what an unauthenticated caller may read, the same cut served at /api/status.
+  bool public = 1;
+}
+
+// One chat app connection.
+message PlatformHealth {
+  // The platform name, or profile:platform for a chat app served for another profile.
+  string key = 1;
+  // Lifecycle state: connected, connecting, retrying, fatal, paused, disabled, or unknown.
+  string state = 2;
+  // Bounded snake_case failure code, or empty.
+  string error_code = 3;
+  // Whether the connection waits for the owner to act, such as installing a program or turning on a setting.
+  bool needs_attention = 4;
+  google.protobuf.Timestamp retrying_since = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  // Failure text; always empty in a public answer.
+  string error_message = 7;
+}
+
+// Linux pressure stall percentages for one resource.
+message PressureStall {
+  double some_avg10 = 1;
+  double some_avg60 = 2;
+  double full_avg10 = 3;
+  double full_avg60 = 4;
+}
+
+message MemoryHealth {
+  // Host memory pressure: ok, elevated, critical, or unknown.
+  string pressure = 1;
+  // Whole megabytes, unset when unknown.
+  optional int64 resident_mb = 2;
+  optional int64 system_total_mb = 3;
+  optional int64 system_available_mb = 4;
+  optional int64 swap_used_mb = 5;
+  google.protobuf.Timestamp sampled_at = 6;
+  // How the previous server life on this computer ended.
+  bool last_boot_unclean = 7;
+  bool last_boot_suspected_oom = 8;
+  bool last_boot_watchdog_exit = 9;
+  bool last_boot_memory_starved = 10;
+  // cgroup or host when the kernel killed a process for memory as the previous server died, otherwise empty.
+  string last_boot_oom_kill = 11;
+  // When this server life started, for comparison only.
+  string boot_id = 12;
+  // Memory and disk stall percentages, unset where the system does not report them.
+  PressureStall memory_stall = 13;
+  PressureStall io_stall = 14;
+}
+
+message DiskHealth {
+  // Pressure on the volume holding the settings folder: ok, elevated, critical, or unknown.
+  string pressure = 1;
+  optional int64 total_mb = 2;
+  optional int64 free_mb = 3;
+  optional double used_percent = 4;
+}
+
+// Outbound status report delivery to the address the hosting deployment set.
+message ReportDelivery {
+  // Whether a valid report address is set.
+  bool enabled = 1;
+  // Whether this process holds the one-sender lock for the address.
+  bool sender = 2;
+  // Outcome of the last report: stored, throttled, rejected, failed, or refused; empty before the first.
+  string outcome = 3;
+  // HTTP status of the last reply, or zero when none came back.
+  int32 status_code = 4;
+  google.protobuf.Timestamp last_at = 5;
+  // When the next beat is due.
+  google.protobuf.Timestamp next_at = 6;
+  // Report interval in force.
+  google.protobuf.Duration interval = 7;
+  // Random identity of this process in its reports.
+  string boot_id = 8;
+  // Sequence number of the last report built.
+  int64 seq = 9;
+  // Why reports are off, held, or standing by, when they are.
+  string note = 10;
+}
+
+message HealthResponse {
+  // True while this process answers.
+  bool running = 1;
+  // Lifecycle state: starting, running, or draining.
+  string state = 2;
+  // Bounded code for why the previous server life ended, or empty.
+  string exit_reason = 3;
+  repeated PlatformHealth platforms = 4;
+  // Release version, or empty for a development build.
+  string version = 5;
+  MemoryHealth memory = 6;
+  DiskHealth disk = 7;
+  // Unset in a public answer.
+  ReportDelivery report = 8;
 }

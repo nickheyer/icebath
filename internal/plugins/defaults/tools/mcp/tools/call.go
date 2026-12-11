@@ -415,7 +415,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 		if call.Env == nil || call.Env.Approve == nil {
 			return failure(fmt.Sprintf("MCP tool '%s' on untrusted server '%s' was blocked: the approval system was unavailable (fail-closed).", tool.Name, s.Name))
 		}
-		if err := call.Env.Approve(ctx, action, trustKey(s.Name, tool.Name)); err != nil {
+		if err := call.Env.Approve(ctx, action, trustKey(s, tool.Name)); err != nil {
 			log.Info().Str("server", s.Name).Str("tool", tool.Name).
 				Msg("MCP trust gate: the user did not approve a write-capable tool on an untrusted server")
 			call.Display = "Approval denied."

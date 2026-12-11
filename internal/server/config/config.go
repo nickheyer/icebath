@@ -12,6 +12,8 @@ const (
 	OpenFiles = Key + ".open_files"
 	// Maximum glibc malloc arenas configured at startup on Linux (0 uses the glibc default).
 	Arenas = Key + ".malloc_arenas"
+	// Feeds systemd's watchdog while the server keeps answering, when the unit sets WatchdogSec.
+	ServiceWatchdog = Key + ".service_watchdog"
 )
 
 // Port is the default TCP port an icebath server listens on.

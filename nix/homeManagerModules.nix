@@ -17,6 +17,9 @@
 
       icebath = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
+      # Package the service runs, carrying services.icebath.extraPythonPackages.
+      package = common.effectivePackage cfg;
+
       inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
 
       defaultHome =
@@ -39,7 +42,7 @@
       };
       unitPath = lib.makeBinPath (
         [
-          cfg.package
+          package
           pkgs.bash
           pkgs.coreutils
           pkgs.git
@@ -47,7 +50,7 @@
         ++ cfg.extraPackages
       );
       argv = [
-        "${cfg.package}/bin/icebath"
+        "${package}/bin/icebath"
         "server"
       ];
     in
@@ -59,9 +62,11 @@
 
         package = lib.mkOption {
           type = lib.types.package;
-          default = cfg.package;
+          default = package;
           defaultText = lib.literalExpression "config.services.icebath.package";
-          description = "icebath package installed on PATH (defaults to services.icebath.package).";
+          description = ''
+            icebath package installed on PATH (defaults to services.icebath.package with services.icebath.extraPythonPackages added).
+          '';
         };
       };
 
@@ -109,6 +114,7 @@
                     services.icebath.documents requires services.icebath.workingDirectory to be set explicitly.
                   '';
                 }
+                (common.pythonAssertion { inherit cfg pkgs; })
               ];
 
               home.activation.icebath = lib.hm.dag.entryAfter [ "writeBoundary" "linkGeneration" ] (

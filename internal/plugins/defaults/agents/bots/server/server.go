@@ -36,6 +36,12 @@ func (s *service) Mount(services *connect.Server) {
 	botsv1connect.RegisterBotsServiceHandler(services, s)
 }
 
+// Offers tells clients that this server adds the bot teammate protocol to every bot session itself, so a client never writes it into
+// a persona.
+func (s *service) Offers() server.Offers {
+	return server.Offers{Features: []string{"bot_mode_protocol"}}
+}
+
 // Closes the bot mail store when the server shuts down.
 func (s *service) Close() error {
 	return s.store.Close()
@@ -44,7 +50,8 @@ func (s *service) Close() error {
 // Connect error codes mapped from bot API refusal codes
 var codes = map[string]connect.Code{relay.CodeNoBot: connect.CodeNotFound, relay.CodeNotFound: connect.CodeNotFound,
 	relay.CodeTaken: connect.CodeAlreadyExists, relay.CodeInvalid: connect.CodeInvalidArgument,
-	relay.CodeRefused: connect.CodeFailedPrecondition, relay.CodeClosed: connect.CodeUnavailable, relay.CodeBusy: connect.CodeUnavailable}
+	relay.CodeRefused: connect.CodeFailedPrecondition, relay.CodeClosed: connect.CodeUnavailable, relay.CodeBusy: connect.CodeUnavailable,
+	relay.CodeDenied: connect.CodePermissionDenied}
 
 // Converts a bot refusal error into a ConnectRPC error with the matching status code.
 func failure(err error) error {
@@ -60,13 +67,20 @@ func failure(err error) error {
 	return err
 }
 
-// Resolves the caller profile from the request, falling back to the context or active profile.
+// Resolves the caller profile from the request, falling back to the context or active profile. A connection whose ticket reaches one
+// profile is scoped to it.
 func (s *service) from(ctx context.Context, profile string) (From, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
 		return From{}, err
 	}
-	return From{Profile: cfg.Profile()}, nil
+	return From{Profile: cfg.Profile(), Scoped: confined(ctx)}, nil
+}
+
+// confined reports whether the request's connection was authenticated by a ticket that reaches a single profile.
+func confined(ctx context.Context) bool {
+	grant, ok := server.Granted(ctx)
+	return ok && grant.Scope != server.ScopeHost
 }
 
 // Converts an integer seconds count into a non-negative duration.
@@ -102,7 +116,7 @@ func (s *service) Bot(ctx context.Context, request *botsv1.BotRequest) (*botsv1.
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.BotResponse{Bot: toBot(listed), Messages: toMessages(messages)}, nil
+	return &botsv1.BotResponse{Bot: toBot(listed), Messages: toMessages(messages, s.verbs.States(ctx, messages...))}, nil
 }
 
 func (s *service) Add(ctx context.Context, request *botsv1.AddRequest) (*botsv1.AddResponse, error) {
@@ -161,7 +175,7 @@ func (s *service) Send(ctx context.Context, request *botsv1.SendRequest) (*botsv
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.SendResponse{Message: toMessage(sent), Existed: replayed}, nil
+	return &botsv1.SendResponse{Message: toStated(sent, s.verbs.States(ctx, sent)), Existed: replayed}, nil
 }
 
 func (s *service) Messages(ctx context.Context, request *botsv1.MessagesRequest) (*botsv1.MessagesResponse, error) {
@@ -177,7 +191,7 @@ func (s *service) Messages(ctx context.Context, request *botsv1.MessagesRequest)
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.MessagesResponse{Messages: toMessages(messages)}, nil
+	return &botsv1.MessagesResponse{Messages: toMessages(messages, s.verbs.States(ctx, messages...))}, nil
 }
 
 func (s *service) Message(ctx context.Context, request *botsv1.MessageRequest) (*botsv1.MessageResponse, error) {
@@ -189,7 +203,7 @@ func (s *service) Message(ctx context.Context, request *botsv1.MessageRequest) (
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.MessageResponse{Message: toMessage(found)}, nil
+	return &botsv1.MessageResponse{Message: toStated(found, s.verbs.States(ctx, found))}, nil
 }
 
 func (s *service) Stop(ctx context.Context, request *botsv1.StopRequest) (*botsv1.StopResponse, error) {
@@ -201,7 +215,7 @@ func (s *service) Stop(ctx context.Context, request *botsv1.StopRequest) (*botsv
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.StopResponse{Message: toMessage(stopped)}, nil
+	return &botsv1.StopResponse{Message: toStated(stopped, s.verbs.States(ctx, stopped))}, nil
 }
 
 func (s *service) Resend(ctx context.Context, request *botsv1.ResendRequest) (*botsv1.ResendResponse, error) {
@@ -213,7 +227,7 @@ func (s *service) Resend(ctx context.Context, request *botsv1.ResendRequest) (*b
 	if err != nil {
 		return nil, failure(err)
 	}
-	return &botsv1.ResendResponse{Message: toMessage(sent)}, nil
+	return &botsv1.ResendResponse{Message: toStated(sent, s.verbs.States(ctx, sent))}, nil
 }
 
 func (s *service) Unpause(ctx context.Context, request *botsv1.UnpauseRequest) (*botsv1.UnpauseResponse, error) {
@@ -234,9 +248,95 @@ func (s *service) Command(ctx context.Context, request *botsv1.CommandRequest) (
 	if err != nil {
 		return nil, err
 	}
-	said, ok, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession()}, request.GetWords())
+	said, ok, err := s.verbs.Run(ctx, From{Profile: cfg.Profile(), Session: request.GetSession(), Scoped: confined(ctx)}, request.GetWords())
 	if err != nil {
 		return &botsv1.CommandResponse{Output: err.Error()}, nil
 	}
 	return &botsv1.CommandResponse{Ok: ok, Output: said}, nil
+}
+
+func (s *service) Deliveries(ctx context.Context, request *botsv1.DeliveriesRequest) (*botsv1.DeliveriesResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	bot, rows, err := s.verbs.Deliveries(ctx, from, request.GetBot())
+	if err != nil {
+		return nil, failure(err)
+	}
+	response := &botsv1.DeliveriesResponse{Sender: bot.Profile, Deliveries: make([]*botsv1.Delivery, len(rows))}
+	for i, row := range rows {
+		response.Deliveries[i] = toDelivery(row)
+	}
+	return response, nil
+}
+
+func (s *service) Sync(ctx context.Context, request *botsv1.SyncRequest) (*botsv1.SyncResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]mail.Link, len(request.GetAgents()))
+	for i, agent := range request.GetAgents() {
+		rows[i] = fromAgent(agent)
+	}
+	count, err := s.verbs.Sync(ctx, from, rows)
+	if err != nil {
+		return nil, failure(err)
+	}
+	return &botsv1.SyncResponse{Count: int32(count)}, nil
+}
+
+func (s *service) Drain(ctx context.Context, request *botsv1.DrainRequest) (*botsv1.DrainResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	carried, err := s.verbs.Drain(ctx, from)
+	if err != nil {
+		return nil, failure(err)
+	}
+	response := &botsv1.DrainResponse{Envelopes: make([]*botsv1.Envelope, len(carried))}
+	for i, c := range carried {
+		response.Envelopes[i] = toEnvelope(c)
+	}
+	return response, nil
+}
+
+// Outbox streams the relayed message counts a client watches to know when to drain.
+func (s *service) Outbox(ctx context.Context, request *botsv1.OutboxRequest, out botsv1connect.BotsServiceOutboxServerStream) error {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	return failure(s.verbs.Outbox(ctx, from, func(counts mail.Outbox) error {
+		return out.Send(&botsv1.OutboxResponse{Pending: int32(counts.Pending), Claimed: int32(counts.Claimed),
+			Stopping: int32(counts.Stopping)})
+	}))
+}
+
+func (s *service) Reply(ctx context.Context, request *botsv1.ReplyRequest) (*botsv1.ReplyResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.verbs.Reply(ctx, from, request.GetId(), request.GetReply(), request.GetError(), request.GetReason())
+	if err != nil {
+		return nil, failure(err)
+	}
+	return &botsv1.ReplyResponse{Message: toMessage(done)}, nil
+}
+
+func (s *service) Deliver(ctx context.Context, request *botsv1.DeliverRequest) (*botsv1.DeliverResponse, error) {
+	from, err := s.from(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	carry := Carry{ID: request.GetId(), Bot: request.GetBot(), Text: request.GetText(), Handle: request.GetFromHandle(),
+		Name: request.GetFromName(), Connection: request.GetFromConnection(), Hops: int(request.GetHops())}
+	sent, replayed, err := s.verbs.Deliver(ctx, from, carry, min(waited(request.GetWait()), relay.MostWait))
+	if err != nil {
+		return nil, failure(err)
+	}
+	return &botsv1.DeliverResponse{Message: toStated(sent, s.verbs.States(ctx, sent)), Existed: replayed}, nil
 }

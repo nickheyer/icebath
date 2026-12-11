@@ -9,14 +9,21 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/security"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/status"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/tools"
 )
 
-// Register wires up webhook configuration, HTTP ingress, Microsoft Graph subscriptions, and plugin services.
+// Register wires up webhook configuration, HTTP ingress, Microsoft Graph subscriptions, the agent's webhook tool, and plugin services.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	hooks := server.Register(registries.Server, registries.Config, registries.Runner.Host())
+	// Serve chat apps that publish to the shared listener, and tell the gateway where that listener is reachable.
+	if gw := registries.Gateway.Host(); gw != nil {
+		hooks.SetIngress(gw)
+		gw.SetIngress(hooks.Base)
+	}
 	graph.Register(hooks, registries.Graph)
 	registerRunner(registries.Runner, hooks)
+	tools.Register(registries.Tools, hooks)
 	doctor.Register(registries.Doctor, hooks, registries.Runner.Host())
 	status.Register(registries.Status, hooks)
 	security.Register(registries.Security, hooks)

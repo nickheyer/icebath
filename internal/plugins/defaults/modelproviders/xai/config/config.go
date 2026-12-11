@@ -18,6 +18,9 @@ const (
 // IcebathBaseURLEnv overrides the provider base URL for direct xAI requests.
 const IcebathBaseURLEnv = "ICEBATH_XAI_BASE_URL"
 
+// Domain is xAI's domain: a borrowed xAI credential is sent only to it or a host under it.
+const Domain = "x.ai"
+
 // Account field keys for xAI OAuth credentials.
 const (
 	AccessToken  = "access_token"

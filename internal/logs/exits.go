@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // exitsFile stores recent unexpected process exits, capped at exitsKept entries.
@@ -41,8 +42,10 @@ var ExitClasses = []string{ExitOOMGroup, ExitMemoryStarved, ExitWatchdog, ExitOO
 
 // Exit reason and pressure level strings mirrored from diagnostics and monitoring to avoid import cycles.
 const (
-	memoryReason  = "memory"
-	criticalLevel = "critical"
+	memoryReason   = "memory"
+	shutdownReason = "shutdown_watchdog"
+	livenessReason = "liveness_watchdog"
+	criticalLevel  = "critical"
 )
 
 // previous stores the computed exit classification for the prior server process once logs open.
@@ -73,10 +76,16 @@ func killsNow() kills {
 // oomWindow bounds how long after a process sample an OOM counter increase is attributed to that process.
 const oomWindow = 15 * time.Minute
 
+// watchdogExit reports whether reason was recorded by one of the watchdogs that end a process: the startup, memory, shutdown or
+// liveness watchdog.
+func watchdogExit(reason string) bool {
+	return reason == launch.StartupStalled || reason == memoryReason || reason == shutdownReason || reason == livenessReason
+}
+
 // exitClass classifies how a process exited using its exit record and OOM counter changes within oomWindow.
 func exitClass(p running.Process, now kills) string {
 	critical := p.Pressure == criticalLevel
-	watchdog := p.ExitReason == launch.StartupStalled || p.ExitReason == memoryReason
+	watchdog := watchdogExit(p.ExitReason)
 	starved := p.ExitReason == memoryReason || watchdog && critical
 	unclean := !p.Recorded() && !p.Found.IsZero()
 	group, host := false, false
@@ -136,6 +145,28 @@ type Exit struct {
 	Reason string `json:"exit_reason,omitempty"`
 	// Exited is when the process recorded its self-exit, or zero if unrecorded.
 	Exited time.Time `json:"exited,omitzero"`
+	// Memory is the last memory sample of a process that ended without recording why, nil when it recorded a reason or never sampled.
+	Memory *Memory `json:"last_memory,omitempty"`
+	// Class is the exit classification, one of the Exit constants, judged when the exit was found.
+	Class string `json:"exit_class,omitempty"`
+	// Pressure is the host memory pressure level a watchdog exit recorded, which tells a watchdog that fired under memory starvation
+	// from one that fired on a hang.
+	Pressure string `json:"host_memory_pressure,omitempty"`
+}
+
+// Memory is the last heartbeat memory sample of a process, in bytes.
+type Memory struct {
+	At        time.Time `json:"sampled"`
+	Resident  int64     `json:"resident,omitempty"`
+	Total     int64     `json:"mem_total,omitempty"`
+	Available int64     `json:"mem_available,omitempty"`
+	Swap      int64     `json:"swap_used,omitempty"`
+}
+
+// Words describes the sample as a sentence fragment without a trailing period.
+func (m Memory) Words() string {
+	return "At its last heartbeat (" + m.At.Local().Format(time.DateTime) + ") it used " + strs.Bytes(m.Resident) + ", with " +
+		strs.Bytes(m.Available) + " of " + strs.Bytes(m.Total) + " memory free and " + strs.Bytes(m.Swap) + " of swap in use"
 }
 
 // Kind returns the user-facing process type ("terminal", "server", or "command").
@@ -157,6 +188,12 @@ func (e Exit) Why() string {
 	case memoryReason:
 		return "Ended by memory watch with exit code " + strconv.Itoa(e.Code) + " near the memory limit so the service manager can " +
 			"restart it. Any memory dump is in the dump folder"
+	case shutdownReason:
+		return "Ended by the shutdown watchdog with exit code " + strconv.Itoa(e.Code) + " after shutdown hung. Goroutine stacks are in " +
+			"shutdown-watchdog.log in the logs folder"
+	case livenessReason:
+		return "Ended by the liveness watchdog with exit code " + strconv.Itoa(e.Code) + " after the server stopped answering, so the " +
+			"service manager can restart it. Goroutine stacks are in shutdown-watchdog.log in the logs folder"
 	}
 	return "Exited with code " + strconv.Itoa(e.Code) + " (" + e.Reason + ")"
 }
@@ -195,8 +232,15 @@ func (l *Logs) ended() {
 			Started: dead.Started, Found: cmp.Or(dead.Found, time.Now()), Code: dead.ExitCode, Reason: dead.ExitReason, Exited: dead.Exited}
 		// Self-exits did not trigger crash.log, so any newer crash.log belongs to another process.
 		exit.Crashed = exit.Reason == "" && crashed.After(dead.Started)
-		found = append(found, exit)
+		if exit.Reason == "" && !dead.Sampled.IsZero() && dead.Total > 0 {
+			exit.Memory = &Memory{At: dead.Sampled, Resident: dead.Resident, Total: dead.Total, Available: dead.Available, Swap: dead.Swap}
+		}
 		class := exitClass(dead, now)
+		exit.Class = class
+		if watchdogExit(exit.Reason) {
+			exit.Pressure = dead.Pressure
+		}
+		found = append(found, exit)
 		started := exit.Started.Local().Format(time.DateTime)
 		said := "icebath " + exit.Kind() + " started at " + started + " exited unexpectedly (killed or host shutdown)" +
 			memoryWords(class)
@@ -220,6 +264,14 @@ func (l *Logs) ended() {
 			Str("exit_class", class)
 		if exit.Reason != "" {
 			event = event.Int("exit_code", exit.Code).Str("exit_reason", exit.Reason)
+		}
+		if exit.Pressure != "" {
+			event = event.Str("host_memory_pressure", exit.Pressure)
+		}
+		if m := exit.Memory; m != nil {
+			event = event.Time("last_sampled", m.At).Int64("last_resident", m.Resident).Int64("last_mem_total", m.Total).
+				Int64("last_mem_available", m.Available).Int64("last_swap_used", m.Swap)
+			said += ". " + m.Words()
 		}
 		event.Msg(said)
 		l.tell(said + ".")

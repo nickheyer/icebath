@@ -141,6 +141,18 @@ func (w *worker) fenced(err error) bool {
 	return w.lost
 }
 
+// rest waits out a retry delay, reporting false when ctx ends first so the caller stops instead of retrying into a shutdown.
+func rest(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // wait records the earliest non-zero time at which the room should be polled again.
 func (w *worker) wait(until time.Time) {
 	if w.until.IsZero() || until.Before(w.until) {

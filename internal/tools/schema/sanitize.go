@@ -16,7 +16,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Property key constraints enforced by Anthropic and upstream gateways.
+// Property key constraints the Messages format and the gateways in front of servers enforce.
 var (
 	keyPattern  = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 	keyBadChars = regexp.MustCompile(`[^a-zA-Z0-9_.-]`)
@@ -37,7 +37,7 @@ var (
 	schemaChildren = map[string]bool{"items": true, "additionalItems": true, "additionalProperties": true, "unevaluatedItems": true,
 		"unevaluatedProperties": true, "contains": true, "propertyNames": true, "not": true, "if": true, "then": true, "else": true,
 		"anyOf": true, "oneOf": true, "allOf": true, "prefixItems": true}
-	// Sibling keywords rejected alongside $ref by Fireworks.
+	// Sibling keywords some strict servers reject alongside $ref.
 	refSiblings = []string{"default"}
 	// Top-level combinators rejected by strict providers.
 	topForbidden = []string{"allOf", "anyOf", "oneOf", "enum", "not"}

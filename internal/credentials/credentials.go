@@ -65,7 +65,7 @@ type Credential struct {
 	Sign func(request *http.Request, body []byte) error
 	// Region is the cloud region for signed requests, or empty if unused.
 	Region string
-	// Endpoint resolves an auxiliary service URL for a region (such as Bedrock control plane), or nil if unused.
+	// Endpoint resolves an auxiliary service URL for a region (such as a control-plane service), or nil if unused.
 	Endpoint func(service, region string) (string, error)
 	// Project is the Google Cloud project ID for requests, or empty if unset.
 	Project string

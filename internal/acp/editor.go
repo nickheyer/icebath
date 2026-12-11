@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -62,6 +63,11 @@ type following struct {
 	// In-flight prompts keyed by message ID, plus recently sent message IDs.
 	prompts map[string]chan End
 	sent    []string
+	// Prompts whose content is still being prepared, and whether the editor asked to stop while one was.
+	preparing int
+	cancelled bool
+	// In-flight prompts the editor asked to stop, so a stop that arrives before the session took the prompt is applied after.
+	stopped map[string]bool
 	// Pending approval and question prompts keyed by prefix and ID.
 	asking map[string]context.CancelFunc
 	// Streaming state for the active assistant reply.
@@ -71,6 +77,8 @@ type following struct {
 	calls map[string]bool
 	// Last sent config options snapshot.
 	options []acp.SessionConfigOption
+	// Context window size last reported to the editor, or zero when none was.
+	size int
 	// True once the editor explicitly closed or disconnected from this session.
 	left bool
 }
@@ -162,8 +170,19 @@ func (e *editor) Notification(_ context.Context, method string, params json.RawM
 	}
 	// Ignore cancel if the session window has already closed.
 	if f, ok := e.followed(named.SessionID); ok && !f.over() {
-		e.stop(f, true)
+		e.cancel(f)
 	}
+}
+
+// cancel stops the prompts this editor has in flight in f. A prompt whose content is still being prepared ends without being sent.
+// A reply that another client started is left running: it is not this editor's to stop.
+func (e *editor) cancel(f *following) {
+	f.mu.Lock()
+	if f.preparing > 0 {
+		f.cancelled = true
+	}
+	f.mu.Unlock()
+	e.stop(f)
 }
 
 // close detaches all followed sessions when the editor disconnects.
@@ -185,7 +204,7 @@ func (e *editor) drop(f *following) {
 	f.mu.Lock()
 	f.left = true
 	f.mu.Unlock()
-	e.stop(f, false)
+	e.stop(f)
 	f.mu.Lock()
 	loan := f.loan
 	f.loan = nil
@@ -415,9 +434,12 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 			return nil, nil, err
 		}
 	}
-	// Replace any previously lent MCP servers with the new list.
+	// A list of MCP servers replaces the ones lent before. An empty list on a session that exists keeps the session's servers, so
+	// an editor without MCP settings never takes away the tools another editor lent.
 	var loan Loan
-	if servers, lends := capability[Servers](&e.host.Registry); lends {
+	servers, lends := capability[Servers](&e.host.Registry)
+	lending := lends && (made || len(handed) > 0)
+	if lending {
 		loan = servers.Lend(e.cfg, cwd, handed)
 		if err := changed(ctx, store, session, func(ctx context.Context) error {
 			return agent.Keep(ctx, session.GetId(), servers.Settings(e.cfg, cwd, handed))
@@ -431,21 +453,35 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 			return nil, nil, err
 		}
 	}
-	if fresh {
+	// Servers that differ from the ones this editor lent the session before change its tools from the next reply on.
+	var retooled []string
+	switch {
+	case fresh:
 		f = &following{id: id, window: window, gone: make(chan struct{}), current: session.GetId(), cwd: cwd, handed: handed, loan: loan,
-			prompts: map[string]chan End{}, asking: map[string]context.CancelFunc{}, calls: map[string]bool{}, options: tellable(options)}
+			prompts: map[string]chan End{}, stopped: map[string]bool{}, asking: map[string]context.CancelFunc{}, calls: map[string]bool{},
+			options: tellable(options)}
 		e.mu.Lock()
 		e.sessions[id] = f
 		e.mu.Unlock()
-	} else {
+	case lending:
 		// Update directory and MCP server loan on the already-followed session.
 		f.mu.Lock()
-		was := f.loan
+		was, before := f.loan, f.handed
 		f.cwd, f.handed, f.loan, f.troubled, f.options = cwd, handed, loan, nil, tellable(options)
 		f.mu.Unlock()
 		if was != nil {
 			was.Release()
 		}
+		if !sameServers(before, handed) {
+			retooled = []string{}
+			for _, server := range handed {
+				retooled = append(retooled, strings.TrimSpace(server.Name))
+			}
+		}
+	default:
+		f.mu.Lock()
+		f.cwd, f.options = cwd, tellable(options)
+		f.mu.Unlock()
 	}
 	if err := e.catchUp(ctx, store, f, session.GetId(), shown, fresh, replayed); err != nil {
 		return nil, nil, err
@@ -454,10 +490,23 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 	out.Meta = e.provenance(ctx, store, id, session)
 	return out, func() {
 		e.advertise(f)
+		if retooled != nil {
+			e.say(f, "Editor MCP tools changed (servers: "+cmp.Or(strings.Join(retooled, ", "), "none")+"). The new tool list applies from the next reply.")
+		}
 		if fresh {
 			go e.watch(f)
 		}
 	}, nil
+}
+
+// sameServers reports whether two lists of editor MCP servers are the same servers with the same settings.
+func sameServers(a, b []acp.MCPServer) bool {
+	before, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	after, err := json.Marshal(b)
+	return err == nil && bytes.Equal(before, after)
 }
 
 // catchUp replays session history (or only the active turn if not replayed) and in-progress reply text to the editor.
@@ -525,9 +574,13 @@ func (e *editor) update(f *following, update acp.SessionUpdate) {
 // advertise sends the available slash commands for the session's working directory.
 func (e *editor) advertise(f *following) {
 	told := &acp.AvailableCommands{AvailableCommands: []acp.AvailableCommand{}}
+	var own []string
+	if actions, ok := capability[Actions](&e.host.Registry); ok {
+		own = actions.EditorActions()
+	}
 	for _, command := range e.host.commands.Commands(e.cfg) {
-		// Restrict project-scoped commands to sessions working in that project.
-		if command.Name == "" || slices.Contains(command.Off, Source) || !command.Of(f.cwd) {
+		// Restrict project-scoped commands to sessions working in that project, and leave out what the editor does itself.
+		if command.Name == "" || slices.Contains(command.Off, Source) || !command.Of(f.cwd) || slices.Contains(own, command.Name) {
 			continue
 		}
 		one := acp.AvailableCommand{Name: command.Name, Description: strs.Filled(strings.TrimSpace(command.Help), command.Name)}
@@ -712,22 +765,21 @@ func (e *editor) leave(_ context.Context, request acp.SessionNamed) (any, error)
 	return nil, nil
 }
 
-// stop cancels pending editor prompts, clears open questions, and optionally stops the active turn.
-func (e *editor) stop(f *following, running bool) {
+// stop cancels the prompts the editor has in flight and withdraws the cards it is showing. A reply that no prompt of this editor
+// started goes on.
+func (e *editor) stop(f *following) {
 	f.mu.Lock()
 	window := f.window
 	ids := make([]string, 0, len(f.prompts))
 	for id := range f.prompts {
 		ids = append(ids, id)
+		f.stopped[id] = true
 	}
 	asked := f.asking
 	f.asking = map[string]context.CancelFunc{}
 	f.mu.Unlock()
 	for _, cancel := range asked {
 		cancel()
-	}
-	if len(ids) == 0 && running {
-		window.Stop("")
 	}
 	for _, id := range ids {
 		window.Stop(id)
@@ -821,20 +873,29 @@ func (e *editor) setModel(ctx context.Context, request acp.SetSessionModelReques
 }
 
 func (e *editor) setOption(ctx context.Context, request acp.SetSessionConfigOptionRequest) (any, error) {
-	value, _ := request.Value.(string)
-	err := e.set(ctx, request.SessionID, value, func(options []Option) (Option, bool) {
-		at := slices.IndexFunc(options, func(option Option) bool { return option.ID == request.ConfigID })
-		if at < 0 {
-			return Option{}, false
-		}
-		return options[at], true
-	}, "option "+strconv.Quote(request.ConfigID))
-	if err != nil {
-		return nil, err
-	}
 	f, err := e.named(request.SessionID)
 	if err != nil {
 		return nil, err
+	}
+	options, err := e.standing(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	named := func(option Option) bool { return option.ID == request.ConfigID }
+	// An option this agent does not have is the editor's own setting: the write is accepted and changes nothing here, so an editor
+	// never fails on a setting it keeps for itself.
+	if slices.ContainsFunc(options, named) {
+		value, _ := request.Value.(string)
+		err := e.set(ctx, request.SessionID, value, func(options []Option) (Option, bool) {
+			at := slices.IndexFunc(options, named)
+			if at < 0 {
+				return Option{}, false
+			}
+			return options[at], true
+		}, "option "+strconv.Quote(request.ConfigID))
+		if err != nil {
+			return nil, err
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -882,30 +943,46 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 	if f.over() {
 		return nil, acp.InternalError("This editor is no longer following the session. Reload it to continue.")
 	}
-	text, media := e.host.prompted(ctx, e.cfg, request.Prompt)
-	if strings.TrimSpace(text) == "" && len(media) == 0 {
-		return nil, acp.InvalidParams("Prompt cannot be empty.")
-	}
 	store, err := e.store()
 	if err != nil {
 		return nil, err
 	}
+	// A stop that arrives while the content is prepared, such as during an image download, ends the prompt before it is sent.
+	f.mu.Lock()
+	f.preparing++
+	f.mu.Unlock()
+	text, media := e.host.prompted(ctx, e.cfg, request.Prompt)
+	empty := strings.TrimSpace(text) == "" && len(media) == 0
 	id := cmp.Or(strings.TrimSpace(request.MessageID), strs.Random(16))
 	ended := make(chan End, 1)
+	// The prompt is counted as in flight in the same step that ends its preparation, so a stop never falls between the two.
 	f.mu.Lock()
-	if _, answering := f.prompts[id]; answering {
-		f.mu.Unlock()
-		return nil, acp.InvalidParams("Session is already processing a prompt with this messageId.")
+	f.preparing--
+	unsent := f.cancelled
+	if f.preparing == 0 {
+		f.cancelled = false
 	}
-	f.prompts[id] = ended
-	if f.sent = append(f.sent, id); len(f.sent) > sentKept {
-		f.sent = f.sent[len(f.sent)-sentKept:]
+	_, answering := f.prompts[id]
+	if !unsent && !empty && !answering {
+		f.prompts[id] = ended
+		if f.sent = append(f.sent, id); len(f.sent) > sentKept {
+			f.sent = f.sent[len(f.sent)-sentKept:]
+		}
 	}
 	window, gone, began := f.window, f.gone, f.current
 	f.mu.Unlock()
+	switch {
+	case unsent:
+		return &acp.PromptResponse{StopReason: acp.StopCancelled}, nil
+	case empty:
+		return nil, acp.InvalidParams("Prompt cannot be empty.")
+	case answering:
+		return nil, acp.InvalidParams("Session is already processing a prompt with this messageId.")
+	}
 	defer func() {
 		f.mu.Lock()
 		delete(f.prompts, id)
+		delete(f.stopped, id)
 		f.mu.Unlock()
 	}()
 	var before *sessionsv1.Usage
@@ -922,6 +999,13 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 		return nil, acp.InvalidParams(strs.Full(err.Error()))
 	}
 	out := &acp.PromptResponse{StopReason: acp.StopEndTurn, UserMessageID: id}
+	// A stop the editor sent before the session took the prompt found nothing to stop, so it is applied to the prompt it meant.
+	f.mu.Lock()
+	early := f.stopped[id]
+	f.mu.Unlock()
+	if early {
+		window.Stop(id)
+	}
 	stopping := ctx.Done()
 	for settled := false; !settled; {
 		select {

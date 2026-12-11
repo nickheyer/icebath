@@ -2,6 +2,7 @@
 package markup
 
 import (
+	"fmt"
 	"html"
 	"regexp"
 	"strings"
@@ -31,6 +32,9 @@ type Dialect struct {
 	Rule string
 	// Tables preserves Markdown pipe tables verbatim instead of converting them to preformatted grids.
 	Tables bool
+	// TableRows renders pipe tables as one bold heading per row with a bullet for each cell instead of a preformatted grid, which reads
+	// better on a narrow chat screen. Tables takes precedence.
+	TableRows bool
 	// Small formats Discord-style -# subtext lines; if nil, lines render as normal text without the -# prefix.
 	Small func(text string) string
 	// Markdown preserves Markdown syntax verbatim except for block elements that have custom hooks or Tables=false.
@@ -78,9 +82,14 @@ func Render(markdown string, d Dialect) string {
 			for ; end < len(lines) && strings.Contains(lines[end], "|") && strings.TrimSpace(lines[end]) != ""; end++ {
 				rows = append(rows, cells(lines[end]))
 			}
-			if d.Tables {
+			switch grouped := rowGroups(rows); {
+			case d.Tables:
 				out = append(out, lines[i:end]...)
-			} else {
+			case d.TableRows && grouped != nil:
+				for _, row := range grouped {
+					out = append(out, d.inline(row))
+				}
+			default:
 				out = append(out, d.pre("", grid(rows)))
 			}
 			i = end - 1
@@ -162,13 +171,16 @@ func (d Dialect) markdown(markdown string) string {
 			end := i + 2
 			for ; end < len(lines) && strings.Contains(lines[end], "|") && strings.TrimSpace(lines[end]) != ""; end++ {
 			}
-			if d.Tables {
+			var rows [][]string
+			for _, row := range append(lines[i:i+1:i+1], lines[i+2:end]...) {
+				rows = append(rows, cells(row))
+			}
+			switch grouped := rowGroups(rows); {
+			case d.Tables:
 				out = append(out, lines[i:end]...)
-			} else {
-				var rows [][]string
-				for _, row := range append(lines[i:i+1:i+1], lines[i+2:end]...) {
-					rows = append(rows, cells(row))
-				}
+			case d.TableRows && grouped != nil:
+				out = append(out, grouped...)
+			default:
 				out = append(out, d.pre("", grid(rows)))
 			}
 			i = end - 1
@@ -222,12 +234,84 @@ func (d Dialect) escape(text string) string {
 // cells splits a pipe-delimited Markdown table row into trimmed cell values.
 func cells(line string) []string {
 	line = strings.TrimSpace(line)
-	line = strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|")
-	parts := strings.Split(line, "|")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
+	line = strings.TrimPrefix(line, "|")
+	if strings.HasSuffix(line, "|") && !strings.HasSuffix(line, `\|`) {
+		line = line[:len(line)-1]
 	}
-	return parts
+	// A pipe inside a code span or escaped with a backslash belongs to its cell.
+	var parts []string
+	var cell strings.Builder
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			if i+1 < len(line) && line[i+1] == '|' {
+				cell.WriteString(`\|`)
+				i++
+				continue
+			}
+		case '`':
+			run := len(line[i:]) - len(strings.TrimLeft(line[i:], "`"))
+			fence := line[i : i+run]
+			if end := strings.Index(line[i+run:], fence); end >= 0 {
+				cell.WriteString(line[i : i+run+end+run])
+				i += run + end + run - 1
+				continue
+			}
+			cell.WriteString(fence)
+			i += run - 1
+			continue
+		case '|':
+			parts = append(parts, strings.TrimSpace(cell.String()))
+			cell.Reset()
+			continue
+		}
+		cell.WriteByte(line[i])
+	}
+	return append(parts, strings.TrimSpace(cell.String()))
+}
+
+// rowGroups renders table rows (headers first) as one bold heading per row with a bullet for each cell, the way a narrow chat screen
+// reads a table. A first column the header row leaves out labels each row; otherwise the row's first filled cell is its heading and is
+// not repeated as a bullet. A table with fewer than two columns or no data rows is returned as nil.
+func rowGroups(rows [][]string) []string {
+	if len(rows) < 2 || len(rows[0]) < 2 {
+		return nil
+	}
+	headers := rows[0]
+	labeled := len(rows[1]) == len(headers)+1
+	var out []string
+	for index, row := range rows[1:] {
+		heading, data := "", row
+		if labeled {
+			if len(row) > 0 {
+				heading, data = row[0], row[1:]
+			}
+		} else {
+			for _, cell := range row {
+				if cell != "" {
+					heading = cell
+					break
+				}
+			}
+		}
+		if heading == "" {
+			heading = fmt.Sprintf("Row %d", index+1)
+		}
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, "**"+heading+"**")
+		for i, header := range headers {
+			value := ""
+			if i < len(data) {
+				value = data[i]
+			}
+			if labeled || value != heading {
+				out = append(out, "• "+header+": "+value)
+			}
+		}
+	}
+	return out
 }
 
 // grid formats table rows as an aligned plain-text table with a dashed header separator.
@@ -313,7 +397,9 @@ func (d Dialect) inline(text string) string {
 				if d.Code != nil {
 					out.WriteString(d.Code(code))
 				} else {
-					out.WriteString("`" + code + "`")
+					out.WriteByte('`')
+					out.WriteString(code)
+					out.WriteByte('`')
 				}
 				i += run + end + run
 				continue
@@ -325,7 +411,11 @@ func (d Dialect) inline(text string) string {
 				if d.Link != nil {
 					out.WriteString(d.Link(shown, address))
 				} else {
-					out.WriteString("[" + shown + "](" + address + ")")
+					out.WriteByte('[')
+					out.WriteString(shown)
+					out.WriteString("](")
+					out.WriteString(address)
+					out.WriteByte(')')
 				}
 				i += size
 				continue
@@ -569,8 +659,9 @@ var Tableless = Dialect{Markdown: true}
 // Native preserves Markdown and tables while stripping -# subtext prefixes.
 var Native = Dialect{Markdown: true, Tables: true}
 
-// Discord preserves Markdown, converts tables to code blocks, and keeps -# subtext lines.
-var Discord = Dialect{Markdown: true, Small: func(text string) string {
+// Discord preserves Markdown, renders tables as a bold heading per row with a bullet per cell (Discord shows no tables), and keeps -#
+// subtext lines.
+var Discord = Dialect{Markdown: true, TableRows: true, Small: func(text string) string {
 	if text == "" {
 		return ""
 	}

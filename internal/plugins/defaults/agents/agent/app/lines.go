@@ -26,11 +26,12 @@ type lineRun struct {
 	version int
 }
 
-// liner matches text against registered liner prefixes and returns the command and trimmed argument.
+// liner matches text against registered liner prefixes and returns the command and trimmed argument. A bare mark matches too, so the
+// liner explains its usage instead of the mark reaching the model as a message.
 func (d *desk) liner(text string) (*toolsapp.Liner, string, bool) {
 	for i := range d.liners {
 		liner := &d.liners[i]
-		if line, ok := strings.CutPrefix(text, liner.Mark); ok && liner.Mark != "" && strings.TrimSpace(line) != "" {
+		if line, ok := strings.CutPrefix(strings.TrimSpace(text), liner.Mark); ok && liner.Mark != "" {
 			return liner, strings.TrimSpace(line), true
 		}
 	}

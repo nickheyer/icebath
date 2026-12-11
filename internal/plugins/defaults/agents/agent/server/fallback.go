@@ -250,6 +250,11 @@ func (a *Agent) chain(settings *config.Config) []providertarget.Target {
 	return a.resolver().Fallbacks(settings, settings.GetStringSlice(agentconfig.Fallbacks))
 }
 
+// Chained returns how many fallback models runs under settings fall back to when their model fails (runner.Chainer).
+func (d Driver) Chained(settings *config.Config) int {
+	return len(d.Agent.chain(settings))
+}
+
 func routeKey(route provider.Route) string {
 	return strings.ToLower(route.Provider) + "\x00" + route.Model + "\x00" + provider.RouteAddress(route.BaseURL)
 }

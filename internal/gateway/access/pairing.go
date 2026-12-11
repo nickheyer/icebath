@@ -1,6 +1,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -137,8 +138,12 @@ func (a *Access) stranger(ctx context.Context, p policy, request Request, who na
 	case accessconfig.Decline:
 		return a.decline(ctx, p, request, who)
 	}
-	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s messaged you on %s and received no reply because they are not approved. "+
-		"Approve them in /pairing.", called(request.Name, request.User), a.Title(p.cfg, p.app)))
+	// Nothing goes to the sender, so the owner, who can fix a mistyped allowlist, learns who was dropped and how to let them in.
+	hint := fmt.Sprintf("%s messaged you on %s and received no reply because they are not approved. To let them in, run /pairing add %s %s, "+
+		"or set Unknown users to Pairing code in the chat app settings.", called(request.Name, request.User), a.Title(p.cfg, p.app), p.app,
+		strings.TrimSpace(request.User))
+	log.Warn().Str("profile", p.cfg.Profile()).Str("app", p.app).Str("user", request.User).Msg(hint)
+	a.notice(ctx, p.cfg, p.app, request.Chat, who, hint)
 	return Decision{Verdict: Ignore, Why: "sender is not approved"}
 }
 
@@ -236,22 +241,31 @@ func (a *Access) decline(ctx context.Context, p policy, request Request, who nam
 	}
 	a.notice(ctx, p.cfg, p.app, request.Chat, who, fmt.Sprintf("%s messaged you on %s and was declined because they are not approved. "+
 		"Approve them in /pairing.", called(request.Name, request.User), a.Title(p.cfg, p.app)))
-	return Decision{Verdict: Refuse, Reply: p.cfg.GetString(accessconfig.DeclineMessage),
+	// A decline message cleared to nothing still sends the default, since the decline is already recorded and would otherwise be silent.
+	return Decision{Verdict: Refuse, Reply: cmp.Or(strings.TrimSpace(p.cfg.GetString(accessconfig.DeclineMessage)), accessconfig.DefaultDecline),
 		Why: "declined unapproved sender"}
 }
 
-// tidy normalizes a sender display name onto a single line, stripping characters that could render as mentions, links, or markup.
+// nameLimit bounds a sender display name shown to the owner: the name comes from the stranger, so it never grows a notice without end.
+const nameLimit = 64
+
+// tidy normalizes a sender display name onto a single line of at most nameLimit characters, stripping characters that could render
+// as mentions, links, or markup.
 func tidy(name string) string {
 	name = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
 			return ' '
-		case unicode.IsControl(r), strings.ContainsRune("@<>[]()`*_~#", r):
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), strings.ContainsRune("@<>[]()`*_~#", r):
 			return -1
 		}
 		return r
 	}, name)
-	return strings.Join(strings.Fields(name), " ")
+	name = strings.Join(strings.Fields(name), " ")
+	if runes := []rune(name); len(runes) > nameLimit {
+		name = strings.TrimSpace(string(runes[:nameLimit]))
+	}
+	return name
 }
 
 // called formats a sender's display name and ID for user notifications.
@@ -283,15 +297,17 @@ func (a *Access) say(cfg *config.Config, text string) {
 }
 
 // notice alerts the user once per unknown sender per process in icebath and optionally in the app's home channel
-// (unless the sender wrote in that home channel).
+// (unless the sender wrote in that home channel). The senders told are kept most recent last, so a sender who keeps writing stays
+// known while a bot rotating its IDs evicts only the senders heard from least recently.
 func (a *Access) notice(ctx context.Context, cfg *config.Config, app, chat string, who names, text string) {
 	key := cfg.Profile() + "\x00" + app + "\x00" + strings.Join(who.sorted(), "\x00")
 	a.mu.Lock()
-	seen := slices.Contains(a.told, key)
-	if !seen {
-		if a.told = append(a.told, key); len(a.told) > toldKept {
-			a.told = a.told[len(a.told)-toldKept:]
-		}
+	at := slices.Index(a.told, key)
+	seen := at >= 0
+	if seen {
+		a.told = append(slices.Delete(a.told, at, at+1), key)
+	} else if a.told = append(a.told, key); len(a.told) > toldKept {
+		a.told = slices.Delete(a.told, 0, len(a.told)-toldKept)
 	}
 	post := a.post
 	a.mu.Unlock()

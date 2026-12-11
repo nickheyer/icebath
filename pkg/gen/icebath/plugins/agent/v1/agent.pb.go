@@ -10,6 +10,7 @@ import (
 	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -129,6 +130,78 @@ func (x ApprovalScope) Number() protoreflect.EnumNumber {
 // Deprecated: Use ApprovalScope.Descriptor instead.
 func (ApprovalScope) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+}
+
+// What stopped a reply.
+type StopCause int32
+
+const (
+	StopCause_STOP_CAUSE_UNSPECIFIED StopCause = 0
+	// A person or the caller stopped it: a stop command, a newer message, a new or closed session, or a cancelled run.
+	StopCause_STOP_CAUSE_ASKED StopCause = 1
+	// icebath paused every active reply.
+	StopCause_STOP_CAUSE_PAUSED StopCause = 2
+	// icebath shut down. The reply is kept, and /continue resumes it once icebath is back.
+	StopCause_STOP_CAUSE_SHUTDOWN StopCause = 3
+	// icebath restarted, for an update or because someone asked. The reply is kept, and /continue resumes it after the restart.
+	StopCause_STOP_CAUSE_RESTART StopCause = 4
+	// Another icebath took over the conversation, or its lease could not be renewed in time.
+	StopCause_STOP_CAUSE_LEASE_LOST StopCause = 5
+	// The reply made no progress for longer than the liveness limit.
+	StopCause_STOP_CAUSE_STALLED StopCause = 6
+	// The reply asked for an answer in a run nobody attends.
+	StopCause_STOP_CAUSE_UNATTENDED StopCause = 7
+)
+
+// Enum value maps for StopCause.
+var (
+	StopCause_name = map[int32]string{
+		0: "STOP_CAUSE_UNSPECIFIED",
+		1: "STOP_CAUSE_ASKED",
+		2: "STOP_CAUSE_PAUSED",
+		3: "STOP_CAUSE_SHUTDOWN",
+		4: "STOP_CAUSE_RESTART",
+		5: "STOP_CAUSE_LEASE_LOST",
+		6: "STOP_CAUSE_STALLED",
+		7: "STOP_CAUSE_UNATTENDED",
+	}
+	StopCause_value = map[string]int32{
+		"STOP_CAUSE_UNSPECIFIED": 0,
+		"STOP_CAUSE_ASKED":       1,
+		"STOP_CAUSE_PAUSED":      2,
+		"STOP_CAUSE_SHUTDOWN":    3,
+		"STOP_CAUSE_RESTART":     4,
+		"STOP_CAUSE_LEASE_LOST":  5,
+		"STOP_CAUSE_STALLED":     6,
+		"STOP_CAUSE_UNATTENDED":  7,
+	}
+)
+
+func (x StopCause) Enum() *StopCause {
+	p := new(StopCause)
+	*p = x
+	return p
+}
+
+func (x StopCause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StopCause) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_plugins_agent_v1_agent_proto_enumTypes[2].Descriptor()
+}
+
+func (StopCause) Type() protoreflect.EnumType {
+	return &file_icebath_plugins_agent_v1_agent_proto_enumTypes[2]
+}
+
+func (x StopCause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StopCause.Descriptor instead.
+func (StopCause) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 // Persistent session goal pursued across turns until a judge model verifies completion.
@@ -298,9 +371,11 @@ type GoalGate struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Command string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
 	// Last execution exit code, or unset before the first run.
-	ExitCode      *int32 `protobuf:"varint,2,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
-	Attempts      int32  `protobuf:"varint,3,opt,name=attempts,proto3" json:"attempts,omitempty"`
-	MaxRetries    int32  `protobuf:"varint,4,opt,name=max_retries,json=maxRetries,proto3" json:"max_retries,omitempty"`
+	ExitCode   *int32 `protobuf:"varint,2,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	Attempts   int32  `protobuf:"varint,3,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	MaxRetries int32  `protobuf:"varint,4,opt,name=max_retries,json=maxRetries,proto3" json:"max_retries,omitempty"`
+	// Paths, relative to the session folder, whose content is fixed: any change to one fails the gate without running it.
+	Frozen        []string `protobuf:"bytes,5,rep,name=frozen,proto3" json:"frozen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -361,6 +436,13 @@ func (x *GoalGate) GetMaxRetries() int32 {
 		return x.MaxRetries
 	}
 	return 0
+}
+
+func (x *GoalGate) GetFrozen() []string {
+	if x != nil {
+		return x.Frozen
+	}
+	return nil
 }
 
 type GoalTerm struct {
@@ -1396,7 +1478,9 @@ type AddGateRequest struct {
 	// Shell command executed in the session's environment that must exit zero.
 	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Files or folders, relative to the session folder, fixed as they are now: a later change to any of them fails the gate.
+	Freeze        []string `protobuf:"bytes,4,rep,name=freeze,proto3" json:"freeze,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1450,6 +1534,13 @@ func (x *AddGateRequest) GetProfile() string {
 		return x.Profile
 	}
 	return ""
+}
+
+func (x *AddGateRequest) GetFreeze() []string {
+	if x != nil {
+		return x.Freeze
+	}
+	return nil
 }
 
 type AddGateResponse struct {
@@ -3743,6 +3834,2426 @@ func (*ObserveResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{57}
 }
 
+// Attachment staged on the server for a session's next message.
+type Staged struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable identifier while staged, referenced by Detach and SendRequest.staged.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Attachment kind: "image" (sent to the model as a picture) or "file" (referenced from the message text).
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// File name shown to the user.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Path of the staged copy on the server host.
+	Path     string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	MimeType string `protobuf:"bytes,5,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	Size     int64  `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
+	// Pixel dimensions of an image; 0 when unknown.
+	Width  int32 `protobuf:"varint,7,opt,name=width,proto3" json:"width,omitempty"`
+	Height int32 `protobuf:"varint,8,opt,name=height,proto3" json:"height,omitempty"`
+	// Page number for an image rendered from a PDF; 0 otherwise.
+	Page int32 `protobuf:"varint,9,opt,name=page,proto3" json:"page,omitempty"`
+	// Reference to place in the message text for a file, such as "@file:notes/plan.md"; empty for images.
+	Reference string `protobuf:"bytes,10,opt,name=reference,proto3" json:"reference,omitempty"`
+	// True if the bytes were copied into server storage rather than referenced where they already were.
+	Uploaded bool `protobuf:"varint,11,opt,name=uploaded,proto3" json:"uploaded,omitempty"`
+	// File name of the PDF an image page was rendered from; empty otherwise.
+	Document      string `protobuf:"bytes,12,opt,name=document,proto3" json:"document,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Staged) Reset() {
+	*x = Staged{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Staged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Staged) ProtoMessage() {}
+
+func (x *Staged) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Staged.ProtoReflect.Descriptor instead.
+func (*Staged) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *Staged) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Staged) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Staged) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Staged) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Staged) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *Staged) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *Staged) GetWidth() int32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *Staged) GetHeight() int32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *Staged) GetPage() int32 {
+	if x != nil {
+		return x.Page
+	}
+	return 0
+}
+
+func (x *Staged) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+func (x *Staged) GetUploaded() bool {
+	if x != nil {
+		return x.Uploaded
+	}
+	return false
+}
+
+func (x *Staged) GetDocument() string {
+	if x != nil {
+		return x.Document
+	}
+	return ""
+}
+
+type AttachRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// What to stage: "image", "pdf", "file", or empty to decide from the content and file name.
+	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Path on the server host, written as typed or dropped (quotes, escapes, file:// URLs, and ~ are understood).
+	Path string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	// Attachment bytes for a file the server cannot read by path; a base64 data URL is accepted in data_url instead.
+	Data    []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	DataUrl string `protobuf:"bytes,6,opt,name=data_url,json=dataUrl,proto3" json:"data_url,omitempty"`
+	// File name hint for sent bytes.
+	Name string `protobuf:"bytes,7,opt,name=name,proto3" json:"name,omitempty"`
+	// Reads the image from the server host's clipboard instead of path or bytes.
+	Clipboard bool `protobuf:"varint,8,opt,name=clipboard,proto3" json:"clipboard,omitempty"`
+	// Page range of a PDF, such as "3" or "2-5"; empty renders from the first page up to the page limit.
+	Pages         string `protobuf:"bytes,9,opt,name=pages,proto3" json:"pages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachRequest) Reset() {
+	*x = AttachRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachRequest) ProtoMessage() {}
+
+func (x *AttachRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachRequest.ProtoReflect.Descriptor instead.
+func (*AttachRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *AttachRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *AttachRequest) GetDataUrl() string {
+	if x != nil {
+		return x.DataUrl
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AttachRequest) GetClipboard() bool {
+	if x != nil {
+		return x.Clipboard
+	}
+	return false
+}
+
+func (x *AttachRequest) GetPages() string {
+	if x != nil {
+		return x.Pages
+	}
+	return ""
+}
+
+type AttachResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Attachments staged by this call: one image, one file, or one image per rendered PDF page.
+	Staged []*Staged `protobuf:"bytes,1,rep,name=staged,proto3" json:"staged,omitempty"`
+	// Number of attachments staged for the session after this call.
+	Count int32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Text to place in the message for the attachment, such as "[User attached image: chart.png]" or a file reference.
+	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Text that followed the path in the request and was not part of it.
+	Rest string `protobuf:"bytes,4,opt,name=rest,proto3" json:"rest,omitempty"`
+	// Total pages of the PDF, and the first and last page rendered; 0 when the attachment is not a PDF.
+	Pages     int32 `protobuf:"varint,5,opt,name=pages,proto3" json:"pages,omitempty"`
+	FirstPage int32 `protobuf:"varint,6,opt,name=first_page,json=firstPage,proto3" json:"first_page,omitempty"`
+	LastPage  int32 `protobuf:"varint,7,opt,name=last_page,json=lastPage,proto3" json:"last_page,omitempty"`
+	// Explanation when a PDF was staged as a text reference because pages could not be rendered; empty otherwise.
+	Note          string `protobuf:"bytes,8,opt,name=note,proto3" json:"note,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachResponse) Reset() {
+	*x = AttachResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachResponse) ProtoMessage() {}
+
+func (x *AttachResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachResponse.ProtoReflect.Descriptor instead.
+func (*AttachResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *AttachResponse) GetStaged() []*Staged {
+	if x != nil {
+		return x.Staged
+	}
+	return nil
+}
+
+func (x *AttachResponse) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *AttachResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *AttachResponse) GetRest() string {
+	if x != nil {
+		return x.Rest
+	}
+	return ""
+}
+
+func (x *AttachResponse) GetPages() int32 {
+	if x != nil {
+		return x.Pages
+	}
+	return 0
+}
+
+func (x *AttachResponse) GetFirstPage() int32 {
+	if x != nil {
+		return x.FirstPage
+	}
+	return 0
+}
+
+func (x *AttachResponse) GetLastPage() int32 {
+	if x != nil {
+		return x.LastPage
+	}
+	return 0
+}
+
+func (x *AttachResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+type DetachRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Staged attachment ID or staged path to remove; ignored when all is true.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Removes every staged attachment of the session.
+	All           bool `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachRequest) Reset() {
+	*x = DetachRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachRequest) ProtoMessage() {}
+
+func (x *DetachRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachRequest.ProtoReflect.Descriptor instead.
+func (*DetachRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *DetachRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *DetachRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DetachRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DetachRequest) GetAll() bool {
+	if x != nil {
+		return x.All
+	}
+	return false
+}
+
+type DetachResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if an attachment was removed.
+	Detached bool `protobuf:"varint,1,opt,name=detached,proto3" json:"detached,omitempty"`
+	// Number of attachments still staged for the session.
+	Count         int32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachResponse) Reset() {
+	*x = DetachResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachResponse) ProtoMessage() {}
+
+func (x *DetachResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachResponse.ProtoReflect.Descriptor instead.
+func (*DetachResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *DetachResponse) GetDetached() bool {
+	if x != nil {
+		return x.Detached
+	}
+	return false
+}
+
+func (x *DetachResponse) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type AttachedRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachedRequest) Reset() {
+	*x = AttachedRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachedRequest) ProtoMessage() {}
+
+func (x *AttachedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachedRequest.ProtoReflect.Descriptor instead.
+func (*AttachedRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *AttachedRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AttachedRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type AttachedResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Staged attachments in the order they were attached.
+	Staged        []*Staged `protobuf:"bytes,1,rep,name=staged,proto3" json:"staged,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachedResponse) Reset() {
+	*x = AttachedResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachedResponse) ProtoMessage() {}
+
+func (x *AttachedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachedResponse.ProtoReflect.Descriptor instead.
+func (*AttachedResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *AttachedResponse) GetStaged() []*Staged {
+	if x != nil {
+		return x.Staged
+	}
+	return nil
+}
+
+type DetectDropRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Typed or pasted text that may begin with one or more file paths.
+	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetectDropRequest) Reset() {
+	*x = DetectDropRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetectDropRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetectDropRequest) ProtoMessage() {}
+
+func (x *DetectDropRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetectDropRequest.ProtoReflect.Descriptor instead.
+func (*DetectDropRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *DetectDropRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *DetectDropRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DetectDropRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// File recognized at the start of dropped text.
+type Dropped struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Image bool                   `protobuf:"varint,3,opt,name=image,proto3" json:"image,omitempty"`
+	Size  int64                  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	// Staged attachment for an image; unset for other files.
+	Staged        *Staged `protobuf:"bytes,5,opt,name=staged,proto3" json:"staged,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Dropped) Reset() {
+	*x = Dropped{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Dropped) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Dropped) ProtoMessage() {}
+
+func (x *Dropped) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Dropped.ProtoReflect.Descriptor instead.
+func (*Dropped) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *Dropped) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *Dropped) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Dropped) GetImage() bool {
+	if x != nil {
+		return x.Image
+	}
+	return false
+}
+
+func (x *Dropped) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *Dropped) GetStaged() *Staged {
+	if x != nil {
+		return x.Staged
+	}
+	return nil
+}
+
+// Path recognized in dropped text that cannot be attached.
+type DropRefusal struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Why the path cannot be attached.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DropRefusal) Reset() {
+	*x = DropRefusal{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DropRefusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DropRefusal) ProtoMessage() {}
+
+func (x *DropRefusal) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DropRefusal.ProtoReflect.Descriptor instead.
+func (*DropRefusal) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *DropRefusal) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *DropRefusal) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type DetectDropResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the text began with a file path.
+	Matched bool           `protobuf:"varint,1,opt,name=matched,proto3" json:"matched,omitempty"`
+	Files   []*Dropped     `protobuf:"bytes,2,rep,name=files,proto3" json:"files,omitempty"`
+	Refused []*DropRefusal `protobuf:"bytes,3,rep,name=refused,proto3" json:"refused,omitempty"`
+	// Text to send in place of the dropped paths: the remaining text, or a line naming the attached files.
+	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// Number of attachments staged for the session after this call.
+	Count         int32 `protobuf:"varint,5,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetectDropResponse) Reset() {
+	*x = DetectDropResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetectDropResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetectDropResponse) ProtoMessage() {}
+
+func (x *DetectDropResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetectDropResponse.ProtoReflect.Descriptor instead.
+func (*DetectDropResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *DetectDropResponse) GetMatched() bool {
+	if x != nil {
+		return x.Matched
+	}
+	return false
+}
+
+func (x *DetectDropResponse) GetFiles() []*Dropped {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *DetectDropResponse) GetRefused() []*DropRefusal {
+	if x != nil {
+		return x.Refused
+	}
+	return nil
+}
+
+func (x *DetectDropResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *DetectDropResponse) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type ReactRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Message row ID to react to; 0 targets the newest message of newest_role.
+	MessageId int64 `protobuf:"varint,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// Role of the newest message to react to when message_id is 0: "user" or "assistant".
+	NewestRole string `protobuf:"bytes,4,opt,name=newest_role,json=newestRole,proto3" json:"newest_role,omitempty"`
+	// Emoji to set. Sending the emoji the author already set removes it; unset clears the author's reaction.
+	Emoji *string `protobuf:"bytes,5,opt,name=emoji,proto3,oneof" json:"emoji,omitempty"`
+	// Reacting author: "user" (default) or "agent".
+	Author        string `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReactRequest) Reset() {
+	*x = ReactRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReactRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReactRequest) ProtoMessage() {}
+
+func (x *ReactRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReactRequest.ProtoReflect.Descriptor instead.
+func (*ReactRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *ReactRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ReactRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ReactRequest) GetMessageId() int64 {
+	if x != nil {
+		return x.MessageId
+	}
+	return 0
+}
+
+func (x *ReactRequest) GetNewestRole() string {
+	if x != nil {
+		return x.NewestRole
+	}
+	return ""
+}
+
+func (x *ReactRequest) GetEmoji() string {
+	if x != nil && x.Emoji != nil {
+		return *x.Emoji
+	}
+	return ""
+}
+
+func (x *ReactRequest) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+type ReactResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Message row ID the reaction applies to.
+	MessageId int64 `protobuf:"varint,1,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// Reactions on the message after the change, one per author in reaction order.
+	Reactions     []*v1.Reaction `protobuf:"bytes,2,rep,name=reactions,proto3" json:"reactions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReactResponse) Reset() {
+	*x = ReactResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReactResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReactResponse) ProtoMessage() {}
+
+func (x *ReactResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReactResponse.ProtoReflect.Descriptor instead.
+func (*ReactResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *ReactResponse) GetMessageId() int64 {
+	if x != nil {
+		return x.MessageId
+	}
+	return 0
+}
+
+func (x *ReactResponse) GetReactions() []*v1.Reaction {
+	if x != nil {
+		return x.Reactions
+	}
+	return nil
+}
+
+type RedirectRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Correction for the running reply.
+	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedirectRequest) Reset() {
+	*x = RedirectRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedirectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedirectRequest) ProtoMessage() {}
+
+func (x *RedirectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedirectRequest.ProtoReflect.Descriptor instead.
+func (*RedirectRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *RedirectRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *RedirectRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RedirectRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type RedirectResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outcome: "redirected" (the active model call restarts with the correction), "steered" (the reply reads it at its next step),
+	// "queued" (stored for the next reply because the running one cannot take it), or "rejected" (no reply is running; send it as a message).
+	Status        string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedirectResponse) Reset() {
+	*x = RedirectResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedirectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedirectResponse) ProtoMessage() {}
+
+func (x *RedirectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedirectResponse.ProtoReflect.Descriptor instead.
+func (*RedirectResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *RedirectResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *RedirectResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type ResizeRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Terminal width in columns and height in rows; values below 1 keep the previous size.
+	Columns       int32 `protobuf:"varint,3,opt,name=columns,proto3" json:"columns,omitempty"`
+	Rows          int32 `protobuf:"varint,4,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResizeRequest) Reset() {
+	*x = ResizeRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResizeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResizeRequest) ProtoMessage() {}
+
+func (x *ResizeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResizeRequest.ProtoReflect.Descriptor instead.
+func (*ResizeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *ResizeRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ResizeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ResizeRequest) GetColumns() int32 {
+	if x != nil {
+		return x.Columns
+	}
+	return 0
+}
+
+func (x *ResizeRequest) GetRows() int32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+type ResizeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Size recorded for the session after the call.
+	Columns       int32 `protobuf:"varint,1,opt,name=columns,proto3" json:"columns,omitempty"`
+	Rows          int32 `protobuf:"varint,2,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResizeResponse) Reset() {
+	*x = ResizeResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResizeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResizeResponse) ProtoMessage() {}
+
+func (x *ResizeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResizeResponse.ProtoReflect.Descriptor instead.
+func (*ResizeResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *ResizeResponse) GetColumns() int32 {
+	if x != nil {
+		return x.Columns
+	}
+	return 0
+}
+
+func (x *ResizeResponse) GetRows() int32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+// Position in a session's event sequence, sent on every Watch stream before any state or message.
+type Cursor struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Token naming this numbering of the session's events; a different token means every earlier sequence number is void.
+	Epoch string `protobuf:"bytes,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Sequence number of the newest event at the time the stream opened.
+	Sequence uint64 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	// True if the stream continues from the requested cursor; false if a full snapshot follows and earlier client state must be dropped.
+	Resumed       bool `protobuf:"varint,3,opt,name=resumed,proto3" json:"resumed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Cursor) Reset() {
+	*x = Cursor{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Cursor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Cursor) ProtoMessage() {}
+
+func (x *Cursor) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Cursor.ProtoReflect.Descriptor instead.
+func (*Cursor) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *Cursor) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
+func (x *Cursor) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *Cursor) GetResumed() bool {
+	if x != nil {
+		return x.Resumed
+	}
+	return false
+}
+
+// Prompt that stopped waiting for an answer, sent once so every client closes its card the same way.
+type Withdrawn struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Prompt ID: an approval ID or a question batch ID.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Prompt kind: "approval" or "questions".
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Why it ended: "answered", "timeout", "cancelled", "replaced", or the approval host's settlement reason.
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Withdrawn) Reset() {
+	*x = Withdrawn{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Withdrawn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Withdrawn) ProtoMessage() {}
+
+func (x *Withdrawn) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Withdrawn.ProtoReflect.Descriptor instead.
+func (*Withdrawn) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *Withdrawn) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Withdrawn) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Withdrawn) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type EventsRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Sequence number of the last event the client processed; 0 returns everything retained.
+	After uint64 `protobuf:"varint,3,opt,name=after,proto3" json:"after,omitempty"`
+	// Epoch token from the Cursor the client last received; empty skips the epoch check.
+	Epoch         string `protobuf:"bytes,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventsRequest) Reset() {
+	*x = EventsRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventsRequest) ProtoMessage() {}
+
+func (x *EventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventsRequest.ProtoReflect.Descriptor instead.
+func (*EventsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *EventsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *EventsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *EventsRequest) GetAfter() uint64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+func (x *EventsRequest) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
+type EventsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Retained events with a sequence number above after, oldest first.
+	Events []*WatchResponse `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	// Sequence number of the newest event of the session; 0 when the session is not active in this process.
+	Latest uint64 `protobuf:"varint,2,opt,name=latest,proto3" json:"latest,omitempty"`
+	// True if events after the requested cursor are no longer retained, so the client must reload the session instead of trusting events.
+	Truncated bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// Token naming the current numbering; the client drops its cursor when it differs from the one it holds.
+	Epoch string `protobuf:"bytes,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// Approval prompts and the question batch still waiting for an answer.
+	Approvals *Approvals `protobuf:"bytes,5,opt,name=approvals,proto3" json:"approvals,omitempty"`
+	Questions *Questions `protobuf:"bytes,6,opt,name=questions,proto3" json:"questions,omitempty"`
+	// True while a reply is running.
+	Busy          bool `protobuf:"varint,7,opt,name=busy,proto3" json:"busy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventsResponse) Reset() {
+	*x = EventsResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventsResponse) ProtoMessage() {}
+
+func (x *EventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventsResponse.ProtoReflect.Descriptor instead.
+func (*EventsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *EventsResponse) GetEvents() []*WatchResponse {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *EventsResponse) GetLatest() uint64 {
+	if x != nil {
+		return x.Latest
+	}
+	return 0
+}
+
+func (x *EventsResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *EventsResponse) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
+func (x *EventsResponse) GetApprovals() *Approvals {
+	if x != nil {
+		return x.Approvals
+	}
+	return nil
+}
+
+func (x *EventsResponse) GetQuestions() *Questions {
+	if x != nil {
+		return x.Questions
+	}
+	return nil
+}
+
+func (x *EventsResponse) GetBusy() bool {
+	if x != nil {
+		return x.Busy
+	}
+	return false
+}
+
+type EventStatsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventStatsRequest) Reset() {
+	*x = EventStatsRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventStatsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventStatsRequest) ProtoMessage() {}
+
+func (x *EventStatsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventStatsRequest.ProtoReflect.Descriptor instead.
+func (*EventStatsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{79}
+}
+
+type EventStatsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sessions holding retained events, retained events across them, and their serialized size in bytes.
+	Sessions int32 `protobuf:"varint,1,opt,name=sessions,proto3" json:"sessions,omitempty"`
+	Events   int64 `protobuf:"varint,2,opt,name=events,proto3" json:"events,omitempty"`
+	Bytes    int64 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// Limits: events and bytes retained per session, and bytes retained across the process.
+	MaxPerSession      int32 `protobuf:"varint,4,opt,name=max_per_session,json=maxPerSession,proto3" json:"max_per_session,omitempty"`
+	MaxBytesPerSession int64 `protobuf:"varint,5,opt,name=max_bytes_per_session,json=maxBytesPerSession,proto3" json:"max_bytes_per_session,omitempty"`
+	MaxBytesProcess    int64 `protobuf:"varint,6,opt,name=max_bytes_process,json=maxBytesProcess,proto3" json:"max_bytes_process,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *EventStatsResponse) Reset() {
+	*x = EventStatsResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventStatsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventStatsResponse) ProtoMessage() {}
+
+func (x *EventStatsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventStatsResponse.ProtoReflect.Descriptor instead.
+func (*EventStatsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *EventStatsResponse) GetSessions() int32 {
+	if x != nil {
+		return x.Sessions
+	}
+	return 0
+}
+
+func (x *EventStatsResponse) GetEvents() int64 {
+	if x != nil {
+		return x.Events
+	}
+	return 0
+}
+
+func (x *EventStatsResponse) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *EventStatsResponse) GetMaxPerSession() int32 {
+	if x != nil {
+		return x.MaxPerSession
+	}
+	return 0
+}
+
+func (x *EventStatsResponse) GetMaxBytesPerSession() int64 {
+	if x != nil {
+		return x.MaxBytesPerSession
+	}
+	return 0
+}
+
+func (x *EventStatsResponse) GetMaxBytesProcess() int64 {
+	if x != nil {
+		return x.MaxBytesProcess
+	}
+	return 0
+}
+
+// Condition a parked goal waits on.
+type WaitBarrier struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Barrier type: "until" (a time) or "process" (a process exiting).
+	Type string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
+	// Wake time for an "until" barrier.
+	Until *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=until,proto3" json:"until,omitempty"`
+	// Process ID or background process name the goal waits on.
+	Target        string `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WaitBarrier) Reset() {
+	*x = WaitBarrier{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WaitBarrier) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WaitBarrier) ProtoMessage() {}
+
+func (x *WaitBarrier) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WaitBarrier.ProtoReflect.Descriptor instead.
+func (*WaitBarrier) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *WaitBarrier) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *WaitBarrier) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
+}
+
+func (x *WaitBarrier) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *WaitBarrier) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// Automation other than the goal that a session carries, such as a loop or a heartbeat.
+type Automation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Automation kind, such as "loop" or "heartbeat".
+	Kind   string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Prompt string `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Lifecycle state: "active", "paused", or "done".
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// Human-readable recurrence, and the interval in seconds (0 when the agent paces itself).
+	Cadence         string  `protobuf:"bytes,4,opt,name=cadence,proto3" json:"cadence,omitempty"`
+	IntervalSeconds float64 `protobuf:"fixed64,5,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
+	// Completed wakeups and the wakeup limit (0 for unlimited).
+	Runs  int32 `protobuf:"varint,6,opt,name=runs,proto3" json:"runs,omitempty"`
+	Times int32 `protobuf:"varint,7,opt,name=times,proto3" json:"times,omitempty"`
+	// Stop condition evaluated after each wakeup.
+	Until   string                 `protobuf:"bytes,8,opt,name=until,proto3" json:"until,omitempty"`
+	Created *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created,proto3" json:"created,omitempty"`
+	Last    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=last,proto3" json:"last,omitempty"`
+	// Next scheduled wakeup; unset while waiting for the session to go idle or while inactive.
+	Next *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=next,proto3" json:"next,omitempty"`
+	// Reason for a pause or a stop.
+	Reason string `protobuf:"bytes,12,opt,name=reason,proto3" json:"reason,omitempty"`
+	// True while a wakeup is running.
+	Running bool `protobuf:"varint,13,opt,name=running,proto3" json:"running,omitempty"`
+	// True if wakeups are held back because the session's goal is still being pursued.
+	DeferredByGoal bool `protobuf:"varint,14,opt,name=deferred_by_goal,json=deferredByGoal,proto3" json:"deferred_by_goal,omitempty"`
+	// Actions Control accepts for this automation, such as "pause", "resume", and "stop".
+	Actions []string `protobuf:"bytes,15,rep,name=actions,proto3" json:"actions,omitempty"`
+	// Loop schedule, "interval" or "paced"; empty for kinds without one.
+	Mode string `protobuf:"bytes,16,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Seconds the automation waits after a wakeup ends before the next one. A loop that paces itself grows it while its replies stay
+	// unchanged.
+	DelaySeconds float64 `protobuf:"fixed64,17,opt,name=delay_seconds,json=delaySeconds,proto3" json:"delay_seconds,omitempty"`
+	// True when times is the profile's default run limit, which pauses the automation, rather than a run count asked for, which ends it.
+	Budget bool `protobuf:"varint,18,opt,name=budget,proto3" json:"budget,omitempty"`
+	// True when wakeups deliver only their final reply to a linked chat.
+	Quiet         bool `protobuf:"varint,19,opt,name=quiet,proto3" json:"quiet,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Automation) Reset() {
+	*x = Automation{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Automation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Automation) ProtoMessage() {}
+
+func (x *Automation) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Automation.ProtoReflect.Descriptor instead.
+func (*Automation) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *Automation) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Automation) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *Automation) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Automation) GetCadence() string {
+	if x != nil {
+		return x.Cadence
+	}
+	return ""
+}
+
+func (x *Automation) GetIntervalSeconds() float64 {
+	if x != nil {
+		return x.IntervalSeconds
+	}
+	return 0
+}
+
+func (x *Automation) GetRuns() int32 {
+	if x != nil {
+		return x.Runs
+	}
+	return 0
+}
+
+func (x *Automation) GetTimes() int32 {
+	if x != nil {
+		return x.Times
+	}
+	return 0
+}
+
+func (x *Automation) GetUntil() string {
+	if x != nil {
+		return x.Until
+	}
+	return ""
+}
+
+func (x *Automation) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
+func (x *Automation) GetLast() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Last
+	}
+	return nil
+}
+
+func (x *Automation) GetNext() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Next
+	}
+	return nil
+}
+
+func (x *Automation) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Automation) GetRunning() bool {
+	if x != nil {
+		return x.Running
+	}
+	return false
+}
+
+func (x *Automation) GetDeferredByGoal() bool {
+	if x != nil {
+		return x.DeferredByGoal
+	}
+	return false
+}
+
+func (x *Automation) GetActions() []string {
+	if x != nil {
+		return x.Actions
+	}
+	return nil
+}
+
+func (x *Automation) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *Automation) GetDelaySeconds() float64 {
+	if x != nil {
+		return x.DelaySeconds
+	}
+	return 0
+}
+
+func (x *Automation) GetBudget() bool {
+	if x != nil {
+		return x.Budget
+	}
+	return false
+}
+
+func (x *Automation) GetQuiet() bool {
+	if x != nil {
+		return x.Quiet
+	}
+	return false
+}
+
+// Goal and automations of one session as a single revisioned snapshot.
+type SessionControl struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Standing goal, or unset when the session has none.
+	Goal *Goal `protobuf:"bytes,1,opt,name=goal,proto3" json:"goal,omitempty"`
+	// Barrier a parked goal waits on, or unset.
+	Wait        *WaitBarrier  `protobuf:"bytes,2,opt,name=wait,proto3" json:"wait,omitempty"`
+	Automations []*Automation `protobuf:"bytes,3,rep,name=automations,proto3" json:"automations,omitempty"`
+	// Hash of the visible state: equal snapshots have equal revisions, and it is empty when the session carries nothing.
+	Revision string `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Latest stored change time across the goal and automations; unset when none is recorded.
+	Updated       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated,proto3" json:"updated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionControl) Reset() {
+	*x = SessionControl{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionControl) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionControl) ProtoMessage() {}
+
+func (x *SessionControl) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionControl.ProtoReflect.Descriptor instead.
+func (*SessionControl) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *SessionControl) GetGoal() *Goal {
+	if x != nil {
+		return x.Goal
+	}
+	return nil
+}
+
+func (x *SessionControl) GetWait() *WaitBarrier {
+	if x != nil {
+		return x.Wait
+	}
+	return nil
+}
+
+func (x *SessionControl) GetAutomations() []*Automation {
+	if x != nil {
+		return x.Automations
+	}
+	return nil
+}
+
+func (x *SessionControl) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *SessionControl) GetUpdated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Updated
+	}
+	return nil
+}
+
+type ControlsRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ControlsRequest) Reset() {
+	*x = ControlsRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlsRequest) ProtoMessage() {}
+
+func (x *ControlsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlsRequest.ProtoReflect.Descriptor instead.
+func (*ControlsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *ControlsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ControlsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type ControlsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Control       *SessionControl        `protobuf:"bytes,1,opt,name=control,proto3" json:"control,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ControlsResponse) Reset() {
+	*x = ControlsResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlsResponse) ProtoMessage() {}
+
+func (x *ControlsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlsResponse.ProtoReflect.Descriptor instead.
+func (*ControlsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *ControlsResponse) GetControl() *SessionControl {
+	if x != nil {
+		return x.Control
+	}
+	return nil
+}
+
+type ControlRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Action: "goal.pause", "goal.resume", "goal.clear", "goal.unwait", "subgoal.add", "subgoal.remove", "subgoal.clear", or
+	// "<kind>.<action>" for an automation, such as "loop.pause", "loop.resume", "loop.stop", "heartbeat.pause", "heartbeat.resume", and "heartbeat.clear".
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	// Subgoal text for "subgoal.add".
+	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// 1-based subgoal position for "subgoal.remove".
+	Index int32 `protobuf:"varint,5,opt,name=index,proto3" json:"index,omitempty"`
+	// Revision the client last saw; when set and stale the action is refused so it cannot act on a snapshot that changed.
+	ExpectedRevision string `protobuf:"bytes,6,opt,name=expected_revision,json=expectedRevision,proto3" json:"expected_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ControlRequest) Reset() {
+	*x = ControlRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlRequest) ProtoMessage() {}
+
+func (x *ControlRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlRequest.ProtoReflect.Descriptor instead.
+func (*ControlRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *ControlRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ControlRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ControlRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ControlRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *ControlRequest) GetIndex() int32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *ControlRequest) GetExpectedRevision() string {
+	if x != nil {
+		return x.ExpectedRevision
+	}
+	return ""
+}
+
+type ControlResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Snapshot after the action.
+	Control *SessionControl `protobuf:"bytes,1,opt,name=control,proto3" json:"control,omitempty"`
+	// Human-readable confirmation of what the action did.
+	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ControlResponse) Reset() {
+	*x = ControlResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ControlResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ControlResponse) ProtoMessage() {}
+
+func (x *ControlResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ControlResponse.ProtoReflect.Descriptor instead.
+func (*ControlResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *ControlResponse) GetControl() *SessionControl {
+	if x != nil {
+		return x.Control
+	}
+	return nil
+}
+
+func (x *ControlResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+type AcknowledgeRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Approval prompt ID or question batch ID the client received.
+	Id            string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcknowledgeRequest) Reset() {
+	*x = AcknowledgeRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[88]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcknowledgeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcknowledgeRequest) ProtoMessage() {}
+
+func (x *AcknowledgeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[88]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcknowledgeRequest.ProtoReflect.Descriptor instead.
+func (*AcknowledgeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{88}
+}
+
+func (x *AcknowledgeRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AcknowledgeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *AcknowledgeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type AcknowledgeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True while the prompt is still waiting for an answer.
+	Pending       bool `protobuf:"varint,1,opt,name=pending,proto3" json:"pending,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcknowledgeResponse) Reset() {
+	*x = AcknowledgeResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[89]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcknowledgeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcknowledgeResponse) ProtoMessage() {}
+
+func (x *AcknowledgeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[89]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcknowledgeResponse.ProtoReflect.Descriptor instead.
+func (*AcknowledgeResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{89}
+}
+
+func (x *AcknowledgeResponse) GetPending() bool {
+	if x != nil {
+		return x.Pending
+	}
+	return false
+}
+
+// Files the rewound replies changed, with a pointer to the checkpoints that can restore them.
+type UndoHint struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Changed paths relative to the session's working directory.
+	Files []string `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
+	// Rendered line naming the files and the command that restores a checkpoint.
+	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UndoHint) Reset() {
+	*x = UndoHint{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UndoHint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UndoHint) ProtoMessage() {}
+
+func (x *UndoHint) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UndoHint.ProtoReflect.Descriptor instead.
+func (*UndoHint) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *UndoHint) GetFiles() []string {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *UndoHint) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
 type Delta struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Text      string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -3755,7 +6266,7 @@ type Delta struct {
 
 func (x *Delta) Reset() {
 	*x = Delta{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[58]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3767,7 +6278,7 @@ func (x *Delta) String() string {
 func (*Delta) ProtoMessage() {}
 
 func (x *Delta) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[58]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3780,7 +6291,7 @@ func (x *Delta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Delta.ProtoReflect.Descriptor instead.
 func (*Delta) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{58}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *Delta) GetText() string {
@@ -3816,7 +6327,7 @@ type Choice struct {
 
 func (x *Choice) Reset() {
 	*x = Choice{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[59]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3828,7 +6339,7 @@ func (x *Choice) String() string {
 func (*Choice) ProtoMessage() {}
 
 func (x *Choice) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[59]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3841,7 +6352,7 @@ func (x *Choice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Choice.ProtoReflect.Descriptor instead.
 func (*Choice) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{59}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *Choice) GetValue() string {
@@ -3884,7 +6395,7 @@ type Approval struct {
 
 func (x *Approval) Reset() {
 	*x = Approval{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[60]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3896,7 +6407,7 @@ func (x *Approval) String() string {
 func (*Approval) ProtoMessage() {}
 
 func (x *Approval) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[60]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3909,7 +6420,7 @@ func (x *Approval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Approval.ProtoReflect.Descriptor instead.
 func (*Approval) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{60}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *Approval) GetCommand() string {
@@ -3989,7 +6500,7 @@ type Edit struct {
 
 func (x *Edit) Reset() {
 	*x = Edit{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[61]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4001,7 +6512,7 @@ func (x *Edit) String() string {
 func (*Edit) ProtoMessage() {}
 
 func (x *Edit) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[61]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4014,7 +6525,7 @@ func (x *Edit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Edit.ProtoReflect.Descriptor instead.
 func (*Edit) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{61}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *Edit) GetPath() string {
@@ -4048,7 +6559,7 @@ type Approvals struct {
 
 func (x *Approvals) Reset() {
 	*x = Approvals{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[62]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4060,7 +6571,7 @@ func (x *Approvals) String() string {
 func (*Approvals) ProtoMessage() {}
 
 func (x *Approvals) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[62]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4073,7 +6584,7 @@ func (x *Approvals) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Approvals.ProtoReflect.Descriptor instead.
 func (*Approvals) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{62}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *Approvals) GetPending() []*Approval {
@@ -4103,7 +6614,7 @@ type Question struct {
 
 func (x *Question) Reset() {
 	*x = Question{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[63]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4115,7 +6626,7 @@ func (x *Question) String() string {
 func (*Question) ProtoMessage() {}
 
 func (x *Question) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[63]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4128,7 +6639,7 @@ func (x *Question) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Question.ProtoReflect.Descriptor instead.
 func (*Question) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{63}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *Question) GetId() string {
@@ -4183,7 +6694,7 @@ type Answer struct {
 
 func (x *Answer) Reset() {
 	*x = Answer{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[64]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4195,7 +6706,7 @@ func (x *Answer) String() string {
 func (*Answer) ProtoMessage() {}
 
 func (x *Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[64]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4208,7 +6719,7 @@ func (x *Answer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answer.ProtoReflect.Descriptor instead.
 func (*Answer) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{64}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *Answer) GetValues() []string {
@@ -4232,7 +6743,7 @@ type Questions struct {
 
 func (x *Questions) Reset() {
 	*x = Questions{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[65]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4244,7 +6755,7 @@ func (x *Questions) String() string {
 func (*Questions) ProtoMessage() {}
 
 func (x *Questions) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[65]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4257,7 +6768,7 @@ func (x *Questions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Questions.ProtoReflect.Descriptor instead.
 func (*Questions) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{65}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *Questions) GetId() string {
@@ -4297,7 +6808,7 @@ type Rewind struct {
 
 func (x *Rewind) Reset() {
 	*x = Rewind{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[66]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4309,7 +6820,7 @@ func (x *Rewind) String() string {
 func (*Rewind) ProtoMessage() {}
 
 func (x *Rewind) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[66]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4322,7 +6833,7 @@ func (x *Rewind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rewind.ProtoReflect.Descriptor instead.
 func (*Rewind) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{66}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *Rewind) GetMessages() uint32 {
@@ -4349,7 +6860,7 @@ type Progress struct {
 
 func (x *Progress) Reset() {
 	*x = Progress{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[67]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4361,7 +6872,7 @@ func (x *Progress) String() string {
 func (*Progress) ProtoMessage() {}
 
 func (x *Progress) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[67]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4374,7 +6885,7 @@ func (x *Progress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Progress.ProtoReflect.Descriptor instead.
 func (*Progress) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{67}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *Progress) GetToolCallId() string {
@@ -4489,13 +7000,16 @@ type State struct {
 	ContextSource string `protobuf:"bytes,41,opt,name=context_source,json=contextSource,proto3" json:"context_source,omitempty"`
 	// Context window source marker: "pinned", "fallback", or empty.
 	ContextMarker string `protobuf:"bytes,42,opt,name=context_marker,json=contextMarker,proto3" json:"context_marker,omitempty"`
+	// Terminal size the holding client reported with Resize; 0 until one is reported.
+	Columns       int32 `protobuf:"varint,43,opt,name=columns,proto3" json:"columns,omitempty"`
+	Rows          int32 `protobuf:"varint,44,opt,name=rows,proto3" json:"rows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *State) Reset() {
 	*x = State{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[68]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4507,7 +7021,7 @@ func (x *State) String() string {
 func (*State) ProtoMessage() {}
 
 func (x *State) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[68]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4520,7 +7034,7 @@ func (x *State) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use State.ProtoReflect.Descriptor instead.
 func (*State) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{68}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *State) GetProvider() string {
@@ -4817,6 +7331,20 @@ func (x *State) GetContextMarker() string {
 	return ""
 }
 
+func (x *State) GetColumns() int32 {
+	if x != nil {
+		return x.Columns
+	}
+	return 0
+}
+
+func (x *State) GetRows() int32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
 // Observed provider prompt cache lifetime tracking for a session.
 type PromptCache struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4847,7 +7375,7 @@ type PromptCache struct {
 
 func (x *PromptCache) Reset() {
 	*x = PromptCache{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[69]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4859,7 +7387,7 @@ func (x *PromptCache) String() string {
 func (*PromptCache) ProtoMessage() {}
 
 func (x *PromptCache) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[69]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4872,7 +7400,7 @@ func (x *PromptCache) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptCache.ProtoReflect.Descriptor instead.
 func (*PromptCache) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{69}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *PromptCache) GetGuaranteedUntil() *timestamppb.Timestamp {
@@ -4985,14 +7513,33 @@ type SendRequest struct {
 	// True when invoked from an icebath-launched client process (e.g., inside a terminal tool) where interactive user prompts are absent.
 	Launched bool `protobuf:"varint,16,opt,name=launched,proto3" json:"launched,omitempty"`
 	// Original sender metadata when submitted on behalf of another user (e.g., via a relay); unset for direct client input.
-	Author        *v1.Author `protobuf:"bytes,17,opt,name=author,proto3" json:"author,omitempty"`
+	Author *v1.Author `protobuf:"bytes,17,opt,name=author,proto3" json:"author,omitempty"`
+	// Staged attachment IDs to send with this message. When empty, every attachment staged for the session is sent with it.
+	Staged []string `protobuf:"bytes,18,rep,name=staged,proto3" json:"staged,omitempty"`
+	// Sends the message without any staged attachment and leaves them staged.
+	KeepStaged bool `protobuf:"varint,19,opt,name=keep_staged,json=keepStaged,proto3" json:"keep_staged,omitempty"`
+	// Idempotency key for a message a client may send again after a lost response. A message whose key the session already took
+	// is accepted without being queued a second time. Empty sends without deduplication.
+	RequestId string `protobuf:"bytes,20,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// Recent spoken exchange a live voice delegation refers to, newest last. It is read only when surface is "voice-live" and is sent
+	// to the model only: the stored message stays the words the user said. At most 6000 characters are kept.
+	VoiceContext string `protobuf:"bytes,21,opt,name=voice_context,json=voiceContext,proto3" json:"voice_context,omitempty"`
+	// Model-facing text no client shows as a user message, such as a goal control or a first-run kickoff. The admission keeps it, so a
+	// retried, queued or resumed send stays hidden. Slash commands are never hidden.
+	Hidden bool `protobuf:"varint,22,opt,name=hidden,proto3" json:"hidden,omitempty"`
+	// Text the session titler reads instead of the message, for a large paste. At most 1000 characters are kept, and only this
+	// message's turn uses it.
+	TitlePreview string `protobuf:"bytes,23,opt,name=title_preview,json=titlePreview,proto3" json:"title_preview,omitempty"`
+	// Approves every prompt of this one turn, as a single command-line run nobody watches does. It needs finite, and only this
+	// machine's own client may ask it, for a command-line session it holds. Nothing carries over to the session's later turns.
+	Unattended    bool `protobuf:"varint,24,opt,name=unattended,proto3" json:"unattended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SendRequest) Reset() {
 	*x = SendRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[70]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5004,7 +7551,7 @@ func (x *SendRequest) String() string {
 func (*SendRequest) ProtoMessage() {}
 
 func (x *SendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[70]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5017,7 +7564,7 @@ func (x *SendRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRequest.ProtoReflect.Descriptor instead.
 func (*SendRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{70}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *SendRequest) GetSessionId() string {
@@ -5139,6 +7686,55 @@ func (x *SendRequest) GetAuthor() *v1.Author {
 	return nil
 }
 
+func (x *SendRequest) GetStaged() []string {
+	if x != nil {
+		return x.Staged
+	}
+	return nil
+}
+
+func (x *SendRequest) GetKeepStaged() bool {
+	if x != nil {
+		return x.KeepStaged
+	}
+	return false
+}
+
+func (x *SendRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *SendRequest) GetVoiceContext() string {
+	if x != nil {
+		return x.VoiceContext
+	}
+	return ""
+}
+
+func (x *SendRequest) GetHidden() bool {
+	if x != nil {
+		return x.Hidden
+	}
+	return false
+}
+
+func (x *SendRequest) GetTitlePreview() string {
+	if x != nil {
+		return x.TitlePreview
+	}
+	return ""
+}
+
+func (x *SendRequest) GetUnattended() bool {
+	if x != nil {
+		return x.Unattended
+	}
+	return false
+}
+
 // CLI launch overrides layered on top of profile settings for a session.
 type Launch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -5164,7 +7760,7 @@ type Launch struct {
 
 func (x *Launch) Reset() {
 	*x = Launch{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[71]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5176,7 +7772,7 @@ func (x *Launch) String() string {
 func (*Launch) ProtoMessage() {}
 
 func (x *Launch) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[71]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5189,7 +7785,7 @@ func (x *Launch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Launch.ProtoReflect.Descriptor instead.
 func (*Launch) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{71}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *Launch) GetSkills() []string {
@@ -5256,7 +7852,7 @@ type SendResponse struct {
 
 func (x *SendResponse) Reset() {
 	*x = SendResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[72]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5268,7 +7864,7 @@ func (x *SendResponse) String() string {
 func (*SendResponse) ProtoMessage() {}
 
 func (x *SendResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[72]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5281,21 +7877,24 @@ func (x *SendResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendResponse.ProtoReflect.Descriptor instead.
 func (*SendResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{72}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{105}
 }
 
 type StopRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
-	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Turn the stop is meant for, as WatchResponse.turn_started named it. When set, a reply that already ended, or a later turn that
+	// started meanwhile, is not stopped and the request fails. Empty stops whatever runs.
+	TurnId        string `protobuf:"bytes,3,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[73]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5307,7 +7906,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[73]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5320,7 +7919,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{73}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *StopRequest) GetSessionId() string {
@@ -5337,15 +7936,24 @@ func (x *StopRequest) GetProfile() string {
 	return ""
 }
 
+func (x *StopRequest) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
 type StopResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the turn that was stopped, or empty when nothing was running.
+	TurnId        string `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StopResponse) Reset() {
 	*x = StopResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[74]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5357,7 +7965,7 @@ func (x *StopResponse) String() string {
 func (*StopResponse) ProtoMessage() {}
 
 func (x *StopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[74]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5370,7 +7978,14 @@ func (x *StopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
 func (*StopResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{74}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{107}
+}
+
+func (x *StopResponse) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
 }
 
 type ApproveRequest struct {
@@ -5389,7 +8004,7 @@ type ApproveRequest struct {
 
 func (x *ApproveRequest) Reset() {
 	*x = ApproveRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[75]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5401,7 +8016,7 @@ func (x *ApproveRequest) String() string {
 func (*ApproveRequest) ProtoMessage() {}
 
 func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[75]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5414,7 +8029,7 @@ func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveRequest.ProtoReflect.Descriptor instead.
 func (*ApproveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{75}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *ApproveRequest) GetSessionId() string {
@@ -5462,7 +8077,7 @@ type ApproveResponse struct {
 
 func (x *ApproveResponse) Reset() {
 	*x = ApproveResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[76]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5474,7 +8089,7 @@ func (x *ApproveResponse) String() string {
 func (*ApproveResponse) ProtoMessage() {}
 
 func (x *ApproveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[76]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5487,7 +8102,7 @@ func (x *ApproveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveResponse.ProtoReflect.Descriptor instead.
 func (*ApproveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{76}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *ApproveResponse) GetCount() int32 {
@@ -5514,7 +8129,7 @@ type DenyRequest struct {
 
 func (x *DenyRequest) Reset() {
 	*x = DenyRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[77]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5526,7 +8141,7 @@ func (x *DenyRequest) String() string {
 func (*DenyRequest) ProtoMessage() {}
 
 func (x *DenyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[77]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5539,7 +8154,7 @@ func (x *DenyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DenyRequest.ProtoReflect.Descriptor instead.
 func (*DenyRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{77}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *DenyRequest) GetSessionId() string {
@@ -5592,7 +8207,7 @@ type ConfirmRequest struct {
 
 func (x *ConfirmRequest) Reset() {
 	*x = ConfirmRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[78]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5604,7 +8219,7 @@ func (x *ConfirmRequest) String() string {
 func (*ConfirmRequest) ProtoMessage() {}
 
 func (x *ConfirmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[78]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5617,7 +8232,7 @@ func (x *ConfirmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{78}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ConfirmRequest) GetSessionId() string {
@@ -5660,7 +8275,7 @@ type ConfirmResponse struct {
 
 func (x *ConfirmResponse) Reset() {
 	*x = ConfirmResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[79]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5672,7 +8287,7 @@ func (x *ConfirmResponse) String() string {
 func (*ConfirmResponse) ProtoMessage() {}
 
 func (x *ConfirmResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[79]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5685,7 +8300,7 @@ func (x *ConfirmResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{79}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ConfirmResponse) GetOk() bool {
@@ -5712,7 +8327,7 @@ type DenyResponse struct {
 
 func (x *DenyResponse) Reset() {
 	*x = DenyResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[80]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5724,7 +8339,7 @@ func (x *DenyResponse) String() string {
 func (*DenyResponse) ProtoMessage() {}
 
 func (x *DenyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[80]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5737,7 +8352,7 @@ func (x *DenyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DenyResponse.ProtoReflect.Descriptor instead.
 func (*DenyResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{80}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *DenyResponse) GetCount() int32 {
@@ -5762,7 +8377,7 @@ type AnswerRequest struct {
 
 func (x *AnswerRequest) Reset() {
 	*x = AnswerRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[81]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5774,7 +8389,7 @@ func (x *AnswerRequest) String() string {
 func (*AnswerRequest) ProtoMessage() {}
 
 func (x *AnswerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[81]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5787,7 +8402,7 @@ func (x *AnswerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerRequest.ProtoReflect.Descriptor instead.
 func (*AnswerRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{81}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *AnswerRequest) GetSessionId() string {
@@ -5828,14 +8443,17 @@ func (x *AnswerRequest) GetProfile() string {
 type AnswerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Question IDs in the batch still awaiting answers.
-	Remaining     []string `protobuf:"bytes,1,rep,name=remaining,proto3" json:"remaining,omitempty"`
+	Remaining []string `protobuf:"bytes,1,rep,name=remaining,proto3" json:"remaining,omitempty"`
+	// True when the batch had already stopped waiting (answered, timed out or withdrawn), so the answer was not recorded. This is not
+	// an error: the client closes its card.
+	Expired       bool `protobuf:"varint,2,opt,name=expired,proto3" json:"expired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AnswerResponse) Reset() {
 	*x = AnswerResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[82]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5847,7 +8465,7 @@ func (x *AnswerResponse) String() string {
 func (*AnswerResponse) ProtoMessage() {}
 
 func (x *AnswerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[82]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5860,7 +8478,7 @@ func (x *AnswerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerResponse.ProtoReflect.Descriptor instead.
 func (*AnswerResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{82}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *AnswerResponse) GetRemaining() []string {
@@ -5868,6 +8486,13 @@ func (x *AnswerResponse) GetRemaining() []string {
 		return x.Remaining
 	}
 	return nil
+}
+
+func (x *AnswerResponse) GetExpired() bool {
+	if x != nil {
+		return x.Expired
+	}
+	return false
 }
 
 type DismissRequest struct {
@@ -5883,7 +8508,7 @@ type DismissRequest struct {
 
 func (x *DismissRequest) Reset() {
 	*x = DismissRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[83]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5895,7 +8520,7 @@ func (x *DismissRequest) String() string {
 func (*DismissRequest) ProtoMessage() {}
 
 func (x *DismissRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[83]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5908,7 +8533,7 @@ func (x *DismissRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DismissRequest.ProtoReflect.Descriptor instead.
 func (*DismissRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{83}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *DismissRequest) GetSessionId() string {
@@ -5940,7 +8565,7 @@ type DismissResponse struct {
 
 func (x *DismissResponse) Reset() {
 	*x = DismissResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[84]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5952,7 +8577,7 @@ func (x *DismissResponse) String() string {
 func (*DismissResponse) ProtoMessage() {}
 
 func (x *DismissResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[84]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5965,21 +8590,333 @@ func (x *DismissResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DismissResponse.ProtoReflect.Descriptor instead.
 func (*DismissResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{84}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{117}
+}
+
+type CheckFallbacksRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Sends one short request to every entry that is ready on paper, in parallel, to prove it answers as the model it names.
+	Live          bool `protobuf:"varint,2,opt,name=live,proto3" json:"live,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckFallbacksRequest) Reset() {
+	*x = CheckFallbacksRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[118]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckFallbacksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckFallbacksRequest) ProtoMessage() {}
+
+func (x *CheckFallbacksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[118]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckFallbacksRequest.ProtoReflect.Descriptor instead.
+func (*CheckFallbacksRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{118}
+}
+
+func (x *CheckFallbacksRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *CheckFallbacksRequest) GetLive() bool {
+	if x != nil {
+		return x.Live
+	}
+	return false
+}
+
+// One fallback model's verdict, in chain order.
+type FallbackCheck struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The entry as configured, in "<provider id>:<model>" form.
+	Entry    string `protobuf:"bytes,1,opt,name=entry,proto3" json:"entry,omitempty"`
+	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model    string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	// Address requests go to, with credentials removed.
+	BaseUrl string `protobuf:"bytes,4,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	// Request format the route uses.
+	Mode string `protobuf:"bytes,5,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Where the credential comes from: its kind and account.
+	AuthSource string `protobuf:"bytes,6,opt,name=auth_source,json=authSource,proto3" json:"auth_source,omitempty"`
+	// The provider exists in the profile and the entry resolves to a route.
+	Configured bool `protobuf:"varint,7,opt,name=configured,proto3" json:"configured,omitempty"`
+	// The route has a usable credential.
+	AuthReady bool `protobuf:"varint,8,opt,name=auth_ready,json=authReady,proto3" json:"auth_ready,omitempty"`
+	// Whether the live request got a usable answer from the requested model; unset when no live request was sent.
+	Answered *bool `protobuf:"varint,9,opt,name=answered,proto3,oneof" json:"answered,omitempty"`
+	// Time the live request took, unset when none was sent.
+	LatencyMs *int64 `protobuf:"varint,10,opt,name=latency_ms,json=latencyMs,proto3,oneof" json:"latency_ms,omitempty"`
+	// Model the provider reported as the one that answered, when that report proves which model ran.
+	ModelReturned string `protobuf:"bytes,11,opt,name=model_returned,json=modelReturned,proto3" json:"model_returned,omitempty"`
+	// Why the entry is not ready: config, auth, model_mismatch, live_response, or live_<reason> for a provider failure.
+	ErrorClass string `protobuf:"bytes,12,opt,name=error_class,json=errorClass,proto3" json:"error_class,omitempty"`
+	Error      string `protobuf:"bytes,13,opt,name=error,proto3" json:"error,omitempty"`
+	Ready      bool   `protobuf:"varint,14,opt,name=ready,proto3" json:"ready,omitempty"`
+	// "ready", "ready (static)" before a live check, or the error class.
+	Status        string `protobuf:"bytes,15,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FallbackCheck) Reset() {
+	*x = FallbackCheck{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[119]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FallbackCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FallbackCheck) ProtoMessage() {}
+
+func (x *FallbackCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[119]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FallbackCheck.ProtoReflect.Descriptor instead.
+func (*FallbackCheck) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{119}
+}
+
+func (x *FallbackCheck) GetEntry() string {
+	if x != nil {
+		return x.Entry
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetBaseUrl() string {
+	if x != nil {
+		return x.BaseUrl
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetAuthSource() string {
+	if x != nil {
+		return x.AuthSource
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetConfigured() bool {
+	if x != nil {
+		return x.Configured
+	}
+	return false
+}
+
+func (x *FallbackCheck) GetAuthReady() bool {
+	if x != nil {
+		return x.AuthReady
+	}
+	return false
+}
+
+func (x *FallbackCheck) GetAnswered() bool {
+	if x != nil && x.Answered != nil {
+		return *x.Answered
+	}
+	return false
+}
+
+func (x *FallbackCheck) GetLatencyMs() int64 {
+	if x != nil && x.LatencyMs != nil {
+		return *x.LatencyMs
+	}
+	return 0
+}
+
+func (x *FallbackCheck) GetModelReturned() string {
+	if x != nil {
+		return x.ModelReturned
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetErrorClass() string {
+	if x != nil {
+		return x.ErrorClass
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *FallbackCheck) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *FallbackCheck) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+type CheckFallbacksResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Live    bool                   `protobuf:"varint,2,opt,name=live,proto3" json:"live,omitempty"`
+	// Every checked entry is ready.
+	Ready   bool                   `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
+	Checked *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=checked,proto3" json:"checked,omitempty"`
+	Results []*FallbackCheck       `protobuf:"bytes,5,rep,name=results,proto3" json:"results,omitempty"`
+	// Configured entries the chain ignores because they are not in "<provider id>:<model>" form, each with the reason.
+	Dropped       []string `protobuf:"bytes,6,rep,name=dropped,proto3" json:"dropped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckFallbacksResponse) Reset() {
+	*x = CheckFallbacksResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[120]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckFallbacksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckFallbacksResponse) ProtoMessage() {}
+
+func (x *CheckFallbacksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[120]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckFallbacksResponse.ProtoReflect.Descriptor instead.
+func (*CheckFallbacksResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{120}
+}
+
+func (x *CheckFallbacksResponse) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *CheckFallbacksResponse) GetLive() bool {
+	if x != nil {
+		return x.Live
+	}
+	return false
+}
+
+func (x *CheckFallbacksResponse) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *CheckFallbacksResponse) GetChecked() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Checked
+	}
+	return nil
+}
+
+func (x *CheckFallbacksResponse) GetResults() []*FallbackCheck {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+func (x *CheckFallbacksResponse) GetDropped() []string {
+	if x != nil {
+		return x.Dropped
+	}
+	return nil
 }
 
 type WatchRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Sequence number of the last event the client processed on an earlier stream, with the epoch token of that stream's Cursor.
+	// When both still match retained events, the stream continues after that event instead of replaying the session.
+	AfterSequence uint64 `protobuf:"varint,4,opt,name=after_sequence,json=afterSequence,proto3" json:"after_sequence,omitempty"`
+	Epoch         string `protobuf:"bytes,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[85]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5991,7 +8928,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[85]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6004,7 +8941,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{85}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *WatchRequest) GetSessionId() string {
@@ -6021,8 +8958,24 @@ func (x *WatchRequest) GetProfile() string {
 	return ""
 }
 
+func (x *WatchRequest) GetAfterSequence() uint64 {
+	if x != nil {
+		return x.AfterSequence
+	}
+	return 0
+}
+
+func (x *WatchRequest) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Position of this event in the session's event sequence; 0 for events that are part of an opening snapshot.
+	Sequence uint64 `protobuf:"varint,20,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	// Types that are valid to be assigned to Event:
 	//
 	//	*WatchResponse_Message
@@ -6044,6 +8997,18 @@ type WatchResponse struct {
 	//	*WatchResponse_SignIn
 	//	*WatchResponse_Turn
 	//	*WatchResponse_Failure
+	//	*WatchResponse_Cursor
+	//	*WatchResponse_Withdrawn
+	//	*WatchResponse_Control
+	//	*WatchResponse_Attached
+	//	*WatchResponse_ToolRisk
+	//	*WatchResponse_Mixture
+	//	*WatchResponse_Todos
+	//	*WatchResponse_Renewed
+	//	*WatchResponse_ExtensionEvent
+	//	*WatchResponse_TurnStarted
+	//	*WatchResponse_Stopped
+	//	*WatchResponse_Side
 	Event         isWatchResponse_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6051,7 +9016,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[86]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6063,7 +9028,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[86]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6076,7 +9041,14 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{86}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{122}
+}
+
+func (x *WatchResponse) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
 }
 
 func (x *WatchResponse) GetEvent() isWatchResponse_Event {
@@ -6257,6 +9229,114 @@ func (x *WatchResponse) GetFailure() *Failure {
 	return nil
 }
 
+func (x *WatchResponse) GetCursor() *Cursor {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Cursor); ok {
+			return x.Cursor
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetWithdrawn() *Withdrawn {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Withdrawn); ok {
+			return x.Withdrawn
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetControl() *SessionControl {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Control); ok {
+			return x.Control
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetAttached() *AttachedResponse {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Attached); ok {
+			return x.Attached
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetToolRisk() *ToolRisk {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_ToolRisk); ok {
+			return x.ToolRisk
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetMixture() *Mixture {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Mixture); ok {
+			return x.Mixture
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetTodos() *Todos {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Todos); ok {
+			return x.Todos
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetRenewed() string {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Renewed); ok {
+			return x.Renewed
+		}
+	}
+	return ""
+}
+
+func (x *WatchResponse) GetExtensionEvent() *ExtensionEvent {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_ExtensionEvent); ok {
+			return x.ExtensionEvent
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetTurnStarted() *TurnStart {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_TurnStarted); ok {
+			return x.TurnStarted
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetStopped() *TurnStopped {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Stopped); ok {
+			return x.Stopped
+		}
+	}
+	return nil
+}
+
+func (x *WatchResponse) GetSide() *SideResult {
+	if x != nil {
+		if x, ok := x.Event.(*WatchResponse_Side); ok {
+			return x.Side
+		}
+	}
+	return nil
+}
+
 type isWatchResponse_Event interface {
 	isWatchResponse_Event()
 }
@@ -6347,6 +9427,67 @@ type WatchResponse_Failure struct {
 	Failure *Failure `protobuf:"bytes,19,opt,name=failure,proto3,oneof"`
 }
 
+type WatchResponse_Cursor struct {
+	// Position in the event sequence, sent first on every stream.
+	Cursor *Cursor `protobuf:"bytes,21,opt,name=cursor,proto3,oneof"`
+}
+
+type WatchResponse_Withdrawn struct {
+	// Prompt that stopped waiting for an answer.
+	Withdrawn *Withdrawn `protobuf:"bytes,22,opt,name=withdrawn,proto3,oneof"`
+}
+
+type WatchResponse_Control struct {
+	// Goal and automation snapshot, sent when its revision changes.
+	Control *SessionControl `protobuf:"bytes,23,opt,name=control,proto3,oneof"`
+}
+
+type WatchResponse_Attached struct {
+	// Attachments staged for the session's next message, sent on any change.
+	Attached *AttachedResponse `protobuf:"bytes,24,opt,name=attached,proto3,oneof"`
+}
+
+type WatchResponse_ToolRisk struct {
+	// Finding on a tool's output, sent with the tool result it belongs to.
+	ToolRisk *ToolRisk `protobuf:"bytes,25,opt,name=tool_risk,json=toolRisk,proto3,oneof"`
+}
+
+type WatchResponse_Mixture struct {
+	// Progress of a mixture-of-agents step.
+	Mixture *Mixture `protobuf:"bytes,26,opt,name=mixture,proto3,oneof"`
+}
+
+type WatchResponse_Todos struct {
+	// Task list of the session, sent when the agent writes it and when a stream opens on a session that has one.
+	Todos *Todos `protobuf:"bytes,27,opt,name=todos,proto3,oneof"`
+}
+
+type WatchResponse_Renewed struct {
+	// Session that replaced the watched one when it was ended for a new session (/new). It is the last event of the stream.
+	Renewed string `protobuf:"bytes,28,opt,name=renewed,proto3,oneof"`
+}
+
+type WatchResponse_ExtensionEvent struct {
+	// Event an extension published to the session's watchers. It is kept in the session's event sequence, so a watcher that
+	// reconnects receives it again.
+	ExtensionEvent *ExtensionEvent `protobuf:"bytes,29,opt,name=extension_event,json=extensionEvent,proto3,oneof"`
+}
+
+type WatchResponse_TurnStarted struct {
+	// Turn that just started. A Stop naming its ID stops only that turn.
+	TurnStarted *TurnStart `protobuf:"bytes,30,opt,name=turn_started,json=turnStarted,proto3,oneof"`
+}
+
+type WatchResponse_Stopped struct {
+	// Reply that was stopped before it finished, with what stopped it. It is sent in place of the stop notice.
+	Stopped *TurnStopped `protobuf:"bytes,31,opt,name=stopped,proto3,oneof"`
+}
+
+type WatchResponse_Side struct {
+	// Answer of a side question or result of a background task the session asked for. It is kept in the session's event sequence.
+	Side *SideResult `protobuf:"bytes,32,opt,name=side,proto3,oneof"`
+}
+
 func (*WatchResponse_Message) isWatchResponse_Event() {}
 
 func (*WatchResponse_Delta) isWatchResponse_Event() {}
@@ -6385,6 +9526,223 @@ func (*WatchResponse_Turn) isWatchResponse_Event() {}
 
 func (*WatchResponse_Failure) isWatchResponse_Event() {}
 
+func (*WatchResponse_Cursor) isWatchResponse_Event() {}
+
+func (*WatchResponse_Withdrawn) isWatchResponse_Event() {}
+
+func (*WatchResponse_Control) isWatchResponse_Event() {}
+
+func (*WatchResponse_Attached) isWatchResponse_Event() {}
+
+func (*WatchResponse_ToolRisk) isWatchResponse_Event() {}
+
+func (*WatchResponse_Mixture) isWatchResponse_Event() {}
+
+func (*WatchResponse_Todos) isWatchResponse_Event() {}
+
+func (*WatchResponse_Renewed) isWatchResponse_Event() {}
+
+func (*WatchResponse_ExtensionEvent) isWatchResponse_Event() {}
+
+func (*WatchResponse_TurnStarted) isWatchResponse_Event() {}
+
+func (*WatchResponse_Stopped) isWatchResponse_Event() {}
+
+func (*WatchResponse_Side) isWatchResponse_Event() {}
+
+// Reply that was stopped before it finished. It takes the place of a notice: clients show its words where they show notices.
+type TurnStopped struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What stopped the reply.
+	Cause StopCause `protobuf:"varint,1,opt,name=cause,proto3,enum=icebath.plugins.agent.v1.StopCause" json:"cause,omitempty"`
+	// Words that tell people the reply was stopped and what to do next.
+	Notice        string `protobuf:"bytes,2,opt,name=notice,proto3" json:"notice,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TurnStopped) Reset() {
+	*x = TurnStopped{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[123]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TurnStopped) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TurnStopped) ProtoMessage() {}
+
+func (x *TurnStopped) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[123]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TurnStopped.ProtoReflect.Descriptor instead.
+func (*TurnStopped) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{123}
+}
+
+func (x *TurnStopped) GetCause() StopCause {
+	if x != nil {
+		return x.Cause
+	}
+	return StopCause_STOP_CAUSE_UNSPECIFIED
+}
+
+func (x *TurnStopped) GetNotice() string {
+	if x != nil {
+		return x.Notice
+	}
+	return ""
+}
+
+// Start of a session turn.
+type TurnStart struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TurnId string                 `protobuf:"bytes,1,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	// True for a proactive wakeup, such as a heartbeat, whose linked chats show only its final reply: no typing, progress, drafts,
+	// reasoning or activity notices. Approvals, questions and failures still show.
+	Quiet bool `protobuf:"varint,2,opt,name=quiet,proto3" json:"quiet,omitempty"`
+	// Chat app ID of the message the turn answers, for a message a chat app delivered with one. A linked chat holds the reply to what
+	// that message asked for: which message its posts answer, whether it may stay silent and whether it is read aloud.
+	Answers string `protobuf:"bytes,3,opt,name=answers,proto3" json:"answers,omitempty"`
+	// True for a turn nobody's message started: icebath began it by itself, for a finished background command, a delegation result,
+	// a wakeup or the next step of a goal. Its reply answers no message of a linked chat.
+	Unasked       bool `protobuf:"varint,4,opt,name=unasked,proto3" json:"unasked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TurnStart) Reset() {
+	*x = TurnStart{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[124]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TurnStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TurnStart) ProtoMessage() {}
+
+func (x *TurnStart) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[124]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TurnStart.ProtoReflect.Descriptor instead.
+func (*TurnStart) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{124}
+}
+
+func (x *TurnStart) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *TurnStart) GetQuiet() bool {
+	if x != nil {
+		return x.Quiet
+	}
+	return false
+}
+
+func (x *TurnStart) GetAnswers() string {
+	if x != nil {
+		return x.Answers
+	}
+	return ""
+}
+
+func (x *TurnStart) GetUnasked() bool {
+	if x != nil {
+		return x.Unasked
+	}
+	return false
+}
+
+// Event an extension sent to the viewers of a session.
+type ExtensionEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the extension that sent it.
+	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
+	// Full event name, "<extension>.<event>".
+	Name          string           `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Payload       *structpb.Struct `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionEvent) Reset() {
+	*x = ExtensionEvent{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[125]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionEvent) ProtoMessage() {}
+
+func (x *ExtensionEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[125]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionEvent.ProtoReflect.Descriptor instead.
+func (*ExtensionEvent) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{125}
+}
+
+func (x *ExtensionEvent) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+func (x *ExtensionEvent) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ExtensionEvent) GetPayload() *structpb.Struct {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
 // Completed session turn boundary metadata.
 type TurnBoundary struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -6397,7 +9755,7 @@ type TurnBoundary struct {
 
 func (x *TurnBoundary) Reset() {
 	*x = TurnBoundary{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[87]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6409,7 +9767,7 @@ func (x *TurnBoundary) String() string {
 func (*TurnBoundary) ProtoMessage() {}
 
 func (x *TurnBoundary) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[87]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6422,7 +9780,7 @@ func (x *TurnBoundary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnBoundary.ProtoReflect.Descriptor instead.
 func (*TurnBoundary) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{87}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *TurnBoundary) GetTurnId() string {
@@ -6472,7 +9830,7 @@ type Failure struct {
 
 func (x *Failure) Reset() {
 	*x = Failure{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[88]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6484,7 +9842,7 @@ func (x *Failure) String() string {
 func (*Failure) ProtoMessage() {}
 
 func (x *Failure) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[88]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6497,7 +9855,7 @@ func (x *Failure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Failure.ProtoReflect.Descriptor instead.
 func (*Failure) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{88}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *Failure) GetLayer() string {
@@ -6589,7 +9947,7 @@ type SignIn struct {
 
 func (x *SignIn) Reset() {
 	*x = SignIn{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[89]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6601,7 +9959,7 @@ func (x *SignIn) String() string {
 func (*SignIn) ProtoMessage() {}
 
 func (x *SignIn) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[89]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6614,7 +9972,7 @@ func (x *SignIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignIn.ProtoReflect.Descriptor instead.
 func (*SignIn) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{89}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *SignIn) GetSessionId() string {
@@ -6671,7 +10029,7 @@ type Queue struct {
 
 func (x *Queue) Reset() {
 	*x = Queue{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[90]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6683,7 +10041,7 @@ func (x *Queue) String() string {
 func (*Queue) ProtoMessage() {}
 
 func (x *Queue) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[90]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6696,7 +10054,7 @@ func (x *Queue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Queue.ProtoReflect.Descriptor instead.
 func (*Queue) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{90}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *Queue) GetMessages() []*Pending {
@@ -6726,7 +10084,7 @@ type SubagentOutput struct {
 
 func (x *SubagentOutput) Reset() {
 	*x = SubagentOutput{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[91]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6738,7 +10096,7 @@ func (x *SubagentOutput) String() string {
 func (*SubagentOutput) ProtoMessage() {}
 
 func (x *SubagentOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[91]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6751,7 +10109,7 @@ func (x *SubagentOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentOutput.ProtoReflect.Descriptor instead.
 func (*SubagentOutput) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{91}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *SubagentOutput) GetTool() string {
@@ -6826,7 +10184,7 @@ type Subagent struct {
 
 func (x *Subagent) Reset() {
 	*x = Subagent{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[92]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6838,7 +10196,7 @@ func (x *Subagent) String() string {
 func (*Subagent) ProtoMessage() {}
 
 func (x *Subagent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[92]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6851,7 +10209,7 @@ func (x *Subagent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Subagent.ProtoReflect.Descriptor instead.
 func (*Subagent) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{92}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *Subagent) GetKind() string {
@@ -7068,7 +10426,7 @@ type Account struct {
 
 func (x *Account) Reset() {
 	*x = Account{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[93]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7080,7 +10438,7 @@ func (x *Account) String() string {
 func (*Account) ProtoMessage() {}
 
 func (x *Account) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[93]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7093,7 +10451,7 @@ func (x *Account) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Account.ProtoReflect.Descriptor instead.
 func (*Account) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{93}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *Account) GetId() string {
@@ -7132,7 +10490,7 @@ type AccountExhausted struct {
 
 func (x *AccountExhausted) Reset() {
 	*x = AccountExhausted{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[94]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7144,7 +10502,7 @@ func (x *AccountExhausted) String() string {
 func (*AccountExhausted) ProtoMessage() {}
 
 func (x *AccountExhausted) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[94]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7157,7 +10515,7 @@ func (x *AccountExhausted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountExhausted.ProtoReflect.Descriptor instead.
 func (*AccountExhausted) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{94}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *AccountExhausted) GetSessionId() string {
@@ -7233,14 +10591,20 @@ func (x *AccountExhausted) GetProviderTitle() string {
 type LiveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Keeps only sessions whose folder lies in this workspace (a repository root or a folder below it). Empty lists every folder.
+	Workspace string `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// Most sessions to return, newest first; 0 returns all of them.
+	Limit int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Fills the picker fields of each session: preview, last reply, pinned, last active time and workspace.
+	Picker        bool `protobuf:"varint,4,opt,name=picker,proto3" json:"picker,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LiveRequest) Reset() {
 	*x = LiveRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[95]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7252,7 +10616,7 @@ func (x *LiveRequest) String() string {
 func (*LiveRequest) ProtoMessage() {}
 
 func (x *LiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[95]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7265,7 +10629,7 @@ func (x *LiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveRequest.ProtoReflect.Descriptor instead.
 func (*LiveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{95}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *LiveRequest) GetProfile() string {
@@ -7273,6 +10637,27 @@ func (x *LiveRequest) GetProfile() string {
 		return x.Profile
 	}
 	return ""
+}
+
+func (x *LiveRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *LiveRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *LiveRequest) GetPicker() bool {
+	if x != nil {
+		return x.Picker
+	}
+	return false
 }
 
 // Active server-managed session summary.
@@ -7316,14 +10701,27 @@ type LiveSession struct {
 	// Named project title if the directory matches one.
 	Project string `protobuf:"bytes,21,opt,name=project,proto3" json:"project,omitempty"`
 	// Active git branch when inside a repository.
-	GitBranch     string `protobuf:"bytes,22,opt,name=git_branch,json=gitBranch,proto3" json:"git_branch,omitempty"`
+	GitBranch string `protobuf:"bytes,22,opt,name=git_branch,json=gitBranch,proto3" json:"git_branch,omitempty"`
+	// What the session waits on while waiting is true: "approval", "questions", or "account" (an exhausted provider account needs a
+	// choice); empty otherwise.
+	WaitingOn string `protobuf:"bytes,23,opt,name=waiting_on,json=waitingOn,proto3" json:"waiting_on,omitempty"`
+	// Start of the first user message of the session's current segment, filled when LiveRequest.picker is set.
+	Preview string `protobuf:"bytes,24,opt,name=preview,proto3" json:"preview,omitempty"`
+	// Start of the newest reply, filled when LiveRequest.picker is set.
+	LastReply string `protobuf:"bytes,25,opt,name=last_reply,json=lastReply,proto3" json:"last_reply,omitempty"`
+	// True if the session is pinned in the session list, filled when LiveRequest.picker is set.
+	Pinned bool `protobuf:"varint,26,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	// Time of the newest message, filled when LiveRequest.picker is set.
+	LastActive *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=last_active,json=lastActive,proto3" json:"last_active,omitempty"`
+	// Workspace the session's folder belongs to (its repository root, or the folder itself), filled when LiveRequest.picker is set.
+	Workspace     string `protobuf:"bytes,28,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LiveSession) Reset() {
 	*x = LiveSession{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[96]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7335,7 +10733,7 @@ func (x *LiveSession) String() string {
 func (*LiveSession) ProtoMessage() {}
 
 func (x *LiveSession) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[96]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7348,7 +10746,7 @@ func (x *LiveSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveSession.ProtoReflect.Descriptor instead.
 func (*LiveSession) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{96}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *LiveSession) GetSessionId() string {
@@ -7505,6 +10903,48 @@ func (x *LiveSession) GetGitBranch() string {
 	return ""
 }
 
+func (x *LiveSession) GetWaitingOn() string {
+	if x != nil {
+		return x.WaitingOn
+	}
+	return ""
+}
+
+func (x *LiveSession) GetPreview() string {
+	if x != nil {
+		return x.Preview
+	}
+	return ""
+}
+
+func (x *LiveSession) GetLastReply() string {
+	if x != nil {
+		return x.LastReply
+	}
+	return ""
+}
+
+func (x *LiveSession) GetPinned() bool {
+	if x != nil {
+		return x.Pinned
+	}
+	return false
+}
+
+func (x *LiveSession) GetLastActive() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastActive
+	}
+	return nil
+}
+
+func (x *LiveSession) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
 type LiveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sessions      []*LiveSession         `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
@@ -7514,7 +10954,7 @@ type LiveResponse struct {
 
 func (x *LiveResponse) Reset() {
 	*x = LiveResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[97]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7526,7 +10966,7 @@ func (x *LiveResponse) String() string {
 func (*LiveResponse) ProtoMessage() {}
 
 func (x *LiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[97]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7539,7 +10979,7 @@ func (x *LiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveResponse.ProtoReflect.Descriptor instead.
 func (*LiveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{97}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *LiveResponse) GetSessions() []*LiveSession {
@@ -7562,7 +11002,7 @@ type ShutRequest struct {
 
 func (x *ShutRequest) Reset() {
 	*x = ShutRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[98]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7574,7 +11014,7 @@ func (x *ShutRequest) String() string {
 func (*ShutRequest) ProtoMessage() {}
 
 func (x *ShutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[98]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7587,7 +11027,7 @@ func (x *ShutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutRequest.ProtoReflect.Descriptor instead.
 func (*ShutRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{98}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *ShutRequest) GetSessionId() string {
@@ -7619,7 +11059,7 @@ type ShutResponse struct {
 
 func (x *ShutResponse) Reset() {
 	*x = ShutResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[99]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7631,7 +11071,7 @@ func (x *ShutResponse) String() string {
 func (*ShutResponse) ProtoMessage() {}
 
 func (x *ShutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[99]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7644,7 +11084,7 @@ func (x *ShutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShutResponse.ProtoReflect.Descriptor instead.
 func (*ShutResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{99}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{138}
 }
 
 type EndRequest struct {
@@ -7658,7 +11098,7 @@ type EndRequest struct {
 
 func (x *EndRequest) Reset() {
 	*x = EndRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[100]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7670,7 +11110,7 @@ func (x *EndRequest) String() string {
 func (*EndRequest) ProtoMessage() {}
 
 func (x *EndRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[100]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7683,7 +11123,7 @@ func (x *EndRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndRequest.ProtoReflect.Descriptor instead.
 func (*EndRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{100}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *EndRequest) GetSessionId() string {
@@ -7710,7 +11150,7 @@ type EndResponse struct {
 
 func (x *EndResponse) Reset() {
 	*x = EndResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[101]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7722,7 +11162,7 @@ func (x *EndResponse) String() string {
 func (*EndResponse) ProtoMessage() {}
 
 func (x *EndResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[101]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7735,7 +11175,7 @@ func (x *EndResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndResponse.ProtoReflect.Descriptor instead.
 func (*EndResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{101}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *EndResponse) GetMessages() []string {
@@ -7762,7 +11202,7 @@ type EditRequest struct {
 
 func (x *EditRequest) Reset() {
 	*x = EditRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[102]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7774,7 +11214,7 @@ func (x *EditRequest) String() string {
 func (*EditRequest) ProtoMessage() {}
 
 func (x *EditRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[102]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7787,7 +11227,7 @@ func (x *EditRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditRequest.ProtoReflect.Descriptor instead.
 func (*EditRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{102}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *EditRequest) GetSessionId() string {
@@ -7828,14 +11268,16 @@ func (x *EditRequest) GetProfile() string {
 type EditResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Number of messages removed by the rewind.
-	Removed       uint32 `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	Removed uint32 `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	// Files the rewound replies changed that a checkpoint can restore; unset when checkpoints are off or nothing changed.
+	UndoHint      *UndoHint `protobuf:"bytes,2,opt,name=undo_hint,json=undoHint,proto3" json:"undo_hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EditResponse) Reset() {
 	*x = EditResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[103]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7847,7 +11289,7 @@ func (x *EditResponse) String() string {
 func (*EditResponse) ProtoMessage() {}
 
 func (x *EditResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[103]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7860,7 +11302,7 @@ func (x *EditResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditResponse.ProtoReflect.Descriptor instead.
 func (*EditResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{103}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *EditResponse) GetRemoved() uint32 {
@@ -7868,6 +11310,13 @@ func (x *EditResponse) GetRemoved() uint32 {
 		return x.Removed
 	}
 	return 0
+}
+
+func (x *EditResponse) GetUndoHint() *UndoHint {
+	if x != nil {
+		return x.UndoHint
+	}
+	return nil
 }
 
 type SubagentsRequest struct {
@@ -7881,7 +11330,7 @@ type SubagentsRequest struct {
 
 func (x *SubagentsRequest) Reset() {
 	*x = SubagentsRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[104]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7893,7 +11342,7 @@ func (x *SubagentsRequest) String() string {
 func (*SubagentsRequest) ProtoMessage() {}
 
 func (x *SubagentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[104]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7906,7 +11355,7 @@ func (x *SubagentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentsRequest.ProtoReflect.Descriptor instead.
 func (*SubagentsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{104}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *SubagentsRequest) GetSessionId() string {
@@ -7950,7 +11399,7 @@ type LiveSubagent struct {
 
 func (x *LiveSubagent) Reset() {
 	*x = LiveSubagent{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[105]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7962,7 +11411,7 @@ func (x *LiveSubagent) String() string {
 func (*LiveSubagent) ProtoMessage() {}
 
 func (x *LiveSubagent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[105]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7975,7 +11424,7 @@ func (x *LiveSubagent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LiveSubagent.ProtoReflect.Descriptor instead.
 func (*LiveSubagent) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{105}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *LiveSubagent) GetId() string {
@@ -8099,7 +11548,7 @@ type FailedDelegation struct {
 
 func (x *FailedDelegation) Reset() {
 	*x = FailedDelegation{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[106]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8111,7 +11560,7 @@ func (x *FailedDelegation) String() string {
 func (*FailedDelegation) ProtoMessage() {}
 
 func (x *FailedDelegation) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[106]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8124,7 +11573,7 @@ func (x *FailedDelegation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailedDelegation.ProtoReflect.Descriptor instead.
 func (*FailedDelegation) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{106}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *FailedDelegation) GetDelegationId() string {
@@ -8193,7 +11642,7 @@ type SubagentsResponse struct {
 
 func (x *SubagentsResponse) Reset() {
 	*x = SubagentsResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[107]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8205,7 +11654,7 @@ func (x *SubagentsResponse) String() string {
 func (*SubagentsResponse) ProtoMessage() {}
 
 func (x *SubagentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[107]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8218,7 +11667,7 @@ func (x *SubagentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentsResponse.ProtoReflect.Descriptor instead.
 func (*SubagentsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{107}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *SubagentsResponse) GetSubagents() []*LiveSubagent {
@@ -8282,7 +11731,7 @@ type WaitingSubagent struct {
 
 func (x *WaitingSubagent) Reset() {
 	*x = WaitingSubagent{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[108]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8294,7 +11743,7 @@ func (x *WaitingSubagent) String() string {
 func (*WaitingSubagent) ProtoMessage() {}
 
 func (x *WaitingSubagent) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[108]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8307,7 +11756,7 @@ func (x *WaitingSubagent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitingSubagent.ProtoReflect.Descriptor instead.
 func (*WaitingSubagent) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{108}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *WaitingSubagent) GetId() string {
@@ -8371,7 +11820,7 @@ type InterruptRequest struct {
 
 func (x *InterruptRequest) Reset() {
 	*x = InterruptRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[109]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8383,7 +11832,7 @@ func (x *InterruptRequest) String() string {
 func (*InterruptRequest) ProtoMessage() {}
 
 func (x *InterruptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[109]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8396,7 +11845,7 @@ func (x *InterruptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InterruptRequest.ProtoReflect.Descriptor instead.
 func (*InterruptRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{109}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *InterruptRequest) GetSessionId() string {
@@ -8432,7 +11881,7 @@ type InterruptResponse struct {
 
 func (x *InterruptResponse) Reset() {
 	*x = InterruptResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[110]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8444,7 +11893,7 @@ func (x *InterruptResponse) String() string {
 func (*InterruptResponse) ProtoMessage() {}
 
 func (x *InterruptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[110]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8457,7 +11906,7 @@ func (x *InterruptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InterruptResponse.ProtoReflect.Descriptor instead.
 func (*InterruptResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{110}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *InterruptResponse) GetFound() bool {
@@ -8488,7 +11937,7 @@ type SteerRequest struct {
 
 func (x *SteerRequest) Reset() {
 	*x = SteerRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[111]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8500,7 +11949,7 @@ func (x *SteerRequest) String() string {
 func (*SteerRequest) ProtoMessage() {}
 
 func (x *SteerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[111]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8513,7 +11962,7 @@ func (x *SteerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SteerRequest.ProtoReflect.Descriptor instead.
 func (*SteerRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{111}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *SteerRequest) GetSessionId() string {
@@ -8556,7 +12005,7 @@ type SteerResponse struct {
 
 func (x *SteerResponse) Reset() {
 	*x = SteerResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[112]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8568,7 +12017,7 @@ func (x *SteerResponse) String() string {
 func (*SteerResponse) ProtoMessage() {}
 
 func (x *SteerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[112]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8581,7 +12030,7 @@ func (x *SteerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SteerResponse.ProtoReflect.Descriptor instead.
 func (*SteerResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{112}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *SteerResponse) GetQueued() bool {
@@ -8610,7 +12059,7 @@ type PauseRequest struct {
 
 func (x *PauseRequest) Reset() {
 	*x = PauseRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[113]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8622,7 +12071,7 @@ func (x *PauseRequest) String() string {
 func (*PauseRequest) ProtoMessage() {}
 
 func (x *PauseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[113]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8635,7 +12084,7 @@ func (x *PauseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseRequest.ProtoReflect.Descriptor instead.
 func (*PauseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{113}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *PauseRequest) GetPaused() bool {
@@ -8668,7 +12117,7 @@ type PauseResponse struct {
 
 func (x *PauseResponse) Reset() {
 	*x = PauseResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[114]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8680,7 +12129,7 @@ func (x *PauseResponse) String() string {
 func (*PauseResponse) ProtoMessage() {}
 
 func (x *PauseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[114]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8693,7 +12142,7 @@ func (x *PauseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseResponse.ProtoReflect.Descriptor instead.
 func (*PauseResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{114}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *PauseResponse) GetPaused() bool {
@@ -8715,7 +12164,7 @@ type TailRequest struct {
 
 func (x *TailRequest) Reset() {
 	*x = TailRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[115]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8727,7 +12176,7 @@ func (x *TailRequest) String() string {
 func (*TailRequest) ProtoMessage() {}
 
 func (x *TailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[115]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8740,7 +12189,7 @@ func (x *TailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailRequest.ProtoReflect.Descriptor instead.
 func (*TailRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{115}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *TailRequest) GetSessionId() string {
@@ -8780,7 +12229,7 @@ type TailResponse struct {
 
 func (x *TailResponse) Reset() {
 	*x = TailResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[116]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8792,7 +12241,7 @@ func (x *TailResponse) String() string {
 func (*TailResponse) ProtoMessage() {}
 
 func (x *TailResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[116]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8805,7 +12254,7 @@ func (x *TailResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TailResponse.ProtoReflect.Descriptor instead.
 func (*TailResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{116}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *TailResponse) GetAvailable() bool {
@@ -8859,7 +12308,7 @@ type SpawnTree struct {
 
 func (x *SpawnTree) Reset() {
 	*x = SpawnTree{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[117]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8871,7 +12320,7 @@ func (x *SpawnTree) String() string {
 func (*SpawnTree) ProtoMessage() {}
 
 func (x *SpawnTree) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[117]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8884,7 +12333,7 @@ func (x *SpawnTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpawnTree.ProtoReflect.Descriptor instead.
 func (*SpawnTree) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{117}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *SpawnTree) GetSessionId() string {
@@ -8940,7 +12389,7 @@ type SaveTreeRequest struct {
 
 func (x *SaveTreeRequest) Reset() {
 	*x = SaveTreeRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[118]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8952,7 +12401,7 @@ func (x *SaveTreeRequest) String() string {
 func (*SaveTreeRequest) ProtoMessage() {}
 
 func (x *SaveTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[118]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8965,7 +12414,7 @@ func (x *SaveTreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveTreeRequest.ProtoReflect.Descriptor instead.
 func (*SaveTreeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{118}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *SaveTreeRequest) GetTree() *SpawnTree {
@@ -8991,7 +12440,7 @@ type SaveTreeResponse struct {
 
 func (x *SaveTreeResponse) Reset() {
 	*x = SaveTreeResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[119]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9003,7 +12452,7 @@ func (x *SaveTreeResponse) String() string {
 func (*SaveTreeResponse) ProtoMessage() {}
 
 func (x *SaveTreeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[119]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9016,7 +12465,7 @@ func (x *SaveTreeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveTreeResponse.ProtoReflect.Descriptor instead.
 func (*SaveTreeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{119}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *SaveTreeResponse) GetPath() string {
@@ -9041,7 +12490,7 @@ type TreesRequest struct {
 
 func (x *TreesRequest) Reset() {
 	*x = TreesRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[120]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9053,7 +12502,7 @@ func (x *TreesRequest) String() string {
 func (*TreesRequest) ProtoMessage() {}
 
 func (x *TreesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[120]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9066,7 +12515,7 @@ func (x *TreesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreesRequest.ProtoReflect.Descriptor instead.
 func (*TreesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{120}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *TreesRequest) GetSessionId() string {
@@ -9109,7 +12558,7 @@ type TreesResponse struct {
 
 func (x *TreesResponse) Reset() {
 	*x = TreesResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[121]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9121,7 +12570,7 @@ func (x *TreesResponse) String() string {
 func (*TreesResponse) ProtoMessage() {}
 
 func (x *TreesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[121]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9134,7 +12583,7 @@ func (x *TreesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreesResponse.ProtoReflect.Descriptor instead.
 func (*TreesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{121}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *TreesResponse) GetTrees() []*SpawnTree {
@@ -9162,7 +12611,7 @@ type LoadTreeRequest struct {
 
 func (x *LoadTreeRequest) Reset() {
 	*x = LoadTreeRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[122]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9174,7 +12623,7 @@ func (x *LoadTreeRequest) String() string {
 func (*LoadTreeRequest) ProtoMessage() {}
 
 func (x *LoadTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[122]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9187,7 +12636,7 @@ func (x *LoadTreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadTreeRequest.ProtoReflect.Descriptor instead.
 func (*LoadTreeRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{122}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *LoadTreeRequest) GetPath() string {
@@ -9213,7 +12662,7 @@ type LoadTreeResponse struct {
 
 func (x *LoadTreeResponse) Reset() {
 	*x = LoadTreeResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[123]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9225,7 +12674,7 @@ func (x *LoadTreeResponse) String() string {
 func (*LoadTreeResponse) ProtoMessage() {}
 
 func (x *LoadTreeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[123]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9238,7 +12687,7 @@ func (x *LoadTreeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadTreeResponse.ProtoReflect.Descriptor instead.
 func (*LoadTreeResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{123}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *LoadTreeResponse) GetTree() *SpawnTree {
@@ -9269,7 +12718,7 @@ type SetAccountRequest struct {
 
 func (x *SetAccountRequest) Reset() {
 	*x = SetAccountRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[124]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9281,7 +12730,7 @@ func (x *SetAccountRequest) String() string {
 func (*SetAccountRequest) ProtoMessage() {}
 
 func (x *SetAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[124]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9294,7 +12743,7 @@ func (x *SetAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAccountRequest.ProtoReflect.Descriptor instead.
 func (*SetAccountRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{124}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *SetAccountRequest) GetSessionId() string {
@@ -9364,7 +12813,7 @@ type SetAccountResponse struct {
 
 func (x *SetAccountResponse) Reset() {
 	*x = SetAccountResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[125]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9376,7 +12825,7 @@ func (x *SetAccountResponse) String() string {
 func (*SetAccountResponse) ProtoMessage() {}
 
 func (x *SetAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[125]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9389,7 +12838,7 @@ func (x *SetAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAccountResponse.ProtoReflect.Descriptor instead.
 func (*SetAccountResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{125}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *SetAccountResponse) GetAccount() string {
@@ -9451,7 +12900,7 @@ type WaitAccountRequest struct {
 
 func (x *WaitAccountRequest) Reset() {
 	*x = WaitAccountRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[126]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9463,7 +12912,7 @@ func (x *WaitAccountRequest) String() string {
 func (*WaitAccountRequest) ProtoMessage() {}
 
 func (x *WaitAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[126]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9476,7 +12925,7 @@ func (x *WaitAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitAccountRequest.ProtoReflect.Descriptor instead.
 func (*WaitAccountRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{126}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *WaitAccountRequest) GetSessionId() string {
@@ -9526,7 +12975,7 @@ type WaitAccountResponse struct {
 
 func (x *WaitAccountResponse) Reset() {
 	*x = WaitAccountResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[127]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9538,7 +12987,7 @@ func (x *WaitAccountResponse) String() string {
 func (*WaitAccountResponse) ProtoMessage() {}
 
 func (x *WaitAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[127]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9551,7 +13000,7 @@ func (x *WaitAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitAccountResponse.ProtoReflect.Descriptor instead.
 func (*WaitAccountResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{127}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *WaitAccountResponse) GetState() string {
@@ -9583,7 +13032,7 @@ type OngoingRequest struct {
 
 func (x *OngoingRequest) Reset() {
 	*x = OngoingRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[128]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9595,7 +13044,7 @@ func (x *OngoingRequest) String() string {
 func (*OngoingRequest) ProtoMessage() {}
 
 func (x *OngoingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[128]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9608,7 +13057,7 @@ func (x *OngoingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OngoingRequest.ProtoReflect.Descriptor instead.
 func (*OngoingRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{128}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{167}
 }
 
 type OngoingResponse struct {
@@ -9620,7 +13069,7 @@ type OngoingResponse struct {
 
 func (x *OngoingResponse) Reset() {
 	*x = OngoingResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[129]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9632,7 +13081,7 @@ func (x *OngoingResponse) String() string {
 func (*OngoingResponse) ProtoMessage() {}
 
 func (x *OngoingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[129]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9645,7 +13094,7 @@ func (x *OngoingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OngoingResponse.ProtoReflect.Descriptor instead.
 func (*OngoingResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{129}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *OngoingResponse) GetSessions() []*LiveSession {
@@ -9677,7 +13126,7 @@ type OneShotRequest struct {
 
 func (x *OneShotRequest) Reset() {
 	*x = OneShotRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[130]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9689,7 +13138,7 @@ func (x *OneShotRequest) String() string {
 func (*OneShotRequest) ProtoMessage() {}
 
 func (x *OneShotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[130]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9702,7 +13151,7 @@ func (x *OneShotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OneShotRequest.ProtoReflect.Descriptor instead.
 func (*OneShotRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{130}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *OneShotRequest) GetSessionId() string {
@@ -9778,7 +13227,7 @@ type OneShotResponse struct {
 
 func (x *OneShotResponse) Reset() {
 	*x = OneShotResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[131]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9790,7 +13239,7 @@ func (x *OneShotResponse) String() string {
 func (*OneShotResponse) ProtoMessage() {}
 
 func (x *OneShotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[131]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9803,7 +13252,7 @@ func (x *OneShotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OneShotResponse.ProtoReflect.Descriptor instead.
 func (*OneShotResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{131}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *OneShotResponse) GetText() string {
@@ -9826,7 +13275,7 @@ type ContextViewRequest struct {
 
 func (x *ContextViewRequest) Reset() {
 	*x = ContextViewRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[132]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9838,7 +13287,7 @@ func (x *ContextViewRequest) String() string {
 func (*ContextViewRequest) ProtoMessage() {}
 
 func (x *ContextViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[132]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9851,7 +13300,7 @@ func (x *ContextViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextViewRequest.ProtoReflect.Descriptor instead.
 func (*ContextViewRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{132}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *ContextViewRequest) GetSessionId() string {
@@ -9888,7 +13337,7 @@ type ContextCategory struct {
 
 func (x *ContextCategory) Reset() {
 	*x = ContextCategory{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[133]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9900,7 +13349,7 @@ func (x *ContextCategory) String() string {
 func (*ContextCategory) ProtoMessage() {}
 
 func (x *ContextCategory) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[133]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9913,7 +13362,7 @@ func (x *ContextCategory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextCategory.ProtoReflect.Descriptor instead.
 func (*ContextCategory) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{133}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *ContextCategory) GetId() string {
@@ -9949,7 +13398,7 @@ type ContextSkillCost struct {
 
 func (x *ContextSkillCost) Reset() {
 	*x = ContextSkillCost{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[134]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9961,7 +13410,7 @@ func (x *ContextSkillCost) String() string {
 func (*ContextSkillCost) ProtoMessage() {}
 
 func (x *ContextSkillCost) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[134]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9974,7 +13423,7 @@ func (x *ContextSkillCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextSkillCost.ProtoReflect.Descriptor instead.
 func (*ContextSkillCost) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{134}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *ContextSkillCost) GetName() string {
@@ -10010,7 +13459,7 @@ type ContextToolsetCost struct {
 
 func (x *ContextToolsetCost) Reset() {
 	*x = ContextToolsetCost{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[135]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10022,7 +13471,7 @@ func (x *ContextToolsetCost) String() string {
 func (*ContextToolsetCost) ProtoMessage() {}
 
 func (x *ContextToolsetCost) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[135]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10035,7 +13484,7 @@ func (x *ContextToolsetCost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextToolsetCost.ProtoReflect.Descriptor instead.
 func (*ContextToolsetCost) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{135}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *ContextToolsetCost) GetToolset() string {
@@ -10078,7 +13527,7 @@ type ContextFile struct {
 
 func (x *ContextFile) Reset() {
 	*x = ContextFile{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[136]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10090,7 +13539,7 @@ func (x *ContextFile) String() string {
 func (*ContextFile) ProtoMessage() {}
 
 func (x *ContextFile) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[136]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10103,7 +13552,7 @@ func (x *ContextFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextFile.ProtoReflect.Descriptor instead.
 func (*ContextFile) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{136}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *ContextFile) GetLabel() string {
@@ -10177,7 +13626,7 @@ type ContextViewResponse struct {
 
 func (x *ContextViewResponse) Reset() {
 	*x = ContextViewResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[137]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10189,7 +13638,7 @@ func (x *ContextViewResponse) String() string {
 func (*ContextViewResponse) ProtoMessage() {}
 
 func (x *ContextViewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[137]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10202,7 +13651,7 @@ func (x *ContextViewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextViewResponse.ProtoReflect.Descriptor instead.
 func (*ContextViewResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{137}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *ContextViewResponse) GetCategories() []*ContextCategory {
@@ -10307,7 +13756,7 @@ type WorktreesRequest struct {
 
 func (x *WorktreesRequest) Reset() {
 	*x = WorktreesRequest{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[138]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10319,7 +13768,7 @@ func (x *WorktreesRequest) String() string {
 func (*WorktreesRequest) ProtoMessage() {}
 
 func (x *WorktreesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[138]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10332,7 +13781,7 @@ func (x *WorktreesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorktreesRequest.ProtoReflect.Descriptor instead.
 func (*WorktreesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{138}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{177}
 }
 
 func (x *WorktreesRequest) GetSessionId() string {
@@ -10365,7 +13814,7 @@ type SessionWorktree struct {
 
 func (x *SessionWorktree) Reset() {
 	*x = SessionWorktree{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[139]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10377,7 +13826,7 @@ func (x *SessionWorktree) String() string {
 func (*SessionWorktree) ProtoMessage() {}
 
 func (x *SessionWorktree) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[139]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10390,7 +13839,7 @@ func (x *SessionWorktree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionWorktree.ProtoReflect.Descriptor instead.
 func (*SessionWorktree) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{139}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *SessionWorktree) GetPath() string {
@@ -10437,7 +13886,7 @@ type WorktreesResponse struct {
 
 func (x *WorktreesResponse) Reset() {
 	*x = WorktreesResponse{}
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[140]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10449,7 +13898,7 @@ func (x *WorktreesResponse) String() string {
 func (*WorktreesResponse) ProtoMessage() {}
 
 func (x *WorktreesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[140]
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10462,7 +13911,7 @@ func (x *WorktreesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorktreesResponse.ProtoReflect.Descriptor instead.
 func (*WorktreesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{140}
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{179}
 }
 
 func (x *WorktreesResponse) GetWorktrees() []*SessionWorktree {
@@ -10472,11 +13921,2915 @@ func (x *WorktreesResponse) GetWorktrees() []*SessionWorktree {
 	return nil
 }
 
+type RosterRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are never listed.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RosterRequest) Reset() {
+	*x = RosterRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[180]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RosterRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RosterRequest) ProtoMessage() {}
+
+func (x *RosterRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[180]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RosterRequest.ProtoReflect.Descriptor instead.
+func (*RosterRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{180}
+}
+
+func (x *RosterRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// Running subagent started by a session, as the roster names it.
+type RosterTask struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	SubagentId string                 `protobuf:"bytes,1,opt,name=subagent_id,json=subagentId,proto3" json:"subagent_id,omitempty"`
+	// Start of the subagent's goal, shortened for a list row.
+	Goal string `protobuf:"bytes,2,opt,name=goal,proto3" json:"goal,omitempty"`
+	// Execution status: "queued" or "running".
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	Started       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RosterTask) Reset() {
+	*x = RosterTask{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[181]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RosterTask) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RosterTask) ProtoMessage() {}
+
+func (x *RosterTask) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[181]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RosterTask.ProtoReflect.Descriptor instead.
+func (*RosterTask) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{181}
+}
+
+func (x *RosterTask) GetSubagentId() string {
+	if x != nil {
+		return x.SubagentId
+	}
+	return ""
+}
+
+func (x *RosterTask) GetGoal() string {
+	if x != nil {
+		return x.Goal
+	}
+	return ""
+}
+
+func (x *RosterTask) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *RosterTask) GetStarted() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Started
+	}
+	return nil
+}
+
+// Session of the profile that still has work running in this process.
+type RosterSession struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stored session that owns the work, after following context compaction to the session that continues it.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Title     string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Running top-level subagents and running background commands.
+	Subagents  int32 `protobuf:"varint,3,opt,name=subagents,proto3" json:"subagents,omitempty"`
+	Background int32 `protobuf:"varint,4,opt,name=background,proto3" json:"background,omitempty"`
+	// Running top-level subagents, oldest first.
+	Tasks         []*RosterTask `protobuf:"bytes,5,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RosterSession) Reset() {
+	*x = RosterSession{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[182]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RosterSession) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RosterSession) ProtoMessage() {}
+
+func (x *RosterSession) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[182]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RosterSession.ProtoReflect.Descriptor instead.
+func (*RosterSession) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{182}
+}
+
+func (x *RosterSession) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *RosterSession) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *RosterSession) GetSubagents() int32 {
+	if x != nil {
+		return x.Subagents
+	}
+	return 0
+}
+
+func (x *RosterSession) GetBackground() int32 {
+	if x != nil {
+		return x.Background
+	}
+	return 0
+}
+
+func (x *RosterSession) GetTasks() []*RosterTask {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+type RosterResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      []*RosterSession       `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RosterResponse) Reset() {
+	*x = RosterResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[183]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RosterResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RosterResponse) ProtoMessage() {}
+
+func (x *RosterResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[183]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RosterResponse.ProtoReflect.Descriptor instead.
+func (*RosterResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{183}
+}
+
+func (x *RosterResponse) GetSessions() []*RosterSession {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+type CommandRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Command line as typed, with or without the leading slash, such as "/compact keep the API notes".
+	Line string `protobuf:"bytes,3,opt,name=line,proto3" json:"line,omitempty"`
+	// Client-handled slash commands used to suggest nearest matches for a mistyped command.
+	Known []string `protobuf:"bytes,4,rep,name=known,proto3" json:"known,omitempty"`
+	// Client surface identifier, such as "tui"; claims the session for that surface the same way a sent message does.
+	Surface       string `protobuf:"bytes,5,opt,name=surface,proto3" json:"surface,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandRequest) Reset() {
+	*x = CommandRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[184]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandRequest) ProtoMessage() {}
+
+func (x *CommandRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[184]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
+func (*CommandRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{184}
+}
+
+func (x *CommandRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetLine() string {
+	if x != nil {
+		return x.Line
+	}
+	return ""
+}
+
+func (x *CommandRequest) GetKnown() []string {
+	if x != nil {
+		return x.Known
+	}
+	return nil
+}
+
+func (x *CommandRequest) GetSurface() string {
+	if x != nil {
+		return x.Surface
+	}
+	return ""
+}
+
+type CommandResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outcome: "ran" (the command ran and output holds what it said), "failed" (the command refused or failed and output explains why),
+	// "blocked" (a pre_command hook stopped or handled it and output holds the hook's note), or "unknown" (no such command and output
+	// suggests the nearest ones).
+	Outcome string `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// Canonical name of the command that ran, without the slash; empty for "unknown".
+	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	// Argument text the command received.
+	Argument string `protobuf:"bytes,3,opt,name=argument,proto3" json:"argument,omitempty"`
+	// What the command said. It is returned here and is not posted to the session as a notice.
+	Output string `protobuf:"bytes,4,opt,name=output,proto3" json:"output,omitempty"`
+	// True if the command queued a message for the model, as a skill or prompt command does.
+	Queued bool `protobuf:"varint,5,opt,name=queued,proto3" json:"queued,omitempty"`
+	// True if the command handed the session to another owner, so this process no longer runs it.
+	Released bool `protobuf:"varint,6,opt,name=released,proto3" json:"released,omitempty"`
+	// Session that replaced this one when the command ended it and started a new session, as /new does; empty otherwise.
+	Renewed       string `protobuf:"bytes,7,opt,name=renewed,proto3" json:"renewed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandResponse) Reset() {
+	*x = CommandResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[185]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandResponse) ProtoMessage() {}
+
+func (x *CommandResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[185]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
+func (*CommandResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{185}
+}
+
+func (x *CommandResponse) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *CommandResponse) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *CommandResponse) GetArgument() string {
+	if x != nil {
+		return x.Argument
+	}
+	return ""
+}
+
+func (x *CommandResponse) GetOutput() string {
+	if x != nil {
+		return x.Output
+	}
+	return ""
+}
+
+func (x *CommandResponse) GetQueued() bool {
+	if x != nil {
+		return x.Queued
+	}
+	return false
+}
+
+func (x *CommandResponse) GetReleased() bool {
+	if x != nil {
+		return x.Released
+	}
+	return false
+}
+
+func (x *CommandResponse) GetRenewed() string {
+	if x != nil {
+		return x.Renewed
+	}
+	return ""
+}
+
+type InjectRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Message for the model.
+	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Name of the sender, such as an extension or integration; required. The model reads the message under this name, never as the user's.
+	From string `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
+	// Text shown in the transcript in place of text; empty shows text.
+	Display       string `protobuf:"bytes,5,opt,name=display,proto3" json:"display,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InjectRequest) Reset() {
+	*x = InjectRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[186]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InjectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InjectRequest) ProtoMessage() {}
+
+func (x *InjectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[186]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InjectRequest.ProtoReflect.Descriptor instead.
+func (*InjectRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{186}
+}
+
+func (x *InjectRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *InjectRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *InjectRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *InjectRequest) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *InjectRequest) GetDisplay() string {
+	if x != nil {
+		return x.Display
+	}
+	return ""
+}
+
+type InjectResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Outcome: "started" (the session was idle and a reply began), "queued" (a reply is running and the message waits behind it without
+	// stopping it), or "absent" (the session is not running in this process, so nothing was queued and no other session took the message).
+	Outcome string `protobuf:"bytes,1,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	// Session that took the message, which differs from the requested one after context compaction continued it.
+	SessionId     string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InjectResponse) Reset() {
+	*x = InjectResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[187]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InjectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InjectResponse) ProtoMessage() {}
+
+func (x *InjectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[187]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InjectResponse.ProtoReflect.Descriptor instead.
+func (*InjectResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{187}
+}
+
+func (x *InjectResponse) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *InjectResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+// Method an extension registers for clients to call by name. The registration key is the method name.
+type Method struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One-sentence description of what the method does.
+	About         string `protobuf:"bytes,1,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Method) Reset() {
+	*x = Method{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[188]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Method) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Method) ProtoMessage() {}
+
+func (x *Method) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[188]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Method.ProtoReflect.Descriptor instead.
+func (*Method) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{188}
+}
+
+func (x *Method) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+// Call of a registered method, sent to the extension that registered it.
+type MethodCall struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session the call acts in, or empty when it acts in none.
+	SessionId     string           `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Params        *structpb.Struct `protobuf:"bytes,2,opt,name=params,proto3" json:"params,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MethodCall) Reset() {
+	*x = MethodCall{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[189]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MethodCall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MethodCall) ProtoMessage() {}
+
+func (x *MethodCall) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[189]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MethodCall.ProtoReflect.Descriptor instead.
+func (*MethodCall) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{189}
+}
+
+func (x *MethodCall) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *MethodCall) GetParams() *structpb.Struct {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
+// Result of a registered method.
+type MethodResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Result        *structpb.Value        `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MethodResult) Reset() {
+	*x = MethodResult{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[190]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MethodResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MethodResult) ProtoMessage() {}
+
+func (x *MethodResult) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[190]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MethodResult.ProtoReflect.Descriptor instead.
+func (*MethodResult) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{190}
+}
+
+func (x *MethodResult) GetResult() *structpb.Value {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+type MethodsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile if empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MethodsRequest) Reset() {
+	*x = MethodsRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[191]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MethodsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MethodsRequest) ProtoMessage() {}
+
+func (x *MethodsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[191]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MethodsRequest.ProtoReflect.Descriptor instead.
+func (*MethodsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{191}
+}
+
+func (x *MethodsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// Method a running extension registered.
+type ExtensionMethod struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Extension name and display title.
+	Extension string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
+	Title     string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// Method name within the extension.
+	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	About         string `protobuf:"bytes,4,opt,name=about,proto3" json:"about,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExtensionMethod) Reset() {
+	*x = ExtensionMethod{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[192]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExtensionMethod) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExtensionMethod) ProtoMessage() {}
+
+func (x *ExtensionMethod) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[192]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExtensionMethod.ProtoReflect.Descriptor instead.
+func (*ExtensionMethod) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{192}
+}
+
+func (x *ExtensionMethod) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+func (x *ExtensionMethod) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ExtensionMethod) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ExtensionMethod) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+type MethodsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Methods       []*ExtensionMethod     `protobuf:"bytes,1,rep,name=methods,proto3" json:"methods,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MethodsResponse) Reset() {
+	*x = MethodsResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[193]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MethodsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MethodsResponse) ProtoMessage() {}
+
+func (x *MethodsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[193]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MethodsResponse.ProtoReflect.Descriptor instead.
+func (*MethodsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{193}
+}
+
+func (x *MethodsResponse) GetMethods() []*ExtensionMethod {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
+type CallRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Extension that registered the method, and the method name.
+	Extension string `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
+	Method    string `protobuf:"bytes,3,opt,name=method,proto3" json:"method,omitempty"`
+	// Session the call acts in. When set, the session must belong to the profile and the caller must be allowed to write it.
+	SessionId string `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Arguments passed to the method as the extension defines them.
+	Params        *structpb.Struct `protobuf:"bytes,5,opt,name=params,proto3" json:"params,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallRequest) Reset() {
+	*x = CallRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[194]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallRequest) ProtoMessage() {}
+
+func (x *CallRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[194]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallRequest.ProtoReflect.Descriptor instead.
+func (*CallRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{194}
+}
+
+func (x *CallRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *CallRequest) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+func (x *CallRequest) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *CallRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *CallRequest) GetParams() *structpb.Struct {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
+type CallResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON value the method returned.
+	Result        *structpb.Value `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallResponse) Reset() {
+	*x = CallResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[195]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallResponse) ProtoMessage() {}
+
+func (x *CallResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[195]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallResponse.ProtoReflect.Descriptor instead.
+func (*CallResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{195}
+}
+
+func (x *CallResponse) GetResult() *structpb.Value {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+type ChangesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile whose changes to send; empty sends the changes of every profile.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Topics to send, such as "cron", "projects", "skills", "platforms", "pairing", and "pet"; empty sends every topic.
+	Topics        []string `protobuf:"bytes,2,rep,name=topics,proto3" json:"topics,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChangesRequest) Reset() {
+	*x = ChangesRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[196]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChangesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChangesRequest) ProtoMessage() {}
+
+func (x *ChangesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[196]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChangesRequest.ProtoReflect.Descriptor instead.
+func (*ChangesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{196}
+}
+
+func (x *ChangesRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ChangesRequest) GetTopics() []string {
+	if x != nil {
+		return x.Topics
+	}
+	return nil
+}
+
+// Signal that something a client lists changed, so the client fetches it again.
+type Change struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What changed: "cron", "projects", "skills", "platforms", "pairing", "pet", or another topic a feature raises.
+	Topic string `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	// Profile the change belongs to; empty when it is not tied to one profile.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// IDs of the changed items when the feature names them; empty means fetch the whole list again.
+	Ids []string `protobuf:"bytes,3,rep,name=ids,proto3" json:"ids,omitempty"`
+	// Count of signals sent on this stream, starting at 1. The first message of a stream has an empty topic and sequence 0: it marks
+	// that the stream is open, so anything fetched after it is covered by later signals.
+	Sequence      uint64 `protobuf:"varint,4,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Change) Reset() {
+	*x = Change{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[197]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Change) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Change) ProtoMessage() {}
+
+func (x *Change) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[197]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Change.ProtoReflect.Descriptor instead.
+func (*Change) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{197}
+}
+
+func (x *Change) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *Change) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *Change) GetIds() []string {
+	if x != nil {
+		return x.Ids
+	}
+	return nil
+}
+
+func (x *Change) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+// Item of a session's task list.
+type Todo struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Content string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	// Status: "pending", "in_progress", "completed", or "cancelled".
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// Parent item ID for a nested subtask; empty for a top-level item.
+	Parent        string `protobuf:"bytes,4,opt,name=parent,proto3" json:"parent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Todo) Reset() {
+	*x = Todo{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[198]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Todo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Todo) ProtoMessage() {}
+
+func (x *Todo) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[198]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Todo.ProtoReflect.Descriptor instead.
+func (*Todo) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{198}
+}
+
+func (x *Todo) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Todo) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+func (x *Todo) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Todo) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+// Whole task list of a session as the agent last wrote it.
+type Todos struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Todos []*Todo                `protobuf:"bytes,1,rep,name=todos,proto3" json:"todos,omitempty"`
+	// Number that grows with every write of the list; a client keeps the snapshot with the highest revision.
+	Revision      int32 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Todos) Reset() {
+	*x = Todos{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[199]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Todos) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Todos) ProtoMessage() {}
+
+func (x *Todos) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[199]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Todos.ProtoReflect.Descriptor instead.
+func (*Todos) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{199}
+}
+
+func (x *Todos) GetTodos() []*Todo {
+	if x != nil {
+		return x.Todos
+	}
+	return nil
+}
+
+func (x *Todos) GetRevision() int32 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+type TodosRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TodosRequest) Reset() {
+	*x = TodosRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[200]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TodosRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TodosRequest) ProtoMessage() {}
+
+func (x *TodosRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[200]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TodosRequest.ProtoReflect.Descriptor instead.
+func (*TodosRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{200}
+}
+
+func (x *TodosRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *TodosRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type TodosResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Task list of the session, or unset when the agent has not written one.
+	Todos         *Todos `protobuf:"bytes,1,opt,name=todos,proto3" json:"todos,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TodosResponse) Reset() {
+	*x = TodosResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[201]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TodosResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TodosResponse) ProtoMessage() {}
+
+func (x *TodosResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[201]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TodosResponse.ProtoReflect.Descriptor instead.
+func (*TodosResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{201}
+}
+
+func (x *TodosResponse) GetTodos() *Todos {
+	if x != nil {
+		return x.Todos
+	}
+	return nil
+}
+
+// Finding on the output of a tool that reads content from outside, sent when the output is classified as risky.
+type ToolRisk struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ToolCallId string                 `protobuf:"bytes,1,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
+	// Tool name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Risk level: "high" when the output matched a threat pattern.
+	Risk string `protobuf:"bytes,3,opt,name=risk,proto3" json:"risk,omitempty"`
+	// Matched pattern IDs, such as "prompt_injection".
+	Findings []string `protobuf:"bytes,4,rep,name=findings,proto3" json:"findings,omitempty"`
+	// True if the matching content was removed from what the model received instead of being fenced as untrusted.
+	Redacted      bool `protobuf:"varint,5,opt,name=redacted,proto3" json:"redacted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolRisk) Reset() {
+	*x = ToolRisk{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[202]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolRisk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolRisk) ProtoMessage() {}
+
+func (x *ToolRisk) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[202]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolRisk.ProtoReflect.Descriptor instead.
+func (*ToolRisk) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{202}
+}
+
+func (x *ToolRisk) GetToolCallId() string {
+	if x != nil {
+		return x.ToolCallId
+	}
+	return ""
+}
+
+func (x *ToolRisk) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ToolRisk) GetRisk() string {
+	if x != nil {
+		return x.Risk
+	}
+	return ""
+}
+
+func (x *ToolRisk) GetFindings() []string {
+	if x != nil {
+		return x.Findings
+	}
+	return nil
+}
+
+func (x *ToolRisk) GetRedacted() bool {
+	if x != nil {
+		return x.Redacted
+	}
+	return false
+}
+
+// Progress of a mixture-of-agents step: the advisers answer, then the acting model replies with their advice.
+type Mixture struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Event kind: "asking" (the advisers were asked), "reference" (one adviser answered or failed), "progress" (how many advisers are
+	// done), or "acting" (every adviser is done and the acting model takes over).
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Mixture preset name.
+	Preset string `protobuf:"bytes,2,opt,name=preset,proto3" json:"preset,omitempty"`
+	// Adviser label for "reference"; acting model for "asking" and "acting".
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Adviser's answer with secrets masked, or why it gave none when failed is true.
+	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// 1-based position of the adviser among those asked, and how many were asked.
+	Index int32 `protobuf:"varint,5,opt,name=index,proto3" json:"index,omitempty"`
+	Count int32 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
+	// Advisers done so far.
+	Done          int32 `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
+	Failed        bool  `protobuf:"varint,8,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Mixture) Reset() {
+	*x = Mixture{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[203]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Mixture) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Mixture) ProtoMessage() {}
+
+func (x *Mixture) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[203]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Mixture.ProtoReflect.Descriptor instead.
+func (*Mixture) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{203}
+}
+
+func (x *Mixture) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Mixture) GetPreset() string {
+	if x != nil {
+		return x.Preset
+	}
+	return ""
+}
+
+func (x *Mixture) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *Mixture) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *Mixture) GetIndex() int32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *Mixture) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *Mixture) GetDone() int32 {
+	if x != nil {
+		return x.Done
+	}
+	return 0
+}
+
+func (x *Mixture) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
+type BatteryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatteryRequest) Reset() {
+	*x = BatteryRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[204]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatteryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatteryRequest) ProtoMessage() {}
+
+func (x *BatteryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[204]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatteryRequest.ProtoReflect.Descriptor instead.
+func (*BatteryRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{204}
+}
+
+type BatteryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the server's machine has no battery or it could not be read; the other fields are then unset.
+	Available bool `protobuf:"varint,1,opt,name=available,proto3" json:"available,omitempty"`
+	// Charge from 0 to 100.
+	Percent int32 `protobuf:"varint,2,opt,name=percent,proto3" json:"percent,omitempty"`
+	// True when connected to external power, and true while charging.
+	Plugged  bool `protobuf:"varint,3,opt,name=plugged,proto3" json:"plugged,omitempty"`
+	Charging bool `protobuf:"varint,4,opt,name=charging,proto3" json:"charging,omitempty"`
+	// True when the system's power saving mode is on.
+	Saver bool `protobuf:"varint,5,opt,name=saver,proto3" json:"saver,omitempty"`
+	// Estimated seconds of charge left while on battery; 0 when unknown.
+	SecondsLeft int64 `protobuf:"varint,6,opt,name=seconds_left,json=secondsLeft,proto3" json:"seconds_left,omitempty"`
+	// Display bucket: "good", "warn", "bad", "critical", or "dim" when unknown.
+	Category      string `protobuf:"bytes,7,opt,name=category,proto3" json:"category,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatteryResponse) Reset() {
+	*x = BatteryResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[205]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatteryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatteryResponse) ProtoMessage() {}
+
+func (x *BatteryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[205]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatteryResponse.ProtoReflect.Descriptor instead.
+func (*BatteryResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{205}
+}
+
+func (x *BatteryResponse) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
+}
+
+func (x *BatteryResponse) GetPercent() int32 {
+	if x != nil {
+		return x.Percent
+	}
+	return 0
+}
+
+func (x *BatteryResponse) GetPlugged() bool {
+	if x != nil {
+		return x.Plugged
+	}
+	return false
+}
+
+func (x *BatteryResponse) GetCharging() bool {
+	if x != nil {
+		return x.Charging
+	}
+	return false
+}
+
+func (x *BatteryResponse) GetSaver() bool {
+	if x != nil {
+		return x.Saver
+	}
+	return false
+}
+
+func (x *BatteryResponse) GetSecondsLeft() int64 {
+	if x != nil {
+		return x.SecondsLeft
+	}
+	return 0
+}
+
+func (x *BatteryResponse) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+type ReloadEnvRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session whose profile to reload; when set it must belong to the profile.
+	SessionId     string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReloadEnvRequest) Reset() {
+	*x = ReloadEnvRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[206]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReloadEnvRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReloadEnvRequest) ProtoMessage() {}
+
+func (x *ReloadEnvRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[206]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReloadEnvRequest.ProtoReflect.Descriptor instead.
+func (*ReloadEnvRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{206}
+}
+
+func (x *ReloadEnvRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ReloadEnvRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+type ReloadEnvResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Path of the profile's .env file.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Names of the variables the file sets, sorted. Values are never returned.
+	Names []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	// Number of variables whose value changed, appeared, or disappeared since the server last reported this profile's file; 0 the first time.
+	Updated int32 `protobuf:"varint,3,opt,name=updated,proto3" json:"updated,omitempty"`
+	// Human-readable confirmation.
+	Said          string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReloadEnvResponse) Reset() {
+	*x = ReloadEnvResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[207]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReloadEnvResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReloadEnvResponse) ProtoMessage() {}
+
+func (x *ReloadEnvResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[207]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReloadEnvResponse.ProtoReflect.Descriptor instead.
+func (*ReloadEnvResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{207}
+}
+
+func (x *ReloadEnvResponse) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ReloadEnvResponse) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *ReloadEnvResponse) GetUpdated() int32 {
+	if x != nil {
+		return x.Updated
+	}
+	return 0
+}
+
+func (x *ReloadEnvResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+type SetEditsRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Edit approval policy: "ask" (confirm every edit), "workspace_session" (confirm edits outside the session's writable folders),
+	// or "session" (confirm none for the rest of the session).
+	Policy string `protobuf:"bytes,3,opt,name=policy,proto3" json:"policy,omitempty"`
+	// Clears the session's policy so the profile's setting applies again.
+	Clear bool `protobuf:"varint,4,opt,name=clear,proto3" json:"clear,omitempty"`
+	// Session revision the client last saw; when set and stale the change is refused so it cannot overwrite a newer one.
+	ExpectedRevision *int64 `protobuf:"varint,5,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
+	// Idempotency key: a request repeated with the same key returns the first result instead of applying twice.
+	RequestId     string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetEditsRequest) Reset() {
+	*x = SetEditsRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[208]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetEditsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetEditsRequest) ProtoMessage() {}
+
+func (x *SetEditsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[208]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetEditsRequest.ProtoReflect.Descriptor instead.
+func (*SetEditsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{208}
+}
+
+func (x *SetEditsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SetEditsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SetEditsRequest) GetPolicy() string {
+	if x != nil {
+		return x.Policy
+	}
+	return ""
+}
+
+func (x *SetEditsRequest) GetClear() bool {
+	if x != nil {
+		return x.Clear
+	}
+	return false
+}
+
+func (x *SetEditsRequest) GetExpectedRevision() int64 {
+	if x != nil && x.ExpectedRevision != nil {
+		return *x.ExpectedRevision
+	}
+	return 0
+}
+
+func (x *SetEditsRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type SetEditsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Policy in effect for the session after the call.
+	Policy string `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
+	// True if the policy is the session's own rather than the profile's setting.
+	Own bool `protobuf:"varint,2,opt,name=own,proto3" json:"own,omitempty"`
+	// Session revision after the change.
+	Revision int64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	// True if this answer repeats the result of an earlier request with the same key.
+	Replayed      bool   `protobuf:"varint,4,opt,name=replayed,proto3" json:"replayed,omitempty"`
+	Said          string `protobuf:"bytes,5,opt,name=said,proto3" json:"said,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetEditsResponse) Reset() {
+	*x = SetEditsResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[209]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetEditsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetEditsResponse) ProtoMessage() {}
+
+func (x *SetEditsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[209]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetEditsResponse.ProtoReflect.Descriptor instead.
+func (*SetEditsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{209}
+}
+
+func (x *SetEditsResponse) GetPolicy() string {
+	if x != nil {
+		return x.Policy
+	}
+	return ""
+}
+
+func (x *SetEditsResponse) GetOwn() bool {
+	if x != nil {
+		return x.Own
+	}
+	return false
+}
+
+func (x *SetEditsResponse) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *SetEditsResponse) GetReplayed() bool {
+	if x != nil {
+		return x.Replayed
+	}
+	return false
+}
+
+func (x *SetEditsResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+type WorkdirRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Repairs a working directory that no longer exists by moving the session to the nearest folder that does.
+	Heal bool `protobuf:"varint,3,opt,name=heal,proto3" json:"heal,omitempty"`
+	// Moves the session to the folder its terminal settled in when that is another worktree of the same repository.
+	Follow        bool `protobuf:"varint,4,opt,name=follow,proto3" json:"follow,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkdirRequest) Reset() {
+	*x = WorkdirRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[210]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkdirRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkdirRequest) ProtoMessage() {}
+
+func (x *WorkdirRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[210]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkdirRequest.ProtoReflect.Descriptor instead.
+func (*WorkdirRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{210}
+}
+
+func (x *WorkdirRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *WorkdirRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WorkdirRequest) GetHeal() bool {
+	if x != nil {
+		return x.Heal
+	}
+	return false
+}
+
+func (x *WorkdirRequest) GetFollow() bool {
+	if x != nil {
+		return x.Follow
+	}
+	return false
+}
+
+type WorkdirResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Working directory stored for the session.
+	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
+	// Directory commands run in on the session's terminal backend: a path inside the container or on the remote host when it is not local.
+	TerminalDirectory string `protobuf:"bytes,2,opt,name=terminal_directory,json=terminalDirectory,proto3" json:"terminal_directory,omitempty"`
+	// Directory the session's shell is in now; empty before its first command.
+	ShellDirectory string `protobuf:"bytes,3,opt,name=shell_directory,json=shellDirectory,proto3" json:"shell_directory,omitempty"`
+	// Terminal backend name, and where it runs: "local", "container", or "remote".
+	Backend string `protobuf:"bytes,4,opt,name=backend,proto3" json:"backend,omitempty"`
+	Place   string `protobuf:"bytes,5,opt,name=place,proto3" json:"place,omitempty"`
+	// False if the stored directory does not exist where the backend looks for it. Always true for a remote backend, which this
+	// machine cannot check.
+	Exists bool `protobuf:"varint,6,opt,name=exists,proto3" json:"exists,omitempty"`
+	// True if this call moved the session, and the directory it was in before.
+	Moved    bool   `protobuf:"varint,7,opt,name=moved,proto3" json:"moved,omitempty"`
+	Previous string `protobuf:"bytes,8,opt,name=previous,proto3" json:"previous,omitempty"`
+	// Human-readable account of what this call found or changed.
+	Said          string `protobuf:"bytes,9,opt,name=said,proto3" json:"said,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkdirResponse) Reset() {
+	*x = WorkdirResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[211]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkdirResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkdirResponse) ProtoMessage() {}
+
+func (x *WorkdirResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[211]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkdirResponse.ProtoReflect.Descriptor instead.
+func (*WorkdirResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{211}
+}
+
+func (x *WorkdirResponse) GetDirectory() string {
+	if x != nil {
+		return x.Directory
+	}
+	return ""
+}
+
+func (x *WorkdirResponse) GetTerminalDirectory() string {
+	if x != nil {
+		return x.TerminalDirectory
+	}
+	return ""
+}
+
+func (x *WorkdirResponse) GetShellDirectory() string {
+	if x != nil {
+		return x.ShellDirectory
+	}
+	return ""
+}
+
+func (x *WorkdirResponse) GetBackend() string {
+	if x != nil {
+		return x.Backend
+	}
+	return ""
+}
+
+func (x *WorkdirResponse) GetPlace() string {
+	if x != nil {
+		return x.Place
+	}
+	return ""
+}
+
+func (x *WorkdirResponse) GetExists() bool {
+	if x != nil {
+		return x.Exists
+	}
+	return false
+}
+
+func (x *WorkdirResponse) GetMoved() bool {
+	if x != nil {
+		return x.Moved
+	}
+	return false
+}
+
+func (x *WorkdirResponse) GetPrevious() string {
+	if x != nil {
+		return x.Previous
+	}
+	return ""
+}
+
+func (x *WorkdirResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
+// Catch-up for one session a connecting client named in its hello.
+type SessionReplay struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Events after the client's watermark, oldest first; empty when truncated is true or error is set.
+	Events []*WatchResponse `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"`
+	// Sequence number of the session's newest event, and the token naming the current numbering.
+	Latest uint64 `protobuf:"varint,3,opt,name=latest,proto3" json:"latest,omitempty"`
+	Epoch  string `protobuf:"bytes,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// True if events after the watermark are no longer retained, so the client must open the session again instead of trusting events.
+	Truncated bool `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// True while a reply is running.
+	Busy bool `protobuf:"varint,6,opt,name=busy,proto3" json:"busy,omitempty"`
+	// Why the session was not replayed: "not_found" (drop the cursor), or "permission_denied", "profile_mismatch", or
+	// "invalid_params" (keep it); empty when it was replayed.
+	Error         string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionReplay) Reset() {
+	*x = SessionReplay{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[212]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionReplay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionReplay) ProtoMessage() {}
+
+func (x *SessionReplay) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[212]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionReplay.ProtoReflect.Descriptor instead.
+func (*SessionReplay) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{212}
+}
+
+func (x *SessionReplay) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionReplay) GetEvents() []*WatchResponse {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *SessionReplay) GetLatest() uint64 {
+	if x != nil {
+		return x.Latest
+	}
+	return 0
+}
+
+func (x *SessionReplay) GetEpoch() string {
+	if x != nil {
+		return x.Epoch
+	}
+	return ""
+}
+
+func (x *SessionReplay) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *SessionReplay) GetBusy() bool {
+	if x != nil {
+		return x.Busy
+	}
+	return false
+}
+
+func (x *SessionReplay) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// Prompt still waiting for an answer in a replayed session.
+type OpenRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Prompt kind: "approval" or "questions".
+	Kind          string     `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Approval      *Approval  `protobuf:"bytes,3,opt,name=approval,proto3" json:"approval,omitempty"`
+	Questions     *Questions `protobuf:"bytes,4,opt,name=questions,proto3" json:"questions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenRequest) Reset() {
+	*x = OpenRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[213]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenRequest) ProtoMessage() {}
+
+func (x *OpenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[213]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenRequest.ProtoReflect.Descriptor instead.
+func (*OpenRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{213}
+}
+
+func (x *OpenRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *OpenRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *OpenRequest) GetApproval() *Approval {
+	if x != nil {
+		return x.Approval
+	}
+	return nil
+}
+
+func (x *OpenRequest) GetQuestions() *Questions {
+	if x != nil {
+		return x.Questions
+	}
+	return nil
+}
+
+// The agent's part of the answer to a client hello.
+type HelloPart struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Sessions []*SessionReplay       `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// Prompts waiting in the replayed sessions, oldest first, each listed once.
+	OpenRequests  []*OpenRequest `protobuf:"bytes,2,rep,name=open_requests,json=openRequests,proto3" json:"open_requests,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HelloPart) Reset() {
+	*x = HelloPart{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[214]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HelloPart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HelloPart) ProtoMessage() {}
+
+func (x *HelloPart) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[214]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HelloPart.ProtoReflect.Descriptor instead.
+func (*HelloPart) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{214}
+}
+
+func (x *HelloPart) GetSessions() []*SessionReplay {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *HelloPart) GetOpenRequests() []*OpenRequest {
+	if x != nil {
+		return x.OpenRequests
+	}
+	return nil
+}
+
+type RenewRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Title for the new session; empty leaves it untitled.
+	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewRequest) Reset() {
+	*x = RenewRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[215]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewRequest) ProtoMessage() {}
+
+func (x *RenewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[215]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewRequest.ProtoReflect.Descriptor instead.
+func (*RenewRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{215}
+}
+
+func (x *RenewRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *RenewRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RenewRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+type RenewResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session that replaced the ended one. It has the same folder and surface, and no messages.
+	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// User-facing messages emitted by session end hooks.
+	Messages      []string `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewResponse) Reset() {
+	*x = RenewResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[216]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewResponse) ProtoMessage() {}
+
+func (x *RenewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[216]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewResponse.ProtoReflect.Descriptor instead.
+func (*RenewResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{216}
+}
+
+func (x *RenewResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *RenewResponse) GetMessages() []string {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+type LeaveRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Why the client is done with the session, such as "client_close"; stored as the session's end reason. An editor session always
+	// records "acp_disconnect".
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeaveRequest) Reset() {
+	*x = LeaveRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[217]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveRequest) ProtoMessage() {}
+
+func (x *LeaveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[217]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveRequest.ProtoReflect.Descriptor instead.
+func (*LeaveRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{217}
+}
+
+func (x *LeaveRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *LeaveRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *LeaveRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type LeaveResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the session was ended: no other client was watching it and it had no reply running, queued, or waiting on an answer.
+	Ended bool `protobuf:"varint,1,opt,name=ended,proto3" json:"ended,omitempty"`
+	// True if the session was still busy, so it ends once the reply running and the messages queued in it finish, unless a client
+	// opens it again first. The pending end is kept across a server restart.
+	Pending       bool `protobuf:"varint,2,opt,name=pending,proto3" json:"pending,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeaveResponse) Reset() {
+	*x = LeaveResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[218]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveResponse) ProtoMessage() {}
+
+func (x *LeaveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[218]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveResponse.ProtoReflect.Descriptor instead.
+func (*LeaveResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{218}
+}
+
+func (x *LeaveResponse) GetEnded() bool {
+	if x != nil {
+		return x.Ended
+	}
+	return false
+}
+
+func (x *LeaveResponse) GetPending() bool {
+	if x != nil {
+		return x.Pending
+	}
+	return false
+}
+
+type BtwRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// The side question.
+	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BtwRequest) Reset() {
+	*x = BtwRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[219]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BtwRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BtwRequest) ProtoMessage() {}
+
+func (x *BtwRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[219]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BtwRequest.ProtoReflect.Descriptor instead.
+func (*BtwRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{219}
+}
+
+func (x *BtwRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *BtwRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *BtwRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type BtwResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identifies the side question in the side event that carries its answer.
+	TaskId        string `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BtwResponse) Reset() {
+	*x = BtwResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[220]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BtwResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BtwResponse) ProtoMessage() {}
+
+func (x *BtwResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[220]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BtwResponse.ProtoReflect.Descriptor instead.
+func (*BtwResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{220}
+}
+
+func (x *BtwResponse) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+type BackgroundRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Target profile name; defaults to the active profile if empty. Sessions in other profiles are not matched.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// What the background task should do.
+	Text          string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackgroundRequest) Reset() {
+	*x = BackgroundRequest{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[221]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackgroundRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackgroundRequest) ProtoMessage() {}
+
+func (x *BackgroundRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[221]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackgroundRequest.ProtoReflect.Descriptor instead.
+func (*BackgroundRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{221}
+}
+
+func (x *BackgroundRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *BackgroundRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *BackgroundRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type BackgroundResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the run that carries the task, also used by the side event that carries its result. Runs lists it while it works.
+	TaskId        string `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackgroundResponse) Reset() {
+	*x = BackgroundResponse{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[222]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackgroundResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackgroundResponse) ProtoMessage() {}
+
+func (x *BackgroundResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[222]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackgroundResponse.ProtoReflect.Descriptor instead.
+func (*BackgroundResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{222}
+}
+
+func (x *BackgroundResponse) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+// Answer of a side question or result of a background task, sent to the watchers of the session that asked for it. The answer is
+// also noted in the session, and nothing is added to its conversation.
+type SideResult struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// "btw" for a side question, "background" for a background task.
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The question or task text as it was asked.
+	Question string `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
+	Text     string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// True if no answer came: the text then says why.
+	Failed bool `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
+	// Session the background task ran in, which /resume opens; empty for a side question.
+	SessionId     string `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SideResult) Reset() {
+	*x = SideResult{}
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[223]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SideResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SideResult) ProtoMessage() {}
+
+func (x *SideResult) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_agent_v1_agent_proto_msgTypes[223]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SideResult.ProtoReflect.Descriptor instead.
+func (*SideResult) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP(), []int{223}
+}
+
+func (x *SideResult) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *SideResult) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SideResult) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *SideResult) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *SideResult) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
+func (x *SideResult) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
 var File_icebath_plugins_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/agent/v1/agent.proto\x12\x18icebath.plugins.agent.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"icebath/sessions/v1/sessions.proto\"\xb7\x04\n" +
+	"$icebath/plugins/agent/v1/agent.proto\x12\x18icebath.plugins.agent.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"icebath/sessions/v1/sessions.proto\"\xb7\x04\n" +
 	"\x04Goal\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12#\n" +
@@ -10496,13 +16849,14 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\vlast_reason\x18\r \x01(\tR\n" +
 	"lastReason\x124\n" +
 	"\acreated\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x124\n" +
-	"\aupdated\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\"\x91\x01\n" +
+	"\aupdated\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\"\xa9\x01\n" +
 	"\bGoalGate\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12 \n" +
 	"\texit_code\x18\x02 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x1a\n" +
 	"\battempts\x18\x03 \x01(\x05R\battempts\x12\x1f\n" +
 	"\vmax_retries\x18\x04 \x01(\x05R\n" +
-	"maxRetriesB\f\n" +
+	"maxRetries\x12\x16\n" +
+	"\x06frozen\x18\x05 \x03(\tR\x06frozenB\f\n" +
 	"\n" +
 	"_exit_code\"4\n" +
 	"\bGoalTerm\x12\x14\n" +
@@ -10572,12 +16926,13 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"_\n" +
 	"\x15ClearSubgoalsResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x122\n" +
-	"\x04goal\x18\x02 \x01(\v2\x1e.icebath.plugins.agent.v1.GoalR\x04goal\"c\n" +
+	"\x04goal\x18\x02 \x01(\v2\x1e.icebath.plugins.agent.v1.GoalR\x04goal\"{\n" +
 	"\x0eAddGateRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"Y\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06freeze\x18\x04 \x03(\tR\x06freeze\"Y\n" +
 	"\x0fAddGateResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x122\n" +
 	"\x04goal\x18\x02 \x01(\v2\x1e.icebath.plugins.agent.v1.GoalR\x04goal\"b\n" +
@@ -10755,7 +17110,199 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x05alias\x18\x03 \x01(\tR\x05alias\x12\x12\n" +
 	"\x04args\x18\x04 \x01(\tR\x04args\x12\x18\n" +
 	"\aprofile\x18\x05 \x01(\tR\aprofile\"\x11\n" +
-	"\x0fObserveResponse\"S\n" +
+	"\x0fObserveResponse\"\x9d\x02\n" +
+	"\x06Staged\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
+	"\x04path\x18\x04 \x01(\tR\x04path\x12\x1b\n" +
+	"\tmime_type\x18\x05 \x01(\tR\bmimeType\x12\x12\n" +
+	"\x04size\x18\x06 \x01(\x03R\x04size\x12\x14\n" +
+	"\x05width\x18\a \x01(\x05R\x05width\x12\x16\n" +
+	"\x06height\x18\b \x01(\x05R\x06height\x12\x12\n" +
+	"\x04page\x18\t \x01(\x05R\x04page\x12\x1c\n" +
+	"\treference\x18\n" +
+	" \x01(\tR\treference\x12\x1a\n" +
+	"\buploaded\x18\v \x01(\bR\buploaded\x12\x1a\n" +
+	"\bdocument\x18\f \x01(\tR\bdocument\"\xe7\x01\n" +
+	"\rAttachRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04path\x18\x04 \x01(\tR\x04path\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\x12\x19\n" +
+	"\bdata_url\x18\x06 \x01(\tR\adataUrl\x12\x12\n" +
+	"\x04name\x18\a \x01(\tR\x04name\x12\x1c\n" +
+	"\tclipboard\x18\b \x01(\bR\tclipboard\x12\x14\n" +
+	"\x05pages\x18\t \x01(\tR\x05pages\"\xee\x01\n" +
+	"\x0eAttachResponse\x128\n" +
+	"\x06staged\x18\x01 \x03(\v2 .icebath.plugins.agent.v1.StagedR\x06staged\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x12\n" +
+	"\x04rest\x18\x04 \x01(\tR\x04rest\x12\x14\n" +
+	"\x05pages\x18\x05 \x01(\x05R\x05pages\x12\x1d\n" +
+	"\n" +
+	"first_page\x18\x06 \x01(\x05R\tfirstPage\x12\x1b\n" +
+	"\tlast_page\x18\a \x01(\x05R\blastPage\x12\x12\n" +
+	"\x04note\x18\b \x01(\tR\x04note\"j\n" +
+	"\rDetachRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x10\n" +
+	"\x03all\x18\x04 \x01(\bR\x03all\"B\n" +
+	"\x0eDetachResponse\x12\x1a\n" +
+	"\bdetached\x18\x01 \x01(\bR\bdetached\x12\x14\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\"J\n" +
+	"\x0fAttachedRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"L\n" +
+	"\x10AttachedResponse\x128\n" +
+	"\x06staged\x18\x01 \x03(\v2 .icebath.plugins.agent.v1.StagedR\x06staged\"`\n" +
+	"\x11DetectDropRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"\x95\x01\n" +
+	"\aDropped\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05image\x18\x03 \x01(\bR\x05image\x12\x12\n" +
+	"\x04size\x18\x04 \x01(\x03R\x04size\x128\n" +
+	"\x06staged\x18\x05 \x01(\v2 .icebath.plugins.agent.v1.StagedR\x06staged\"9\n" +
+	"\vDropRefusal\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xd2\x01\n" +
+	"\x12DetectDropResponse\x12\x18\n" +
+	"\amatched\x18\x01 \x01(\bR\amatched\x127\n" +
+	"\x05files\x18\x02 \x03(\v2!.icebath.plugins.agent.v1.DroppedR\x05files\x12?\n" +
+	"\arefused\x18\x03 \x03(\v2%.icebath.plugins.agent.v1.DropRefusalR\arefused\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x14\n" +
+	"\x05count\x18\x05 \x01(\x05R\x05count\"\xc4\x01\n" +
+	"\fReactRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x03 \x01(\x03R\tmessageId\x12\x1f\n" +
+	"\vnewest_role\x18\x04 \x01(\tR\n" +
+	"newestRole\x12\x19\n" +
+	"\x05emoji\x18\x05 \x01(\tH\x00R\x05emoji\x88\x01\x01\x12\x16\n" +
+	"\x06author\x18\x06 \x01(\tR\x06authorB\b\n" +
+	"\x06_emoji\"k\n" +
+	"\rReactResponse\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x01 \x01(\x03R\tmessageId\x12;\n" +
+	"\treactions\x18\x02 \x03(\v2\x1d.icebath.sessions.v1.ReactionR\treactions\"^\n" +
+	"\x0fRedirectRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\">\n" +
+	"\x10RedirectResponse\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"v\n" +
+	"\rResizeRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
+	"\acolumns\x18\x03 \x01(\x05R\acolumns\x12\x12\n" +
+	"\x04rows\x18\x04 \x01(\x05R\x04rows\">\n" +
+	"\x0eResizeResponse\x12\x18\n" +
+	"\acolumns\x18\x01 \x01(\x05R\acolumns\x12\x12\n" +
+	"\x04rows\x18\x02 \x01(\x05R\x04rows\"T\n" +
+	"\x06Cursor\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\tR\x05epoch\x12\x1a\n" +
+	"\bsequence\x18\x02 \x01(\x04R\bsequence\x12\x18\n" +
+	"\aresumed\x18\x03 \x01(\bR\aresumed\"G\n" +
+	"\tWithdrawn\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"t\n" +
+	"\rEventsRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05after\x18\x03 \x01(\x04R\x05after\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\tR\x05epoch\"\xb7\x02\n" +
+	"\x0eEventsResponse\x12?\n" +
+	"\x06events\x18\x01 \x03(\v2'.icebath.plugins.agent.v1.WatchResponseR\x06events\x12\x16\n" +
+	"\x06latest\x18\x02 \x01(\x04R\x06latest\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\tR\x05epoch\x12A\n" +
+	"\tapprovals\x18\x05 \x01(\v2#.icebath.plugins.agent.v1.ApprovalsR\tapprovals\x12A\n" +
+	"\tquestions\x18\x06 \x01(\v2#.icebath.plugins.agent.v1.QuestionsR\tquestions\x12\x12\n" +
+	"\x04busy\x18\a \x01(\bR\x04busy\"\x13\n" +
+	"\x11EventStatsRequest\"\xe5\x01\n" +
+	"\x12EventStatsResponse\x12\x1a\n" +
+	"\bsessions\x18\x01 \x01(\x05R\bsessions\x12\x16\n" +
+	"\x06events\x18\x02 \x01(\x03R\x06events\x12\x14\n" +
+	"\x05bytes\x18\x03 \x01(\x03R\x05bytes\x12&\n" +
+	"\x0fmax_per_session\x18\x04 \x01(\x05R\rmaxPerSession\x121\n" +
+	"\x15max_bytes_per_session\x18\x05 \x01(\x03R\x12maxBytesPerSession\x12*\n" +
+	"\x11max_bytes_process\x18\x06 \x01(\x03R\x0fmaxBytesProcess\"\x83\x01\n" +
+	"\vWaitBarrier\x12\x12\n" +
+	"\x04type\x18\x01 \x01(\tR\x04type\x120\n" +
+	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x16\n" +
+	"\x06target\x18\x03 \x01(\tR\x06target\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xc8\x04\n" +
+	"\n" +
+	"Automation\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
+	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x18\n" +
+	"\acadence\x18\x04 \x01(\tR\acadence\x12)\n" +
+	"\x10interval_seconds\x18\x05 \x01(\x01R\x0fintervalSeconds\x12\x12\n" +
+	"\x04runs\x18\x06 \x01(\x05R\x04runs\x12\x14\n" +
+	"\x05times\x18\a \x01(\x05R\x05times\x12\x14\n" +
+	"\x05until\x18\b \x01(\tR\x05until\x124\n" +
+	"\acreated\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12.\n" +
+	"\x04last\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\x04last\x12.\n" +
+	"\x04next\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x04next\x12\x16\n" +
+	"\x06reason\x18\f \x01(\tR\x06reason\x12\x18\n" +
+	"\arunning\x18\r \x01(\bR\arunning\x12(\n" +
+	"\x10deferred_by_goal\x18\x0e \x01(\bR\x0edeferredByGoal\x12\x18\n" +
+	"\aactions\x18\x0f \x03(\tR\aactions\x12\x12\n" +
+	"\x04mode\x18\x10 \x01(\tR\x04mode\x12#\n" +
+	"\rdelay_seconds\x18\x11 \x01(\x01R\fdelaySeconds\x12\x16\n" +
+	"\x06budget\x18\x12 \x01(\bR\x06budget\x12\x14\n" +
+	"\x05quiet\x18\x13 \x01(\bR\x05quiet\"\x99\x02\n" +
+	"\x0eSessionControl\x122\n" +
+	"\x04goal\x18\x01 \x01(\v2\x1e.icebath.plugins.agent.v1.GoalR\x04goal\x129\n" +
+	"\x04wait\x18\x02 \x01(\v2%.icebath.plugins.agent.v1.WaitBarrierR\x04wait\x12F\n" +
+	"\vautomations\x18\x03 \x03(\v2$.icebath.plugins.agent.v1.AutomationR\vautomations\x12\x1a\n" +
+	"\brevision\x18\x04 \x01(\tR\brevision\x124\n" +
+	"\aupdated\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\"J\n" +
+	"\x0fControlsRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"V\n" +
+	"\x10ControlsResponse\x12B\n" +
+	"\acontrol\x18\x01 \x01(\v2(.icebath.plugins.agent.v1.SessionControlR\acontrol\"\xb8\x01\n" +
+	"\x0eControlRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x14\n" +
+	"\x05index\x18\x05 \x01(\x05R\x05index\x12+\n" +
+	"\x11expected_revision\x18\x06 \x01(\tR\x10expectedRevision\"i\n" +
+	"\x0fControlResponse\x12B\n" +
+	"\acontrol\x18\x01 \x01(\v2(.icebath.plugins.agent.v1.SessionControlR\acontrol\x12\x12\n" +
+	"\x04said\x18\x02 \x01(\tR\x04said\"]\n" +
+	"\x12AcknowledgeRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\"/\n" +
+	"\x13AcknowledgeResponse\x12\x18\n" +
+	"\apending\x18\x01 \x01(\bR\apending\"4\n" +
+	"\bUndoHint\x12\x14\n" +
+	"\x05files\x18\x01 \x03(\tR\x05files\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"S\n" +
 	"\x05Delta\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1c\n" +
 	"\treasoning\x18\x02 \x01(\tR\treasoning\x12\x18\n" +
@@ -10807,7 +17354,7 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\bprogress\x18\x03 \x01(\x01R\bprogress\x12\x19\n" +
 	"\x05total\x18\x04 \x01(\x01H\x00R\x05total\x88\x01\x01\x12\x18\n" +
 	"\amessage\x18\x05 \x01(\tR\amessageB\b\n" +
-	"\x06_total\"\xb7\v\n" +
+	"\x06_total\"\xe5\v\n" +
 	"\x05State\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12)\n" +
@@ -10859,7 +17406,9 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x0frequested_model\x18' \x01(\tR\x0erequestedModel\x12!\n" +
 	"\fserved_model\x18( \x01(\tR\vservedModel\x12%\n" +
 	"\x0econtext_source\x18) \x01(\tR\rcontextSource\x12%\n" +
-	"\x0econtext_marker\x18* \x01(\tR\rcontextMarker\"\xd3\x03\n" +
+	"\x0econtext_marker\x18* \x01(\tR\rcontextMarker\x12\x18\n" +
+	"\acolumns\x18+ \x01(\x05R\acolumns\x12\x12\n" +
+	"\x04rows\x18, \x01(\x05R\x04rows\"\xd3\x03\n" +
 	"\vPromptCache\x12E\n" +
 	"\x10guaranteed_until\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x0fguaranteedUntil\x12C\n" +
 	"\x0festimated_until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x0eestimatedUntil\x12\x12\n" +
@@ -10876,7 +17425,7 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"warm_until\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\twarmUntil\x12\x14\n" +
-	"\x05state\x18\v \x01(\tR\x05state\"\x89\x05\n" +
+	"\x05state\x18\v \x01(\tR\x05state\"\xe3\x06\n" +
 	"\vSendRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -10898,7 +17447,18 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x05media\x18\x0e \x03(\v2\x1a.icebath.sessions.v1.MediaR\x05media\x12\x14\n" +
 	"\x05shown\x18\x0f \x01(\tR\x05shown\x12\x1a\n" +
 	"\blaunched\x18\x10 \x01(\bR\blaunched\x123\n" +
-	"\x06author\x18\x11 \x01(\v2\x1b.icebath.sessions.v1.AuthorR\x06author\x1a<\n" +
+	"\x06author\x18\x11 \x01(\v2\x1b.icebath.sessions.v1.AuthorR\x06author\x12\x16\n" +
+	"\x06staged\x18\x12 \x03(\tR\x06staged\x12\x1f\n" +
+	"\vkeep_staged\x18\x13 \x01(\bR\n" +
+	"keepStaged\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x14 \x01(\tR\trequestId\x12#\n" +
+	"\rvoice_context\x18\x15 \x01(\tR\fvoiceContext\x12\x16\n" +
+	"\x06hidden\x18\x16 \x01(\bR\x06hidden\x12#\n" +
+	"\rtitle_preview\x18\x17 \x01(\tR\ftitlePreview\x12\x1e\n" +
+	"\n" +
+	"unattended\x18\x18 \x01(\bR\n" +
+	"unattended\x1a<\n" +
 	"\x0eClientEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xae\x03\n" +
@@ -10921,12 +17481,14 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"_safe_modeB\x0e\n" +
 	"\f_checkpoints\"\x0e\n" +
-	"\fSendResponse\"F\n" +
+	"\fSendResponse\"_\n" +
 	"\vStopRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"\x0e\n" +
-	"\fStopResponse\"\xaa\x01\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x17\n" +
+	"\aturn_id\x18\x03 \x01(\tR\x06turnId\"'\n" +
+	"\fStopResponse\x12\x17\n" +
+	"\aturn_id\x18\x01 \x01(\tR\x06turnId\"\xaa\x01\n" +
 	"\x0eApproveRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12=\n" +
@@ -10961,20 +17523,59 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\vquestion_id\x18\x03 \x01(\tR\n" +
 	"questionId\x128\n" +
 	"\x06answer\x18\x04 \x01(\v2 .icebath.plugins.agent.v1.AnswerR\x06answer\x12\x18\n" +
-	"\aprofile\x18\x05 \x01(\tR\aprofile\".\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\"H\n" +
 	"\x0eAnswerResponse\x12\x1c\n" +
-	"\tremaining\x18\x01 \x03(\tR\tremaining\"Y\n" +
+	"\tremaining\x18\x01 \x03(\tR\tremaining\x12\x18\n" +
+	"\aexpired\x18\x02 \x01(\bR\aexpired\"Y\n" +
 	"\x0eDismissRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x11\n" +
-	"\x0fDismissResponse\"G\n" +
+	"\x0fDismissResponse\"E\n" +
+	"\x15CheckFallbacksRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04live\x18\x02 \x01(\bR\x04live\"\xd3\x03\n" +
+	"\rFallbackCheck\x12\x14\n" +
+	"\x05entry\x18\x01 \x01(\tR\x05entry\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x14\n" +
+	"\x05model\x18\x03 \x01(\tR\x05model\x12\x19\n" +
+	"\bbase_url\x18\x04 \x01(\tR\abaseUrl\x12\x12\n" +
+	"\x04mode\x18\x05 \x01(\tR\x04mode\x12\x1f\n" +
+	"\vauth_source\x18\x06 \x01(\tR\n" +
+	"authSource\x12\x1e\n" +
+	"\n" +
+	"configured\x18\a \x01(\bR\n" +
+	"configured\x12\x1d\n" +
+	"\n" +
+	"auth_ready\x18\b \x01(\bR\tauthReady\x12\x1f\n" +
+	"\banswered\x18\t \x01(\bH\x00R\banswered\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"latency_ms\x18\n" +
+	" \x01(\x03H\x01R\tlatencyMs\x88\x01\x01\x12%\n" +
+	"\x0emodel_returned\x18\v \x01(\tR\rmodelReturned\x12\x1f\n" +
+	"\verror_class\x18\f \x01(\tR\n" +
+	"errorClass\x12\x14\n" +
+	"\x05error\x18\r \x01(\tR\x05error\x12\x14\n" +
+	"\x05ready\x18\x0e \x01(\bR\x05ready\x12\x16\n" +
+	"\x06status\x18\x0f \x01(\tR\x06statusB\v\n" +
+	"\t_answeredB\r\n" +
+	"\v_latency_ms\"\xef\x01\n" +
+	"\x16CheckFallbacksResponse\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04live\x18\x02 \x01(\bR\x04live\x12\x14\n" +
+	"\x05ready\x18\x03 \x01(\bR\x05ready\x124\n" +
+	"\achecked\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\achecked\x12A\n" +
+	"\aresults\x18\x05 \x03(\v2'.icebath.plugins.agent.v1.FallbackCheckR\aresults\x12\x18\n" +
+	"\adropped\x18\x06 \x03(\tR\adropped\"\x84\x01\n" +
 	"\fWatchRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x8d\b\n" +
-	"\rWatchResponse\x128\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12%\n" +
+	"\x0eafter_sequence\x18\x04 \x01(\x04R\rafterSequence\x12\x14\n" +
+	"\x05epoch\x18\x05 \x01(\tR\x05epoch\"\xaf\x0e\n" +
+	"\rWatchResponse\x12\x1a\n" +
+	"\bsequence\x18\x14 \x01(\x04R\bsequence\x128\n" +
 	"\amessage\x18\x01 \x01(\v2\x1c.icebath.sessions.v1.MessageH\x00R\amessage\x127\n" +
 	"\x05delta\x18\x02 \x01(\v2\x1f.icebath.plugins.agent.v1.DeltaH\x00R\x05delta\x12C\n" +
 	"\tapprovals\x18\x03 \x01(\v2#.icebath.plugins.agent.v1.ApprovalsH\x00R\tapprovals\x12\x18\n" +
@@ -10994,8 +17595,32 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\achanged\x18\x10 \x01(\v2\x1c.icebath.sessions.v1.MessageH\x00R\achanged\x12;\n" +
 	"\asign_in\x18\x11 \x01(\v2 .icebath.plugins.agent.v1.SignInH\x00R\x06signIn\x12<\n" +
 	"\x04turn\x18\x12 \x01(\v2&.icebath.plugins.agent.v1.TurnBoundaryH\x00R\x04turn\x12=\n" +
-	"\afailure\x18\x13 \x01(\v2!.icebath.plugins.agent.v1.FailureH\x00R\afailureB\a\n" +
-	"\x05event\"V\n" +
+	"\afailure\x18\x13 \x01(\v2!.icebath.plugins.agent.v1.FailureH\x00R\afailure\x12:\n" +
+	"\x06cursor\x18\x15 \x01(\v2 .icebath.plugins.agent.v1.CursorH\x00R\x06cursor\x12C\n" +
+	"\twithdrawn\x18\x16 \x01(\v2#.icebath.plugins.agent.v1.WithdrawnH\x00R\twithdrawn\x12D\n" +
+	"\acontrol\x18\x17 \x01(\v2(.icebath.plugins.agent.v1.SessionControlH\x00R\acontrol\x12H\n" +
+	"\battached\x18\x18 \x01(\v2*.icebath.plugins.agent.v1.AttachedResponseH\x00R\battached\x12A\n" +
+	"\ttool_risk\x18\x19 \x01(\v2\".icebath.plugins.agent.v1.ToolRiskH\x00R\btoolRisk\x12=\n" +
+	"\amixture\x18\x1a \x01(\v2!.icebath.plugins.agent.v1.MixtureH\x00R\amixture\x127\n" +
+	"\x05todos\x18\x1b \x01(\v2\x1f.icebath.plugins.agent.v1.TodosH\x00R\x05todos\x12\x1a\n" +
+	"\arenewed\x18\x1c \x01(\tH\x00R\arenewed\x12S\n" +
+	"\x0fextension_event\x18\x1d \x01(\v2(.icebath.plugins.agent.v1.ExtensionEventH\x00R\x0eextensionEvent\x12H\n" +
+	"\fturn_started\x18\x1e \x01(\v2#.icebath.plugins.agent.v1.TurnStartH\x00R\vturnStarted\x12A\n" +
+	"\astopped\x18\x1f \x01(\v2%.icebath.plugins.agent.v1.TurnStoppedH\x00R\astopped\x12:\n" +
+	"\x04side\x18  \x01(\v2$.icebath.plugins.agent.v1.SideResultH\x00R\x04sideB\a\n" +
+	"\x05event\"`\n" +
+	"\vTurnStopped\x129\n" +
+	"\x05cause\x18\x01 \x01(\x0e2#.icebath.plugins.agent.v1.StopCauseR\x05cause\x12\x16\n" +
+	"\x06notice\x18\x02 \x01(\tR\x06notice\"n\n" +
+	"\tTurnStart\x12\x17\n" +
+	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x14\n" +
+	"\x05quiet\x18\x02 \x01(\bR\x05quiet\x12\x18\n" +
+	"\aanswers\x18\x03 \x01(\tR\aanswers\x12\x18\n" +
+	"\aunasked\x18\x04 \x01(\bR\aunasked\"u\n" +
+	"\x0eExtensionEvent\x12\x1c\n" +
+	"\textension\x18\x01 \x01(\tR\textension\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x121\n" +
+	"\apayload\x18\x03 \x01(\v2\x17.google.protobuf.StructR\apayload\"V\n" +
 	"\fTurnBoundary\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x19\n" +
 	"\buser_row\x18\x02 \x01(\x03R\auserRow\x12\x12\n" +
@@ -11081,9 +17706,12 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\brotation\x18\b \x01(\bR\brotation\x12!\n" +
 	"\fon_exhausted\x18\t \x01(\tR\vonExhausted\x12%\n" +
 	"\x0eprovider_title\x18\n" +
-	" \x01(\tR\rproviderTitle\"'\n" +
+	" \x01(\tR\rproviderTitle\"s\n" +
 	"\vLiveRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x81\x05\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
+	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06picker\x18\x04 \x01(\bR\x06picker\"\xcc\x06\n" +
 	"\vLiveSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -11110,7 +17738,16 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\tdirectory\x18\x14 \x01(\tR\tdirectory\x12\x18\n" +
 	"\aproject\x18\x15 \x01(\tR\aproject\x12\x1d\n" +
 	"\n" +
-	"git_branch\x18\x16 \x01(\tR\tgitBranch\"Q\n" +
+	"git_branch\x18\x16 \x01(\tR\tgitBranch\x12\x1d\n" +
+	"\n" +
+	"waiting_on\x18\x17 \x01(\tR\twaitingOn\x12\x18\n" +
+	"\apreview\x18\x18 \x01(\tR\apreview\x12\x1d\n" +
+	"\n" +
+	"last_reply\x18\x19 \x01(\tR\tlastReply\x12\x16\n" +
+	"\x06pinned\x18\x1a \x01(\bR\x06pinned\x12;\n" +
+	"\vlast_active\x18\x1b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastActive\x12\x1c\n" +
+	"\tworkspace\x18\x1c \x01(\tR\tworkspace\"Q\n" +
 	"\fLiveResponse\x12A\n" +
 	"\bsessions\x18\x01 \x03(\v2%.icebath.plugins.agent.v1.LiveSessionR\bsessions\"Z\n" +
 	"\vShutRequest\x12\x1d\n" +
@@ -11133,9 +17770,10 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"message_id\x18\x02 \x01(\x03R\tmessageId\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12 \n" +
 	"\vinterrupted\x18\x04 \x01(\bR\vinterrupted\x12\x18\n" +
-	"\aprofile\x18\x05 \x01(\tR\aprofile\"(\n" +
+	"\aprofile\x18\x05 \x01(\tR\aprofile\"i\n" +
 	"\fEditResponse\x12\x18\n" +
-	"\aremoved\x18\x01 \x01(\rR\aremoved\"K\n" +
+	"\aremoved\x18\x01 \x01(\rR\aremoved\x12?\n" +
+	"\tundo_hint\x18\x02 \x01(\v2\".icebath.plugins.agent.v1.UndoHintR\bundoHint\"K\n" +
 	"\x10SubagentsRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
@@ -11355,7 +17993,227 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"subagentId\x12\x12\n" +
 	"\x04goal\x18\x05 \x01(\tR\x04goal\"\\\n" +
 	"\x11WorktreesResponse\x12G\n" +
-	"\tworktrees\x18\x01 \x03(\v2).icebath.plugins.agent.v1.SessionWorktreeR\tworktrees*{\n" +
+	"\tworktrees\x18\x01 \x03(\v2).icebath.plugins.agent.v1.SessionWorktreeR\tworktrees\")\n" +
+	"\rRosterRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8f\x01\n" +
+	"\n" +
+	"RosterTask\x12\x1f\n" +
+	"\vsubagent_id\x18\x01 \x01(\tR\n" +
+	"subagentId\x12\x12\n" +
+	"\x04goal\x18\x02 \x01(\tR\x04goal\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x124\n" +
+	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\"\xbe\x01\n" +
+	"\rRosterSession\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1c\n" +
+	"\tsubagents\x18\x03 \x01(\x05R\tsubagents\x12\x1e\n" +
+	"\n" +
+	"background\x18\x04 \x01(\x05R\n" +
+	"background\x12:\n" +
+	"\x05tasks\x18\x05 \x03(\v2$.icebath.plugins.agent.v1.RosterTaskR\x05tasks\"U\n" +
+	"\x0eRosterResponse\x12C\n" +
+	"\bsessions\x18\x01 \x03(\v2'.icebath.plugins.agent.v1.RosterSessionR\bsessions\"\x8d\x01\n" +
+	"\x0eCommandRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04line\x18\x03 \x01(\tR\x04line\x12\x14\n" +
+	"\x05known\x18\x04 \x03(\tR\x05known\x12\x18\n" +
+	"\asurface\x18\x05 \x01(\tR\asurface\"\xc7\x01\n" +
+	"\x0fCommandResponse\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x18\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\x12\x1a\n" +
+	"\bargument\x18\x03 \x01(\tR\bargument\x12\x16\n" +
+	"\x06output\x18\x04 \x01(\tR\x06output\x12\x16\n" +
+	"\x06queued\x18\x05 \x01(\bR\x06queued\x12\x1a\n" +
+	"\breleased\x18\x06 \x01(\bR\breleased\x12\x18\n" +
+	"\arenewed\x18\a \x01(\tR\arenewed\"\x8a\x01\n" +
+	"\rInjectRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x12\n" +
+	"\x04from\x18\x04 \x01(\tR\x04from\x12\x18\n" +
+	"\adisplay\x18\x05 \x01(\tR\adisplay\"I\n" +
+	"\x0eInjectResponse\x12\x18\n" +
+	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"\x1e\n" +
+	"\x06Method\x12\x14\n" +
+	"\x05about\x18\x01 \x01(\tR\x05about\"\\\n" +
+	"\n" +
+	"MethodCall\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12/\n" +
+	"\x06params\x18\x02 \x01(\v2\x17.google.protobuf.StructR\x06params\">\n" +
+	"\fMethodResult\x12.\n" +
+	"\x06result\x18\x01 \x01(\v2\x16.google.protobuf.ValueR\x06result\"*\n" +
+	"\x0eMethodsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"o\n" +
+	"\x0fExtensionMethod\x12\x1c\n" +
+	"\textension\x18\x01 \x01(\tR\textension\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\x05about\x18\x04 \x01(\tR\x05about\"V\n" +
+	"\x0fMethodsResponse\x12C\n" +
+	"\amethods\x18\x01 \x03(\v2).icebath.plugins.agent.v1.ExtensionMethodR\amethods\"\xad\x01\n" +
+	"\vCallRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
+	"\textension\x18\x02 \x01(\tR\textension\x12\x16\n" +
+	"\x06method\x18\x03 \x01(\tR\x06method\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x04 \x01(\tR\tsessionId\x12/\n" +
+	"\x06params\x18\x05 \x01(\v2\x17.google.protobuf.StructR\x06params\">\n" +
+	"\fCallResponse\x12.\n" +
+	"\x06result\x18\x01 \x01(\v2\x16.google.protobuf.ValueR\x06result\"B\n" +
+	"\x0eChangesRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06topics\x18\x02 \x03(\tR\x06topics\"f\n" +
+	"\x06Change\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03ids\x18\x03 \x03(\tR\x03ids\x12\x1a\n" +
+	"\bsequence\x18\x04 \x01(\x04R\bsequence\"`\n" +
+	"\x04Todo\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x16\n" +
+	"\x06parent\x18\x04 \x01(\tR\x06parent\"Y\n" +
+	"\x05Todos\x124\n" +
+	"\x05todos\x18\x01 \x03(\v2\x1e.icebath.plugins.agent.v1.TodoR\x05todos\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\x05R\brevision\"G\n" +
+	"\fTodosRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"F\n" +
+	"\rTodosResponse\x125\n" +
+	"\x05todos\x18\x01 \x01(\v2\x1f.icebath.plugins.agent.v1.TodosR\x05todos\"\x8c\x01\n" +
+	"\bToolRisk\x12 \n" +
+	"\ftool_call_id\x18\x01 \x01(\tR\n" +
+	"toolCallId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04risk\x18\x03 \x01(\tR\x04risk\x12\x1a\n" +
+	"\bfindings\x18\x04 \x03(\tR\bfindings\x12\x1a\n" +
+	"\bredacted\x18\x05 \x01(\bR\bredacted\"\xb7\x01\n" +
+	"\aMixture\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
+	"\x06preset\x18\x02 \x01(\tR\x06preset\x12\x14\n" +
+	"\x05label\x18\x03 \x01(\tR\x05label\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x14\n" +
+	"\x05index\x18\x05 \x01(\x05R\x05index\x12\x14\n" +
+	"\x05count\x18\x06 \x01(\x05R\x05count\x12\x12\n" +
+	"\x04done\x18\a \x01(\x05R\x04done\x12\x16\n" +
+	"\x06failed\x18\b \x01(\bR\x06failed\"\x10\n" +
+	"\x0eBatteryRequest\"\xd4\x01\n" +
+	"\x0fBatteryResponse\x12\x1c\n" +
+	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x18\n" +
+	"\apercent\x18\x02 \x01(\x05R\apercent\x12\x18\n" +
+	"\aplugged\x18\x03 \x01(\bR\aplugged\x12\x1a\n" +
+	"\bcharging\x18\x04 \x01(\bR\bcharging\x12\x14\n" +
+	"\x05saver\x18\x05 \x01(\bR\x05saver\x12!\n" +
+	"\fseconds_left\x18\x06 \x01(\x03R\vsecondsLeft\x12\x1a\n" +
+	"\bcategory\x18\a \x01(\tR\bcategory\"K\n" +
+	"\x10ReloadEnvRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"k\n" +
+	"\x11ReloadEnvResponse\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\x12\x18\n" +
+	"\aupdated\x18\x03 \x01(\x05R\aupdated\x12\x12\n" +
+	"\x04said\x18\x04 \x01(\tR\x04said\"\xdf\x01\n" +
+	"\x0fSetEditsRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06policy\x18\x03 \x01(\tR\x06policy\x12\x14\n" +
+	"\x05clear\x18\x04 \x01(\bR\x05clear\x120\n" +
+	"\x11expected_revision\x18\x05 \x01(\x03H\x00R\x10expectedRevision\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x06 \x01(\tR\trequestIdB\x14\n" +
+	"\x12_expected_revision\"\x88\x01\n" +
+	"\x10SetEditsResponse\x12\x16\n" +
+	"\x06policy\x18\x01 \x01(\tR\x06policy\x12\x10\n" +
+	"\x03own\x18\x02 \x01(\bR\x03own\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x1a\n" +
+	"\breplayed\x18\x04 \x01(\bR\breplayed\x12\x12\n" +
+	"\x04said\x18\x05 \x01(\tR\x04said\"u\n" +
+	"\x0eWorkdirRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04heal\x18\x03 \x01(\bR\x04heal\x12\x16\n" +
+	"\x06follow\x18\x04 \x01(\bR\x06follow\"\x95\x02\n" +
+	"\x0fWorkdirResponse\x12\x1c\n" +
+	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12-\n" +
+	"\x12terminal_directory\x18\x02 \x01(\tR\x11terminalDirectory\x12'\n" +
+	"\x0fshell_directory\x18\x03 \x01(\tR\x0eshellDirectory\x12\x18\n" +
+	"\abackend\x18\x04 \x01(\tR\abackend\x12\x14\n" +
+	"\x05place\x18\x05 \x01(\tR\x05place\x12\x16\n" +
+	"\x06exists\x18\x06 \x01(\bR\x06exists\x12\x14\n" +
+	"\x05moved\x18\a \x01(\bR\x05moved\x12\x1a\n" +
+	"\bprevious\x18\b \x01(\tR\bprevious\x12\x12\n" +
+	"\x04said\x18\t \x01(\tR\x04said\"\xe5\x01\n" +
+	"\rSessionReplay\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12?\n" +
+	"\x06events\x18\x02 \x03(\v2'.icebath.plugins.agent.v1.WatchResponseR\x06events\x12\x16\n" +
+	"\x06latest\x18\x03 \x01(\x04R\x06latest\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\tR\x05epoch\x12\x1c\n" +
+	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x12\n" +
+	"\x04busy\x18\x06 \x01(\bR\x04busy\x12\x14\n" +
+	"\x05error\x18\a \x01(\tR\x05error\"\xc3\x01\n" +
+	"\vOpenRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12>\n" +
+	"\bapproval\x18\x03 \x01(\v2\".icebath.plugins.agent.v1.ApprovalR\bapproval\x12A\n" +
+	"\tquestions\x18\x04 \x01(\v2#.icebath.plugins.agent.v1.QuestionsR\tquestions\"\x9c\x01\n" +
+	"\tHelloPart\x12C\n" +
+	"\bsessions\x18\x01 \x03(\v2'.icebath.plugins.agent.v1.SessionReplayR\bsessions\x12J\n" +
+	"\ropen_requests\x18\x02 \x03(\v2%.icebath.plugins.agent.v1.OpenRequestR\fopenRequests\"]\n" +
+	"\fRenewRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\"J\n" +
+	"\rRenewResponse\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1a\n" +
+	"\bmessages\x18\x02 \x03(\tR\bmessages\"_\n" +
+	"\fLeaveRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"?\n" +
+	"\rLeaveResponse\x12\x14\n" +
+	"\x05ended\x18\x01 \x01(\bR\x05ended\x12\x18\n" +
+	"\apending\x18\x02 \x01(\bR\apending\"Y\n" +
+	"\n" +
+	"BtwRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"&\n" +
+	"\vBtwResponse\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\"`\n" +
+	"\x11BackgroundRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"-\n" +
+	"\x12BackgroundResponse\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\"\xa0\x01\n" +
+	"\n" +
+	"SideResult\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
+	"\bquestion\x18\x03 \x01(\tR\bquestion\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12\x16\n" +
+	"\x06failed\x18\x05 \x01(\bR\x06failed\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x06 \x01(\tR\tsessionId*{\n" +
 	"\fPendingState\x12\x1d\n" +
 	"\x19PENDING_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PENDING_STATE_QUEUED\x10\x01\x12\x1a\n" +
@@ -11365,14 +18223,25 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x1aAPPROVAL_SCOPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13APPROVAL_SCOPE_ONCE\x10\x01\x12\x1a\n" +
 	"\x16APPROVAL_SCOPE_SESSION\x10\x02\x12\x19\n" +
-	"\x15APPROVAL_SCOPE_ALWAYS\x10\x032\xf6(\n" +
+	"\x15APPROVAL_SCOPE_ALWAYS\x10\x03*\xd3\x01\n" +
+	"\tStopCause\x12\x1a\n" +
+	"\x16STOP_CAUSE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10STOP_CAUSE_ASKED\x10\x01\x12\x15\n" +
+	"\x11STOP_CAUSE_PAUSED\x10\x02\x12\x17\n" +
+	"\x13STOP_CAUSE_SHUTDOWN\x10\x03\x12\x16\n" +
+	"\x12STOP_CAUSE_RESTART\x10\x04\x12\x19\n" +
+	"\x15STOP_CAUSE_LEASE_LOST\x10\x05\x12\x16\n" +
+	"\x12STOP_CAUSE_STALLED\x10\x06\x12\x19\n" +
+	"\x15STOP_CAUSE_UNATTENDED\x10\a2\xfe=\n" +
 	"\fAgentService\x12U\n" +
 	"\x04Send\x12%.icebath.plugins.agent.v1.SendRequest\x1a&.icebath.plugins.agent.v1.SendResponse\x12U\n" +
 	"\x04Stop\x12%.icebath.plugins.agent.v1.StopRequest\x1a&.icebath.plugins.agent.v1.StopResponse\x12Z\n" +
 	"\x05Watch\x12&.icebath.plugins.agent.v1.WatchRequest\x1a'.icebath.plugins.agent.v1.WatchResponse0\x01\x12U\n" +
 	"\x04Live\x12%.icebath.plugins.agent.v1.LiveRequest\x1a&.icebath.plugins.agent.v1.LiveResponse\x12U\n" +
 	"\x04Shut\x12%.icebath.plugins.agent.v1.ShutRequest\x1a&.icebath.plugins.agent.v1.ShutResponse\x12R\n" +
-	"\x03End\x12$.icebath.plugins.agent.v1.EndRequest\x1a%.icebath.plugins.agent.v1.EndResponse\x12U\n" +
+	"\x03End\x12$.icebath.plugins.agent.v1.EndRequest\x1a%.icebath.plugins.agent.v1.EndResponse\x12X\n" +
+	"\x05Renew\x12&.icebath.plugins.agent.v1.RenewRequest\x1a'.icebath.plugins.agent.v1.RenewResponse\x12X\n" +
+	"\x05Leave\x12&.icebath.plugins.agent.v1.LeaveRequest\x1a'.icebath.plugins.agent.v1.LeaveResponse\x12U\n" +
 	"\x04Edit\x12%.icebath.plugins.agent.v1.EditRequest\x1a&.icebath.plugins.agent.v1.EditResponse\x12^\n" +
 	"\aApprove\x12(.icebath.plugins.agent.v1.ApproveRequest\x1a).icebath.plugins.agent.v1.ApproveResponse\x12U\n" +
 	"\x04Deny\x12%.icebath.plugins.agent.v1.DenyRequest\x1a&.icebath.plugins.agent.v1.DenyResponse\x12^\n" +
@@ -11410,7 +18279,8 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
 	"AddSubgoal\x12+.icebath.plugins.agent.v1.AddSubgoalRequest\x1a,.icebath.plugins.agent.v1.AddSubgoalResponse\x12p\n" +
 	"\rRemoveSubgoal\x12..icebath.plugins.agent.v1.RemoveSubgoalRequest\x1a/.icebath.plugins.agent.v1.RemoveSubgoalResponse\x12p\n" +
-	"\rClearSubgoals\x12..icebath.plugins.agent.v1.ClearSubgoalsRequest\x1a/.icebath.plugins.agent.v1.ClearSubgoalsResponse\x12^\n" +
+	"\rClearSubgoals\x12..icebath.plugins.agent.v1.ClearSubgoalsRequest\x1a/.icebath.plugins.agent.v1.ClearSubgoalsResponse\x12s\n" +
+	"\x0eCheckFallbacks\x12/.icebath.plugins.agent.v1.CheckFallbacksRequest\x1a0.icebath.plugins.agent.v1.CheckFallbacksResponse\x12^\n" +
 	"\aAddGate\x12(.icebath.plugins.agent.v1.AddGateRequest\x1a).icebath.plugins.agent.v1.AddGateResponse\x12g\n" +
 	"\n" +
 	"RemoveGate\x12+.icebath.plugins.agent.v1.RemoveGateRequest\x1a,.icebath.plugins.agent.v1.RemoveGateResponse\x12g\n" +
@@ -11429,7 +18299,35 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\aOngoing\x12(.icebath.plugins.agent.v1.OngoingRequest\x1a).icebath.plugins.agent.v1.OngoingResponse0\x01\x12^\n" +
 	"\aOneShot\x12(.icebath.plugins.agent.v1.OneShotRequest\x1a).icebath.plugins.agent.v1.OneShotResponse\x12j\n" +
 	"\vContextView\x12,.icebath.plugins.agent.v1.ContextViewRequest\x1a-.icebath.plugins.agent.v1.ContextViewResponse\x12d\n" +
-	"\tWorktrees\x12*.icebath.plugins.agent.v1.WorktreesRequest\x1a+.icebath.plugins.agent.v1.WorktreesResponseB\xf7\x01\n" +
+	"\tWorktrees\x12*.icebath.plugins.agent.v1.WorktreesRequest\x1a+.icebath.plugins.agent.v1.WorktreesResponse\x12[\n" +
+	"\x06Attach\x12'.icebath.plugins.agent.v1.AttachRequest\x1a(.icebath.plugins.agent.v1.AttachResponse\x12[\n" +
+	"\x06Detach\x12'.icebath.plugins.agent.v1.DetachRequest\x1a(.icebath.plugins.agent.v1.DetachResponse\x12a\n" +
+	"\bAttached\x12).icebath.plugins.agent.v1.AttachedRequest\x1a*.icebath.plugins.agent.v1.AttachedResponse\x12g\n" +
+	"\n" +
+	"DetectDrop\x12+.icebath.plugins.agent.v1.DetectDropRequest\x1a,.icebath.plugins.agent.v1.DetectDropResponse\x12X\n" +
+	"\x05React\x12&.icebath.plugins.agent.v1.ReactRequest\x1a'.icebath.plugins.agent.v1.ReactResponse\x12a\n" +
+	"\bRedirect\x12).icebath.plugins.agent.v1.RedirectRequest\x1a*.icebath.plugins.agent.v1.RedirectResponse\x12[\n" +
+	"\x06Resize\x12'.icebath.plugins.agent.v1.ResizeRequest\x1a(.icebath.plugins.agent.v1.ResizeResponse\x12[\n" +
+	"\x06Events\x12'.icebath.plugins.agent.v1.EventsRequest\x1a(.icebath.plugins.agent.v1.EventsResponse\x12g\n" +
+	"\n" +
+	"EventStats\x12+.icebath.plugins.agent.v1.EventStatsRequest\x1a,.icebath.plugins.agent.v1.EventStatsResponse\x12a\n" +
+	"\bControls\x12).icebath.plugins.agent.v1.ControlsRequest\x1a*.icebath.plugins.agent.v1.ControlsResponse\x12^\n" +
+	"\aControl\x12(.icebath.plugins.agent.v1.ControlRequest\x1a).icebath.plugins.agent.v1.ControlResponse\x12j\n" +
+	"\vAcknowledge\x12,.icebath.plugins.agent.v1.AcknowledgeRequest\x1a-.icebath.plugins.agent.v1.AcknowledgeResponse\x12[\n" +
+	"\x06Roster\x12'.icebath.plugins.agent.v1.RosterRequest\x1a(.icebath.plugins.agent.v1.RosterResponse\x12^\n" +
+	"\aCommand\x12(.icebath.plugins.agent.v1.CommandRequest\x1a).icebath.plugins.agent.v1.CommandResponse\x12[\n" +
+	"\x06Inject\x12'.icebath.plugins.agent.v1.InjectRequest\x1a(.icebath.plugins.agent.v1.InjectResponse\x12^\n" +
+	"\aMethods\x12(.icebath.plugins.agent.v1.MethodsRequest\x1a).icebath.plugins.agent.v1.MethodsResponse\x12U\n" +
+	"\x04Call\x12%.icebath.plugins.agent.v1.CallRequest\x1a&.icebath.plugins.agent.v1.CallResponse\x12W\n" +
+	"\aChanges\x12(.icebath.plugins.agent.v1.ChangesRequest\x1a .icebath.plugins.agent.v1.Change0\x01\x12X\n" +
+	"\x05Todos\x12&.icebath.plugins.agent.v1.TodosRequest\x1a'.icebath.plugins.agent.v1.TodosResponse\x12^\n" +
+	"\aBattery\x12(.icebath.plugins.agent.v1.BatteryRequest\x1a).icebath.plugins.agent.v1.BatteryResponse\x12d\n" +
+	"\tReloadEnv\x12*.icebath.plugins.agent.v1.ReloadEnvRequest\x1a+.icebath.plugins.agent.v1.ReloadEnvResponse\x12a\n" +
+	"\bSetEdits\x12).icebath.plugins.agent.v1.SetEditsRequest\x1a*.icebath.plugins.agent.v1.SetEditsResponse\x12^\n" +
+	"\aWorkdir\x12(.icebath.plugins.agent.v1.WorkdirRequest\x1a).icebath.plugins.agent.v1.WorkdirResponse\x12R\n" +
+	"\x03Btw\x12$.icebath.plugins.agent.v1.BtwRequest\x1a%.icebath.plugins.agent.v1.BtwResponse\x12g\n" +
+	"\n" +
+	"Background\x12+.icebath.plugins.agent.v1.BackgroundRequest\x1a,.icebath.plugins.agent.v1.BackgroundResponseB\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.agent.v1B\n" +
 	"AgentProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1;agentv1\xa2\x02\x03IPA\xaa\x02\x18Icebath.Plugins.Agent.V1\xca\x02\x18Icebath\\Plugins\\Agent\\V1\xe2\x02$Icebath\\Plugins\\Agent\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Agent::V1b\x06proto3"
 
@@ -11445,364 +18343,558 @@ func file_icebath_plugins_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_agent_v1_agent_proto_rawDescData
 }
 
-var file_icebath_plugins_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_plugins_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 144)
+var file_icebath_plugins_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_icebath_plugins_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 227)
 var file_icebath_plugins_agent_v1_agent_proto_goTypes = []any{
-	(PendingState)(0),             // 0: icebath.plugins.agent.v1.PendingState
-	(ApprovalScope)(0),            // 1: icebath.plugins.agent.v1.ApprovalScope
-	(*Goal)(nil),                  // 2: icebath.plugins.agent.v1.Goal
-	(*GoalGate)(nil),              // 3: icebath.plugins.agent.v1.GoalGate
-	(*GoalTerm)(nil),              // 4: icebath.plugins.agent.v1.GoalTerm
-	(*GoalsRequest)(nil),          // 5: icebath.plugins.agent.v1.GoalsRequest
-	(*GoalsResponse)(nil),         // 6: icebath.plugins.agent.v1.GoalsResponse
-	(*SetGoalRequest)(nil),        // 7: icebath.plugins.agent.v1.SetGoalRequest
-	(*SetGoalResponse)(nil),       // 8: icebath.plugins.agent.v1.SetGoalResponse
-	(*PauseGoalRequest)(nil),      // 9: icebath.plugins.agent.v1.PauseGoalRequest
-	(*PauseGoalResponse)(nil),     // 10: icebath.plugins.agent.v1.PauseGoalResponse
-	(*ResumeGoalRequest)(nil),     // 11: icebath.plugins.agent.v1.ResumeGoalRequest
-	(*ResumeGoalResponse)(nil),    // 12: icebath.plugins.agent.v1.ResumeGoalResponse
-	(*ClearGoalRequest)(nil),      // 13: icebath.plugins.agent.v1.ClearGoalRequest
-	(*ClearGoalResponse)(nil),     // 14: icebath.plugins.agent.v1.ClearGoalResponse
-	(*UnwaitGoalRequest)(nil),     // 15: icebath.plugins.agent.v1.UnwaitGoalRequest
-	(*UnwaitGoalResponse)(nil),    // 16: icebath.plugins.agent.v1.UnwaitGoalResponse
-	(*AddSubgoalRequest)(nil),     // 17: icebath.plugins.agent.v1.AddSubgoalRequest
-	(*AddSubgoalResponse)(nil),    // 18: icebath.plugins.agent.v1.AddSubgoalResponse
-	(*RemoveSubgoalRequest)(nil),  // 19: icebath.plugins.agent.v1.RemoveSubgoalRequest
-	(*RemoveSubgoalResponse)(nil), // 20: icebath.plugins.agent.v1.RemoveSubgoalResponse
-	(*ClearSubgoalsRequest)(nil),  // 21: icebath.plugins.agent.v1.ClearSubgoalsRequest
-	(*ClearSubgoalsResponse)(nil), // 22: icebath.plugins.agent.v1.ClearSubgoalsResponse
-	(*AddGateRequest)(nil),        // 23: icebath.plugins.agent.v1.AddGateRequest
-	(*AddGateResponse)(nil),       // 24: icebath.plugins.agent.v1.AddGateResponse
-	(*RemoveGateRequest)(nil),     // 25: icebath.plugins.agent.v1.RemoveGateRequest
-	(*RemoveGateResponse)(nil),    // 26: icebath.plugins.agent.v1.RemoveGateResponse
-	(*ClearGatesRequest)(nil),     // 27: icebath.plugins.agent.v1.ClearGatesRequest
-	(*ClearGatesResponse)(nil),    // 28: icebath.plugins.agent.v1.ClearGatesResponse
-	(*Pending)(nil),               // 29: icebath.plugins.agent.v1.Pending
-	(*ListQueueRequest)(nil),      // 30: icebath.plugins.agent.v1.ListQueueRequest
-	(*ListQueueResponse)(nil),     // 31: icebath.plugins.agent.v1.ListQueueResponse
-	(*EditQueuedRequest)(nil),     // 32: icebath.plugins.agent.v1.EditQueuedRequest
-	(*EditQueuedResponse)(nil),    // 33: icebath.plugins.agent.v1.EditQueuedResponse
-	(*RemoveQueuedRequest)(nil),   // 34: icebath.plugins.agent.v1.RemoveQueuedRequest
-	(*RemoveQueuedResponse)(nil),  // 35: icebath.plugins.agent.v1.RemoveQueuedResponse
-	(*MoveQueuedRequest)(nil),     // 36: icebath.plugins.agent.v1.MoveQueuedRequest
-	(*MoveQueuedResponse)(nil),    // 37: icebath.plugins.agent.v1.MoveQueuedResponse
-	(*SteerQueuedRequest)(nil),    // 38: icebath.plugins.agent.v1.SteerQueuedRequest
-	(*SteerQueuedResponse)(nil),   // 39: icebath.plugins.agent.v1.SteerQueuedResponse
-	(*ReleaseQueueRequest)(nil),   // 40: icebath.plugins.agent.v1.ReleaseQueueRequest
-	(*ReleaseQueueResponse)(nil),  // 41: icebath.plugins.agent.v1.ReleaseQueueResponse
-	(*ClearQueueRequest)(nil),     // 42: icebath.plugins.agent.v1.ClearQueueRequest
-	(*ClearQueueResponse)(nil),    // 43: icebath.plugins.agent.v1.ClearQueueResponse
-	(*ChatRequest)(nil),           // 44: icebath.plugins.agent.v1.ChatRequest
-	(*ChatResponse)(nil),          // 45: icebath.plugins.agent.v1.ChatResponse
-	(*SetModelRequest)(nil),       // 46: icebath.plugins.agent.v1.SetModelRequest
-	(*SetModelResponse)(nil),      // 47: icebath.plugins.agent.v1.SetModelResponse
-	(*SetEffortRequest)(nil),      // 48: icebath.plugins.agent.v1.SetEffortRequest
-	(*SetEffortResponse)(nil),     // 49: icebath.plugins.agent.v1.SetEffortResponse
-	(*SetBusyRequest)(nil),        // 50: icebath.plugins.agent.v1.SetBusyRequest
-	(*SetBusyResponse)(nil),       // 51: icebath.plugins.agent.v1.SetBusyResponse
-	(*SetSpeedRequest)(nil),       // 52: icebath.plugins.agent.v1.SetSpeedRequest
-	(*SetSpeedResponse)(nil),      // 53: icebath.plugins.agent.v1.SetSpeedResponse
-	(*SetMixtureRequest)(nil),     // 54: icebath.plugins.agent.v1.SetMixtureRequest
-	(*SetMixtureResponse)(nil),    // 55: icebath.plugins.agent.v1.SetMixtureResponse
-	(*FinalizeRequest)(nil),       // 56: icebath.plugins.agent.v1.FinalizeRequest
-	(*FinalizeResponse)(nil),      // 57: icebath.plugins.agent.v1.FinalizeResponse
-	(*ObserveRequest)(nil),        // 58: icebath.plugins.agent.v1.ObserveRequest
-	(*ObserveResponse)(nil),       // 59: icebath.plugins.agent.v1.ObserveResponse
-	(*Delta)(nil),                 // 60: icebath.plugins.agent.v1.Delta
-	(*Choice)(nil),                // 61: icebath.plugins.agent.v1.Choice
-	(*Approval)(nil),              // 62: icebath.plugins.agent.v1.Approval
-	(*Edit)(nil),                  // 63: icebath.plugins.agent.v1.Edit
-	(*Approvals)(nil),             // 64: icebath.plugins.agent.v1.Approvals
-	(*Question)(nil),              // 65: icebath.plugins.agent.v1.Question
-	(*Answer)(nil),                // 66: icebath.plugins.agent.v1.Answer
-	(*Questions)(nil),             // 67: icebath.plugins.agent.v1.Questions
-	(*Rewind)(nil),                // 68: icebath.plugins.agent.v1.Rewind
-	(*Progress)(nil),              // 69: icebath.plugins.agent.v1.Progress
-	(*State)(nil),                 // 70: icebath.plugins.agent.v1.State
-	(*PromptCache)(nil),           // 71: icebath.plugins.agent.v1.PromptCache
-	(*SendRequest)(nil),           // 72: icebath.plugins.agent.v1.SendRequest
-	(*Launch)(nil),                // 73: icebath.plugins.agent.v1.Launch
-	(*SendResponse)(nil),          // 74: icebath.plugins.agent.v1.SendResponse
-	(*StopRequest)(nil),           // 75: icebath.plugins.agent.v1.StopRequest
-	(*StopResponse)(nil),          // 76: icebath.plugins.agent.v1.StopResponse
-	(*ApproveRequest)(nil),        // 77: icebath.plugins.agent.v1.ApproveRequest
-	(*ApproveResponse)(nil),       // 78: icebath.plugins.agent.v1.ApproveResponse
-	(*DenyRequest)(nil),           // 79: icebath.plugins.agent.v1.DenyRequest
-	(*ConfirmRequest)(nil),        // 80: icebath.plugins.agent.v1.ConfirmRequest
-	(*ConfirmResponse)(nil),       // 81: icebath.plugins.agent.v1.ConfirmResponse
-	(*DenyResponse)(nil),          // 82: icebath.plugins.agent.v1.DenyResponse
-	(*AnswerRequest)(nil),         // 83: icebath.plugins.agent.v1.AnswerRequest
-	(*AnswerResponse)(nil),        // 84: icebath.plugins.agent.v1.AnswerResponse
-	(*DismissRequest)(nil),        // 85: icebath.plugins.agent.v1.DismissRequest
-	(*DismissResponse)(nil),       // 86: icebath.plugins.agent.v1.DismissResponse
-	(*WatchRequest)(nil),          // 87: icebath.plugins.agent.v1.WatchRequest
-	(*WatchResponse)(nil),         // 88: icebath.plugins.agent.v1.WatchResponse
-	(*TurnBoundary)(nil),          // 89: icebath.plugins.agent.v1.TurnBoundary
-	(*Failure)(nil),               // 90: icebath.plugins.agent.v1.Failure
-	(*SignIn)(nil),                // 91: icebath.plugins.agent.v1.SignIn
-	(*Queue)(nil),                 // 92: icebath.plugins.agent.v1.Queue
-	(*SubagentOutput)(nil),        // 93: icebath.plugins.agent.v1.SubagentOutput
-	(*Subagent)(nil),              // 94: icebath.plugins.agent.v1.Subagent
-	(*Account)(nil),               // 95: icebath.plugins.agent.v1.Account
-	(*AccountExhausted)(nil),      // 96: icebath.plugins.agent.v1.AccountExhausted
-	(*LiveRequest)(nil),           // 97: icebath.plugins.agent.v1.LiveRequest
-	(*LiveSession)(nil),           // 98: icebath.plugins.agent.v1.LiveSession
-	(*LiveResponse)(nil),          // 99: icebath.plugins.agent.v1.LiveResponse
-	(*ShutRequest)(nil),           // 100: icebath.plugins.agent.v1.ShutRequest
-	(*ShutResponse)(nil),          // 101: icebath.plugins.agent.v1.ShutResponse
-	(*EndRequest)(nil),            // 102: icebath.plugins.agent.v1.EndRequest
-	(*EndResponse)(nil),           // 103: icebath.plugins.agent.v1.EndResponse
-	(*EditRequest)(nil),           // 104: icebath.plugins.agent.v1.EditRequest
-	(*EditResponse)(nil),          // 105: icebath.plugins.agent.v1.EditResponse
-	(*SubagentsRequest)(nil),      // 106: icebath.plugins.agent.v1.SubagentsRequest
-	(*LiveSubagent)(nil),          // 107: icebath.plugins.agent.v1.LiveSubagent
-	(*FailedDelegation)(nil),      // 108: icebath.plugins.agent.v1.FailedDelegation
-	(*SubagentsResponse)(nil),     // 109: icebath.plugins.agent.v1.SubagentsResponse
-	(*WaitingSubagent)(nil),       // 110: icebath.plugins.agent.v1.WaitingSubagent
-	(*InterruptRequest)(nil),      // 111: icebath.plugins.agent.v1.InterruptRequest
-	(*InterruptResponse)(nil),     // 112: icebath.plugins.agent.v1.InterruptResponse
-	(*SteerRequest)(nil),          // 113: icebath.plugins.agent.v1.SteerRequest
-	(*SteerResponse)(nil),         // 114: icebath.plugins.agent.v1.SteerResponse
-	(*PauseRequest)(nil),          // 115: icebath.plugins.agent.v1.PauseRequest
-	(*PauseResponse)(nil),         // 116: icebath.plugins.agent.v1.PauseResponse
-	(*TailRequest)(nil),           // 117: icebath.plugins.agent.v1.TailRequest
-	(*TailResponse)(nil),          // 118: icebath.plugins.agent.v1.TailResponse
-	(*SpawnTree)(nil),             // 119: icebath.plugins.agent.v1.SpawnTree
-	(*SaveTreeRequest)(nil),       // 120: icebath.plugins.agent.v1.SaveTreeRequest
-	(*SaveTreeResponse)(nil),      // 121: icebath.plugins.agent.v1.SaveTreeResponse
-	(*TreesRequest)(nil),          // 122: icebath.plugins.agent.v1.TreesRequest
-	(*TreesResponse)(nil),         // 123: icebath.plugins.agent.v1.TreesResponse
-	(*LoadTreeRequest)(nil),       // 124: icebath.plugins.agent.v1.LoadTreeRequest
-	(*LoadTreeResponse)(nil),      // 125: icebath.plugins.agent.v1.LoadTreeResponse
-	(*SetAccountRequest)(nil),     // 126: icebath.plugins.agent.v1.SetAccountRequest
-	(*SetAccountResponse)(nil),    // 127: icebath.plugins.agent.v1.SetAccountResponse
-	(*WaitAccountRequest)(nil),    // 128: icebath.plugins.agent.v1.WaitAccountRequest
-	(*WaitAccountResponse)(nil),   // 129: icebath.plugins.agent.v1.WaitAccountResponse
-	(*OngoingRequest)(nil),        // 130: icebath.plugins.agent.v1.OngoingRequest
-	(*OngoingResponse)(nil),       // 131: icebath.plugins.agent.v1.OngoingResponse
-	(*OneShotRequest)(nil),        // 132: icebath.plugins.agent.v1.OneShotRequest
-	(*OneShotResponse)(nil),       // 133: icebath.plugins.agent.v1.OneShotResponse
-	(*ContextViewRequest)(nil),    // 134: icebath.plugins.agent.v1.ContextViewRequest
-	(*ContextCategory)(nil),       // 135: icebath.plugins.agent.v1.ContextCategory
-	(*ContextSkillCost)(nil),      // 136: icebath.plugins.agent.v1.ContextSkillCost
-	(*ContextToolsetCost)(nil),    // 137: icebath.plugins.agent.v1.ContextToolsetCost
-	(*ContextFile)(nil),           // 138: icebath.plugins.agent.v1.ContextFile
-	(*ContextViewResponse)(nil),   // 139: icebath.plugins.agent.v1.ContextViewResponse
-	(*WorktreesRequest)(nil),      // 140: icebath.plugins.agent.v1.WorktreesRequest
-	(*SessionWorktree)(nil),       // 141: icebath.plugins.agent.v1.SessionWorktree
-	(*WorktreesResponse)(nil),     // 142: icebath.plugins.agent.v1.WorktreesResponse
-	nil,                           // 143: icebath.plugins.agent.v1.Questions.AnswersEntry
-	nil,                           // 144: icebath.plugins.agent.v1.SendRequest.ClientEnvEntry
-	nil,                           // 145: icebath.plugins.agent.v1.OneShotRequest.VariablesEntry
-	(*timestamppb.Timestamp)(nil), // 146: google.protobuf.Timestamp
-	(*v1.Owner)(nil),              // 147: icebath.sessions.v1.Owner
-	(*v1.Media)(nil),              // 148: icebath.sessions.v1.Media
-	(*v1.Author)(nil),             // 149: icebath.sessions.v1.Author
-	(*v1.Message)(nil),            // 150: icebath.sessions.v1.Message
+	(PendingState)(0),              // 0: icebath.plugins.agent.v1.PendingState
+	(ApprovalScope)(0),             // 1: icebath.plugins.agent.v1.ApprovalScope
+	(StopCause)(0),                 // 2: icebath.plugins.agent.v1.StopCause
+	(*Goal)(nil),                   // 3: icebath.plugins.agent.v1.Goal
+	(*GoalGate)(nil),               // 4: icebath.plugins.agent.v1.GoalGate
+	(*GoalTerm)(nil),               // 5: icebath.plugins.agent.v1.GoalTerm
+	(*GoalsRequest)(nil),           // 6: icebath.plugins.agent.v1.GoalsRequest
+	(*GoalsResponse)(nil),          // 7: icebath.plugins.agent.v1.GoalsResponse
+	(*SetGoalRequest)(nil),         // 8: icebath.plugins.agent.v1.SetGoalRequest
+	(*SetGoalResponse)(nil),        // 9: icebath.plugins.agent.v1.SetGoalResponse
+	(*PauseGoalRequest)(nil),       // 10: icebath.plugins.agent.v1.PauseGoalRequest
+	(*PauseGoalResponse)(nil),      // 11: icebath.plugins.agent.v1.PauseGoalResponse
+	(*ResumeGoalRequest)(nil),      // 12: icebath.plugins.agent.v1.ResumeGoalRequest
+	(*ResumeGoalResponse)(nil),     // 13: icebath.plugins.agent.v1.ResumeGoalResponse
+	(*ClearGoalRequest)(nil),       // 14: icebath.plugins.agent.v1.ClearGoalRequest
+	(*ClearGoalResponse)(nil),      // 15: icebath.plugins.agent.v1.ClearGoalResponse
+	(*UnwaitGoalRequest)(nil),      // 16: icebath.plugins.agent.v1.UnwaitGoalRequest
+	(*UnwaitGoalResponse)(nil),     // 17: icebath.plugins.agent.v1.UnwaitGoalResponse
+	(*AddSubgoalRequest)(nil),      // 18: icebath.plugins.agent.v1.AddSubgoalRequest
+	(*AddSubgoalResponse)(nil),     // 19: icebath.plugins.agent.v1.AddSubgoalResponse
+	(*RemoveSubgoalRequest)(nil),   // 20: icebath.plugins.agent.v1.RemoveSubgoalRequest
+	(*RemoveSubgoalResponse)(nil),  // 21: icebath.plugins.agent.v1.RemoveSubgoalResponse
+	(*ClearSubgoalsRequest)(nil),   // 22: icebath.plugins.agent.v1.ClearSubgoalsRequest
+	(*ClearSubgoalsResponse)(nil),  // 23: icebath.plugins.agent.v1.ClearSubgoalsResponse
+	(*AddGateRequest)(nil),         // 24: icebath.plugins.agent.v1.AddGateRequest
+	(*AddGateResponse)(nil),        // 25: icebath.plugins.agent.v1.AddGateResponse
+	(*RemoveGateRequest)(nil),      // 26: icebath.plugins.agent.v1.RemoveGateRequest
+	(*RemoveGateResponse)(nil),     // 27: icebath.plugins.agent.v1.RemoveGateResponse
+	(*ClearGatesRequest)(nil),      // 28: icebath.plugins.agent.v1.ClearGatesRequest
+	(*ClearGatesResponse)(nil),     // 29: icebath.plugins.agent.v1.ClearGatesResponse
+	(*Pending)(nil),                // 30: icebath.plugins.agent.v1.Pending
+	(*ListQueueRequest)(nil),       // 31: icebath.plugins.agent.v1.ListQueueRequest
+	(*ListQueueResponse)(nil),      // 32: icebath.plugins.agent.v1.ListQueueResponse
+	(*EditQueuedRequest)(nil),      // 33: icebath.plugins.agent.v1.EditQueuedRequest
+	(*EditQueuedResponse)(nil),     // 34: icebath.plugins.agent.v1.EditQueuedResponse
+	(*RemoveQueuedRequest)(nil),    // 35: icebath.plugins.agent.v1.RemoveQueuedRequest
+	(*RemoveQueuedResponse)(nil),   // 36: icebath.plugins.agent.v1.RemoveQueuedResponse
+	(*MoveQueuedRequest)(nil),      // 37: icebath.plugins.agent.v1.MoveQueuedRequest
+	(*MoveQueuedResponse)(nil),     // 38: icebath.plugins.agent.v1.MoveQueuedResponse
+	(*SteerQueuedRequest)(nil),     // 39: icebath.plugins.agent.v1.SteerQueuedRequest
+	(*SteerQueuedResponse)(nil),    // 40: icebath.plugins.agent.v1.SteerQueuedResponse
+	(*ReleaseQueueRequest)(nil),    // 41: icebath.plugins.agent.v1.ReleaseQueueRequest
+	(*ReleaseQueueResponse)(nil),   // 42: icebath.plugins.agent.v1.ReleaseQueueResponse
+	(*ClearQueueRequest)(nil),      // 43: icebath.plugins.agent.v1.ClearQueueRequest
+	(*ClearQueueResponse)(nil),     // 44: icebath.plugins.agent.v1.ClearQueueResponse
+	(*ChatRequest)(nil),            // 45: icebath.plugins.agent.v1.ChatRequest
+	(*ChatResponse)(nil),           // 46: icebath.plugins.agent.v1.ChatResponse
+	(*SetModelRequest)(nil),        // 47: icebath.plugins.agent.v1.SetModelRequest
+	(*SetModelResponse)(nil),       // 48: icebath.plugins.agent.v1.SetModelResponse
+	(*SetEffortRequest)(nil),       // 49: icebath.plugins.agent.v1.SetEffortRequest
+	(*SetEffortResponse)(nil),      // 50: icebath.plugins.agent.v1.SetEffortResponse
+	(*SetBusyRequest)(nil),         // 51: icebath.plugins.agent.v1.SetBusyRequest
+	(*SetBusyResponse)(nil),        // 52: icebath.plugins.agent.v1.SetBusyResponse
+	(*SetSpeedRequest)(nil),        // 53: icebath.plugins.agent.v1.SetSpeedRequest
+	(*SetSpeedResponse)(nil),       // 54: icebath.plugins.agent.v1.SetSpeedResponse
+	(*SetMixtureRequest)(nil),      // 55: icebath.plugins.agent.v1.SetMixtureRequest
+	(*SetMixtureResponse)(nil),     // 56: icebath.plugins.agent.v1.SetMixtureResponse
+	(*FinalizeRequest)(nil),        // 57: icebath.plugins.agent.v1.FinalizeRequest
+	(*FinalizeResponse)(nil),       // 58: icebath.plugins.agent.v1.FinalizeResponse
+	(*ObserveRequest)(nil),         // 59: icebath.plugins.agent.v1.ObserveRequest
+	(*ObserveResponse)(nil),        // 60: icebath.plugins.agent.v1.ObserveResponse
+	(*Staged)(nil),                 // 61: icebath.plugins.agent.v1.Staged
+	(*AttachRequest)(nil),          // 62: icebath.plugins.agent.v1.AttachRequest
+	(*AttachResponse)(nil),         // 63: icebath.plugins.agent.v1.AttachResponse
+	(*DetachRequest)(nil),          // 64: icebath.plugins.agent.v1.DetachRequest
+	(*DetachResponse)(nil),         // 65: icebath.plugins.agent.v1.DetachResponse
+	(*AttachedRequest)(nil),        // 66: icebath.plugins.agent.v1.AttachedRequest
+	(*AttachedResponse)(nil),       // 67: icebath.plugins.agent.v1.AttachedResponse
+	(*DetectDropRequest)(nil),      // 68: icebath.plugins.agent.v1.DetectDropRequest
+	(*Dropped)(nil),                // 69: icebath.plugins.agent.v1.Dropped
+	(*DropRefusal)(nil),            // 70: icebath.plugins.agent.v1.DropRefusal
+	(*DetectDropResponse)(nil),     // 71: icebath.plugins.agent.v1.DetectDropResponse
+	(*ReactRequest)(nil),           // 72: icebath.plugins.agent.v1.ReactRequest
+	(*ReactResponse)(nil),          // 73: icebath.plugins.agent.v1.ReactResponse
+	(*RedirectRequest)(nil),        // 74: icebath.plugins.agent.v1.RedirectRequest
+	(*RedirectResponse)(nil),       // 75: icebath.plugins.agent.v1.RedirectResponse
+	(*ResizeRequest)(nil),          // 76: icebath.plugins.agent.v1.ResizeRequest
+	(*ResizeResponse)(nil),         // 77: icebath.plugins.agent.v1.ResizeResponse
+	(*Cursor)(nil),                 // 78: icebath.plugins.agent.v1.Cursor
+	(*Withdrawn)(nil),              // 79: icebath.plugins.agent.v1.Withdrawn
+	(*EventsRequest)(nil),          // 80: icebath.plugins.agent.v1.EventsRequest
+	(*EventsResponse)(nil),         // 81: icebath.plugins.agent.v1.EventsResponse
+	(*EventStatsRequest)(nil),      // 82: icebath.plugins.agent.v1.EventStatsRequest
+	(*EventStatsResponse)(nil),     // 83: icebath.plugins.agent.v1.EventStatsResponse
+	(*WaitBarrier)(nil),            // 84: icebath.plugins.agent.v1.WaitBarrier
+	(*Automation)(nil),             // 85: icebath.plugins.agent.v1.Automation
+	(*SessionControl)(nil),         // 86: icebath.plugins.agent.v1.SessionControl
+	(*ControlsRequest)(nil),        // 87: icebath.plugins.agent.v1.ControlsRequest
+	(*ControlsResponse)(nil),       // 88: icebath.plugins.agent.v1.ControlsResponse
+	(*ControlRequest)(nil),         // 89: icebath.plugins.agent.v1.ControlRequest
+	(*ControlResponse)(nil),        // 90: icebath.plugins.agent.v1.ControlResponse
+	(*AcknowledgeRequest)(nil),     // 91: icebath.plugins.agent.v1.AcknowledgeRequest
+	(*AcknowledgeResponse)(nil),    // 92: icebath.plugins.agent.v1.AcknowledgeResponse
+	(*UndoHint)(nil),               // 93: icebath.plugins.agent.v1.UndoHint
+	(*Delta)(nil),                  // 94: icebath.plugins.agent.v1.Delta
+	(*Choice)(nil),                 // 95: icebath.plugins.agent.v1.Choice
+	(*Approval)(nil),               // 96: icebath.plugins.agent.v1.Approval
+	(*Edit)(nil),                   // 97: icebath.plugins.agent.v1.Edit
+	(*Approvals)(nil),              // 98: icebath.plugins.agent.v1.Approvals
+	(*Question)(nil),               // 99: icebath.plugins.agent.v1.Question
+	(*Answer)(nil),                 // 100: icebath.plugins.agent.v1.Answer
+	(*Questions)(nil),              // 101: icebath.plugins.agent.v1.Questions
+	(*Rewind)(nil),                 // 102: icebath.plugins.agent.v1.Rewind
+	(*Progress)(nil),               // 103: icebath.plugins.agent.v1.Progress
+	(*State)(nil),                  // 104: icebath.plugins.agent.v1.State
+	(*PromptCache)(nil),            // 105: icebath.plugins.agent.v1.PromptCache
+	(*SendRequest)(nil),            // 106: icebath.plugins.agent.v1.SendRequest
+	(*Launch)(nil),                 // 107: icebath.plugins.agent.v1.Launch
+	(*SendResponse)(nil),           // 108: icebath.plugins.agent.v1.SendResponse
+	(*StopRequest)(nil),            // 109: icebath.plugins.agent.v1.StopRequest
+	(*StopResponse)(nil),           // 110: icebath.plugins.agent.v1.StopResponse
+	(*ApproveRequest)(nil),         // 111: icebath.plugins.agent.v1.ApproveRequest
+	(*ApproveResponse)(nil),        // 112: icebath.plugins.agent.v1.ApproveResponse
+	(*DenyRequest)(nil),            // 113: icebath.plugins.agent.v1.DenyRequest
+	(*ConfirmRequest)(nil),         // 114: icebath.plugins.agent.v1.ConfirmRequest
+	(*ConfirmResponse)(nil),        // 115: icebath.plugins.agent.v1.ConfirmResponse
+	(*DenyResponse)(nil),           // 116: icebath.plugins.agent.v1.DenyResponse
+	(*AnswerRequest)(nil),          // 117: icebath.plugins.agent.v1.AnswerRequest
+	(*AnswerResponse)(nil),         // 118: icebath.plugins.agent.v1.AnswerResponse
+	(*DismissRequest)(nil),         // 119: icebath.plugins.agent.v1.DismissRequest
+	(*DismissResponse)(nil),        // 120: icebath.plugins.agent.v1.DismissResponse
+	(*CheckFallbacksRequest)(nil),  // 121: icebath.plugins.agent.v1.CheckFallbacksRequest
+	(*FallbackCheck)(nil),          // 122: icebath.plugins.agent.v1.FallbackCheck
+	(*CheckFallbacksResponse)(nil), // 123: icebath.plugins.agent.v1.CheckFallbacksResponse
+	(*WatchRequest)(nil),           // 124: icebath.plugins.agent.v1.WatchRequest
+	(*WatchResponse)(nil),          // 125: icebath.plugins.agent.v1.WatchResponse
+	(*TurnStopped)(nil),            // 126: icebath.plugins.agent.v1.TurnStopped
+	(*TurnStart)(nil),              // 127: icebath.plugins.agent.v1.TurnStart
+	(*ExtensionEvent)(nil),         // 128: icebath.plugins.agent.v1.ExtensionEvent
+	(*TurnBoundary)(nil),           // 129: icebath.plugins.agent.v1.TurnBoundary
+	(*Failure)(nil),                // 130: icebath.plugins.agent.v1.Failure
+	(*SignIn)(nil),                 // 131: icebath.plugins.agent.v1.SignIn
+	(*Queue)(nil),                  // 132: icebath.plugins.agent.v1.Queue
+	(*SubagentOutput)(nil),         // 133: icebath.plugins.agent.v1.SubagentOutput
+	(*Subagent)(nil),               // 134: icebath.plugins.agent.v1.Subagent
+	(*Account)(nil),                // 135: icebath.plugins.agent.v1.Account
+	(*AccountExhausted)(nil),       // 136: icebath.plugins.agent.v1.AccountExhausted
+	(*LiveRequest)(nil),            // 137: icebath.plugins.agent.v1.LiveRequest
+	(*LiveSession)(nil),            // 138: icebath.plugins.agent.v1.LiveSession
+	(*LiveResponse)(nil),           // 139: icebath.plugins.agent.v1.LiveResponse
+	(*ShutRequest)(nil),            // 140: icebath.plugins.agent.v1.ShutRequest
+	(*ShutResponse)(nil),           // 141: icebath.plugins.agent.v1.ShutResponse
+	(*EndRequest)(nil),             // 142: icebath.plugins.agent.v1.EndRequest
+	(*EndResponse)(nil),            // 143: icebath.plugins.agent.v1.EndResponse
+	(*EditRequest)(nil),            // 144: icebath.plugins.agent.v1.EditRequest
+	(*EditResponse)(nil),           // 145: icebath.plugins.agent.v1.EditResponse
+	(*SubagentsRequest)(nil),       // 146: icebath.plugins.agent.v1.SubagentsRequest
+	(*LiveSubagent)(nil),           // 147: icebath.plugins.agent.v1.LiveSubagent
+	(*FailedDelegation)(nil),       // 148: icebath.plugins.agent.v1.FailedDelegation
+	(*SubagentsResponse)(nil),      // 149: icebath.plugins.agent.v1.SubagentsResponse
+	(*WaitingSubagent)(nil),        // 150: icebath.plugins.agent.v1.WaitingSubagent
+	(*InterruptRequest)(nil),       // 151: icebath.plugins.agent.v1.InterruptRequest
+	(*InterruptResponse)(nil),      // 152: icebath.plugins.agent.v1.InterruptResponse
+	(*SteerRequest)(nil),           // 153: icebath.plugins.agent.v1.SteerRequest
+	(*SteerResponse)(nil),          // 154: icebath.plugins.agent.v1.SteerResponse
+	(*PauseRequest)(nil),           // 155: icebath.plugins.agent.v1.PauseRequest
+	(*PauseResponse)(nil),          // 156: icebath.plugins.agent.v1.PauseResponse
+	(*TailRequest)(nil),            // 157: icebath.plugins.agent.v1.TailRequest
+	(*TailResponse)(nil),           // 158: icebath.plugins.agent.v1.TailResponse
+	(*SpawnTree)(nil),              // 159: icebath.plugins.agent.v1.SpawnTree
+	(*SaveTreeRequest)(nil),        // 160: icebath.plugins.agent.v1.SaveTreeRequest
+	(*SaveTreeResponse)(nil),       // 161: icebath.plugins.agent.v1.SaveTreeResponse
+	(*TreesRequest)(nil),           // 162: icebath.plugins.agent.v1.TreesRequest
+	(*TreesResponse)(nil),          // 163: icebath.plugins.agent.v1.TreesResponse
+	(*LoadTreeRequest)(nil),        // 164: icebath.plugins.agent.v1.LoadTreeRequest
+	(*LoadTreeResponse)(nil),       // 165: icebath.plugins.agent.v1.LoadTreeResponse
+	(*SetAccountRequest)(nil),      // 166: icebath.plugins.agent.v1.SetAccountRequest
+	(*SetAccountResponse)(nil),     // 167: icebath.plugins.agent.v1.SetAccountResponse
+	(*WaitAccountRequest)(nil),     // 168: icebath.plugins.agent.v1.WaitAccountRequest
+	(*WaitAccountResponse)(nil),    // 169: icebath.plugins.agent.v1.WaitAccountResponse
+	(*OngoingRequest)(nil),         // 170: icebath.plugins.agent.v1.OngoingRequest
+	(*OngoingResponse)(nil),        // 171: icebath.plugins.agent.v1.OngoingResponse
+	(*OneShotRequest)(nil),         // 172: icebath.plugins.agent.v1.OneShotRequest
+	(*OneShotResponse)(nil),        // 173: icebath.plugins.agent.v1.OneShotResponse
+	(*ContextViewRequest)(nil),     // 174: icebath.plugins.agent.v1.ContextViewRequest
+	(*ContextCategory)(nil),        // 175: icebath.plugins.agent.v1.ContextCategory
+	(*ContextSkillCost)(nil),       // 176: icebath.plugins.agent.v1.ContextSkillCost
+	(*ContextToolsetCost)(nil),     // 177: icebath.plugins.agent.v1.ContextToolsetCost
+	(*ContextFile)(nil),            // 178: icebath.plugins.agent.v1.ContextFile
+	(*ContextViewResponse)(nil),    // 179: icebath.plugins.agent.v1.ContextViewResponse
+	(*WorktreesRequest)(nil),       // 180: icebath.plugins.agent.v1.WorktreesRequest
+	(*SessionWorktree)(nil),        // 181: icebath.plugins.agent.v1.SessionWorktree
+	(*WorktreesResponse)(nil),      // 182: icebath.plugins.agent.v1.WorktreesResponse
+	(*RosterRequest)(nil),          // 183: icebath.plugins.agent.v1.RosterRequest
+	(*RosterTask)(nil),             // 184: icebath.plugins.agent.v1.RosterTask
+	(*RosterSession)(nil),          // 185: icebath.plugins.agent.v1.RosterSession
+	(*RosterResponse)(nil),         // 186: icebath.plugins.agent.v1.RosterResponse
+	(*CommandRequest)(nil),         // 187: icebath.plugins.agent.v1.CommandRequest
+	(*CommandResponse)(nil),        // 188: icebath.plugins.agent.v1.CommandResponse
+	(*InjectRequest)(nil),          // 189: icebath.plugins.agent.v1.InjectRequest
+	(*InjectResponse)(nil),         // 190: icebath.plugins.agent.v1.InjectResponse
+	(*Method)(nil),                 // 191: icebath.plugins.agent.v1.Method
+	(*MethodCall)(nil),             // 192: icebath.plugins.agent.v1.MethodCall
+	(*MethodResult)(nil),           // 193: icebath.plugins.agent.v1.MethodResult
+	(*MethodsRequest)(nil),         // 194: icebath.plugins.agent.v1.MethodsRequest
+	(*ExtensionMethod)(nil),        // 195: icebath.plugins.agent.v1.ExtensionMethod
+	(*MethodsResponse)(nil),        // 196: icebath.plugins.agent.v1.MethodsResponse
+	(*CallRequest)(nil),            // 197: icebath.plugins.agent.v1.CallRequest
+	(*CallResponse)(nil),           // 198: icebath.plugins.agent.v1.CallResponse
+	(*ChangesRequest)(nil),         // 199: icebath.plugins.agent.v1.ChangesRequest
+	(*Change)(nil),                 // 200: icebath.plugins.agent.v1.Change
+	(*Todo)(nil),                   // 201: icebath.plugins.agent.v1.Todo
+	(*Todos)(nil),                  // 202: icebath.plugins.agent.v1.Todos
+	(*TodosRequest)(nil),           // 203: icebath.plugins.agent.v1.TodosRequest
+	(*TodosResponse)(nil),          // 204: icebath.plugins.agent.v1.TodosResponse
+	(*ToolRisk)(nil),               // 205: icebath.plugins.agent.v1.ToolRisk
+	(*Mixture)(nil),                // 206: icebath.plugins.agent.v1.Mixture
+	(*BatteryRequest)(nil),         // 207: icebath.plugins.agent.v1.BatteryRequest
+	(*BatteryResponse)(nil),        // 208: icebath.plugins.agent.v1.BatteryResponse
+	(*ReloadEnvRequest)(nil),       // 209: icebath.plugins.agent.v1.ReloadEnvRequest
+	(*ReloadEnvResponse)(nil),      // 210: icebath.plugins.agent.v1.ReloadEnvResponse
+	(*SetEditsRequest)(nil),        // 211: icebath.plugins.agent.v1.SetEditsRequest
+	(*SetEditsResponse)(nil),       // 212: icebath.plugins.agent.v1.SetEditsResponse
+	(*WorkdirRequest)(nil),         // 213: icebath.plugins.agent.v1.WorkdirRequest
+	(*WorkdirResponse)(nil),        // 214: icebath.plugins.agent.v1.WorkdirResponse
+	(*SessionReplay)(nil),          // 215: icebath.plugins.agent.v1.SessionReplay
+	(*OpenRequest)(nil),            // 216: icebath.plugins.agent.v1.OpenRequest
+	(*HelloPart)(nil),              // 217: icebath.plugins.agent.v1.HelloPart
+	(*RenewRequest)(nil),           // 218: icebath.plugins.agent.v1.RenewRequest
+	(*RenewResponse)(nil),          // 219: icebath.plugins.agent.v1.RenewResponse
+	(*LeaveRequest)(nil),           // 220: icebath.plugins.agent.v1.LeaveRequest
+	(*LeaveResponse)(nil),          // 221: icebath.plugins.agent.v1.LeaveResponse
+	(*BtwRequest)(nil),             // 222: icebath.plugins.agent.v1.BtwRequest
+	(*BtwResponse)(nil),            // 223: icebath.plugins.agent.v1.BtwResponse
+	(*BackgroundRequest)(nil),      // 224: icebath.plugins.agent.v1.BackgroundRequest
+	(*BackgroundResponse)(nil),     // 225: icebath.plugins.agent.v1.BackgroundResponse
+	(*SideResult)(nil),             // 226: icebath.plugins.agent.v1.SideResult
+	nil,                            // 227: icebath.plugins.agent.v1.Questions.AnswersEntry
+	nil,                            // 228: icebath.plugins.agent.v1.SendRequest.ClientEnvEntry
+	nil,                            // 229: icebath.plugins.agent.v1.OneShotRequest.VariablesEntry
+	(*timestamppb.Timestamp)(nil),  // 230: google.protobuf.Timestamp
+	(*v1.Reaction)(nil),            // 231: icebath.sessions.v1.Reaction
+	(*v1.Owner)(nil),               // 232: icebath.sessions.v1.Owner
+	(*v1.Media)(nil),               // 233: icebath.sessions.v1.Media
+	(*v1.Author)(nil),              // 234: icebath.sessions.v1.Author
+	(*v1.Message)(nil),             // 235: icebath.sessions.v1.Message
+	(*structpb.Struct)(nil),        // 236: google.protobuf.Struct
+	(*structpb.Value)(nil),         // 237: google.protobuf.Value
 }
 var file_icebath_plugins_agent_v1_agent_proto_depIdxs = []int32{
-	3,   // 0: icebath.plugins.agent.v1.Goal.gates:type_name -> icebath.plugins.agent.v1.GoalGate
-	4,   // 1: icebath.plugins.agent.v1.Goal.contract:type_name -> icebath.plugins.agent.v1.GoalTerm
-	146, // 2: icebath.plugins.agent.v1.Goal.created:type_name -> google.protobuf.Timestamp
-	146, // 3: icebath.plugins.agent.v1.Goal.updated:type_name -> google.protobuf.Timestamp
-	2,   // 4: icebath.plugins.agent.v1.GoalsResponse.goals:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 5: icebath.plugins.agent.v1.SetGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 6: icebath.plugins.agent.v1.PauseGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 7: icebath.plugins.agent.v1.ResumeGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 8: icebath.plugins.agent.v1.UnwaitGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 9: icebath.plugins.agent.v1.AddSubgoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 10: icebath.plugins.agent.v1.RemoveSubgoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 11: icebath.plugins.agent.v1.ClearSubgoalsResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 12: icebath.plugins.agent.v1.AddGateResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 13: icebath.plugins.agent.v1.RemoveGateResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
-	2,   // 14: icebath.plugins.agent.v1.ClearGatesResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	4,   // 0: icebath.plugins.agent.v1.Goal.gates:type_name -> icebath.plugins.agent.v1.GoalGate
+	5,   // 1: icebath.plugins.agent.v1.Goal.contract:type_name -> icebath.plugins.agent.v1.GoalTerm
+	230, // 2: icebath.plugins.agent.v1.Goal.created:type_name -> google.protobuf.Timestamp
+	230, // 3: icebath.plugins.agent.v1.Goal.updated:type_name -> google.protobuf.Timestamp
+	3,   // 4: icebath.plugins.agent.v1.GoalsResponse.goals:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 5: icebath.plugins.agent.v1.SetGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 6: icebath.plugins.agent.v1.PauseGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 7: icebath.plugins.agent.v1.ResumeGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 8: icebath.plugins.agent.v1.UnwaitGoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 9: icebath.plugins.agent.v1.AddSubgoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 10: icebath.plugins.agent.v1.RemoveSubgoalResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 11: icebath.plugins.agent.v1.ClearSubgoalsResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 12: icebath.plugins.agent.v1.AddGateResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 13: icebath.plugins.agent.v1.RemoveGateResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
+	3,   // 14: icebath.plugins.agent.v1.ClearGatesResponse.goal:type_name -> icebath.plugins.agent.v1.Goal
 	0,   // 15: icebath.plugins.agent.v1.Pending.state:type_name -> icebath.plugins.agent.v1.PendingState
-	29,  // 16: icebath.plugins.agent.v1.ListQueueResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
-	29,  // 17: icebath.plugins.agent.v1.EditQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
-	29,  // 18: icebath.plugins.agent.v1.RemoveQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
-	29,  // 19: icebath.plugins.agent.v1.MoveQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
-	29,  // 20: icebath.plugins.agent.v1.SteerQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
-	29,  // 21: icebath.plugins.agent.v1.ReleaseQueueResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
-	146, // 22: icebath.plugins.agent.v1.ChatResponse.fast_until:type_name -> google.protobuf.Timestamp
-	61,  // 23: icebath.plugins.agent.v1.Approval.choices:type_name -> icebath.plugins.agent.v1.Choice
-	146, // 24: icebath.plugins.agent.v1.Approval.deadline:type_name -> google.protobuf.Timestamp
-	63,  // 25: icebath.plugins.agent.v1.Approval.edits:type_name -> icebath.plugins.agent.v1.Edit
-	62,  // 26: icebath.plugins.agent.v1.Approvals.pending:type_name -> icebath.plugins.agent.v1.Approval
-	65,  // 27: icebath.plugins.agent.v1.Questions.questions:type_name -> icebath.plugins.agent.v1.Question
-	143, // 28: icebath.plugins.agent.v1.Questions.answers:type_name -> icebath.plugins.agent.v1.Questions.AnswersEntry
-	2,   // 29: icebath.plugins.agent.v1.State.goal:type_name -> icebath.plugins.agent.v1.Goal
-	146, // 30: icebath.plugins.agent.v1.State.fast_until:type_name -> google.protobuf.Timestamp
-	146, // 31: icebath.plugins.agent.v1.State.started:type_name -> google.protobuf.Timestamp
-	147, // 32: icebath.plugins.agent.v1.State.owner:type_name -> icebath.sessions.v1.Owner
-	71,  // 33: icebath.plugins.agent.v1.State.prompt_cache:type_name -> icebath.plugins.agent.v1.PromptCache
-	146, // 34: icebath.plugins.agent.v1.PromptCache.guaranteed_until:type_name -> google.protobuf.Timestamp
-	146, // 35: icebath.plugins.agent.v1.PromptCache.estimated_until:type_name -> google.protobuf.Timestamp
-	146, // 36: icebath.plugins.agent.v1.PromptCache.refreshed_at:type_name -> google.protobuf.Timestamp
-	146, // 37: icebath.plugins.agent.v1.PromptCache.warm_until:type_name -> google.protobuf.Timestamp
-	144, // 38: icebath.plugins.agent.v1.SendRequest.client_env:type_name -> icebath.plugins.agent.v1.SendRequest.ClientEnvEntry
-	73,  // 39: icebath.plugins.agent.v1.SendRequest.launch:type_name -> icebath.plugins.agent.v1.Launch
-	148, // 40: icebath.plugins.agent.v1.SendRequest.media:type_name -> icebath.sessions.v1.Media
-	149, // 41: icebath.plugins.agent.v1.SendRequest.author:type_name -> icebath.sessions.v1.Author
-	1,   // 42: icebath.plugins.agent.v1.ApproveRequest.scope:type_name -> icebath.plugins.agent.v1.ApprovalScope
-	66,  // 43: icebath.plugins.agent.v1.AnswerRequest.answer:type_name -> icebath.plugins.agent.v1.Answer
-	150, // 44: icebath.plugins.agent.v1.WatchResponse.message:type_name -> icebath.sessions.v1.Message
-	60,  // 45: icebath.plugins.agent.v1.WatchResponse.delta:type_name -> icebath.plugins.agent.v1.Delta
-	64,  // 46: icebath.plugins.agent.v1.WatchResponse.approvals:type_name -> icebath.plugins.agent.v1.Approvals
-	68,  // 47: icebath.plugins.agent.v1.WatchResponse.rewind:type_name -> icebath.plugins.agent.v1.Rewind
-	70,  // 48: icebath.plugins.agent.v1.WatchResponse.state:type_name -> icebath.plugins.agent.v1.State
-	67,  // 49: icebath.plugins.agent.v1.WatchResponse.questions:type_name -> icebath.plugins.agent.v1.Questions
-	69,  // 50: icebath.plugins.agent.v1.WatchResponse.progress:type_name -> icebath.plugins.agent.v1.Progress
-	94,  // 51: icebath.plugins.agent.v1.WatchResponse.subagent:type_name -> icebath.plugins.agent.v1.Subagent
-	96,  // 52: icebath.plugins.agent.v1.WatchResponse.exhausted:type_name -> icebath.plugins.agent.v1.AccountExhausted
-	92,  // 53: icebath.plugins.agent.v1.WatchResponse.queue:type_name -> icebath.plugins.agent.v1.Queue
-	150, // 54: icebath.plugins.agent.v1.WatchResponse.changed:type_name -> icebath.sessions.v1.Message
-	91,  // 55: icebath.plugins.agent.v1.WatchResponse.sign_in:type_name -> icebath.plugins.agent.v1.SignIn
-	89,  // 56: icebath.plugins.agent.v1.WatchResponse.turn:type_name -> icebath.plugins.agent.v1.TurnBoundary
-	90,  // 57: icebath.plugins.agent.v1.WatchResponse.failure:type_name -> icebath.plugins.agent.v1.Failure
-	146, // 58: icebath.plugins.agent.v1.Failure.resets:type_name -> google.protobuf.Timestamp
-	29,  // 59: icebath.plugins.agent.v1.Queue.messages:type_name -> icebath.plugins.agent.v1.Pending
-	93,  // 60: icebath.plugins.agent.v1.Subagent.output_tail:type_name -> icebath.plugins.agent.v1.SubagentOutput
-	146, // 61: icebath.plugins.agent.v1.Subagent.started:type_name -> google.protobuf.Timestamp
-	95,  // 62: icebath.plugins.agent.v1.AccountExhausted.account:type_name -> icebath.plugins.agent.v1.Account
-	146, // 63: icebath.plugins.agent.v1.AccountExhausted.resets:type_name -> google.protobuf.Timestamp
-	95,  // 64: icebath.plugins.agent.v1.AccountExhausted.ready:type_name -> icebath.plugins.agent.v1.Account
-	146, // 65: icebath.plugins.agent.v1.LiveSession.started:type_name -> google.protobuf.Timestamp
-	98,  // 66: icebath.plugins.agent.v1.LiveResponse.sessions:type_name -> icebath.plugins.agent.v1.LiveSession
-	146, // 67: icebath.plugins.agent.v1.LiveSubagent.started:type_name -> google.protobuf.Timestamp
-	146, // 68: icebath.plugins.agent.v1.FailedDelegation.dispatched:type_name -> google.protobuf.Timestamp
-	146, // 69: icebath.plugins.agent.v1.FailedDelegation.completed:type_name -> google.protobuf.Timestamp
-	107, // 70: icebath.plugins.agent.v1.SubagentsResponse.subagents:type_name -> icebath.plugins.agent.v1.LiveSubagent
-	108, // 71: icebath.plugins.agent.v1.SubagentsResponse.failed:type_name -> icebath.plugins.agent.v1.FailedDelegation
-	110, // 72: icebath.plugins.agent.v1.SubagentsResponse.waiting:type_name -> icebath.plugins.agent.v1.WaitingSubagent
-	146, // 73: icebath.plugins.agent.v1.WaitingSubagent.next_attempt:type_name -> google.protobuf.Timestamp
-	146, // 74: icebath.plugins.agent.v1.WaitingSubagent.gives_up:type_name -> google.protobuf.Timestamp
-	146, // 75: icebath.plugins.agent.v1.SpawnTree.started:type_name -> google.protobuf.Timestamp
-	146, // 76: icebath.plugins.agent.v1.SpawnTree.finished:type_name -> google.protobuf.Timestamp
-	94,  // 77: icebath.plugins.agent.v1.SpawnTree.subagents:type_name -> icebath.plugins.agent.v1.Subagent
-	119, // 78: icebath.plugins.agent.v1.SaveTreeRequest.tree:type_name -> icebath.plugins.agent.v1.SpawnTree
-	119, // 79: icebath.plugins.agent.v1.TreesResponse.trees:type_name -> icebath.plugins.agent.v1.SpawnTree
-	119, // 80: icebath.plugins.agent.v1.LoadTreeResponse.tree:type_name -> icebath.plugins.agent.v1.SpawnTree
-	146, // 81: icebath.plugins.agent.v1.WaitAccountResponse.retry_at:type_name -> google.protobuf.Timestamp
-	95,  // 82: icebath.plugins.agent.v1.WaitAccountResponse.account:type_name -> icebath.plugins.agent.v1.Account
-	98,  // 83: icebath.plugins.agent.v1.OngoingResponse.sessions:type_name -> icebath.plugins.agent.v1.LiveSession
-	145, // 84: icebath.plugins.agent.v1.OneShotRequest.variables:type_name -> icebath.plugins.agent.v1.OneShotRequest.VariablesEntry
-	135, // 85: icebath.plugins.agent.v1.ContextViewResponse.categories:type_name -> icebath.plugins.agent.v1.ContextCategory
-	136, // 86: icebath.plugins.agent.v1.ContextViewResponse.skills:type_name -> icebath.plugins.agent.v1.ContextSkillCost
-	137, // 87: icebath.plugins.agent.v1.ContextViewResponse.toolsets:type_name -> icebath.plugins.agent.v1.ContextToolsetCost
-	138, // 88: icebath.plugins.agent.v1.ContextViewResponse.context_files:type_name -> icebath.plugins.agent.v1.ContextFile
-	141, // 89: icebath.plugins.agent.v1.WorktreesResponse.worktrees:type_name -> icebath.plugins.agent.v1.SessionWorktree
-	66,  // 90: icebath.plugins.agent.v1.Questions.AnswersEntry.value:type_name -> icebath.plugins.agent.v1.Answer
-	72,  // 91: icebath.plugins.agent.v1.AgentService.Send:input_type -> icebath.plugins.agent.v1.SendRequest
-	75,  // 92: icebath.plugins.agent.v1.AgentService.Stop:input_type -> icebath.plugins.agent.v1.StopRequest
-	87,  // 93: icebath.plugins.agent.v1.AgentService.Watch:input_type -> icebath.plugins.agent.v1.WatchRequest
-	97,  // 94: icebath.plugins.agent.v1.AgentService.Live:input_type -> icebath.plugins.agent.v1.LiveRequest
-	100, // 95: icebath.plugins.agent.v1.AgentService.Shut:input_type -> icebath.plugins.agent.v1.ShutRequest
-	102, // 96: icebath.plugins.agent.v1.AgentService.End:input_type -> icebath.plugins.agent.v1.EndRequest
-	104, // 97: icebath.plugins.agent.v1.AgentService.Edit:input_type -> icebath.plugins.agent.v1.EditRequest
-	77,  // 98: icebath.plugins.agent.v1.AgentService.Approve:input_type -> icebath.plugins.agent.v1.ApproveRequest
-	79,  // 99: icebath.plugins.agent.v1.AgentService.Deny:input_type -> icebath.plugins.agent.v1.DenyRequest
-	80,  // 100: icebath.plugins.agent.v1.AgentService.Confirm:input_type -> icebath.plugins.agent.v1.ConfirmRequest
-	83,  // 101: icebath.plugins.agent.v1.AgentService.Answer:input_type -> icebath.plugins.agent.v1.AnswerRequest
-	85,  // 102: icebath.plugins.agent.v1.AgentService.Dismiss:input_type -> icebath.plugins.agent.v1.DismissRequest
-	106, // 103: icebath.plugins.agent.v1.AgentService.Subagents:input_type -> icebath.plugins.agent.v1.SubagentsRequest
-	111, // 104: icebath.plugins.agent.v1.AgentService.Interrupt:input_type -> icebath.plugins.agent.v1.InterruptRequest
-	113, // 105: icebath.plugins.agent.v1.AgentService.Steer:input_type -> icebath.plugins.agent.v1.SteerRequest
-	115, // 106: icebath.plugins.agent.v1.AgentService.Pause:input_type -> icebath.plugins.agent.v1.PauseRequest
-	117, // 107: icebath.plugins.agent.v1.AgentService.Tail:input_type -> icebath.plugins.agent.v1.TailRequest
-	120, // 108: icebath.plugins.agent.v1.AgentService.SaveTree:input_type -> icebath.plugins.agent.v1.SaveTreeRequest
-	122, // 109: icebath.plugins.agent.v1.AgentService.Trees:input_type -> icebath.plugins.agent.v1.TreesRequest
-	124, // 110: icebath.plugins.agent.v1.AgentService.LoadTree:input_type -> icebath.plugins.agent.v1.LoadTreeRequest
-	126, // 111: icebath.plugins.agent.v1.AgentService.SetAccount:input_type -> icebath.plugins.agent.v1.SetAccountRequest
-	128, // 112: icebath.plugins.agent.v1.AgentService.WaitAccount:input_type -> icebath.plugins.agent.v1.WaitAccountRequest
-	56,  // 113: icebath.plugins.agent.v1.AgentService.Finalize:input_type -> icebath.plugins.agent.v1.FinalizeRequest
-	58,  // 114: icebath.plugins.agent.v1.AgentService.Observe:input_type -> icebath.plugins.agent.v1.ObserveRequest
-	44,  // 115: icebath.plugins.agent.v1.AgentService.Chat:input_type -> icebath.plugins.agent.v1.ChatRequest
-	46,  // 116: icebath.plugins.agent.v1.AgentService.SetModel:input_type -> icebath.plugins.agent.v1.SetModelRequest
-	48,  // 117: icebath.plugins.agent.v1.AgentService.SetEffort:input_type -> icebath.plugins.agent.v1.SetEffortRequest
-	50,  // 118: icebath.plugins.agent.v1.AgentService.SetBusy:input_type -> icebath.plugins.agent.v1.SetBusyRequest
-	52,  // 119: icebath.plugins.agent.v1.AgentService.SetSpeed:input_type -> icebath.plugins.agent.v1.SetSpeedRequest
-	54,  // 120: icebath.plugins.agent.v1.AgentService.SetMixture:input_type -> icebath.plugins.agent.v1.SetMixtureRequest
-	5,   // 121: icebath.plugins.agent.v1.AgentService.Goals:input_type -> icebath.plugins.agent.v1.GoalsRequest
-	7,   // 122: icebath.plugins.agent.v1.AgentService.SetGoal:input_type -> icebath.plugins.agent.v1.SetGoalRequest
-	9,   // 123: icebath.plugins.agent.v1.AgentService.PauseGoal:input_type -> icebath.plugins.agent.v1.PauseGoalRequest
-	11,  // 124: icebath.plugins.agent.v1.AgentService.ResumeGoal:input_type -> icebath.plugins.agent.v1.ResumeGoalRequest
-	13,  // 125: icebath.plugins.agent.v1.AgentService.ClearGoal:input_type -> icebath.plugins.agent.v1.ClearGoalRequest
-	15,  // 126: icebath.plugins.agent.v1.AgentService.UnwaitGoal:input_type -> icebath.plugins.agent.v1.UnwaitGoalRequest
-	17,  // 127: icebath.plugins.agent.v1.AgentService.AddSubgoal:input_type -> icebath.plugins.agent.v1.AddSubgoalRequest
-	19,  // 128: icebath.plugins.agent.v1.AgentService.RemoveSubgoal:input_type -> icebath.plugins.agent.v1.RemoveSubgoalRequest
-	21,  // 129: icebath.plugins.agent.v1.AgentService.ClearSubgoals:input_type -> icebath.plugins.agent.v1.ClearSubgoalsRequest
-	23,  // 130: icebath.plugins.agent.v1.AgentService.AddGate:input_type -> icebath.plugins.agent.v1.AddGateRequest
-	25,  // 131: icebath.plugins.agent.v1.AgentService.RemoveGate:input_type -> icebath.plugins.agent.v1.RemoveGateRequest
-	27,  // 132: icebath.plugins.agent.v1.AgentService.ClearGates:input_type -> icebath.plugins.agent.v1.ClearGatesRequest
-	30,  // 133: icebath.plugins.agent.v1.AgentService.ListQueue:input_type -> icebath.plugins.agent.v1.ListQueueRequest
-	32,  // 134: icebath.plugins.agent.v1.AgentService.EditQueued:input_type -> icebath.plugins.agent.v1.EditQueuedRequest
-	34,  // 135: icebath.plugins.agent.v1.AgentService.RemoveQueued:input_type -> icebath.plugins.agent.v1.RemoveQueuedRequest
-	36,  // 136: icebath.plugins.agent.v1.AgentService.MoveQueued:input_type -> icebath.plugins.agent.v1.MoveQueuedRequest
-	38,  // 137: icebath.plugins.agent.v1.AgentService.SteerQueued:input_type -> icebath.plugins.agent.v1.SteerQueuedRequest
-	40,  // 138: icebath.plugins.agent.v1.AgentService.ReleaseQueue:input_type -> icebath.plugins.agent.v1.ReleaseQueueRequest
-	42,  // 139: icebath.plugins.agent.v1.AgentService.ClearQueue:input_type -> icebath.plugins.agent.v1.ClearQueueRequest
-	130, // 140: icebath.plugins.agent.v1.AgentService.Ongoing:input_type -> icebath.plugins.agent.v1.OngoingRequest
-	132, // 141: icebath.plugins.agent.v1.AgentService.OneShot:input_type -> icebath.plugins.agent.v1.OneShotRequest
-	134, // 142: icebath.plugins.agent.v1.AgentService.ContextView:input_type -> icebath.plugins.agent.v1.ContextViewRequest
-	140, // 143: icebath.plugins.agent.v1.AgentService.Worktrees:input_type -> icebath.plugins.agent.v1.WorktreesRequest
-	74,  // 144: icebath.plugins.agent.v1.AgentService.Send:output_type -> icebath.plugins.agent.v1.SendResponse
-	76,  // 145: icebath.plugins.agent.v1.AgentService.Stop:output_type -> icebath.plugins.agent.v1.StopResponse
-	88,  // 146: icebath.plugins.agent.v1.AgentService.Watch:output_type -> icebath.plugins.agent.v1.WatchResponse
-	99,  // 147: icebath.plugins.agent.v1.AgentService.Live:output_type -> icebath.plugins.agent.v1.LiveResponse
-	101, // 148: icebath.plugins.agent.v1.AgentService.Shut:output_type -> icebath.plugins.agent.v1.ShutResponse
-	103, // 149: icebath.plugins.agent.v1.AgentService.End:output_type -> icebath.plugins.agent.v1.EndResponse
-	105, // 150: icebath.plugins.agent.v1.AgentService.Edit:output_type -> icebath.plugins.agent.v1.EditResponse
-	78,  // 151: icebath.plugins.agent.v1.AgentService.Approve:output_type -> icebath.plugins.agent.v1.ApproveResponse
-	82,  // 152: icebath.plugins.agent.v1.AgentService.Deny:output_type -> icebath.plugins.agent.v1.DenyResponse
-	81,  // 153: icebath.plugins.agent.v1.AgentService.Confirm:output_type -> icebath.plugins.agent.v1.ConfirmResponse
-	84,  // 154: icebath.plugins.agent.v1.AgentService.Answer:output_type -> icebath.plugins.agent.v1.AnswerResponse
-	86,  // 155: icebath.plugins.agent.v1.AgentService.Dismiss:output_type -> icebath.plugins.agent.v1.DismissResponse
-	109, // 156: icebath.plugins.agent.v1.AgentService.Subagents:output_type -> icebath.plugins.agent.v1.SubagentsResponse
-	112, // 157: icebath.plugins.agent.v1.AgentService.Interrupt:output_type -> icebath.plugins.agent.v1.InterruptResponse
-	114, // 158: icebath.plugins.agent.v1.AgentService.Steer:output_type -> icebath.plugins.agent.v1.SteerResponse
-	116, // 159: icebath.plugins.agent.v1.AgentService.Pause:output_type -> icebath.plugins.agent.v1.PauseResponse
-	118, // 160: icebath.plugins.agent.v1.AgentService.Tail:output_type -> icebath.plugins.agent.v1.TailResponse
-	121, // 161: icebath.plugins.agent.v1.AgentService.SaveTree:output_type -> icebath.plugins.agent.v1.SaveTreeResponse
-	123, // 162: icebath.plugins.agent.v1.AgentService.Trees:output_type -> icebath.plugins.agent.v1.TreesResponse
-	125, // 163: icebath.plugins.agent.v1.AgentService.LoadTree:output_type -> icebath.plugins.agent.v1.LoadTreeResponse
-	127, // 164: icebath.plugins.agent.v1.AgentService.SetAccount:output_type -> icebath.plugins.agent.v1.SetAccountResponse
-	129, // 165: icebath.plugins.agent.v1.AgentService.WaitAccount:output_type -> icebath.plugins.agent.v1.WaitAccountResponse
-	57,  // 166: icebath.plugins.agent.v1.AgentService.Finalize:output_type -> icebath.plugins.agent.v1.FinalizeResponse
-	59,  // 167: icebath.plugins.agent.v1.AgentService.Observe:output_type -> icebath.plugins.agent.v1.ObserveResponse
-	45,  // 168: icebath.plugins.agent.v1.AgentService.Chat:output_type -> icebath.plugins.agent.v1.ChatResponse
-	47,  // 169: icebath.plugins.agent.v1.AgentService.SetModel:output_type -> icebath.plugins.agent.v1.SetModelResponse
-	49,  // 170: icebath.plugins.agent.v1.AgentService.SetEffort:output_type -> icebath.plugins.agent.v1.SetEffortResponse
-	51,  // 171: icebath.plugins.agent.v1.AgentService.SetBusy:output_type -> icebath.plugins.agent.v1.SetBusyResponse
-	53,  // 172: icebath.plugins.agent.v1.AgentService.SetSpeed:output_type -> icebath.plugins.agent.v1.SetSpeedResponse
-	55,  // 173: icebath.plugins.agent.v1.AgentService.SetMixture:output_type -> icebath.plugins.agent.v1.SetMixtureResponse
-	6,   // 174: icebath.plugins.agent.v1.AgentService.Goals:output_type -> icebath.plugins.agent.v1.GoalsResponse
-	8,   // 175: icebath.plugins.agent.v1.AgentService.SetGoal:output_type -> icebath.plugins.agent.v1.SetGoalResponse
-	10,  // 176: icebath.plugins.agent.v1.AgentService.PauseGoal:output_type -> icebath.plugins.agent.v1.PauseGoalResponse
-	12,  // 177: icebath.plugins.agent.v1.AgentService.ResumeGoal:output_type -> icebath.plugins.agent.v1.ResumeGoalResponse
-	14,  // 178: icebath.plugins.agent.v1.AgentService.ClearGoal:output_type -> icebath.plugins.agent.v1.ClearGoalResponse
-	16,  // 179: icebath.plugins.agent.v1.AgentService.UnwaitGoal:output_type -> icebath.plugins.agent.v1.UnwaitGoalResponse
-	18,  // 180: icebath.plugins.agent.v1.AgentService.AddSubgoal:output_type -> icebath.plugins.agent.v1.AddSubgoalResponse
-	20,  // 181: icebath.plugins.agent.v1.AgentService.RemoveSubgoal:output_type -> icebath.plugins.agent.v1.RemoveSubgoalResponse
-	22,  // 182: icebath.plugins.agent.v1.AgentService.ClearSubgoals:output_type -> icebath.plugins.agent.v1.ClearSubgoalsResponse
-	24,  // 183: icebath.plugins.agent.v1.AgentService.AddGate:output_type -> icebath.plugins.agent.v1.AddGateResponse
-	26,  // 184: icebath.plugins.agent.v1.AgentService.RemoveGate:output_type -> icebath.plugins.agent.v1.RemoveGateResponse
-	28,  // 185: icebath.plugins.agent.v1.AgentService.ClearGates:output_type -> icebath.plugins.agent.v1.ClearGatesResponse
-	31,  // 186: icebath.plugins.agent.v1.AgentService.ListQueue:output_type -> icebath.plugins.agent.v1.ListQueueResponse
-	33,  // 187: icebath.plugins.agent.v1.AgentService.EditQueued:output_type -> icebath.plugins.agent.v1.EditQueuedResponse
-	35,  // 188: icebath.plugins.agent.v1.AgentService.RemoveQueued:output_type -> icebath.plugins.agent.v1.RemoveQueuedResponse
-	37,  // 189: icebath.plugins.agent.v1.AgentService.MoveQueued:output_type -> icebath.plugins.agent.v1.MoveQueuedResponse
-	39,  // 190: icebath.plugins.agent.v1.AgentService.SteerQueued:output_type -> icebath.plugins.agent.v1.SteerQueuedResponse
-	41,  // 191: icebath.plugins.agent.v1.AgentService.ReleaseQueue:output_type -> icebath.plugins.agent.v1.ReleaseQueueResponse
-	43,  // 192: icebath.plugins.agent.v1.AgentService.ClearQueue:output_type -> icebath.plugins.agent.v1.ClearQueueResponse
-	131, // 193: icebath.plugins.agent.v1.AgentService.Ongoing:output_type -> icebath.plugins.agent.v1.OngoingResponse
-	133, // 194: icebath.plugins.agent.v1.AgentService.OneShot:output_type -> icebath.plugins.agent.v1.OneShotResponse
-	139, // 195: icebath.plugins.agent.v1.AgentService.ContextView:output_type -> icebath.plugins.agent.v1.ContextViewResponse
-	142, // 196: icebath.plugins.agent.v1.AgentService.Worktrees:output_type -> icebath.plugins.agent.v1.WorktreesResponse
-	144, // [144:197] is the sub-list for method output_type
-	91,  // [91:144] is the sub-list for method input_type
-	91,  // [91:91] is the sub-list for extension type_name
-	91,  // [91:91] is the sub-list for extension extendee
-	0,   // [0:91] is the sub-list for field type_name
+	30,  // 16: icebath.plugins.agent.v1.ListQueueResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
+	30,  // 17: icebath.plugins.agent.v1.EditQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
+	30,  // 18: icebath.plugins.agent.v1.RemoveQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
+	30,  // 19: icebath.plugins.agent.v1.MoveQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
+	30,  // 20: icebath.plugins.agent.v1.SteerQueuedResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
+	30,  // 21: icebath.plugins.agent.v1.ReleaseQueueResponse.messages:type_name -> icebath.plugins.agent.v1.Pending
+	230, // 22: icebath.plugins.agent.v1.ChatResponse.fast_until:type_name -> google.protobuf.Timestamp
+	61,  // 23: icebath.plugins.agent.v1.AttachResponse.staged:type_name -> icebath.plugins.agent.v1.Staged
+	61,  // 24: icebath.plugins.agent.v1.AttachedResponse.staged:type_name -> icebath.plugins.agent.v1.Staged
+	61,  // 25: icebath.plugins.agent.v1.Dropped.staged:type_name -> icebath.plugins.agent.v1.Staged
+	69,  // 26: icebath.plugins.agent.v1.DetectDropResponse.files:type_name -> icebath.plugins.agent.v1.Dropped
+	70,  // 27: icebath.plugins.agent.v1.DetectDropResponse.refused:type_name -> icebath.plugins.agent.v1.DropRefusal
+	231, // 28: icebath.plugins.agent.v1.ReactResponse.reactions:type_name -> icebath.sessions.v1.Reaction
+	125, // 29: icebath.plugins.agent.v1.EventsResponse.events:type_name -> icebath.plugins.agent.v1.WatchResponse
+	98,  // 30: icebath.plugins.agent.v1.EventsResponse.approvals:type_name -> icebath.plugins.agent.v1.Approvals
+	101, // 31: icebath.plugins.agent.v1.EventsResponse.questions:type_name -> icebath.plugins.agent.v1.Questions
+	230, // 32: icebath.plugins.agent.v1.WaitBarrier.until:type_name -> google.protobuf.Timestamp
+	230, // 33: icebath.plugins.agent.v1.Automation.created:type_name -> google.protobuf.Timestamp
+	230, // 34: icebath.plugins.agent.v1.Automation.last:type_name -> google.protobuf.Timestamp
+	230, // 35: icebath.plugins.agent.v1.Automation.next:type_name -> google.protobuf.Timestamp
+	3,   // 36: icebath.plugins.agent.v1.SessionControl.goal:type_name -> icebath.plugins.agent.v1.Goal
+	84,  // 37: icebath.plugins.agent.v1.SessionControl.wait:type_name -> icebath.plugins.agent.v1.WaitBarrier
+	85,  // 38: icebath.plugins.agent.v1.SessionControl.automations:type_name -> icebath.plugins.agent.v1.Automation
+	230, // 39: icebath.plugins.agent.v1.SessionControl.updated:type_name -> google.protobuf.Timestamp
+	86,  // 40: icebath.plugins.agent.v1.ControlsResponse.control:type_name -> icebath.plugins.agent.v1.SessionControl
+	86,  // 41: icebath.plugins.agent.v1.ControlResponse.control:type_name -> icebath.plugins.agent.v1.SessionControl
+	95,  // 42: icebath.plugins.agent.v1.Approval.choices:type_name -> icebath.plugins.agent.v1.Choice
+	230, // 43: icebath.plugins.agent.v1.Approval.deadline:type_name -> google.protobuf.Timestamp
+	97,  // 44: icebath.plugins.agent.v1.Approval.edits:type_name -> icebath.plugins.agent.v1.Edit
+	96,  // 45: icebath.plugins.agent.v1.Approvals.pending:type_name -> icebath.plugins.agent.v1.Approval
+	99,  // 46: icebath.plugins.agent.v1.Questions.questions:type_name -> icebath.plugins.agent.v1.Question
+	227, // 47: icebath.plugins.agent.v1.Questions.answers:type_name -> icebath.plugins.agent.v1.Questions.AnswersEntry
+	3,   // 48: icebath.plugins.agent.v1.State.goal:type_name -> icebath.plugins.agent.v1.Goal
+	230, // 49: icebath.plugins.agent.v1.State.fast_until:type_name -> google.protobuf.Timestamp
+	230, // 50: icebath.plugins.agent.v1.State.started:type_name -> google.protobuf.Timestamp
+	232, // 51: icebath.plugins.agent.v1.State.owner:type_name -> icebath.sessions.v1.Owner
+	105, // 52: icebath.plugins.agent.v1.State.prompt_cache:type_name -> icebath.plugins.agent.v1.PromptCache
+	230, // 53: icebath.plugins.agent.v1.PromptCache.guaranteed_until:type_name -> google.protobuf.Timestamp
+	230, // 54: icebath.plugins.agent.v1.PromptCache.estimated_until:type_name -> google.protobuf.Timestamp
+	230, // 55: icebath.plugins.agent.v1.PromptCache.refreshed_at:type_name -> google.protobuf.Timestamp
+	230, // 56: icebath.plugins.agent.v1.PromptCache.warm_until:type_name -> google.protobuf.Timestamp
+	228, // 57: icebath.plugins.agent.v1.SendRequest.client_env:type_name -> icebath.plugins.agent.v1.SendRequest.ClientEnvEntry
+	107, // 58: icebath.plugins.agent.v1.SendRequest.launch:type_name -> icebath.plugins.agent.v1.Launch
+	233, // 59: icebath.plugins.agent.v1.SendRequest.media:type_name -> icebath.sessions.v1.Media
+	234, // 60: icebath.plugins.agent.v1.SendRequest.author:type_name -> icebath.sessions.v1.Author
+	1,   // 61: icebath.plugins.agent.v1.ApproveRequest.scope:type_name -> icebath.plugins.agent.v1.ApprovalScope
+	100, // 62: icebath.plugins.agent.v1.AnswerRequest.answer:type_name -> icebath.plugins.agent.v1.Answer
+	230, // 63: icebath.plugins.agent.v1.CheckFallbacksResponse.checked:type_name -> google.protobuf.Timestamp
+	122, // 64: icebath.plugins.agent.v1.CheckFallbacksResponse.results:type_name -> icebath.plugins.agent.v1.FallbackCheck
+	235, // 65: icebath.plugins.agent.v1.WatchResponse.message:type_name -> icebath.sessions.v1.Message
+	94,  // 66: icebath.plugins.agent.v1.WatchResponse.delta:type_name -> icebath.plugins.agent.v1.Delta
+	98,  // 67: icebath.plugins.agent.v1.WatchResponse.approvals:type_name -> icebath.plugins.agent.v1.Approvals
+	102, // 68: icebath.plugins.agent.v1.WatchResponse.rewind:type_name -> icebath.plugins.agent.v1.Rewind
+	104, // 69: icebath.plugins.agent.v1.WatchResponse.state:type_name -> icebath.plugins.agent.v1.State
+	101, // 70: icebath.plugins.agent.v1.WatchResponse.questions:type_name -> icebath.plugins.agent.v1.Questions
+	103, // 71: icebath.plugins.agent.v1.WatchResponse.progress:type_name -> icebath.plugins.agent.v1.Progress
+	134, // 72: icebath.plugins.agent.v1.WatchResponse.subagent:type_name -> icebath.plugins.agent.v1.Subagent
+	136, // 73: icebath.plugins.agent.v1.WatchResponse.exhausted:type_name -> icebath.plugins.agent.v1.AccountExhausted
+	132, // 74: icebath.plugins.agent.v1.WatchResponse.queue:type_name -> icebath.plugins.agent.v1.Queue
+	235, // 75: icebath.plugins.agent.v1.WatchResponse.changed:type_name -> icebath.sessions.v1.Message
+	131, // 76: icebath.plugins.agent.v1.WatchResponse.sign_in:type_name -> icebath.plugins.agent.v1.SignIn
+	129, // 77: icebath.plugins.agent.v1.WatchResponse.turn:type_name -> icebath.plugins.agent.v1.TurnBoundary
+	130, // 78: icebath.plugins.agent.v1.WatchResponse.failure:type_name -> icebath.plugins.agent.v1.Failure
+	78,  // 79: icebath.plugins.agent.v1.WatchResponse.cursor:type_name -> icebath.plugins.agent.v1.Cursor
+	79,  // 80: icebath.plugins.agent.v1.WatchResponse.withdrawn:type_name -> icebath.plugins.agent.v1.Withdrawn
+	86,  // 81: icebath.plugins.agent.v1.WatchResponse.control:type_name -> icebath.plugins.agent.v1.SessionControl
+	67,  // 82: icebath.plugins.agent.v1.WatchResponse.attached:type_name -> icebath.plugins.agent.v1.AttachedResponse
+	205, // 83: icebath.plugins.agent.v1.WatchResponse.tool_risk:type_name -> icebath.plugins.agent.v1.ToolRisk
+	206, // 84: icebath.plugins.agent.v1.WatchResponse.mixture:type_name -> icebath.plugins.agent.v1.Mixture
+	202, // 85: icebath.plugins.agent.v1.WatchResponse.todos:type_name -> icebath.plugins.agent.v1.Todos
+	128, // 86: icebath.plugins.agent.v1.WatchResponse.extension_event:type_name -> icebath.plugins.agent.v1.ExtensionEvent
+	127, // 87: icebath.plugins.agent.v1.WatchResponse.turn_started:type_name -> icebath.plugins.agent.v1.TurnStart
+	126, // 88: icebath.plugins.agent.v1.WatchResponse.stopped:type_name -> icebath.plugins.agent.v1.TurnStopped
+	226, // 89: icebath.plugins.agent.v1.WatchResponse.side:type_name -> icebath.plugins.agent.v1.SideResult
+	2,   // 90: icebath.plugins.agent.v1.TurnStopped.cause:type_name -> icebath.plugins.agent.v1.StopCause
+	236, // 91: icebath.plugins.agent.v1.ExtensionEvent.payload:type_name -> google.protobuf.Struct
+	230, // 92: icebath.plugins.agent.v1.Failure.resets:type_name -> google.protobuf.Timestamp
+	30,  // 93: icebath.plugins.agent.v1.Queue.messages:type_name -> icebath.plugins.agent.v1.Pending
+	133, // 94: icebath.plugins.agent.v1.Subagent.output_tail:type_name -> icebath.plugins.agent.v1.SubagentOutput
+	230, // 95: icebath.plugins.agent.v1.Subagent.started:type_name -> google.protobuf.Timestamp
+	135, // 96: icebath.plugins.agent.v1.AccountExhausted.account:type_name -> icebath.plugins.agent.v1.Account
+	230, // 97: icebath.plugins.agent.v1.AccountExhausted.resets:type_name -> google.protobuf.Timestamp
+	135, // 98: icebath.plugins.agent.v1.AccountExhausted.ready:type_name -> icebath.plugins.agent.v1.Account
+	230, // 99: icebath.plugins.agent.v1.LiveSession.started:type_name -> google.protobuf.Timestamp
+	230, // 100: icebath.plugins.agent.v1.LiveSession.last_active:type_name -> google.protobuf.Timestamp
+	138, // 101: icebath.plugins.agent.v1.LiveResponse.sessions:type_name -> icebath.plugins.agent.v1.LiveSession
+	93,  // 102: icebath.plugins.agent.v1.EditResponse.undo_hint:type_name -> icebath.plugins.agent.v1.UndoHint
+	230, // 103: icebath.plugins.agent.v1.LiveSubagent.started:type_name -> google.protobuf.Timestamp
+	230, // 104: icebath.plugins.agent.v1.FailedDelegation.dispatched:type_name -> google.protobuf.Timestamp
+	230, // 105: icebath.plugins.agent.v1.FailedDelegation.completed:type_name -> google.protobuf.Timestamp
+	147, // 106: icebath.plugins.agent.v1.SubagentsResponse.subagents:type_name -> icebath.plugins.agent.v1.LiveSubagent
+	148, // 107: icebath.plugins.agent.v1.SubagentsResponse.failed:type_name -> icebath.plugins.agent.v1.FailedDelegation
+	150, // 108: icebath.plugins.agent.v1.SubagentsResponse.waiting:type_name -> icebath.plugins.agent.v1.WaitingSubagent
+	230, // 109: icebath.plugins.agent.v1.WaitingSubagent.next_attempt:type_name -> google.protobuf.Timestamp
+	230, // 110: icebath.plugins.agent.v1.WaitingSubagent.gives_up:type_name -> google.protobuf.Timestamp
+	230, // 111: icebath.plugins.agent.v1.SpawnTree.started:type_name -> google.protobuf.Timestamp
+	230, // 112: icebath.plugins.agent.v1.SpawnTree.finished:type_name -> google.protobuf.Timestamp
+	134, // 113: icebath.plugins.agent.v1.SpawnTree.subagents:type_name -> icebath.plugins.agent.v1.Subagent
+	159, // 114: icebath.plugins.agent.v1.SaveTreeRequest.tree:type_name -> icebath.plugins.agent.v1.SpawnTree
+	159, // 115: icebath.plugins.agent.v1.TreesResponse.trees:type_name -> icebath.plugins.agent.v1.SpawnTree
+	159, // 116: icebath.plugins.agent.v1.LoadTreeResponse.tree:type_name -> icebath.plugins.agent.v1.SpawnTree
+	230, // 117: icebath.plugins.agent.v1.WaitAccountResponse.retry_at:type_name -> google.protobuf.Timestamp
+	135, // 118: icebath.plugins.agent.v1.WaitAccountResponse.account:type_name -> icebath.plugins.agent.v1.Account
+	138, // 119: icebath.plugins.agent.v1.OngoingResponse.sessions:type_name -> icebath.plugins.agent.v1.LiveSession
+	229, // 120: icebath.plugins.agent.v1.OneShotRequest.variables:type_name -> icebath.plugins.agent.v1.OneShotRequest.VariablesEntry
+	175, // 121: icebath.plugins.agent.v1.ContextViewResponse.categories:type_name -> icebath.plugins.agent.v1.ContextCategory
+	176, // 122: icebath.plugins.agent.v1.ContextViewResponse.skills:type_name -> icebath.plugins.agent.v1.ContextSkillCost
+	177, // 123: icebath.plugins.agent.v1.ContextViewResponse.toolsets:type_name -> icebath.plugins.agent.v1.ContextToolsetCost
+	178, // 124: icebath.plugins.agent.v1.ContextViewResponse.context_files:type_name -> icebath.plugins.agent.v1.ContextFile
+	181, // 125: icebath.plugins.agent.v1.WorktreesResponse.worktrees:type_name -> icebath.plugins.agent.v1.SessionWorktree
+	230, // 126: icebath.plugins.agent.v1.RosterTask.started:type_name -> google.protobuf.Timestamp
+	184, // 127: icebath.plugins.agent.v1.RosterSession.tasks:type_name -> icebath.plugins.agent.v1.RosterTask
+	185, // 128: icebath.plugins.agent.v1.RosterResponse.sessions:type_name -> icebath.plugins.agent.v1.RosterSession
+	236, // 129: icebath.plugins.agent.v1.MethodCall.params:type_name -> google.protobuf.Struct
+	237, // 130: icebath.plugins.agent.v1.MethodResult.result:type_name -> google.protobuf.Value
+	195, // 131: icebath.plugins.agent.v1.MethodsResponse.methods:type_name -> icebath.plugins.agent.v1.ExtensionMethod
+	236, // 132: icebath.plugins.agent.v1.CallRequest.params:type_name -> google.protobuf.Struct
+	237, // 133: icebath.plugins.agent.v1.CallResponse.result:type_name -> google.protobuf.Value
+	201, // 134: icebath.plugins.agent.v1.Todos.todos:type_name -> icebath.plugins.agent.v1.Todo
+	202, // 135: icebath.plugins.agent.v1.TodosResponse.todos:type_name -> icebath.plugins.agent.v1.Todos
+	125, // 136: icebath.plugins.agent.v1.SessionReplay.events:type_name -> icebath.plugins.agent.v1.WatchResponse
+	96,  // 137: icebath.plugins.agent.v1.OpenRequest.approval:type_name -> icebath.plugins.agent.v1.Approval
+	101, // 138: icebath.plugins.agent.v1.OpenRequest.questions:type_name -> icebath.plugins.agent.v1.Questions
+	215, // 139: icebath.plugins.agent.v1.HelloPart.sessions:type_name -> icebath.plugins.agent.v1.SessionReplay
+	216, // 140: icebath.plugins.agent.v1.HelloPart.open_requests:type_name -> icebath.plugins.agent.v1.OpenRequest
+	100, // 141: icebath.plugins.agent.v1.Questions.AnswersEntry.value:type_name -> icebath.plugins.agent.v1.Answer
+	106, // 142: icebath.plugins.agent.v1.AgentService.Send:input_type -> icebath.plugins.agent.v1.SendRequest
+	109, // 143: icebath.plugins.agent.v1.AgentService.Stop:input_type -> icebath.plugins.agent.v1.StopRequest
+	124, // 144: icebath.plugins.agent.v1.AgentService.Watch:input_type -> icebath.plugins.agent.v1.WatchRequest
+	137, // 145: icebath.plugins.agent.v1.AgentService.Live:input_type -> icebath.plugins.agent.v1.LiveRequest
+	140, // 146: icebath.plugins.agent.v1.AgentService.Shut:input_type -> icebath.plugins.agent.v1.ShutRequest
+	142, // 147: icebath.plugins.agent.v1.AgentService.End:input_type -> icebath.plugins.agent.v1.EndRequest
+	218, // 148: icebath.plugins.agent.v1.AgentService.Renew:input_type -> icebath.plugins.agent.v1.RenewRequest
+	220, // 149: icebath.plugins.agent.v1.AgentService.Leave:input_type -> icebath.plugins.agent.v1.LeaveRequest
+	144, // 150: icebath.plugins.agent.v1.AgentService.Edit:input_type -> icebath.plugins.agent.v1.EditRequest
+	111, // 151: icebath.plugins.agent.v1.AgentService.Approve:input_type -> icebath.plugins.agent.v1.ApproveRequest
+	113, // 152: icebath.plugins.agent.v1.AgentService.Deny:input_type -> icebath.plugins.agent.v1.DenyRequest
+	114, // 153: icebath.plugins.agent.v1.AgentService.Confirm:input_type -> icebath.plugins.agent.v1.ConfirmRequest
+	117, // 154: icebath.plugins.agent.v1.AgentService.Answer:input_type -> icebath.plugins.agent.v1.AnswerRequest
+	119, // 155: icebath.plugins.agent.v1.AgentService.Dismiss:input_type -> icebath.plugins.agent.v1.DismissRequest
+	146, // 156: icebath.plugins.agent.v1.AgentService.Subagents:input_type -> icebath.plugins.agent.v1.SubagentsRequest
+	151, // 157: icebath.plugins.agent.v1.AgentService.Interrupt:input_type -> icebath.plugins.agent.v1.InterruptRequest
+	153, // 158: icebath.plugins.agent.v1.AgentService.Steer:input_type -> icebath.plugins.agent.v1.SteerRequest
+	155, // 159: icebath.plugins.agent.v1.AgentService.Pause:input_type -> icebath.plugins.agent.v1.PauseRequest
+	157, // 160: icebath.plugins.agent.v1.AgentService.Tail:input_type -> icebath.plugins.agent.v1.TailRequest
+	160, // 161: icebath.plugins.agent.v1.AgentService.SaveTree:input_type -> icebath.plugins.agent.v1.SaveTreeRequest
+	162, // 162: icebath.plugins.agent.v1.AgentService.Trees:input_type -> icebath.plugins.agent.v1.TreesRequest
+	164, // 163: icebath.plugins.agent.v1.AgentService.LoadTree:input_type -> icebath.plugins.agent.v1.LoadTreeRequest
+	166, // 164: icebath.plugins.agent.v1.AgentService.SetAccount:input_type -> icebath.plugins.agent.v1.SetAccountRequest
+	168, // 165: icebath.plugins.agent.v1.AgentService.WaitAccount:input_type -> icebath.plugins.agent.v1.WaitAccountRequest
+	57,  // 166: icebath.plugins.agent.v1.AgentService.Finalize:input_type -> icebath.plugins.agent.v1.FinalizeRequest
+	59,  // 167: icebath.plugins.agent.v1.AgentService.Observe:input_type -> icebath.plugins.agent.v1.ObserveRequest
+	45,  // 168: icebath.plugins.agent.v1.AgentService.Chat:input_type -> icebath.plugins.agent.v1.ChatRequest
+	47,  // 169: icebath.plugins.agent.v1.AgentService.SetModel:input_type -> icebath.plugins.agent.v1.SetModelRequest
+	49,  // 170: icebath.plugins.agent.v1.AgentService.SetEffort:input_type -> icebath.plugins.agent.v1.SetEffortRequest
+	51,  // 171: icebath.plugins.agent.v1.AgentService.SetBusy:input_type -> icebath.plugins.agent.v1.SetBusyRequest
+	53,  // 172: icebath.plugins.agent.v1.AgentService.SetSpeed:input_type -> icebath.plugins.agent.v1.SetSpeedRequest
+	55,  // 173: icebath.plugins.agent.v1.AgentService.SetMixture:input_type -> icebath.plugins.agent.v1.SetMixtureRequest
+	6,   // 174: icebath.plugins.agent.v1.AgentService.Goals:input_type -> icebath.plugins.agent.v1.GoalsRequest
+	8,   // 175: icebath.plugins.agent.v1.AgentService.SetGoal:input_type -> icebath.plugins.agent.v1.SetGoalRequest
+	10,  // 176: icebath.plugins.agent.v1.AgentService.PauseGoal:input_type -> icebath.plugins.agent.v1.PauseGoalRequest
+	12,  // 177: icebath.plugins.agent.v1.AgentService.ResumeGoal:input_type -> icebath.plugins.agent.v1.ResumeGoalRequest
+	14,  // 178: icebath.plugins.agent.v1.AgentService.ClearGoal:input_type -> icebath.plugins.agent.v1.ClearGoalRequest
+	16,  // 179: icebath.plugins.agent.v1.AgentService.UnwaitGoal:input_type -> icebath.plugins.agent.v1.UnwaitGoalRequest
+	18,  // 180: icebath.plugins.agent.v1.AgentService.AddSubgoal:input_type -> icebath.plugins.agent.v1.AddSubgoalRequest
+	20,  // 181: icebath.plugins.agent.v1.AgentService.RemoveSubgoal:input_type -> icebath.plugins.agent.v1.RemoveSubgoalRequest
+	22,  // 182: icebath.plugins.agent.v1.AgentService.ClearSubgoals:input_type -> icebath.plugins.agent.v1.ClearSubgoalsRequest
+	121, // 183: icebath.plugins.agent.v1.AgentService.CheckFallbacks:input_type -> icebath.plugins.agent.v1.CheckFallbacksRequest
+	24,  // 184: icebath.plugins.agent.v1.AgentService.AddGate:input_type -> icebath.plugins.agent.v1.AddGateRequest
+	26,  // 185: icebath.plugins.agent.v1.AgentService.RemoveGate:input_type -> icebath.plugins.agent.v1.RemoveGateRequest
+	28,  // 186: icebath.plugins.agent.v1.AgentService.ClearGates:input_type -> icebath.plugins.agent.v1.ClearGatesRequest
+	31,  // 187: icebath.plugins.agent.v1.AgentService.ListQueue:input_type -> icebath.plugins.agent.v1.ListQueueRequest
+	33,  // 188: icebath.plugins.agent.v1.AgentService.EditQueued:input_type -> icebath.plugins.agent.v1.EditQueuedRequest
+	35,  // 189: icebath.plugins.agent.v1.AgentService.RemoveQueued:input_type -> icebath.plugins.agent.v1.RemoveQueuedRequest
+	37,  // 190: icebath.plugins.agent.v1.AgentService.MoveQueued:input_type -> icebath.plugins.agent.v1.MoveQueuedRequest
+	39,  // 191: icebath.plugins.agent.v1.AgentService.SteerQueued:input_type -> icebath.plugins.agent.v1.SteerQueuedRequest
+	41,  // 192: icebath.plugins.agent.v1.AgentService.ReleaseQueue:input_type -> icebath.plugins.agent.v1.ReleaseQueueRequest
+	43,  // 193: icebath.plugins.agent.v1.AgentService.ClearQueue:input_type -> icebath.plugins.agent.v1.ClearQueueRequest
+	170, // 194: icebath.plugins.agent.v1.AgentService.Ongoing:input_type -> icebath.plugins.agent.v1.OngoingRequest
+	172, // 195: icebath.plugins.agent.v1.AgentService.OneShot:input_type -> icebath.plugins.agent.v1.OneShotRequest
+	174, // 196: icebath.plugins.agent.v1.AgentService.ContextView:input_type -> icebath.plugins.agent.v1.ContextViewRequest
+	180, // 197: icebath.plugins.agent.v1.AgentService.Worktrees:input_type -> icebath.plugins.agent.v1.WorktreesRequest
+	62,  // 198: icebath.plugins.agent.v1.AgentService.Attach:input_type -> icebath.plugins.agent.v1.AttachRequest
+	64,  // 199: icebath.plugins.agent.v1.AgentService.Detach:input_type -> icebath.plugins.agent.v1.DetachRequest
+	66,  // 200: icebath.plugins.agent.v1.AgentService.Attached:input_type -> icebath.plugins.agent.v1.AttachedRequest
+	68,  // 201: icebath.plugins.agent.v1.AgentService.DetectDrop:input_type -> icebath.plugins.agent.v1.DetectDropRequest
+	72,  // 202: icebath.plugins.agent.v1.AgentService.React:input_type -> icebath.plugins.agent.v1.ReactRequest
+	74,  // 203: icebath.plugins.agent.v1.AgentService.Redirect:input_type -> icebath.plugins.agent.v1.RedirectRequest
+	76,  // 204: icebath.plugins.agent.v1.AgentService.Resize:input_type -> icebath.plugins.agent.v1.ResizeRequest
+	80,  // 205: icebath.plugins.agent.v1.AgentService.Events:input_type -> icebath.plugins.agent.v1.EventsRequest
+	82,  // 206: icebath.plugins.agent.v1.AgentService.EventStats:input_type -> icebath.plugins.agent.v1.EventStatsRequest
+	87,  // 207: icebath.plugins.agent.v1.AgentService.Controls:input_type -> icebath.plugins.agent.v1.ControlsRequest
+	89,  // 208: icebath.plugins.agent.v1.AgentService.Control:input_type -> icebath.plugins.agent.v1.ControlRequest
+	91,  // 209: icebath.plugins.agent.v1.AgentService.Acknowledge:input_type -> icebath.plugins.agent.v1.AcknowledgeRequest
+	183, // 210: icebath.plugins.agent.v1.AgentService.Roster:input_type -> icebath.plugins.agent.v1.RosterRequest
+	187, // 211: icebath.plugins.agent.v1.AgentService.Command:input_type -> icebath.plugins.agent.v1.CommandRequest
+	189, // 212: icebath.plugins.agent.v1.AgentService.Inject:input_type -> icebath.plugins.agent.v1.InjectRequest
+	194, // 213: icebath.plugins.agent.v1.AgentService.Methods:input_type -> icebath.plugins.agent.v1.MethodsRequest
+	197, // 214: icebath.plugins.agent.v1.AgentService.Call:input_type -> icebath.plugins.agent.v1.CallRequest
+	199, // 215: icebath.plugins.agent.v1.AgentService.Changes:input_type -> icebath.plugins.agent.v1.ChangesRequest
+	203, // 216: icebath.plugins.agent.v1.AgentService.Todos:input_type -> icebath.plugins.agent.v1.TodosRequest
+	207, // 217: icebath.plugins.agent.v1.AgentService.Battery:input_type -> icebath.plugins.agent.v1.BatteryRequest
+	209, // 218: icebath.plugins.agent.v1.AgentService.ReloadEnv:input_type -> icebath.plugins.agent.v1.ReloadEnvRequest
+	211, // 219: icebath.plugins.agent.v1.AgentService.SetEdits:input_type -> icebath.plugins.agent.v1.SetEditsRequest
+	213, // 220: icebath.plugins.agent.v1.AgentService.Workdir:input_type -> icebath.plugins.agent.v1.WorkdirRequest
+	222, // 221: icebath.plugins.agent.v1.AgentService.Btw:input_type -> icebath.plugins.agent.v1.BtwRequest
+	224, // 222: icebath.plugins.agent.v1.AgentService.Background:input_type -> icebath.plugins.agent.v1.BackgroundRequest
+	108, // 223: icebath.plugins.agent.v1.AgentService.Send:output_type -> icebath.plugins.agent.v1.SendResponse
+	110, // 224: icebath.plugins.agent.v1.AgentService.Stop:output_type -> icebath.plugins.agent.v1.StopResponse
+	125, // 225: icebath.plugins.agent.v1.AgentService.Watch:output_type -> icebath.plugins.agent.v1.WatchResponse
+	139, // 226: icebath.plugins.agent.v1.AgentService.Live:output_type -> icebath.plugins.agent.v1.LiveResponse
+	141, // 227: icebath.plugins.agent.v1.AgentService.Shut:output_type -> icebath.plugins.agent.v1.ShutResponse
+	143, // 228: icebath.plugins.agent.v1.AgentService.End:output_type -> icebath.plugins.agent.v1.EndResponse
+	219, // 229: icebath.plugins.agent.v1.AgentService.Renew:output_type -> icebath.plugins.agent.v1.RenewResponse
+	221, // 230: icebath.plugins.agent.v1.AgentService.Leave:output_type -> icebath.plugins.agent.v1.LeaveResponse
+	145, // 231: icebath.plugins.agent.v1.AgentService.Edit:output_type -> icebath.plugins.agent.v1.EditResponse
+	112, // 232: icebath.plugins.agent.v1.AgentService.Approve:output_type -> icebath.plugins.agent.v1.ApproveResponse
+	116, // 233: icebath.plugins.agent.v1.AgentService.Deny:output_type -> icebath.plugins.agent.v1.DenyResponse
+	115, // 234: icebath.plugins.agent.v1.AgentService.Confirm:output_type -> icebath.plugins.agent.v1.ConfirmResponse
+	118, // 235: icebath.plugins.agent.v1.AgentService.Answer:output_type -> icebath.plugins.agent.v1.AnswerResponse
+	120, // 236: icebath.plugins.agent.v1.AgentService.Dismiss:output_type -> icebath.plugins.agent.v1.DismissResponse
+	149, // 237: icebath.plugins.agent.v1.AgentService.Subagents:output_type -> icebath.plugins.agent.v1.SubagentsResponse
+	152, // 238: icebath.plugins.agent.v1.AgentService.Interrupt:output_type -> icebath.plugins.agent.v1.InterruptResponse
+	154, // 239: icebath.plugins.agent.v1.AgentService.Steer:output_type -> icebath.plugins.agent.v1.SteerResponse
+	156, // 240: icebath.plugins.agent.v1.AgentService.Pause:output_type -> icebath.plugins.agent.v1.PauseResponse
+	158, // 241: icebath.plugins.agent.v1.AgentService.Tail:output_type -> icebath.plugins.agent.v1.TailResponse
+	161, // 242: icebath.plugins.agent.v1.AgentService.SaveTree:output_type -> icebath.plugins.agent.v1.SaveTreeResponse
+	163, // 243: icebath.plugins.agent.v1.AgentService.Trees:output_type -> icebath.plugins.agent.v1.TreesResponse
+	165, // 244: icebath.plugins.agent.v1.AgentService.LoadTree:output_type -> icebath.plugins.agent.v1.LoadTreeResponse
+	167, // 245: icebath.plugins.agent.v1.AgentService.SetAccount:output_type -> icebath.plugins.agent.v1.SetAccountResponse
+	169, // 246: icebath.plugins.agent.v1.AgentService.WaitAccount:output_type -> icebath.plugins.agent.v1.WaitAccountResponse
+	58,  // 247: icebath.plugins.agent.v1.AgentService.Finalize:output_type -> icebath.plugins.agent.v1.FinalizeResponse
+	60,  // 248: icebath.plugins.agent.v1.AgentService.Observe:output_type -> icebath.plugins.agent.v1.ObserveResponse
+	46,  // 249: icebath.plugins.agent.v1.AgentService.Chat:output_type -> icebath.plugins.agent.v1.ChatResponse
+	48,  // 250: icebath.plugins.agent.v1.AgentService.SetModel:output_type -> icebath.plugins.agent.v1.SetModelResponse
+	50,  // 251: icebath.plugins.agent.v1.AgentService.SetEffort:output_type -> icebath.plugins.agent.v1.SetEffortResponse
+	52,  // 252: icebath.plugins.agent.v1.AgentService.SetBusy:output_type -> icebath.plugins.agent.v1.SetBusyResponse
+	54,  // 253: icebath.plugins.agent.v1.AgentService.SetSpeed:output_type -> icebath.plugins.agent.v1.SetSpeedResponse
+	56,  // 254: icebath.plugins.agent.v1.AgentService.SetMixture:output_type -> icebath.plugins.agent.v1.SetMixtureResponse
+	7,   // 255: icebath.plugins.agent.v1.AgentService.Goals:output_type -> icebath.plugins.agent.v1.GoalsResponse
+	9,   // 256: icebath.plugins.agent.v1.AgentService.SetGoal:output_type -> icebath.plugins.agent.v1.SetGoalResponse
+	11,  // 257: icebath.plugins.agent.v1.AgentService.PauseGoal:output_type -> icebath.plugins.agent.v1.PauseGoalResponse
+	13,  // 258: icebath.plugins.agent.v1.AgentService.ResumeGoal:output_type -> icebath.plugins.agent.v1.ResumeGoalResponse
+	15,  // 259: icebath.plugins.agent.v1.AgentService.ClearGoal:output_type -> icebath.plugins.agent.v1.ClearGoalResponse
+	17,  // 260: icebath.plugins.agent.v1.AgentService.UnwaitGoal:output_type -> icebath.plugins.agent.v1.UnwaitGoalResponse
+	19,  // 261: icebath.plugins.agent.v1.AgentService.AddSubgoal:output_type -> icebath.plugins.agent.v1.AddSubgoalResponse
+	21,  // 262: icebath.plugins.agent.v1.AgentService.RemoveSubgoal:output_type -> icebath.plugins.agent.v1.RemoveSubgoalResponse
+	23,  // 263: icebath.plugins.agent.v1.AgentService.ClearSubgoals:output_type -> icebath.plugins.agent.v1.ClearSubgoalsResponse
+	123, // 264: icebath.plugins.agent.v1.AgentService.CheckFallbacks:output_type -> icebath.plugins.agent.v1.CheckFallbacksResponse
+	25,  // 265: icebath.plugins.agent.v1.AgentService.AddGate:output_type -> icebath.plugins.agent.v1.AddGateResponse
+	27,  // 266: icebath.plugins.agent.v1.AgentService.RemoveGate:output_type -> icebath.plugins.agent.v1.RemoveGateResponse
+	29,  // 267: icebath.plugins.agent.v1.AgentService.ClearGates:output_type -> icebath.plugins.agent.v1.ClearGatesResponse
+	32,  // 268: icebath.plugins.agent.v1.AgentService.ListQueue:output_type -> icebath.plugins.agent.v1.ListQueueResponse
+	34,  // 269: icebath.plugins.agent.v1.AgentService.EditQueued:output_type -> icebath.plugins.agent.v1.EditQueuedResponse
+	36,  // 270: icebath.plugins.agent.v1.AgentService.RemoveQueued:output_type -> icebath.plugins.agent.v1.RemoveQueuedResponse
+	38,  // 271: icebath.plugins.agent.v1.AgentService.MoveQueued:output_type -> icebath.plugins.agent.v1.MoveQueuedResponse
+	40,  // 272: icebath.plugins.agent.v1.AgentService.SteerQueued:output_type -> icebath.plugins.agent.v1.SteerQueuedResponse
+	42,  // 273: icebath.plugins.agent.v1.AgentService.ReleaseQueue:output_type -> icebath.plugins.agent.v1.ReleaseQueueResponse
+	44,  // 274: icebath.plugins.agent.v1.AgentService.ClearQueue:output_type -> icebath.plugins.agent.v1.ClearQueueResponse
+	171, // 275: icebath.plugins.agent.v1.AgentService.Ongoing:output_type -> icebath.plugins.agent.v1.OngoingResponse
+	173, // 276: icebath.plugins.agent.v1.AgentService.OneShot:output_type -> icebath.plugins.agent.v1.OneShotResponse
+	179, // 277: icebath.plugins.agent.v1.AgentService.ContextView:output_type -> icebath.plugins.agent.v1.ContextViewResponse
+	182, // 278: icebath.plugins.agent.v1.AgentService.Worktrees:output_type -> icebath.plugins.agent.v1.WorktreesResponse
+	63,  // 279: icebath.plugins.agent.v1.AgentService.Attach:output_type -> icebath.plugins.agent.v1.AttachResponse
+	65,  // 280: icebath.plugins.agent.v1.AgentService.Detach:output_type -> icebath.plugins.agent.v1.DetachResponse
+	67,  // 281: icebath.plugins.agent.v1.AgentService.Attached:output_type -> icebath.plugins.agent.v1.AttachedResponse
+	71,  // 282: icebath.plugins.agent.v1.AgentService.DetectDrop:output_type -> icebath.plugins.agent.v1.DetectDropResponse
+	73,  // 283: icebath.plugins.agent.v1.AgentService.React:output_type -> icebath.plugins.agent.v1.ReactResponse
+	75,  // 284: icebath.plugins.agent.v1.AgentService.Redirect:output_type -> icebath.plugins.agent.v1.RedirectResponse
+	77,  // 285: icebath.plugins.agent.v1.AgentService.Resize:output_type -> icebath.plugins.agent.v1.ResizeResponse
+	81,  // 286: icebath.plugins.agent.v1.AgentService.Events:output_type -> icebath.plugins.agent.v1.EventsResponse
+	83,  // 287: icebath.plugins.agent.v1.AgentService.EventStats:output_type -> icebath.plugins.agent.v1.EventStatsResponse
+	88,  // 288: icebath.plugins.agent.v1.AgentService.Controls:output_type -> icebath.plugins.agent.v1.ControlsResponse
+	90,  // 289: icebath.plugins.agent.v1.AgentService.Control:output_type -> icebath.plugins.agent.v1.ControlResponse
+	92,  // 290: icebath.plugins.agent.v1.AgentService.Acknowledge:output_type -> icebath.plugins.agent.v1.AcknowledgeResponse
+	186, // 291: icebath.plugins.agent.v1.AgentService.Roster:output_type -> icebath.plugins.agent.v1.RosterResponse
+	188, // 292: icebath.plugins.agent.v1.AgentService.Command:output_type -> icebath.plugins.agent.v1.CommandResponse
+	190, // 293: icebath.plugins.agent.v1.AgentService.Inject:output_type -> icebath.plugins.agent.v1.InjectResponse
+	196, // 294: icebath.plugins.agent.v1.AgentService.Methods:output_type -> icebath.plugins.agent.v1.MethodsResponse
+	198, // 295: icebath.plugins.agent.v1.AgentService.Call:output_type -> icebath.plugins.agent.v1.CallResponse
+	200, // 296: icebath.plugins.agent.v1.AgentService.Changes:output_type -> icebath.plugins.agent.v1.Change
+	204, // 297: icebath.plugins.agent.v1.AgentService.Todos:output_type -> icebath.plugins.agent.v1.TodosResponse
+	208, // 298: icebath.plugins.agent.v1.AgentService.Battery:output_type -> icebath.plugins.agent.v1.BatteryResponse
+	210, // 299: icebath.plugins.agent.v1.AgentService.ReloadEnv:output_type -> icebath.plugins.agent.v1.ReloadEnvResponse
+	212, // 300: icebath.plugins.agent.v1.AgentService.SetEdits:output_type -> icebath.plugins.agent.v1.SetEditsResponse
+	214, // 301: icebath.plugins.agent.v1.AgentService.Workdir:output_type -> icebath.plugins.agent.v1.WorkdirResponse
+	223, // 302: icebath.plugins.agent.v1.AgentService.Btw:output_type -> icebath.plugins.agent.v1.BtwResponse
+	225, // 303: icebath.plugins.agent.v1.AgentService.Background:output_type -> icebath.plugins.agent.v1.BackgroundResponse
+	223, // [223:304] is the sub-list for method output_type
+	142, // [142:223] is the sub-list for method input_type
+	142, // [142:142] is the sub-list for extension type_name
+	142, // [142:142] is the sub-list for extension extendee
+	0,   // [0:142] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_agent_v1_agent_proto_init() }
@@ -11811,10 +18903,12 @@ func file_icebath_plugins_agent_v1_agent_proto_init() {
 		return
 	}
 	file_icebath_plugins_agent_v1_agent_proto_msgTypes[1].OneofWrappers = []any{}
-	file_icebath_plugins_agent_v1_agent_proto_msgTypes[61].OneofWrappers = []any{}
-	file_icebath_plugins_agent_v1_agent_proto_msgTypes[67].OneofWrappers = []any{}
-	file_icebath_plugins_agent_v1_agent_proto_msgTypes[71].OneofWrappers = []any{}
-	file_icebath_plugins_agent_v1_agent_proto_msgTypes[86].OneofWrappers = []any{
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[69].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[94].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[100].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[104].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[119].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[122].OneofWrappers = []any{
 		(*WatchResponse_Message)(nil),
 		(*WatchResponse_Delta)(nil),
 		(*WatchResponse_Approvals)(nil),
@@ -11834,15 +18928,28 @@ func file_icebath_plugins_agent_v1_agent_proto_init() {
 		(*WatchResponse_SignIn)(nil),
 		(*WatchResponse_Turn)(nil),
 		(*WatchResponse_Failure)(nil),
+		(*WatchResponse_Cursor)(nil),
+		(*WatchResponse_Withdrawn)(nil),
+		(*WatchResponse_Control)(nil),
+		(*WatchResponse_Attached)(nil),
+		(*WatchResponse_ToolRisk)(nil),
+		(*WatchResponse_Mixture)(nil),
+		(*WatchResponse_Todos)(nil),
+		(*WatchResponse_Renewed)(nil),
+		(*WatchResponse_ExtensionEvent)(nil),
+		(*WatchResponse_TurnStarted)(nil),
+		(*WatchResponse_Stopped)(nil),
+		(*WatchResponse_Side)(nil),
 	}
-	file_icebath_plugins_agent_v1_agent_proto_msgTypes[130].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[169].OneofWrappers = []any{}
+	file_icebath_plugins_agent_v1_agent_proto_msgTypes[208].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_agent_v1_agent_proto_rawDesc), len(file_icebath_plugins_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   144,
+			NumEnums:      3,
+			NumMessages:   227,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

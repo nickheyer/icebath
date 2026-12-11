@@ -7,6 +7,8 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// Each Microsoft Graph subscription keeps the secret that proves its notifications genuine.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "msgraph/subscriptions.json"}}})
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Microsoft Graph",

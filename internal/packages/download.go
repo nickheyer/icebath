@@ -136,6 +136,33 @@ type Source struct {
 	Fallbacks []string
 	// Extra HTTP headers sent to the primary URL (for example, authorization headers).
 	Headers map[string]string
+	// Prefixes of plain-HTTP mirrors (a LAN npm registry, a user's artifact mirror) this source may use. Only a pinned source may:
+	// its digest guards the bytes, and plainLimit bounds what a hostile server can send.
+	Plain []string
+}
+
+// plainLimit caps the bytes accepted from a plain-HTTP mirror, since pins record no size.
+const plainLimit = 256 << 20
+
+// plain reports whether u may be fetched over plain HTTP: it lies under one of the source's plain mirrors and the source is pinned.
+func (s Source) plain(u string) bool {
+	if !strings.HasPrefix(u, "http://") || !fullSHA256.MatchString(s.SHA256) {
+		return false
+	}
+	return slices.ContainsFunc(s.Plain, func(prefix string) bool { return strings.HasPrefix(u, prefix) })
+}
+
+// limit returns the byte ceiling for the source's current URL, or 0 for none.
+func (s Source) limit() int64 {
+	if s.plain(s.URL) {
+		return plainLimit
+	}
+	return 0
+}
+
+// refused reports a plain-HTTP mirror that offered more than plainLimit; another source may still serve the file.
+func refused(rawURL, why string) *DownloadError {
+	return &DownloadError{Kind: Unreachable, Message: fmt.Sprintf("Refused the plain-HTTP mirror %s: it %s.", rawURL, why), URL: rawURL, Fallback: true}
 }
 
 // withHeaders merges source headers with per-request headers, letting request headers take precedence.
@@ -195,7 +222,7 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 			return nil, errors.New("Downloads with fallback mirrors require a full lowercase SHA-256 digest.")
 		}
 		for _, u := range append([]string{s.URL}, s.Fallbacks...) {
-			if !strings.HasPrefix(u, "https://") && !loopback(u) {
+			if !strings.HasPrefix(u, "https://") && !loopback(u) && !s.plain(u) {
 				return nil, fmt.Errorf("icebath only downloads from HTTPS URLs (got %s).", u)
 			}
 		}
@@ -228,7 +255,7 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 		} else {
 			s, err = d.trying(ctx, s, func(c Source) error {
 				var err error
-				info, err = d.probe(ctx, c.URL, c.Headers)
+				info, err = d.probeSource(ctx, c)
 				return err
 			}, failures[s.Dest])
 			if err != nil {
@@ -317,7 +344,7 @@ func (d *Download) trying(ctx context.Context, s Source, operation func(Source) 
 		if err := paused(ctx); err != nil {
 			return Source{}, err
 		}
-		candidate := Source{URL: u, Dest: s.Dest, SHA256: s.SHA256, Fallbacks: slices.Clone(urls[i+1:])}
+		candidate := Source{URL: u, Dest: s.Dest, SHA256: s.SHA256, Fallbacks: slices.Clone(urls[i+1:]), Plain: s.Plain}
 		// Primary source headers (such as auth credentials) must never be sent to fallback mirrors.
 		if u == s.URL {
 			candidate.Headers = s.Headers
@@ -404,6 +431,18 @@ func (d *Download) probe(ctx context.Context, rawURL string, headers map[string]
 		return remote{}, err
 	}
 	return remote{}, unreachable(rawURL, err)
+}
+
+// probeSource probes the source's current URL and refuses a plain-HTTP mirror that declares more than plainLimit.
+func (d *Download) probeSource(ctx context.Context, s Source) (remote, error) {
+	info, err := d.probe(ctx, s.URL, s.Headers)
+	if err != nil {
+		return info, err
+	}
+	if limit := s.limit(); limit > 0 && info.total > limit {
+		return info, refused(s.URL, fmt.Sprintf("declares %s, over the %s limit", strs.Size(float64(info.total)), strs.Size(float64(limit))))
+	}
+	return info, nil
 }
 
 // strongETag returns value if it is a strong quoted ETag, or "" otherwise.
@@ -555,7 +594,7 @@ func (d *Download) transfer(ctx context.Context, s Source, conns int, tick func(
 		}
 		return st.Size(), nil
 	}
-	info, err := d.probe(ctx, s.URL, s.Headers)
+	info, err := d.probeSource(ctx, s)
 	if err != nil {
 		return 0, err
 	}
@@ -863,6 +902,9 @@ func (d *Download) single(ctx context.Context, s Source, info remote, tick func(
 			return 0, err
 		}
 		position += int64(len(data))
+		if limit := s.limit(); limit > 0 && position > limit {
+			return 0, refused(s.URL, fmt.Sprintf("sent more than %s", strs.Size(float64(limit))))
+		}
 		covered = []Range{{0, position}}
 		if err := tick(slices.Clone(covered)); err != nil {
 			return 0, err

@@ -254,7 +254,7 @@ func (m reached) dispatching(w http.ResponseWriter, r *http.Request, cfg *config
 // Converts a room.GuestRun into the link.Standing wire payload.
 func standing(run room.GuestRun) link.Standing {
 	out := link.Standing{Run: run.Run, Status: run.Status, Output: run.Output, Error: run.Error, Approvals: run.Approvals, Cause: run.Cause,
-		Halt: run.Halt, Files: []link.Shared{}}
+		Halt: run.Halt, Files: []link.Shared{}, Tools: run.Tools, Omitted: run.Omitted, Tool: run.Tool, Progressed: run.Progressed}
 	for _, file := range run.Files {
 		out.Files = append(out.Files, link.Shared{ID: file.ID, Name: file.Name, Kind: file.Kind, Mime: file.Mime, Size: file.Size,
 			SHA256: file.SHA256})

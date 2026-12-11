@@ -193,6 +193,10 @@ func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (ma
 			if !verdict.Accepted {
 				return nil, "", errors.New(verdict.Message)
 			}
+			// Store the provider's listed ID, keeping a ${VAR} reference as written.
+			if verdict.Model != "" && !strings.Contains(model, "${") {
+				values[agentconfig.Model] = verdict.Model
+			}
 			note = verdict.Message
 		}
 	}

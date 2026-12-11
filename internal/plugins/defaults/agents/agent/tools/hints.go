@@ -55,7 +55,8 @@ type visit struct {
 // Add returns subdirectory instruction hints for folders accessed by a tool call for the first time in the session.
 func (h *Hints) Add(ctx context.Context, def tools.Def, call *tools.Call, _ string) string {
 	env := call.Env
-	if env == nil || env.Config == nil || call.SessionID == "" || strings.TrimSpace(env.Cwd) == "" {
+	// A hosted profile's folders are in its sandbox, so no folder of this machine is looked at for hints.
+	if env == nil || env.Config == nil || call.SessionID == "" || strings.TrimSpace(env.Cwd) == "" || env.Hosted() {
 		return ""
 	}
 	cfg := env.Config

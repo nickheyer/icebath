@@ -14,4 +14,8 @@ const (
 	HomeEnv = config.HomeVariable
 	// WindowEnv is the environment variable identifying the profile on the calling window's remote server.
 	WindowEnv = config.WindowVariable
+	// DescribeTask is the helper model task that writes profile descriptions.
+	DescribeTask = "profile_describer"
+	// Isolated lists only the profile a server started on, for a server dedicated to one profile.
+	Isolated = Key + ".isolated"
 )

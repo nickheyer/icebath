@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -30,15 +32,56 @@ const (
 
 type answers struct {
 	gateway *gateway.Gateway
+	host    *extensions.Extensions
+	// warned limits how often the same key-less injection refusal is logged for one extension.
+	warned *warnings
 }
 
-// Register registers extension host handlers for chat actions and message injection in allowed chats.
+// warnWindow is how long a key-less injection refusal of one kind is logged once per extension, so an extension retrying on a timer
+// does not flood the log.
+const warnWindow = 5 * time.Minute
+
+// warnings remembers when each extension's key-less injection refusal of each kind was last logged.
+type warnings struct {
+	mu   sync.Mutex
+	last map[[2]string]time.Time
+}
+
+// due reports whether a refusal of kind for extension should be logged now, and starts its window when it should.
+func (w *warnings) due(extension, kind string) bool {
+	now := time.Now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for key, at := range w.last {
+		if now.Sub(at) >= warnWindow {
+			delete(w.last, key)
+		}
+	}
+	key := [2]string{extension, kind}
+	if _, seen := w.last[key]; seen {
+		return false
+	}
+	if w.last == nil {
+		w.last = map[[2]string]time.Time{}
+	}
+	w.last[key] = now
+	return true
+}
+
+// hosted registers the chat answers and carries extension cards aimed at a chat place.
+type hosted struct {
+	extensions.Parts
+	answers
+}
+
+// Register registers extension host handlers for chat actions and message injection in allowed chats, and the carrier of extension
+// cards aimed at a chat place.
 func Register(host *extensions.Extensions, gw *gateway.Gateway) {
-	a := answers{gateway: gw}
+	a := answers{gateway: gw, host: host, warned: &warnings{}}
 	allow := []config.Setting{{Key: word, Title: "Chats", About: "Chats where it may act, or an app name for all that app's chats.",
 		Help:    "For example, telegram for all Telegram chats, or slack:C0123ABC for one Slack channel by ID or name.",
 		Default: []string{}, Split: config.SplitCommas, Entry: &config.Entry{Noun: "chat"}}}
-	host.Register(extensions.Parts{Serve: []extensions.Answer{
+	host.Register(hosted{answers: a, Parts: extensions.Parts{Serve: []extensions.Answer{
 		{Request: &protocolv1.PlatformAct{}, Name: "platform_act", Grant: "chats", Noun: "actions in your chats",
 			Trust: "Acts as the bot in allowed chats: posts, edits, deletes, reacts to, and pins messages, starts threads, " +
 				"and reads chat history.",
@@ -46,7 +89,29 @@ func Register(host *extensions.Extensions, gw *gateway.Gateway) {
 		{Request: &protocolv1.InjectMessage{}, Name: "inject_message", Grant: "inject", Noun: "messages injected into your chats",
 			Trust:  "Injects messages into allowed chat sessions as if the last sender wrote them, triggering an agent reply.",
 			Strong: true, Starts: true, Limit: 30 * time.Second, Often: 20, Together: 2, Allow: allow, Lacks: a.lacks, Serve: a.inject},
-	}})
+	}}})
+}
+
+// PostCard admits an extension card aimed at a chat place into the session that chat talks to, as a display-only card of that session.
+// Only a direct chat of the extension's own profile takes cards; icebath posts nothing to the chat app itself, since the extension
+// sends its own native card there (platform_act) and the session records that it did.
+func (a answers) PostCard(ctx context.Context, cfg *config.Config, card extensions.Card) (bool, error) {
+	if card.Place == "" {
+		return false, nil
+	}
+	place, _, err := a.gateway.Can(ctx, cfg.Profile(), card.Place)
+	if err != nil {
+		return true, &extensions.Refusal{Code: "no_conversation", Detail: "The place is not a chat of this profile. " + err.Error()}
+	}
+	session, kind, ok := a.gateway.Conversation(cfg.Profile(), place)
+	switch {
+	case !ok:
+		return true, &extensions.Refusal{Code: "no_conversation", Detail: "The chat has no conversation in this profile to post into yet."}
+	case kind == gateway.Group || kind == gateway.Channel:
+		return true, &extensions.Refusal{Code: "group_not_allowed", Detail: "Cards go to private chats only."}
+	}
+	card.Session, card.Place = session, ""
+	return a.host.CarryCard(ctx, cfg, card)
 }
 
 // allowed reports whether list permits access to place by app, target, chat ID, or chat title.
@@ -144,13 +209,35 @@ func (a answers) act(ctx context.Context, asker extensions.Asker, request proto.
 	return out, nil
 }
 
-// inject inserts a message into an allowed chat session as if the last sender wrote it.
+// sessionPlace opens a place that names a session by its ID instead of a chat.
+const sessionPlace = "session:"
+
+// inject inserts a message into an allowed chat session as if the last sender wrote it. A place that names a session
+// ("session:<id>") goes to that session: through its chat when a chat is linked to it, and into the session itself otherwise.
 func (a answers) inject(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.InjectMessage)
 	if utf8.RuneCountInString(asked.GetText()) > mostText {
 		return nil, fmt.Errorf("Extension chat messages are limited to %d characters.", mostText)
 	}
-	place, _, err := a.chat(ctx, asker, asked.GetPlace())
+	aim := strings.TrimSpace(asked.GetPlace())
+	if aim == "" {
+		return a.keyless(ctx, asker, asked.GetText())
+	}
+	if id, named := strings.CutPrefix(aim, sessionPlace); named {
+		if id = strings.TrimSpace(id); id == "" {
+			return nil, errors.New("The place names no session. Write the session's ID after session:, or name a chat.")
+		}
+		// A session of another profile is refused before anything about it is looked up.
+		if err := asker.Owned(ctx, id); err != nil {
+			return nil, wire.Denied("Session %s is not a session of this profile.", id)
+		}
+		place, chat, session, err := a.gateway.Keyless(asker.Config, id)
+		if err != nil {
+			return nil, err
+		}
+		return a.landed(ctx, asker, place, chat, session, asked.GetText())
+	}
+	place, _, err := a.chat(ctx, asker, aim)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +246,50 @@ func (a answers) inject(ctx context.Context, asker extensions.Asker, request pro
 		return nil, err
 	}
 	return placeOf(injected), nil
+}
+
+// keyless injects a message that names no place: into the session the extension's current call serves, else the one local session a
+// client is watching in the extension's profile. A session linked to a chat goes through that chat under the same allow list as a
+// named place. Nothing is injected when no single session qualifies, and that refusal is logged once per window for the extension.
+func (a answers) keyless(ctx context.Context, asker extensions.Asker, text string) (proto.Message, error) {
+	place, chat, session, err := a.gateway.Keyless(asker.Config, asker.Session())
+	if refused, ok := errors.AsType[*gateway.KeylessRefusal](err); ok {
+		name := asker.Extension.Name
+		if a.warned.due(name, refused.Kind) {
+			log.Warn().Str("extension", name).Str("why", refused.Kind).Msg("Refused an extension message that named no place: " + refused.Detail)
+		} else {
+			log.Debug().Str("extension", name).Str("why", refused.Kind).Msg("Refused another extension message that named no place")
+		}
+		return nil, wire.Denied("%s", refused.Detail)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return a.landed(ctx, asker, place, chat, session, text)
+}
+
+// landed injects text where a session resolved to: the chat linked to it, under the extension's chat allow list like a named
+// place, or the session itself when no chat is linked to it and it is a session of the extension's profile.
+func (a answers) landed(ctx context.Context, asker extensions.Asker, place gateway.Place, chat bool, session, text string) (proto.Message, error) {
+	cfg := asker.Config
+	if chat {
+		if !allowed(asker.Allowed(word), place) {
+			return nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it under Allowed in extension settings via /extensions.",
+				asker.Title(), placeName(place), place.AppTitle)
+		}
+		injected, err := a.gateway.Inject(ctx, cfg.Profile(), place.Target, text, "extension "+asker.Extension.Name)
+		if err != nil {
+			return nil, err
+		}
+		return placeOf(injected), nil
+	}
+	if err := asker.Owned(ctx, session); err != nil {
+		return nil, wire.Denied("Session %s is not a session of this profile.", session)
+	}
+	if err := a.gateway.InjectLocal(ctx, cfg, session, text, "extension "+asker.Extension.Name); err != nil {
+		return nil, err
+	}
+	return &protocolv1.PlatformPlace{Place: sessionPlace + session}, nil
 }
 
 // placeOf converts a gateway.Place to its protobuf representation.

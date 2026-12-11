@@ -2,10 +2,13 @@ package slash
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -27,10 +30,67 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "voice", Usage: "[on|off|tts|status|join|leave]", Help: "Manage voice replies or room membership in a chat app",
 			Run: c.voice},
 		{Name: "sethome", Help: "Set the current chat as the home chat for this app", Run: c.sethome},
-		{Name: "verbose", Help: "Cycle tool progress verbosity in a chat app", Run: c.verbose},
+		{Name: "verbose", Help: "Cycle tool progress verbosity in a chat app", Run: c.verbose, Gate: gatewayconfig.ProgressCommand},
 		{Name: "footer", Usage: "[on|off|status]", Help: "Toggle model and context usage footers on replies in a chat app",
 			Run: c.footer},
+		{Name: "mute", Usage: "[30m|2h|1d|off|status]",
+			Help: "Mute or unmute this chat: messages are ignored without a reply while slash commands still work", Run: c.mute},
+		{Name: "platforms", Aliases: []string{"platform"}, Usage: "[list | pause <app> | resume <app>]",
+			Help: "List chat app connections, or pause or resume reconnecting a failed one", Run: c.platforms, Values: c.apps},
+		{Name: "restart", Usage: "[now|cancel]", Help: "Restart the icebath server once work in progress finishes, at once with now, or " +
+			"cancel a waiting restart", Run: c.restart},
+		{Name: "branch", Aliases: []string{"fork"}, Usage: "[here] [title]", Steers: true,
+			Help: "Copy this session into a branch, in a new thread where the chat app allows, or here with here", Run: c.branch},
+		{Name: "save", Usage: "<format> [filename] [redact]", Help: "Export this session as a file and post it in this chat",
+			Run: c.save, Values: c.formats},
+		{Name: "login", Usage: "[provider|cancel]", Help: "Sign in to a provider with a link and a code from a direct chat",
+			Run: c.login},
 	}
+}
+
+// branch posts its replies itself in a chat, because the chat may switch sessions.
+func (c commands) branch(ctx context.Context, call *slash.Call) (string, error) {
+	return c.gateway.Branch(ctx, call.Config, call.SessionID, call.Argument)
+}
+
+func (c commands) save(ctx context.Context, call *slash.Call) (string, error) {
+	return c.gateway.Save(ctx, call.Config, call.SessionID, call.Argument)
+}
+
+// formats returns completion choices for the /save format.
+func (c commands) formats(_ context.Context, ask slash.Ask) []slash.Value {
+	if !strings.EqualFold(ask.Hole, "format") {
+		return nil
+	}
+	return []slash.Value{{Text: "json", About: "The full session as JSON lines"}, {Text: "md", About: "A readable Markdown transcript"},
+		{Text: "qmd", About: "Markdown with Quarto front matter"}, {Text: "html", About: "A standalone page to share"}}
+}
+
+func (c commands) mute(ctx context.Context, call *slash.Call) (string, error) {
+	return c.gateway.MuteChat(ctx, call.Config, call.SessionID, call.Argument)
+}
+
+// platforms lists connections, or pauses or resumes reconnecting the named app.
+func (c commands) platforms(ctx context.Context, call *slash.Call) (string, error) {
+	fields := strings.Fields(strings.ToLower(call.Argument))
+	verb := "list"
+	if len(fields) > 0 {
+		verb = fields[0]
+	}
+	switch {
+	case verb == "list" && len(fields) <= 1:
+		// A webhook address may hold a secret path token, so a chat sender is never shown one.
+		return c.gateway.PlatformsSaid(call.Config, access.Local(call.Platform)), nil
+	case (verb == "pause" || verb == "resume") && len(fields) == 2:
+		return c.gateway.PauseApp(call.Config.Profile(), fields[1], slash.By(ctx), verb == "pause")
+	case verb == "pause" || verb == "resume":
+		return "", fmt.Errorf("Name the chat app to %s, such as /platforms %s telegram.", verb, verb)
+	}
+	return "", errors.New("Send /platforms to list chat apps, or /platforms pause <app> or /platforms resume <app>.")
+}
+
+func (c commands) restart(ctx context.Context, call *slash.Call) (string, error) {
+	return c.gateway.RestartWith(ctx, call.Config, call.SessionID, call.Argument)
 }
 
 func (c commands) handoff(ctx context.Context, call *slash.Call) (string, error) {
@@ -91,4 +151,8 @@ func (c commands) verbose(ctx context.Context, call *slash.Call) (string, error)
 
 func (c commands) footer(ctx context.Context, call *slash.Call) (string, error) {
 	return c.gateway.Footer(ctx, call.Config, call.SessionID, call.Argument)
+}
+
+func (c commands) login(ctx context.Context, call *slash.Call) (string, error) {
+	return c.gateway.Login(ctx, call.Config, call.SessionID, call.Argument)
 }

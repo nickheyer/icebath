@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -36,7 +38,10 @@ const (
 	tidyLate    = "⚠ Compacting this chat timed out: all messages remain unchanged."
 	tidyFailed  = "⚠ Compacting this chat failed: all messages remain unchanged."
 	tidyDo      = " Run /compress to retry, or /new to start a new session."
-	tidyAgain   = " If this persists, run /doctor."
+	// tidyHelper tells a chat that its summary model failed and the summary was made another way.
+	tidyHelper = "ℹ️ The model set for summaries (%s) failed%s, so this chat was summarized another way. Nothing was lost. " +
+		"Check the summary model in /settings."
+	tidyAgain = " If this persists, run /doctor."
 )
 
 // Tidier provides session length metrics and background compaction before a reply.
@@ -64,7 +69,12 @@ type Length struct {
 type Limits struct {
 	Idle, Ceiling time.Duration
 	Tokens        int
+	// Window is the model's context window the session was measured against, zero when unknown.
+	Window int
 }
+
+// tidyCrowded is the share of the context window a session may still fill after a summary before the log says it stays near the limit.
+const tidyCrowded = 0.95
 
 // Tidied reports the outcome of a session compaction run.
 type Tidied struct {
@@ -79,6 +89,9 @@ type Tidied struct {
 	Stalled, Overran bool
 	// True if compaction was interrupted by icebath shutdown (not a summary failure).
 	Cut bool
+	// Helper names the configured summary model that failed when the summary was then made another way, with HelperWhy saying how it
+	// failed. The chat is told, since only its owner can fix that setting.
+	Helper, HelperWhy string
 }
 
 // long reports whether a session meets the message count or context window threshold for compaction.
@@ -204,6 +217,7 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 		return
 	}
 	limits := tidyLimits(cfg, length.Tokens)
+	limits.Window = length.Window
 	link.Log().Info().Str("session", session).Int("messages", length.Messages).Int("tokens", length.Tokens).Int("window", length.Window).
 		Msg("Starting pre-reply chat compaction")
 	// Detach cancellation so compaction completes in the background if the turn proceeds.
@@ -230,6 +244,15 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 			}
 		})
 	case <-ctx.Done():
+		// The chat app went away while the summary ran. The summary goes on, and what became of it is still recorded, so a
+		// failure spaces the next try instead of holding the next message behind the same failure.
+		g.background(func() {
+			select {
+			case tidied := <-done:
+				g.shortened(context.WithoutCancel(ctx), link, r, session, tidied, limits)
+			case <-g.ctx.Done():
+			}
+		})
 	}
 }
 
@@ -255,6 +278,10 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 		if err := store.Coordination().ResetHygiene(context.WithoutCancel(ctx), key); err != nil {
 			log.Warn().Err(err).Msg("Failed to reset compaction failure streak")
 		}
+		// A summary that still leaves the session near the context window lets the next reply overflow it.
+		if limits.Window > 0 && float64(tidied.Remaining) >= float64(limits.Window)*tidyCrowded {
+			log.Warn().Int("window", limits.Window).Msg("The chat stays near the context window after its summary")
+		}
 	case tidyFailure:
 		streak, err := store.Coordination().IncrementHygiene(context.WithoutCancel(ctx), key)
 		if err != nil {
@@ -271,6 +298,14 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 	if told != "" {
 		g.warned(ctx, link, r, told, false)
 	}
+	// A summary that only worked because another model stood in is reported, or the broken setting stays unnoticed.
+	if helper := strings.TrimSpace(tidied.Helper); told == "" && tidied.Stored && helper != "" {
+		why := ""
+		if said := strings.TrimSpace(strs.Line(tidied.HelperWhy)); said != "" {
+			why = " (" + strings.TrimSuffix(said, ".") + ")"
+		}
+		g.warned(ctx, link, r, fmt.Sprintf(tidyHelper, helper, why), false)
+	}
 }
 
 // heldOff records a compaction cooldown in the session store.
@@ -284,6 +319,13 @@ func heldOff(ctx context.Context, store sessions.Store, session string, wait tim
 // warned posts a compaction warning to the chat unless quiet warnings are enabled.
 func (g *Gateway) warned(ctx context.Context, link *Link, r *route, text string, fades bool) {
 	if link.shows(gatewayconfig.LeafQuietWarnings, false) {
+		return
+	}
+	// A bot the chat answers would take the warning for a message to answer, so it is told nothing icebath says by itself.
+	r.mu.Lock()
+	bot := r.User.Bot
+	r.mu.Unlock()
+	if bot {
 		return
 	}
 	if fades {

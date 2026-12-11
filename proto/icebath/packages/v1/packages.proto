@@ -29,6 +29,12 @@ service PackageService {
   rpc History(HistoryRequest) returns (HistoryResponse);
   // Returns the full log output for a failed step in a profile run.
   rpc Log(LogRequest) returns (LogResponse);
+  // Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache.
+  rpc Verify(VerifyRequest) returns (VerifyResponse);
+  // Prepares or reuses a named isolated Python environment for the profile and returns its interpreter in the final event.
+  rpc Environment(EnvironmentRequest) returns (stream Event);
+  // Reports where a command resolves, listing every place checked in order.
+  rpc Resolve(ResolveRequest) returns (ResolveResponse);
 }
 
 // Output formatting options for streaming job events.
@@ -72,6 +78,8 @@ message Done {
   bool ok = 1;
   // Error message if the failure was not already emitted as a log line.
   string error = 2;
+  // Value the operation produced, such as the interpreter path of a prepared Python environment.
+  string result = 3;
 }
 
 message ListRequest {
@@ -126,6 +134,8 @@ message Program {
   bool shared = 16;
   // True if this Python set was resolved to newer packages than the build-pinned versions.
   bool updated = 17;
+  // True if the system package that installed icebath supplies this program, so the managed store does not install it.
+  bool provided = 18;
 }
 
 message ListResponse {
@@ -138,6 +148,12 @@ message InstallRequest {
   Terminal terminal = 2;
   // Program and Python set names to install; installs required and non-removed defaults if empty.
   repeated string names = 3;
+  // Optional default programs to leave out of this and later default installs for the profile; installing one by name opts back in.
+  repeated string without = 4;
+  // Target to stage the named programs for instead of this machine, such as linux-arm64-bionic; files are staged but not recorded as installed.
+  string target = 5;
+  // True to trust each installed program's recorded digest instead of re-hashing its files.
+  bool trust = 6;
 }
 
 message RemoveRequest {
@@ -180,6 +196,8 @@ message UpdatesResponse {
   repeated string environments = 3;
   // Directories containing feature Node packages that would be updated.
   repeated string node = 4;
+  // Node packages whose newer versions are held back by the minimum release age, as name@version.
+  repeated string held = 5;
 }
 
 message UpdateRequest {
@@ -265,4 +283,118 @@ message LogRequest {
 
 message LogResponse {
   string text = 1;
+}
+
+message VerifyRequest {
+  string profile = 1;
+  // True to delete corrupt entries from the shared uv cache so they are fetched again.
+  bool repair = 2;
+}
+
+// Outcome of verifying one program against the lockfile and its recorded digest.
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  // Installed at the pinned version, verified, and its files match the recorded digest.
+  VERDICT_OK = 1;
+  // Not installed.
+  VERDICT_ABSENT = 2;
+  // Installed at a version or build that differs from the pin.
+  VERDICT_OUTDATED = 3;
+  // Installed but failed verification.
+  VERDICT_BROKEN = 4;
+  // Installed files no longer match the digest recorded at install time.
+  VERDICT_TAMPERED = 5;
+  // Installed files could not be read.
+  VERDICT_UNREADABLE = 6;
+  // No build exists for this machine.
+  VERDICT_UNSUPPORTED = 7;
+  // Supplied by the system package that installed icebath rather than the managed store.
+  VERDICT_PROVIDED = 8;
+  // Staged files verified, but this machine cannot run them.
+  VERDICT_STAGED = 9;
+}
+
+// Verification result for one program.
+message Verified {
+  string name = 1;
+  Verdict verdict = 2;
+  // Installed version, if any.
+  string version = 3;
+  // Explanation of the verdict, such as the verification failure.
+  string detail = 4;
+  // True if the program is optional or internal, so a problem with it does not fail the check.
+  bool optional = 5;
+}
+
+message VerifyResponse {
+  repeated Verified programs = 1;
+  // Shared uv cache directory that was checked.
+  string cache = 2;
+  // Packages with corrupt uv cache entries remaining after the check.
+  repeated string corrupt = 3;
+  // Packages whose corrupt uv cache entries were removed.
+  repeated string repaired = 4;
+  // Error from checking or repairing the uv cache, if any.
+  string cache_error = 5;
+  // True if no required program and no cache entry has a problem.
+  bool ok = 6;
+}
+
+message EnvironmentRequest {
+  string profile = 1;
+  Terminal terminal = 2;
+  // Environment name made of letters, digits, dots, dashes, and underscores.
+  string name = 3;
+  // Python sets whose requirements the environment installs.
+  repeated string sets = 4;
+  // Additional PEP 508 requirements.
+  repeated string requirements = 5;
+  // Directory of a Python project whose locked dependencies (pyproject.toml and uv.lock) the environment installs, without the project
+  // itself; sets and requirements must be empty when it is given.
+  string project = 6;
+  // Optional dependency extras of the locked project to install as well; only with project.
+  repeated string extras = 7;
+  // Dependency groups of the locked project to install as well, such as a test group; only with project.
+  repeated string groups = 8;
+}
+
+// How a command was found.
+enum Found {
+  FOUND_UNSPECIFIED = 0;
+  // Given as an absolute path to an executable file.
+  FOUND_EXPLICIT = 1;
+  // Found on the profile PATH.
+  FOUND_PATH = 2;
+  // Found in the managed program store.
+  FOUND_STORE = 3;
+  // Found in a directory where tools install outside PATH.
+  FOUND_KNOWN_DIR = 4;
+  // Not found anywhere.
+  FOUND_MISSING = 5;
+}
+
+// One place checked for a command, in lookup order.
+message Candidate {
+  // Executable path, or the path or name that was checked when absent.
+  string value = 1;
+  // Where it was checked: explicit, PATH, store, or known_dir:<directory>.
+  string source = 2;
+  bool present = 3;
+  // Reason a present file is not used, such as an app execution alias without its package.
+  string excluded = 4;
+}
+
+message ResolveRequest {
+  string profile = 1;
+  // Command name or absolute path to resolve.
+  string command = 2;
+  // Managed program providing the command; defaults to the program whose binary has the command's name.
+  string program = 3;
+}
+
+message ResolveResponse {
+  Found found = 1;
+  // Path of the first usable candidate, or empty when missing.
+  string path = 2;
+  repeated Candidate candidates = 3;
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -218,6 +219,9 @@ var dangerousRules = []rule{
 	{pattern: cmdPos + `dd\b[^;|&\n]*\bof=["']?` + storeRoot, description: "overwrite icebath session/credential store"},
 	{pattern: cmdPos + `tee\b[^;|&\n]*\s["']?` + storeRoot, description: "overwrite icebath session/credential store"},
 	{pattern: `>[>|]?\s*["']?` + storeRoot, description: "overwrite icebath session/credential store"},
+	// Overridden per Reader with the credential locations it was given.
+	{description: credentialDelete, match: credentialMatch(credentialDeleting(config.Secrets{}))},
+	{description: credentialOverwrite, match: credentialMatch(credentialOverwriting(config.Secrets{}))},
 	// Match sqlite3 write statements, .restore, and heredocs targeting a protected store.
 	{pattern: cmdPos + `sqlite3\b(?=[^\n]*` + storeFile + `)(?=[^\n]*(?:\b(?:delete\s+from|drop\s+\w+|update\s+(?:or\s+\w+\s+)?\S+\s+(?:as\s+\S+\s+)?set` +
 		`|insert\s+(?:or\s+\w+\s+)?into|replace\s+into|alter\s+table|vacuum(?!\s+(?:\w+\s+)?into))\b|\.restore\b|(?<!<)<<(?!<)))`,
@@ -288,6 +292,9 @@ var (
 	dangerous        = compile(dangerousRules)
 	// Index of the policy rule row replaced per Reader instance.
 	policyRow = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == policySetting })
+	// Indexes of the credential rule rows replaced per Reader instance.
+	deleteRow    = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == credentialDelete })
+	overwriteRow = slices.IndexFunc(dangerousRules, func(r rule) bool { return r.description == credentialOverwrite })
 	// Variation selectors outside valid emoji or keycap sequences.
 	hiddenSelectors = regexp2.MustCompile(dialect(`(?<![`+emojiBases+`])(?!(?<=[0-9#*])\ufe0f\u20e3)[\ufe00-\ufe0f\U000e0100-\U000e01ef]`),
 		regexp2.None)

@@ -5,12 +5,15 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
 	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/files"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -58,6 +61,9 @@ func (v *Verbs) List(ctx context.Context, from From, disbanded bool, limit, offs
 			return nil, false, err
 		}
 		for _, copied := range replicas {
+			if !server.Reaches(ctx, copied.Profile) {
+				continue
+			}
 			if !paged(func() { copies = append(copies, copied) }) {
 				break
 			}
@@ -166,6 +172,14 @@ func (v *Verbs) State(ctx context.Context, from From, id string, disbanded bool)
 	for _, kept := range links {
 		state.Links[kept.Member] = kept
 	}
+	if state.Here {
+		state.Activity = v.runtime.Activity(found.ID)
+	}
+	if found.Live() {
+		if state.Settings, err = v.store.Settings(ctx, found.ID); err != nil {
+			return State{}, err
+		}
+	}
 	return state, nil
 }
 
@@ -199,7 +213,7 @@ func (v *Verbs) Log(ctx context.Context, from From, id string, after int64, limi
 // Create provisions a new locally hosted room owned by the caller, reserving any remote peer seats first.
 // Re-creating an existing owned room with the same ID returns it with fresh=false; seat or ownership failures release reserved seats.
 func (v *Verbs) Create(ctx context.Context, from From, spec room.Spec) (room.Room, bool, error) {
-	eligible, err := v.eligible()
+	eligible, err := v.eligible(ctx)
 	if err != nil {
 		return room.Room{}, false, err
 	}
@@ -272,8 +286,9 @@ func (v *Verbs) Rename(ctx context.Context, from From, id, name, event string) (
 // disbandTries is the retry limit when held grants race with Disband.
 const disbandTries = 3
 
-// Disband permanently stops room work, queues remote seat revocations, disbands the room, and ends local member sessions.
-// Refuses live rooms with remote obligations unless the rooms service is running; for replicas, queues disband for the host.
+// Disband permanently stops room work, waits for the stopped replies to end, queues remote seat revocations, disbands the room, and
+// ends local member sessions. Refuses live rooms with remote obligations unless the rooms service is running, and rooms whose replies
+// are still stopping when the wait ends; for replicas, queues disband for the host.
 func (v *Verbs) Disband(ctx context.Context, from From, id string) (room.Tombstone, int, error) {
 	if copied, ok, err := v.copyOf(ctx, id, true); err != nil {
 		return room.Tombstone{}, 0, err
@@ -309,7 +324,10 @@ func (v *Verbs) Disband(ctx context.Context, from From, id string) (room.Tombsto
 				return room.Tombstone{}, 0, refuse(room.ErrTransition, "The rooms service is not running, so remote member seats cannot be revoked. Start the rooms service and try again.")
 			}
 		}
-		if _, stopped, _, err = v.runtime.Halt(ctx, found.Binding(), "disband:"+found.ID); err != nil {
+		if _, stopped, _, err = v.runtime.HaltAll(ctx, found.Binding(), "disband:"+found.ID); err != nil {
+			return room.Tombstone{}, 0, err
+		}
+		if err := v.drained(ctx, found); err != nil {
 			return room.Tombstone{}, 0, err
 		}
 	} else if err := v.admits(ctx, found); err != nil {
@@ -328,8 +346,57 @@ func (v *Verbs) Disband(ctx context.Context, from From, id string) (room.Tombsto
 	for _, seat := range seats {
 		v.end(ctx, found, seat)
 	}
+	// Every reply has ended, so no member reads the files staged for the room any more.
+	if err := files.Drop(v.config, found.ID); err != nil {
+		log.Warn().Str("room", found.ID).Err(err).Msg("Failed to remove reply files staged for a disbanded room")
+	}
 	v.pump.Wake()
 	return left, stopped, nil
+}
+
+// disbandWait bounds how long Disband waits for the replies it stopped to end before it refuses and leaves the room in place.
+const disbandWait = 10 * time.Second
+
+// drained waits until no reply of the room runs, stops, or has an unknown outcome, so a disbanded room leaves no member run behind and
+// its member sessions end after their last reply. It wakes on every change to the rooms database, including those other icebath
+// processes write, and refuses when replies are still stopping once disbandWait passes.
+func (v *Verbs) drained(ctx context.Context, found room.Room) error {
+	timer := time.NewTimer(disbandWait)
+	defer timer.Stop()
+	v.runtime.Wake()
+	for {
+		changes := v.store.Changes()
+		left, err := v.store.Tasks(ctx, found.ID, room.Running, room.Stopping, room.Indeterminate)
+		if err != nil {
+			return err
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changes:
+		case <-timer.C:
+			names := make([]string, 0, len(left))
+			for _, task := range left {
+				member, seated := found.Member(task.Work.Member)
+				switch {
+				case seated && member.Handle != "":
+					names = append(names, "@"+member.Handle)
+				default:
+					names = append(names, task.Work.Member)
+				}
+			}
+			stopping := strs.And(slices.Compact(slices.Sorted(slices.Values(names))))
+			if !v.runtime.Looking() {
+				return refuse(room.ErrTransition, "Replies from %s in %s are still stopping, and the rooms service is not running in this "+
+					"icebath to finish them. Start the rooms service, then disband the room again.", stopping, found.Name)
+			}
+			return refuse(room.ErrTransition, "Replies from %s in %s are still stopping. Disband the room again once Stop completes.",
+				stopping, found.Name)
+		}
+	}
 }
 
 // dissolve revokes held grants, retires remote links with owed revocations, and disbands the room, retrying up to disbandTries on ErrHeldGrants.
@@ -370,8 +437,9 @@ func (v *Verbs) end(ctx context.Context, found room.Room, seat room.Seat) {
 	}
 }
 
-// eligible returns a validator ensuring local profiles exist and are permitted by the allowed-profiles setting.
-func (v *Verbs) eligible() (func(name string) error, error) {
+// eligible returns a validator ensuring local profiles exist, are permitted by the allowed-profiles setting, and are reached by the
+// request's connection, so a ticket for one profile never seats another profile's agent.
+func (v *Verbs) eligible(ctx context.Context) (func(name string) error, error) {
 	names, err := v.profiles()
 	if err != nil {
 		return nil, err
@@ -383,6 +451,8 @@ func (v *Verbs) eligible() (func(name string) error, error) {
 			return refuse(room.ErrInvalid, "Profile %s does not exist. Check /profiles.", name)
 		case len(allowed) > 0 && !slices.Contains(allowed, name):
 			return refuse(room.ErrInvalid, "Profile %s cannot be added to a room. Allowed profiles in /settings rooms: %s.", name, strs.And(allowed))
+		case !server.Reaches(ctx, name):
+			return refuse(room.ErrInvalid, "This connection cannot act for profile %s, so it cannot seat it in a room.", name)
 		}
 		return nil
 	}, nil
@@ -436,18 +506,17 @@ func (v *Verbs) copySettings(ctx context.Context, copied room.Replica) (room.Set
 // Configure updates a locally hosted room's purpose, notes, and routing settings idempotently under event.
 func (v *Verbs) Configure(ctx context.Context, from From, id, event, purpose, notes string, routing, lead *string) (room.Settings,
 	room.Event, bool, error) {
+	if event = strings.TrimSpace(event); event == "" {
+		event = "settings:" + strs.Random(16)
+	}
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Settings{}, room.Event{}, false, err
 	} else if ok {
-		return room.Settings{}, room.Event{}, false, refuse(room.ErrAuthority, "%s is hosted by %s and its settings must be changed there.",
-			copied.Room.Name, copied.Label)
+		return v.configureCopy(ctx, copied, event, purpose, notes, routing, lead)
 	}
 	found, err := v.own(ctx, id, false)
 	if err != nil {
 		return room.Settings{}, room.Event{}, false, err
-	}
-	if event = strings.TrimSpace(event); event == "" {
-		event = "settings:" + strs.Random(16)
 	}
 	seated := make([]string, len(found.Members))
 	for i, member := range found.Members {
@@ -463,17 +532,51 @@ func (v *Verbs) Configure(ctx context.Context, from From, id, event, purpose, no
 	return saved, written, replayed, nil
 }
 
+// configureCopy queues a settings change for the icebath hosting a replica and returns the settings it asks for. The host applies it
+// with the routing and lead it holds when the change arrives wherever routing or lead is nil.
+func (v *Verbs) configureCopy(ctx context.Context, copied room.Replica, event, purpose, notes string, routing, lead *string) (room.Settings,
+	room.Event, bool, error) {
+	asked, err := v.copySettings(ctx, copied)
+	if err != nil {
+		return room.Settings{}, room.Event{}, false, err
+	}
+	asked.Purpose, asked.Notes = purpose, notes
+	if routing != nil {
+		asked.Routing = strings.ToLower(strings.TrimSpace(*routing))
+	}
+	if lead != nil {
+		asked.Lead = strings.TrimSpace(*lead)
+	}
+	switch {
+	case asked.Routing != room.RoutingEveryone && asked.Routing != room.RoutingLead && asked.Routing != room.RoutingAuto:
+		return room.Settings{}, room.Event{}, false, refuse(room.ErrInvalid, "Routing mode must be everyone, lead, or auto.")
+	case asked.Routing == room.RoutingLead && !slices.ContainsFunc(copied.Room.Members, func(member room.Member) bool {
+		return member.ID == asked.Lead
+	}):
+		return room.Settings{}, room.Event{}, false, refuse(room.ErrInvalid, "Lead must be an active member of this room.")
+	case asked.Routing != room.RoutingLead:
+		asked.Lead = ""
+	}
+	if _, err := v.queue(ctx, copied, room.OpConfigure, queuedChange{Event: event, Purpose: purpose, Notes: notes, Routing: routing,
+		Lead: lead}); err != nil {
+		return room.Settings{}, room.Event{}, false, err
+	}
+	return asked, room.Event{Room: copied.Room.ID, ID: event, Payload: asked}, false, nil
+}
+
 // EditMembers replaces a live room's roster against revision while the room is idle; local additions must pass profile eligibility.
 func (v *Verbs) EditMembers(ctx context.Context, from From, id, event string, revision int64, members []room.Member) (room.Room, bool,
 	error) {
+	if event = strings.TrimSpace(event); event == "" {
+		event = strs.Random(16)
+	}
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Room{}, false, err
 	} else if ok {
-		return room.Room{}, false, refuse(room.ErrAuthority, "%s is hosted by %s and its members must be changed there.", copied.Room.Name,
-			copied.Label)
-	}
-	if event = strings.TrimSpace(event); event == "" {
-		event = strs.Random(16)
+		if _, err := v.queue(ctx, copied, room.OpMembers, queuedChange{Event: event, Revision: revision, Members: members}); err != nil {
+			return room.Room{}, false, err
+		}
+		return copied.Room, false, nil
 	}
 	// Prefix event IDs so membership updates cannot collide with other room mutations.
 	event = "members:" + event
@@ -497,7 +600,7 @@ func (v *Verbs) EditMembers(ctx context.Context, from From, id, event string, re
 		if said, ok := earlier.Payload.(room.Membership); again && ok {
 			recorded = said.Members
 		}
-		roster, err := v.roster(found, recorded, members)
+		roster, err := v.roster(ctx, found, recorded, members)
 		if err != nil {
 			return err
 		}
@@ -521,8 +624,8 @@ func (v *Verbs) EditMembers(ctx context.Context, from From, id, event string, re
 }
 
 // roster validates and normalizes a proposed member list, preserving existing profiles and remote peer details for current members.
-func (v *Verbs) roster(found room.Room, recorded, members []room.Member) ([]room.Member, error) {
-	eligible, err := v.eligible()
+func (v *Verbs) roster(ctx context.Context, found room.Room, recorded, members []room.Member) ([]room.Member, error) {
+	eligible, err := v.eligible(ctx)
 	if err != nil {
 		return nil, err
 	}

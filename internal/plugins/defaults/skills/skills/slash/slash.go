@@ -11,8 +11,11 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -21,11 +24,15 @@ type commands struct {
 	skills *skills.Registry
 	// Commands registered before skills; their names cannot be overridden by skill commands.
 	earlier *slash.Registry
+	// Skills hub for registries, installs, updates, and taps
+	hub *hub.Hub
+	// Prompt registry used to rebuild a session's system prompt when a skills change should apply at once
+	prompts *prompt.Registry
 }
 
 // Register installs built-in skill slash commands while protecting pre-existing command names.
-func Register(registry *slash.Registry, skillset *skills.Registry) skills.TakenIn {
-	c := &commands{skills: skillset, earlier: registry.Snapshot()}
+func Register(registry *slash.Registry, skillset *skills.Registry, skillsHub *hub.Hub, prompts *prompt.Registry) skills.TakenIn {
+	c := &commands{skills: skillset, earlier: registry.Snapshot(), hub: skillsHub, prompts: prompts}
 	registry.Register(c)
 	return c.taken
 }
@@ -53,7 +60,7 @@ func (c *commands) own() []slash.Command {
 		{Name: "reload-skills", Aliases: []string{"reload_skills"}, Help: "Reload skills directories", Run: c.reload},
 		{Name: "bundles", Help: "List skill bundles", Run: c.bundles},
 		{Name: "learn", Usage: "<what to learn from>", Help: "Create a skill from a folder, URL, or session", Run: c.learn},
-		{Name: "skills", Usage: waitingUsage, Help: "Review pending skill changes", Run: c.waiting},
+		{Name: "skills", Usage: skillsUsage, Help: "Browse, install, and manage skills, and review pending skill changes", Run: c.waiting},
 	}
 }
 
@@ -61,6 +68,10 @@ func (c *commands) own() []slash.Command {
 // for the profile and its trusted project directories.
 func (c *commands) Commands(cfg *config.Config) []slash.Command {
 	out := c.own()
+	// A hosted agent cannot load this computer's skills, so skill and bundle commands are not offered to it.
+	if _, hosted := terminal.Hosted(cfg); hosted {
+		return out
+	}
 	taken := c.taken(cfg)
 	profile := c.skills.Scope(cfg, "")
 	table := slashTable(profile, taken)
@@ -147,6 +158,8 @@ func (c *commands) invoke(ctx context.Context, key string, call *slash.Call) (st
 		return "", err
 	}
 	line := strings.TrimSpace("/" + key + " " + call.Argument)
+	// Ask the profile's listening clients for secrets the invoked skills are missing before their content is sent.
+	scope.Ask = c.skills.AskListening(scope.Config, call.SessionID)
 	taken := c.taken(scope.Config)
 	invocation, ok, err := scope.Invoke(ctx, line, taken)
 	if err != nil {

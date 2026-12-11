@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -97,6 +98,7 @@ func (c *Codex) Orphans(ctx context.Context, cfg *config.Config) (map[string]Bou
 
 // tidy deletes orphaned Codex threads from the Codex directory when any are found.
 func (c *Codex) tidy(ctx context.Context, cfg *config.Config) {
+	defer transport.Recovered("removing orphaned Codex threads")
 	orphans, err := c.Orphans(ctx, cfg)
 	if err != nil || len(orphans) == 0 {
 		return

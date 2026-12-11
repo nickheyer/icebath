@@ -146,21 +146,28 @@ func outputRefusal(message string) bool {
 	return stated || models.OutputCapError(message)
 }
 
-// tierWindow is the default context limit when a long-context tier requires extra usage.
-const tierWindow = 200_000
+// tierLimit returns the window a long-context tier refusal limits the session to, from what the provider states: the request size its
+// pricing bills at a higher rate, else the size of the last request it accepted on the route, else half of the request it refused. Each
+// further refusal reads a smaller request, so the limit keeps falling until a request fits. It returns 0 when nothing is known.
+func (a *Agent) tierLimit(ctx context.Context, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int) int {
+	if price := a.facts(ctx, settings, env.Route).Price; price != nil {
+		if threshold := price.At(time.Now()).Threshold; threshold > 0 {
+			return threshold
+		}
+	}
+	if accepted := engine.Status().LastPrompt; accepted > 0 && (tokens <= 0 || accepted < tokens) {
+		return accepted
+	}
+	return max(tokens/2, 0)
+}
 
 // recoverTier caps the session window to the account's long-context tier limit and compresses history.
 func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, failure error,
 	request []*sessionsv1.Message, tokens int) (recovery, string, error) {
-	limit := tierWindow
-	if price := a.facts(ctx, settings, env.Route).Price; price != nil {
-		if threshold := price.At(time.Now()).Threshold; threshold > 0 {
-			limit = threshold
-		}
-	}
+	limit := a.tierLimit(ctx, settings, env, engine, tokens)
 	// Bound unknown windows to the tier limit as well.
 	old := env.Window
-	capped := old <= 0 || old > limit
+	capped := limit > 0 && (old <= 0 || old > limit)
 	if capped {
 		r.mu.Lock()
 		r.boundTo(env.Route)
@@ -643,4 +650,32 @@ func nativeRejected(err error) bool {
 		}
 	}
 	return false
+}
+
+// outgrownTold is added to the failure of a reply that outgrew the model after its message was left out of the session.
+const outgrownTold = "That message was left out of the conversation, so the session does not grow past what the model takes."
+
+// inputSaid lists refusal phrases that say outright that the input is too long, whatever output budget the same text quotes.
+var inputSaid = []string{"prompt is too long", "input is too long"}
+
+// outgrewWindow reports whether a failed reply ended because the session no longer fits the model: summarizing ran out of tries or
+// time, summarizing is off while the provider refused the size, or the provider's size refusal outlasted every recovery. A refusal of
+// the reply length alone is not one, so that message stays in the session, and neither is a refusal compressing cannot fix, such as
+// a content policy block or a rate limit.
+func outgrewWindow(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, contexts.ErrExhausted) {
+		return true
+	}
+	if _, ok := errors.AsType[*unshortened](err); ok {
+		return true
+	}
+	failure, ok := errors.AsType[*provider.APIError](err)
+	if !ok || !agentfailure.ReasonOf(failure).Pressure() {
+		return false
+	}
+	lower := strings.ToLower(failure.Message)
+	return !outputRefusal(failure.Message) || slices.ContainsFunc(inputSaid, func(phrase string) bool { return strings.Contains(lower, phrase) })
 }

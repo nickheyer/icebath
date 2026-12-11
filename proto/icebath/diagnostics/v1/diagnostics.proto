@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package icebath.diagnostics.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service DiagnosticsService {
+  // Writes a post-collection heap profile and a memory facts file for this process to the dump folder.
+  rpc HeapDump(HeapDumpRequest) returns (HeapDumpResponse);
+  // Lists the memory dumps saved in the dump folder, newest first.
+  rpc Dumps(DumpsRequest) returns (DumpsResponse);
+  // Records the CPU use of this process and writes a pprof profile plus a text summary of the busiest functions. While the continuous
+  // CPU profile from settings is recording, it summarizes that profile instead of starting a second one.
+  rpc CpuProfile(CpuProfileRequest) returns (CpuProfileResponse);
+}
+
+// What made the process write a memory dump.
+enum Trigger {
+  TRIGGER_UNSPECIFIED = 0;
+  // Asked for by a user or client.
+  TRIGGER_MANUAL = 1;
+  // Written when memory use crossed the high threshold.
+  TRIGGER_HIGH = 2;
+  // Written just before the process shut itself down near the memory limit.
+  TRIGGER_LAST = 3;
+}
+
+// A saved memory dump.
+message Dump {
+  google.protobuf.Timestamp at = 1;
+  Trigger trigger = 2;
+  // Process that wrote the dump.
+  int32 pid = 3;
+  // Total size of the dump files in bytes.
+  int64 size = 4;
+  // Heap profile path, empty when only memory facts were written.
+  string profile = 5;
+  // Memory facts JSON path.
+  string facts = 6;
+}
+
+message HeapDumpRequest {}
+
+message HeapDumpResponse {
+  Dump dump = 1;
+}
+
+message DumpsRequest {}
+
+message DumpsResponse {
+  // Folder the dumps are saved in.
+  string folder = 1;
+  repeated Dump dumps = 2;
+}
+
+message CpuProfileRequest {
+  // How long to record; zero records for 30 seconds. Capped at 10 minutes.
+  google.protobuf.Duration duration = 1;
+}
+
+// One function's share of the sampled CPU time.
+message Function {
+  string name = 1;
+  // Source file and line where the function starts, empty when the profile does not say.
+  string place = 2;
+  // CPU time spent in the function itself.
+  google.protobuf.Duration flat = 3;
+  // CPU time spent in the function and everything it called.
+  google.protobuf.Duration cumulative = 4;
+}
+
+message CpuProfileResponse {
+  // The pprof profile file, readable with go tool pprof.
+  string path = 1;
+  // The text summary written beside it.
+  string text = 2;
+  // Wall time the profile covers.
+  google.protobuf.Duration recorded = 3;
+  // Total CPU time sampled.
+  google.protobuf.Duration sampled = 4;
+  // Busiest functions by cumulative time, at most 80.
+  repeated Function functions = 5;
+  // True when the continuous profile from settings was summarized instead of a new recording.
+  bool continuous = 6;
+}

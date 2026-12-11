@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,9 +56,9 @@ const (
 	cdpReference = " The web_extract tool is available for fetching CDP documentation URLs."
 )
 
-// cdpSchema returns the browser_cdp tool schema, referencing browser_exec and web_extract when available.
-func (r *registrant) cdpSchema(env *tools.Env) map[string]any {
-	exec, extract := env == nil || r.offers(env, Exec), env == nil || r.offers(env, "web_extract")
+// cdpDescription assembles the browser_cdp description, naming browser_exec and web_extract only when carries reports them offered.
+func cdpDescription(carries func(name string) bool) string {
+	exec := carries(Exec)
 	description := cdpLead
 	if exec {
 		description += cdpStarted
@@ -67,9 +68,27 @@ func (r *registrant) cdpSchema(env *tools.Env) map[string]any {
 		description += cdpStateful
 	}
 	description += "."
-	if extract {
+	if carries(extractTool) {
 		description += cdpReference
 	}
+	return description
+}
+
+// fitCDP rebuilds the browser_cdp description against the tools the session is offered. The served schema is shared, so a fitted one is
+// a copy.
+func fitCDP(schema map[string]any, carries func(name string) bool) map[string]any {
+	description := cdpDescription(carries)
+	if served, _ := schema["description"].(string); served == description {
+		return schema
+	}
+	out := maps.Clone(schema)
+	out["description"] = description
+	return out
+}
+
+// cdpSchema returns the browser_cdp tool schema with the description that names every sibling tool; fitCDP trims it per session.
+func cdpSchema() map[string]any {
+	description := cdpDescription(func(string) bool { return true })
 	return map[string]any{"description": description, "parameters": map[string]any{"type": "object", "required": []string{"method"},
 		"properties": map[string]any{
 			"method": tools.Property("string", "CDP method name, e.g. 'Target.getTargets', 'Runtime.evaluate', 'Page.handleJavaScriptDialog'."),

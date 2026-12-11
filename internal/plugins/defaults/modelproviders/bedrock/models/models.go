@@ -80,9 +80,9 @@ func signed(route provider.Route) func(*http.Request, []byte) error {
 // control resolves the Bedrock control plane endpoint URL for route and region.
 func control(route provider.Route, region string) (string, error) {
 	if route.Endpoint == nil {
-		return aws.ControlURL(region), nil
+		return bedrockconfig.ControlURL(region), nil
 	}
-	return route.Endpoint(aws.BedrockControl.ID, region)
+	return route.Endpoint(bedrockconfig.Control.ID, region)
 }
 
 // foundation represents a model entry in ListFoundationModels.

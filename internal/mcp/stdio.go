@@ -41,9 +41,25 @@ type StdioParams struct {
 	Owner Owner
 }
 
-// StdioTransport runs an MCP server as a child process over newline-delimited JSON-RPC on stdin/stdout.
+// StreamParams configures a stdio transport over a process something else started and owns, such as a long-lived process inside the
+// profile's command sandbox.
+type StreamParams struct {
+	Stdin  io.WriteCloser
+	Stdout io.ReadCloser
+	// Closed when the process exits.
+	Done <-chan struct{}
+	// Stops the process and its tree when it does not exit after its stdin closes.
+	Stop func()
+}
+
+// StdioTransport runs an MCP server as a child process over newline-delimited JSON-RPC on stdin/stdout, or talks to one over the pipes
+// of a process started elsewhere.
 type StdioTransport struct {
-	cmd    *exec.Cmd
+	// The local child, nil for a stream transport.
+	cmd *exec.Cmd
+	// Stops a stream transport's process and closes its stdout, nil for a local child.
+	stop   func()
+	stdout io.Closer
 	stdin  io.WriteCloser
 	recv   chan *Message
 	done   chan struct{}
@@ -90,6 +106,18 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 		close(t.exited)
 	}()
 	return t, nil
+}
+
+// StartStream returns a transport over the pipes of a process started elsewhere. Closing the transport closes stdin, waits for the
+// process to exit, and stops it when it does not.
+func StartStream(p StreamParams) *StdioTransport {
+	t := &StdioTransport{stop: p.Stop, stdout: p.Stdout, stdin: p.Stdin, recv: make(chan *Message, 64), done: make(chan struct{}), exited: make(chan struct{})}
+	go t.pump(p.Stdout)
+	go func() {
+		<-p.Done
+		close(t.exited)
+	}()
+	return t
 }
 
 // pump reads stdout lines and decodes JSON-RPC messages until stdout closes.
@@ -172,7 +200,12 @@ func (t *StdioTransport) Err() error {
 
 func (t *StdioTransport) Label() string { return "stdio" }
 
-func (t *StdioTransport) PID() int { return t.cmd.Process.Pid }
+func (t *StdioTransport) PID() int {
+	if t.cmd == nil {
+		return 0
+	}
+	return t.cmd.Process.Pid
+}
 
 func (t *StdioTransport) Alive() bool {
 	select {
@@ -196,6 +229,18 @@ func (t *StdioTransport) Close() error {
 	close(t.done)
 	t.stdin.Close()
 	t.writeMu.Unlock()
+	if t.cmd == nil {
+		select {
+		case <-t.exited:
+		case <-time.After(2 * time.Second):
+			if t.stop != nil {
+				t.stop()
+			}
+		}
+		// The reader may still block on a pipe the stopped process left open.
+		t.stdout.Close()
+		return nil
+	}
 	pid := t.PID()
 	select {
 	case <-t.exited:

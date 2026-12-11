@@ -1,0 +1,944 @@
+//go:build linux
+
+package install
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+)
+
+// systemdBooted is the folder systemd creates when it is the service manager of this system.
+const systemdBooted = "/run/systemd/system"
+
+// lingerFolder holds one file for each account whose systemd services keep running while the account is signed out.
+const lingerFolder = "/var/lib/systemd/linger"
+
+// managerVariables are the environment variables a service manager command needs to reach the manager of this account.
+var managerVariables = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SVDIR"}
+
+// units lists every service that runs icebath server for dir: systemd units of this account and of the system, then runit and s6
+// services.
+func units(ctx context.Context, dir string) ([]Unit, error) {
+	var found []Unit
+	if fsx.IsDir(systemdBooted) {
+		for _, own := range []bool{true, false} {
+			scoped, err := systemdUnits(ctx, dir, own)
+			if err != nil {
+				return nil, err
+			}
+			found = append(found, scoped...)
+		}
+	}
+	return append(found, scannedUnits(ctx, dir)...), nil
+}
+
+// unitFolders lists the folders systemd reads unit files from for the account's manager or the system's, most preferred first.
+func unitFolders(own bool) []string {
+	if !own {
+		return []string{"/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",
+			"/lib/systemd/system"}
+	}
+	folders := []string{userUnitFolder()}
+	if account, err := os.UserHomeDir(); err == nil {
+		folders = append(folders, filepath.Join(account, ".local", "share", "systemd", "user"))
+	}
+	if runtime := runtimeFolder(); runtime != "" {
+		folders = append(folders, filepath.Join(runtime, "systemd", "user"))
+	}
+	return append(folders, "/etc/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user")
+}
+
+// userUnitFolder is where this account keeps its own systemd units.
+func userUnitFolder() string {
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(config) {
+		account, _ := os.UserHomeDir()
+		config = filepath.Join(account, ".config")
+	}
+	return filepath.Join(config, "systemd", "user")
+}
+
+// systemctl returns the systemctl command line for the account's manager or the system's.
+func systemctl(own bool, args ...string) []string {
+	argv := []string{"systemctl"}
+	if own {
+		argv = append(argv, "--user")
+	}
+	return append(argv, args...)
+}
+
+// manage runs a service manager command and returns its standard output. The command reaches this account's systemd manager through
+// its own runtime folder and session bus, even when the environment names another account's, as it does after su or sudo -u.
+func manage(ctx context.Context, argv ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, managerWait)
+	defer cancel()
+	cmd := proc.Helper(ctx, managerVariables, argv...)
+	if runtime := runtimeFolder(); runtime != "" {
+		inherited := os.Getenv("XDG_RUNTIME_DIR")
+		cmd.Env = withVariable(cmd.Env, "XDG_RUNTIME_DIR", runtime)
+		if bus := filepath.Join(runtime, "bus"); (inherited != runtime || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "") && fsx.Exists(bus) {
+			cmd.Env = withVariable(cmd.Env, "DBUS_SESSION_BUS_ADDRESS", "unix:path="+bus)
+		}
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return out, managerError(argv, []byte(stderr.String()+string(out)), err)
+	}
+	return out, nil
+}
+
+// systemdUnits finds the units of one scope whose definition runs icebath server for dir and asks systemd for their state.
+func systemdUnits(ctx context.Context, dir string, own bool) ([]Unit, error) {
+	folders := unitFolders(own)
+	seen, masked := map[string]bool{}, map[string]bool{}
+	var out []Unit
+	var inherited map[string]string
+	for _, folder := range folders {
+		files, _ := filepath.Glob(filepath.Join(folder, "*.service"))
+		for _, file := range files {
+			name := filepath.Base(file)
+			if seen[name] {
+				continue
+			}
+			// A link to /dev/null masks the unit, and the definition it hides sits in a less preferred folder.
+			if target, err := os.Readlink(file); err == nil && target == "/dev/null" {
+				masked[name] = true
+				continue
+			}
+			seen[name] = true
+			var dropIns []string
+			for _, each := range folders {
+				found, _ := filepath.Glob(filepath.Join(each, name+".d", "*.conf"))
+				dropIns = append(dropIns, found...)
+			}
+			slices.SortFunc(dropIns, func(a, b string) int { return strings.Compare(filepath.Base(a), filepath.Base(b)) })
+			definition, ok := readUnit(file, dropIns)
+			if !ok || definition.opaque || !serves(definition.exec) {
+				continue
+			}
+			unit, ok := definition.unit(ctx, name, file, own, &inherited)
+			if !ok || folded(unit.Folder) != folded(dir) {
+				continue
+			}
+			if masked[name] {
+				return nil, refused(ServiceMasked, capital(unit.Said())+" runs the icebath server for this settings folder and is masked, so nothing "+
+					"may start it. Unmask it with "+strings.Join(systemctl(own, "unmask", name), " ")+".")
+			}
+			if err := unit.systemdState(ctx); err != nil {
+				return nil, err
+			}
+			// A unit icebath wrote and nothing turns on starts only when asked.
+			unit.Manual = unit.Owned && !unit.Enabled
+			if unit.Kind != "" {
+				out = append(out, unit)
+			}
+		}
+	}
+	return out, nil
+}
+
+// unit resolves the account and settings folder of a parsed definition. inherited caches the environment the account's manager
+// hands every unit, which is asked for only when the definition does not name the settings folder itself.
+func (d unitFile) unit(ctx context.Context, name, file string, own bool, inherited *map[string]string) (Unit, bool) {
+	unit := Unit{Supervisor: Supervisor{Kind: Systemd, Name: name, Scope: "system"}, File: file, Owned: d.owned, Lingers: true,
+		grace: d.stop}
+	account, err := user.Current()
+	if own {
+		unit.Scope = "user"
+		unit.Lingers = err == nil && fsx.Exists(filepath.Join(lingerFolder, account.Username))
+	} else {
+		who := d.user
+		if who == "" {
+			who = "0"
+		}
+		if _, numeric := strconv.Atoi(who); numeric == nil {
+			account, err = user.LookupId(who)
+		} else {
+			account, err = user.Lookup(who)
+		}
+	}
+	if err != nil || account.HomeDir == "" {
+		return unit, false
+	}
+	if account.Uid != strconv.Itoa(os.Getuid()) {
+		unit.Account = account.Username
+	}
+	env := map[string]string{}
+	for _, path := range d.envFiles {
+		optional := strings.HasPrefix(path, "-")
+		path, ok := specified(strings.TrimPrefix(path, "-"), account.HomeDir)
+		if !ok || !fileEnvironment(path, env) && !(optional && !fsx.Lexists(path)) {
+			return unit, false
+		}
+	}
+	// Environment lines win over environment files, as in systemd.
+	for _, pair := range d.env {
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			env[key] = value
+		}
+	}
+	if _, named := env["ICEBATH_HOME"]; !named && own && *inherited == nil {
+		*inherited = map[string]string{}
+		if out, err := manage(ctx, systemctl(true, "show-environment")...); err == nil {
+			*inherited = shellEnvironment(string(out))
+		}
+	}
+	unit.search = env["PATH"]
+	unknown := false
+	getenv := func(key string) string {
+		value, ok := env[key]
+		if !ok && own {
+			value = (*inherited)[key]
+		}
+		expanded, ok := specified(value, account.HomeDir)
+		unknown = unknown || !ok
+		return expanded
+	}
+	folder, ok := folderOf(getenv, account.HomeDir)
+	if unit.Program, _ = specified(d.exec[0], account.HomeDir); !ok || unknown {
+		return unit, false
+	}
+	unit.Folder = folder
+	return unit, true
+}
+
+// systemdState asks systemd for the unit's state. It clears the unit's kind when systemd does not know the unit, and returns a
+// Refusal when systemd does not answer, masks the unit, runs another definition than the one on disk, or reports an unknown state.
+func (u *Unit) systemdState(ctx context.Context) error {
+	own := u.Scope == "user"
+	out, err := manage(ctx, systemctl(own, "show", u.Name, "--no-pager", "--property=LoadState,ActiveState,UnitFileState,NeedDaemonReload")...)
+	if err != nil {
+		return refused(ManagerUnavailable, "systemd did not answer about "+u.Said()+", which runs the icebath server for this settings folder. "+
+			err.Error())
+	}
+	shown := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			shown[key] = value
+		}
+	}
+	unmask := "Unmask it with " + strings.Join(systemctl(own, "unmask", u.Name), " ") + "."
+	switch {
+	case shown["LoadState"] == "not-found":
+		u.Kind = ""
+		return nil
+	case shown["LoadState"] == "masked", strings.HasPrefix(shown["UnitFileState"], "masked"):
+		return refused(ServiceMasked, capital(u.Said())+" is masked, so nothing may start it. "+unmask)
+	case shown["LoadState"] != "loaded":
+		return refused(ServiceStateUnknown, "systemd could not load "+u.Said()+" (it reports "+shown["LoadState"]+"). Check it with "+
+			strings.Join(systemctl(own, "status", u.Name), " ")+".")
+	case shown["NeedDaemonReload"] == "yes":
+		return refused(ServiceUnverified, capital(u.Said())+" changed on disk since systemd loaded it, so the service systemd would start is "+
+			"not the one on disk. Run "+strings.Join(systemctl(own, "daemon-reload"), " ")+".")
+	}
+	switch shown["ActiveState"] {
+	case "inactive":
+		u.State = UnitStopped
+	case "active":
+		u.State = UnitRunning
+	case "activating", "reloading", "refreshing":
+		u.State = UnitStarting
+	case "deactivating":
+		u.State = UnitStopping
+	case "failed":
+		u.State = UnitFailed
+	default:
+		return refused(ServiceStateUnknown, "systemd reports the state "+strconv.Quote(shown["ActiveState"])+" for "+u.Said()+
+			", which icebath does not know. Check it with "+strings.Join(systemctl(own, "status", u.Name), " ")+".")
+	}
+	u.Enabled = slices.Contains([]string{"enabled", "enabled-runtime", "static", "generated", "linked", "linked-runtime", "alias",
+		"indirect"}, shown["UnitFileState"])
+	u.loaded = true
+	return nil
+}
+
+// scanFolders lists the folders a runit or s6 supervisor scans for services, with the supervisor kind of each.
+func scanFolders() [][2]string {
+	var folders [][2]string
+	if dir := os.Getenv("SVDIR"); filepath.IsAbs(dir) {
+		folders = append(folders, [2]string{dir, Runit})
+	}
+	if prefix := proc.TermuxPrefix(); prefix != "" {
+		folders = append(folders, [2]string{filepath.Join(prefix, "var", "service"), Runit})
+	}
+	return append(folders, [2]string{"/etc/service", Runit}, [2]string{"/var/service", Runit}, [2]string{"/service", Runit},
+		[2]string{"/run/service", S6}, [2]string{"/run/s6/services", S6}, [2]string{"/var/run/s6/services", S6})
+}
+
+// scannedUnits finds the runit and s6 services whose run script runs icebath server for dir.
+func scannedUnits(ctx context.Context, dir string) []Unit {
+	var out []Unit
+	seen := map[string]bool{}
+	// container is the environment of an s6-overlay container, read once when a run script asks for it.
+	var container map[string]string
+	for _, scan := range scanFolders() {
+		folder, kind := fsx.Resolved(scan[0]), scan[1]
+		if seen[folder] {
+			continue
+		}
+		seen[folder] = true
+		runs, _ := filepath.Glob(filepath.Join(folder, "*", "run"))
+		for _, run := range runs {
+			script, ok := readRun(run)
+			if !ok {
+				continue
+			}
+			service := filepath.Dir(run)
+			// A runsv service keeps supervise/stat, an s6 one supervise/status, whatever folder holds it.
+			if fsx.Exists(filepath.Join(service, "supervise", "stat")) {
+				kind = Runit
+			} else if fsx.Exists(filepath.Join(service, "supervise", "status")) {
+				kind = S6
+			}
+			unit := Unit{Supervisor: Supervisor{Kind: kind, Name: filepath.Base(service), Scope: folder}, File: run, Program: script.exec[0],
+				Owned: script.owned, Enabled: !fsx.Lexists(filepath.Join(service, "down")), Manual: script.owned && script.manual, Lingers: true,
+				loaded: true, search: script.env["PATH"]}
+			// A service in a system folder runs as root unless its script switches account; one in SVDIR or Termux runs as this account.
+			account, err := user.Current()
+			if own := scan[0] == os.Getenv("SVDIR") || proc.TermuxPrefix() != "" && strings.HasPrefix(scan[0], proc.TermuxPrefix()); !own {
+				account, err = user.LookupId("0")
+			}
+			if script.user != "" {
+				if _, numeric := strconv.Atoi(script.user); numeric == nil {
+					account, err = user.LookupId(script.user)
+				} else {
+					account, err = user.Lookup(script.user)
+				}
+			}
+			if err != nil || account.HomeDir == "" {
+				continue
+			}
+			if account.Uid != strconv.Itoa(os.Getuid()) {
+				unit.Account = account.Username
+			}
+			// A script under with-contenv takes the container's environment, and its own assignments win over it.
+			getenv := func(key string) string { return script.env[key] }
+			if script.contained {
+				if container == nil {
+					container = containerEnvironment()
+				}
+				getenv = func(key string) string {
+					if value, ok := script.env[key]; ok {
+						return value
+					}
+					return container[key]
+				}
+			}
+			folder, ok := folderOf(getenv, account.HomeDir)
+			if !ok || folded(folder) != folded(dir) {
+				continue
+			}
+			unit.Folder = folder
+			unit.State = scannedState(ctx, kind, service)
+			out = append(out, unit)
+		}
+	}
+	return out
+}
+
+// scannedState reads the state of a runit service from the file runsv keeps, or asks s6-svstat for an s6 one.
+func scannedState(ctx context.Context, kind, service string) string {
+	if kind == Runit {
+		stat, _ := os.ReadFile(filepath.Join(service, "supervise", "stat"))
+		switch strings.TrimSpace(string(stat)) {
+		case "run":
+			return UnitRunning
+		case "finish":
+			return UnitStopping
+		}
+		return UnitStopped
+	}
+	out, err := manage(ctx, S6Program("s6-svstat"), "-o", "up,ready", service)
+	fields := strings.Fields(string(out))
+	switch {
+	case err != nil || len(fields) != 2 || fields[0] != "true":
+		return UnitStopped
+	case fields[1] == "true":
+		return UnitRunning
+	}
+	return UnitStarting
+}
+
+// output returns what the journal kept of a systemd unit's last output. A runit or s6 service prints into whatever its supervisor
+// logs to, which icebath does not know.
+func (u Unit) output(ctx context.Context) string {
+	if u.Kind != Systemd {
+		return ""
+	}
+	argv := []string{"journalctl"}
+	if u.Scope == "user" {
+		argv = append(argv, "--user")
+	}
+	out, _ := manage(ctx, append(argv, "-u", u.Name, "-n", "40", "--no-pager", "-o", "cat")...)
+	return string(out)
+}
+
+// command returns the service manager command that brings the unit to a state: start, stop or restart.
+func (u Unit) command(verb string) []string {
+	path := filepath.Join(u.Scope, u.Name)
+	switch u.Kind {
+	case Runit:
+		word := "up"
+		switch verb {
+		case "stop":
+			word = "down"
+		case "restart":
+			word = "restart"
+		}
+		return []string{"sv", word, path}
+	case S6:
+		word := "-u"
+		switch verb {
+		case "stop":
+			word = "-d"
+		case "restart":
+			word = "-r"
+		}
+		return []string{S6Program("s6-svc"), word, path}
+	}
+	return systemctl(u.Scope == "user", "--no-ask-password", verb, "--no-block", u.Name)
+}
+
+func (u Unit) start(ctx context.Context) error {
+	switch u.Kind {
+	case Systemd:
+		if u.State == UnitFailed {
+			manage(ctx, systemctl(u.Scope == "user", "reset-failed", u.Name)...)
+		}
+	case Runit, S6:
+		// The down file keeps a supervisor from starting the service at boot, so a started service loses it unless it is manual.
+		if u.Owned && !u.Manual {
+			os.Remove(filepath.Join(u.Scope, u.Name, "down"))
+		}
+	}
+	_, err := manage(ctx, u.command("start")...)
+	return u.asRoot("start", err)
+}
+
+func (u Unit) stop(ctx context.Context) error {
+	_, err := manage(ctx, u.command("stop")...)
+	return u.asRoot("stop", err)
+}
+
+func (u Unit) restart(ctx context.Context) error {
+	if u.Kind == Systemd && u.State == UnitFailed {
+		manage(ctx, systemctl(u.Scope == "user", "reset-failed", u.Name)...)
+	}
+	_, err := manage(ctx, u.command("restart")...)
+	return u.asRoot("restart", err)
+}
+
+// withVariable returns env, a list of NAME=value entries, with name set to value.
+func withVariable(env []string, name, value string) []string {
+	out := slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
+	return append(out, name+"="+value)
+}
+
+// runtimeFolder returns the runtime folder of this account's systemd manager: XDG_RUNTIME_DIR when this account owns it, else
+// /run/user/<uid> when this account owns that, so a folder another account's environment left behind, as after su or sudo -u, is never
+// used. It returns empty when this account has neither.
+func runtimeFolder() string {
+	own := func(path string) bool {
+		info, err := os.Stat(path)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		return ok && int(stat.Uid) == os.Getuid()
+	}
+	if path := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(path) && own(path) {
+		return path
+	}
+	if path := filepath.Join("/run/user", strconv.Itoa(os.Getuid())); own(path) {
+		return path
+	}
+	return ""
+}
+
+// managerSockets are the sockets, inside the runtime folder, either of which lets systemctl --user reach this account's manager.
+var managerSockets = []string{filepath.Join("systemd", "private"), "bus"}
+
+// userManager reports whether a systemd manager for this account answers in this session.
+func userManager() bool {
+	runtime := runtimeFolder()
+	if runtime == "" {
+		return false
+	}
+	for _, socket := range managerSockets {
+		if fsx.Exists(filepath.Join(runtime, socket)) {
+			return true
+		}
+	}
+	return false
+}
+
+// managerRise bounds how long awaken waits for this account's systemd manager to come up once systemd keeps it running.
+const managerRise = 5 * time.Second
+
+// awaken brings up this account's systemd manager where systemd runs the system but no manager runs for this account, as in a session
+// reached over SSH or through su: it asks logind to keep the account's manager running, which polkit lets an ordinary account do on
+// most systems, and waits for the manager's sockets. It returns what it did, or empty when nothing was needed or it did not help, in
+// which case backend says why no service can be installed.
+func awaken(ctx context.Context) string {
+	if !fsx.IsDir(systemdBooted) || os.Geteuid() == 0 || userManager() || proc.Contained() {
+		return ""
+	}
+	if _, err := exec.LookPath("loginctl"); err != nil {
+		return ""
+	}
+	account, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	if _, err := manage(ctx, "loginctl", "enable-linger", account.Username); err != nil {
+		return ""
+	}
+	runtime := filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
+	var paths []string
+	for _, socket := range managerSockets {
+		paths = append(paths, filepath.Join(runtime, socket))
+	}
+	ctx, cancel := context.WithTimeout(ctx, managerRise)
+	defer cancel()
+	watch := fsx.NewWatch(paths...)
+	defer watch.Close()
+	for !userManager() {
+		// A watch the file system does not report reliably is backed by a look each askPoll.
+		var timer *time.Timer
+		var tick <-chan time.Time
+		if !watch.Trusted() {
+			timer = time.NewTimer(askPoll)
+			tick = timer.C
+		}
+		select {
+		case <-ctx.Done():
+		case <-watch.Changed():
+		case <-tick:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return ""
+		}
+	}
+	return "Asked logind to keep the systemd manager of " + account.Username + " running, so the service can be installed and keeps " +
+		"running while you are signed out."
+}
+
+// advice has nothing to add on Linux: systemd, runit and s6 report every state when they are asked.
+func advice(Unit) []string {
+	return nil
+}
+
+// s6Folder is the folder of an s6-overlay container whose services s6-svscan, the container's first process, picks up while it runs.
+const s6Folder = "/run/service"
+
+// s6Scan returns the s6-overlay folder icebath may write a service into: this computer is an s6-overlay container, s6-svscan is its
+// first process, and this process runs as root, as the container's own services do.
+func s6Scan() string {
+	comm, err := os.ReadFile("/proc/1/comm")
+	if err != nil || strings.TrimSpace(string(comm)) != "s6-svscan" || !fsx.IsDir("/run/s6/basedir") || os.Geteuid() != 0 ||
+		!fsx.IsDir(s6Folder) {
+		return ""
+	}
+	if _, err := exec.LookPath(S6Program("s6-svc")); err != nil {
+		return ""
+	}
+	return s6Folder
+}
+
+// runitFolder returns the folder a runit supervisor of this account scans, where icebath may write a service: SVDIR or the Termux
+// service folder for an ordinary account, and the system's folder for root.
+func runitFolder() string {
+	if _, err := exec.LookPath("sv"); err != nil {
+		return ""
+	}
+	for _, scan := range scanFolders() {
+		if scan[1] != Runit || !fsx.IsDir(scan[0]) {
+			continue
+		}
+		system := scan[0] == "/etc/service" || scan[0] == "/var/service" || scan[0] == "/service"
+		if system == (os.Geteuid() == 0) {
+			return scan[0]
+		}
+	}
+	return ""
+}
+
+// rewritable reports whether enroll would write this very definition: a system unit as root, a unit of this account otherwise, and
+// a runit service in the folder this account's supervisor scans.
+func (u Unit) rewritable() bool {
+	switch u.Kind {
+	case Systemd:
+		return (u.Scope == "user") == (os.Geteuid() != 0)
+	case Runit:
+		return u.Scope == fsx.Resolved(runitFolder())
+	case S6:
+		return s6Scan() != "" && u.Scope == fsx.Resolved(s6Scan())
+	}
+	return false
+}
+
+func backend() (string, string) {
+	keep := " Until then, keep an icebath server running yourself with the command icebath server."
+	switch {
+	case fsx.IsDir(systemdBooted) && os.Geteuid() == 0:
+		return Systemd, ""
+	// A service of this account inside a container lives in the home folder, which is often the host's own mounted into the container,
+	// so the host's manager would start a second server for the same settings.
+	case fsx.IsDir(systemdBooted) && userManager() && !proc.Contained():
+		return Systemd, ""
+	case runitFolder() != "":
+		return Runit, ""
+	case s6Scan() != "":
+		return S6, ""
+	case fsx.IsDir(systemdBooted) && proc.Contained():
+		return "", "A service of this account would be written to the home folder, which in a container is often the host's own home " +
+			"folder mounted into it, so the host would start a second icebath server for the same settings. Make icebath server the " +
+			"command the container runs and give the container a restart policy, or, where systemd runs this container, install the " +
+			"service as root."
+	case fsx.IsDir(systemdBooted):
+		return "", "systemd runs no service manager for this account in this session, which happens after switching accounts with su or " +
+			"sudo. Sign in to the account directly and install the service there." + keep
+	case proc.Termux():
+		return "", "Termux has no service manager until termux-services is installed. Run pkg install termux-services, restart Termux, " +
+			"and install the service again." + keep
+	case proc.WSL():
+		return "", "This WSL distribution runs without systemd. Add systemd=true under [boot] in /etc/wsl.conf, run wsl --shutdown in " +
+			"Windows, and install the service again." + keep
+	case proc.Contained():
+		return "", "This container has no service manager icebath can install a service with. Make icebath server the command the " +
+			"container runs, or add it to the container's own supervisor."
+	}
+	return "", "This system has neither systemd nor a runit service folder for this account, so icebath cannot install a service " +
+		"here. Start icebath server from the system's own startup scripts."
+}
+
+// quoted writes a value as one double-quoted word of a unit file, escaping what systemd would change: a backslash, a quote, a percent
+// sign, which starts a specifier, and a control character, which C escapes carry. command also escapes the dollar sign, which systemd
+// expands in a command line and leaves alone in an environment assignment.
+func quoted(value string, command bool) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range value {
+		switch {
+		case r == '\\' || r == '"':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '%':
+			b.WriteString("%%")
+		case r == '$' && command:
+			b.WriteString("$$")
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// commented writes a path for a comment line of a definition, where a line break would end the comment and start a directive.
+func commented(path string) string {
+	return strconv.Quote(path)
+}
+
+// asRoot adds to a refused systemd command on a unit of the system the way to run it, which needs root.
+func (u Unit) asRoot(verb string, err error) error {
+	if err == nil || u.Kind != Systemd || u.Scope != "system" || os.Geteuid() == 0 {
+		return err
+	}
+	return refused(ServiceCommandFailed, err.Error()+" "+capital(u.Said())+" is a service of the system, so changing it needs root. Run sudo "+
+		strings.Join(systemctl(false, verb, u.Name), " ")+".")
+}
+
+// cgroupReaper is the unit's ExecStopPost line: once the server process has exited, it kills every process still left in the unit's
+// cgroup, such as a helper a chat app started and lost track of, so no orphan outlives the stop and holds up the next start. It runs
+// with the shell alone, never icebath, and touches only a cgroup that belongs to a .service unit. Every dollar sign is doubled for
+// systemd, and the leading dash keeps a failure from failing the stop.
+const cgroupReaper = `-/bin/sh -c 'c=; while IFS= read -r l; do case $$l in 0::*) c=$${l#0::};; esac; done < /proc/self/cgroup; ` +
+	`case $$c in */*.service) while read -r p; do [ "$$p" = "$$$$" ] || kill -9 "$$p" 2>/dev/null; done < "/sys/fs/cgroup$$c/cgroup.procs";; ` +
+	`esac; exit 0'`
+
+// pinned returns the settings folder a unit's environment assignments name, or empty when they name none.
+func pinned(env []string) string {
+	folder := ""
+	for _, pair := range env {
+		if value, ok := strings.CutPrefix(pair, "ICEBATH_HOME="); ok {
+			folder = value
+		}
+	}
+	return folder
+}
+
+// enroll writes the definition.
+func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, error) {
+	kind, _ := backend()
+	switch kind {
+	case Runit:
+		return enrollRunit(ctx, dir, exe, runitFolder(), Runit, s)
+	case S6:
+		return enrollRunit(ctx, dir, exe, s6Scan(), S6, s)
+	}
+	search, boot, manual, off := s.search, s.boot, s.manual, s.off
+	own := os.Geteuid() != 0
+	name := unitName(dir) + ".service"
+	unit := Unit{Supervisor: Supervisor{Kind: Systemd, Name: name, Scope: "system"}, File: filepath.Join("/etc/systemd/system", name),
+		Program: exe, Folder: dir, Owned: true, State: UnitStopped, Lingers: true, grace: s.stop}
+	wanted, network := "multi-user.target", "After=network-online.target\nWants=network-online.target\n"
+	if own {
+		unit.Scope, unit.File, unit.Lingers = "user", filepath.Join(userUnitFolder(), name), false
+		wanted, network = "default.target", ""
+	}
+	existing, had := readUnit(unit.File, nil)
+	if had && !existing.owned {
+		return unit, nil, refused(ServiceForeign, "The unit file "+unit.File+" exists and was not written by icebath. Move it away, then "+
+			"install the service again.")
+	}
+	if had {
+		if err := another(unit.File, pinned(existing.env), dir); err != nil {
+			return unit, nil, err
+		}
+	}
+	// The unit names the settings folder and the search path this process runs with, so the service finds the same folder and the
+	// same programs whatever environment the service manager starts it in.
+	environment := "Environment=" + quoted("ICEBATH_HOME="+dir, false) + "\n"
+	if search != "" {
+		environment += "Environment=" + quoted("PATH="+search, false) + "\n"
+	}
+	text := "# " + ownedMark + " for the settings folder " + commented(dir) + ". Installing the service again rewrites this file.\n" +
+		"[Unit]\nDescription=icebath server\nStartLimitIntervalSec=0\n" + network +
+		"\n[Service]\nType=notify\nNotifyAccess=main\nExecStart=" + quoted(exe, true) + " server\nWorkingDirectory=~\n" + environment +
+		// A server that finds its settings folder served by another ends with HeldExit and stays stopped: started again every five
+		// seconds it would only find the folder held again.
+		"Restart=on-failure\nRestartSec=5\nRestartForceExitStatus=75\nRestartPreventExitStatus=" + strconv.Itoa(HeldExit) +
+		"\nSuccessExitStatus=75\nKillMode=mixed\nTimeoutStopSec=" + seconds(s.stop) + "\n" +
+		"WatchdogSec=120\nUMask=0077\nExecStopPost=" + cgroupReaper + "\n" +
+		"\n[Install]\nWantedBy=" + wanted + "\n"
+	// A refresh leaves a unit file that already reads as this build writes it, so systemd reloads and enables nothing.
+	if data, ok := readDefinition(unit.File); s.refresh && ok && string(data) == text {
+		return unit, nil, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(unit.File), 0o755); err != nil {
+		return unit, nil, refused(ServiceCommandFailed, "The folder "+filepath.Dir(unit.File)+" could not be created: "+err.Error()+".")
+	}
+	if err := fsx.Write(unit.File, []byte(text), 0o644); err != nil {
+		return unit, nil, refused(ServiceCommandFailed, "The unit file "+unit.File+" could not be written: "+err.Error()+".")
+	}
+	lines := []string{"Wrote " + unit.File + "."}
+	if _, err := manage(ctx, systemctl(own, "daemon-reload")...); err != nil {
+		return unit, lines, err
+	}
+	// systemd takes a unit of this name from the first folder of its search path that holds one, which may be another file than the
+	// one written here, such as when this process runs with another home folder than the account's manager.
+	if out, err := manage(ctx, systemctl(own, "show", name, "--property=FragmentPath", "--value")...); err == nil {
+		if runs := strings.TrimSpace(string(out)); runs != "" && folded(runs) != folded(unit.File) {
+			if !had {
+				os.Remove(unit.File)
+				manage(ctx, systemctl(own, "daemon-reload")...)
+			}
+			return unit, nil, refused(ServiceForeign, "systemd runs "+name+" from "+runs+", not from "+unit.File+", which icebath wrote, so the "+
+				"service would not run this settings folder. Install the service from an icebath that runs with the account's own home "+
+				"folder, or remove "+runs+" first.")
+		}
+	}
+	unit.loaded = true
+	if manual {
+		// A unit turned on by an earlier install is turned off, so the service runs only when started.
+		if _, err := manage(ctx, systemctl(own, "disable", name)...); err != nil {
+			return unit, lines, err
+		}
+		unit.Manual = true
+		return unit, append(lines, "Left "+unit.Said()+" off at sign-in and boot, so it runs only when started."), nil
+	}
+	if off {
+		return unit, append(lines, "Left "+unit.Said()+" turned off, as it was."), nil
+	}
+	if _, err := manage(ctx, systemctl(own, "enable", name)...); err != nil {
+		return unit, lines, err
+	}
+	unit.Enabled = true
+	lines = append(lines, "Turned on "+unit.Said()+", so it starts when you sign in.")
+	if !own {
+		lines[len(lines)-1] = "Turned on " + unit.Said() + ", so it starts when this computer starts."
+		return unit, lines, nil
+	}
+	account, err := user.Current()
+	if err != nil {
+		return unit, lines, nil
+	}
+	unit.Lingers = fsx.Exists(filepath.Join(lingerFolder, account.Username))
+	switch {
+	case unit.Lingers:
+		lines = append(lines, "The service keeps running while you are signed out.")
+	case boot:
+		if _, err := manage(ctx, "loginctl", "enable-linger", account.Username); err != nil {
+			lines = append(lines, "The service stops when you sign out, because systemd refused to keep it running: "+err.Error()+
+				" Run sudo loginctl enable-linger "+account.Username+" to keep it running.")
+		} else {
+			unit.Lingers = true
+			lines = append(lines, "The service keeps running while you are signed out and starts when this computer starts.")
+		}
+	default:
+		lines = append(lines, "The service stops when you sign out. Install it again and ask for boot, or run loginctl enable-linger "+
+			account.Username+", to keep it running.")
+	}
+	return unit, lines, nil
+}
+
+// manualMark is the comment line of a run script icebath wrote for a service that starts only when asked. Its down file stays, so the
+// supervisor never starts it at boot.
+const manualMark = "# Started only on request."
+
+// enrollRunit writes a runit service folder. It leaves a down file, so the supervisor does not start the service the moment the
+// folder appears, and the first start removes it, unless the service is manual, which keeps it.
+func enrollRunit(ctx context.Context, dir, exe, scan, kind string, s shape) (Unit, []string, error) {
+	search, manual, off := s.search, s.manual, s.off
+	service := filepath.Join(scan, unitName(dir))
+	unit := Unit{Supervisor: Supervisor{Kind: kind, Name: filepath.Base(service), Scope: scan}, File: filepath.Join(service, "run"),
+		Program: exe, Folder: dir, Owned: true, State: UnitStopped, Lingers: true, loaded: true}
+	existing, ok := readRun(unit.File)
+	if ok && !existing.owned || !ok && fsx.Lexists(unit.File) {
+		return unit, nil, refused(ServiceForeign, "The run script "+unit.File+" exists and was not written by icebath. Move it away, then "+
+			"install the service again.")
+	}
+	if ok {
+		if err := another(unit.File, existing.env["ICEBATH_HOME"], dir); err != nil {
+			return unit, nil, err
+		}
+	}
+	single := func(value string) string { return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'" }
+	text := "#!" + proc.Shell() + "\n# " + ownedMark + " for the settings folder " + commented(dir) + ". Installing the service again rewrites " +
+		"this file.\n"
+	if manual {
+		text += manualMark + "\n"
+	}
+	text += "export ICEBATH_HOME=" + single(dir) + "\n"
+	if search != "" {
+		text += "export PATH=" + single(search) + "\n"
+	}
+	text += "exec " + single(exe) + " server 2>&1\n"
+	// A server that finds its settings folder served by another ends with HeldExit, which the finish script turns into a stop that lasts
+	// until the next start, as runit and s6 otherwise start the server again after any exit. s6 reads exit status 125 of the finish
+	// script as such a stop, and runit hears it from sv.
+	finish := "#!" + proc.Shell() + "\n# " + ownedMark + ". Installing the service again rewrites this file.\n"
+	if kind == S6 {
+		finish += "[ \"$1\" = " + strconv.Itoa(HeldExit) + " ] && exit 125\nexit 0\n"
+	} else {
+		finish += "[ \"$1\" = " + strconv.Itoa(HeldExit) + " ] && exec sv down \"$PWD\"\nexit 0\n"
+	}
+	// A refresh leaves a run script and finish script that already read as this build writes them, with the down file as it is.
+	finished, _ := readDefinition(filepath.Join(service, "finish"))
+	if data, ok := readDefinition(unit.File); s.refresh && ok && string(data) == text && string(finished) == finish &&
+		fsx.Lexists(filepath.Join(service, "down")) == (manual || off) {
+		unit.Enabled, unit.Manual = !manual && !off, manual
+		return unit, nil, nil
+	}
+	// A new service folder is built under a name starting with a dot, which neither runsvdir nor s6-svscan picks up, and appears whole in
+	// one rename, so the supervisor never sees a folder without its down file and run script.
+	building := service
+	if !fsx.Lexists(service) {
+		building = filepath.Join(scan, "."+filepath.Base(service)+".new")
+		os.RemoveAll(building)
+	}
+	if err := os.MkdirAll(building, 0o755); err != nil {
+		return unit, nil, refused(ServiceCommandFailed, "The service folder "+service+" could not be created: "+err.Error()+".")
+	}
+	if building != service || manual || off {
+		if err := fsx.Write(filepath.Join(building, "down"), nil, 0o644); err != nil {
+			os.RemoveAll(filepath.Join(scan, "."+filepath.Base(service)+".new"))
+			return unit, nil, refused(ServiceCommandFailed, "The service folder "+service+" could not be written: "+err.Error()+".")
+		}
+	}
+	if err := fsx.Write(filepath.Join(building, "run"), []byte(text), 0o755); err != nil {
+		os.RemoveAll(filepath.Join(scan, "."+filepath.Base(service)+".new"))
+		return unit, nil, refused(ServiceCommandFailed, "The run script "+unit.File+" could not be written: "+err.Error()+".")
+	}
+	if building != service {
+		if err := os.Rename(building, service); err != nil {
+			os.RemoveAll(building)
+			return unit, nil, refused(ServiceCommandFailed, "The service folder "+service+" could not be created: "+err.Error()+".")
+		}
+	}
+	if err := fsx.Write(filepath.Join(service, "finish"), []byte(finish), 0o755); err != nil {
+		return unit, nil, refused(ServiceCommandFailed, "The finish script of "+service+" could not be written: "+err.Error()+".")
+	}
+	unit.Enabled, unit.Manual = !fsx.Lexists(filepath.Join(service, "down")), manual
+	lines := []string{"Wrote " + unit.File + "."}
+	if kind == S6 {
+		// s6 starts the server again after any other exit, as runit does, unless the service was stopped on request.
+		if _, err := manage(ctx, S6Program("s6-svscanctl"), "-a", scan); err != nil {
+			return unit, lines, err
+		}
+		lines = append(lines, "s6 runs the service until this container restarts, as it forgets the services added while it runs. Add "+
+			"icebath server to the container image's own services to keep it.")
+	}
+	switch {
+	case manual:
+		lines = append(lines, "The service runs only when started, never at boot.")
+	case !unit.Enabled && kind == Runit:
+		lines = append(lines, "The service starts with this computer once it has been started for the first time.")
+	}
+	return unit, lines, nil
+}
+
+func (u Unit) remove(ctx context.Context) ([]string, error) {
+	switch u.Kind {
+	case Systemd:
+		own := u.Scope == "user"
+		var lines []string
+		if _, err := manage(ctx, systemctl(own, "disable", u.Name)...); err != nil {
+			lines = append(lines, err.Error())
+		}
+		if err := os.Remove(u.File); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return lines, refused(ServiceCommandFailed, "The unit file "+u.File+" could not be removed: "+err.Error()+".")
+		}
+		lines = append(lines, "Removed "+u.File+".")
+		// The stop comes last, because it ends this process when this process is the service.
+		_, err := manage(ctx, systemctl(own, "--no-ask-password", "stop", "--no-block", u.Name)...)
+		manage(ctx, systemctl(own, "daemon-reload")...)
+		return lines, err
+	case Runit, S6:
+		if !u.Owned {
+			break
+		}
+		service := filepath.Join(u.Scope, u.Name)
+		// The down file keeps the supervisor from starting the service again while its folder is taken apart.
+		fsx.Write(filepath.Join(service, "down"), nil, 0o644)
+		manage(ctx, u.command("stop")...)
+		if err := os.RemoveAll(service); err != nil {
+			return nil, refused(ServiceCommandFailed, "The service folder "+service+" could not be removed: "+err.Error()+".")
+		}
+		if u.Kind == S6 {
+			manage(ctx, S6Program("s6-svscanctl"), "-a", u.Scope)
+		}
+		return []string{"Removed " + service + "."}, nil
+	}
+	return nil, refused(ServiceForeign, capital(u.Said())+" is defined by the system that supervises it. Remove it there.")
+}
+
+// remembered has nothing to say on Linux: systemd, runit and s6 report every refusal when they are asked.
+func remembered(string) []string {
+	return nil
+}

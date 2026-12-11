@@ -47,11 +47,13 @@ func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 			return s.hub.Fail("No " + title + " sessions found in " + fsx.Tilde(found.GetFolder()) + ".")
 		}
 		return s.kit.PickFrom(s.hub, title, []string{"icebath only reads these files and never modifies them."}, "Import",
-			importChoices(conversations), "", func(choice tui.Choice) tea.Cmd { return s.adopt(choice.ID, importer.GetName()) })
+			importChoices(conversations), "", func(choice tui.Choice) tea.Cmd {
+				return s.adopt(&sessionsv1.AdoptRequest{Handle: choice.ID, Importer: importer.GetName(), Profile: s.profile})
+			})
 	})
 }
 
-// importChoices formats discovered sessions into sanitized picker choices while keeping raw paths as IDs.
+// importChoices formats discovered sessions into sanitized picker choices keyed by their opaque handles.
 func importChoices(conversations []*sessionsv1.Importable) []tui.Choice {
 	choices := make([]tui.Choice, len(conversations))
 	for i, f := range conversations {
@@ -60,7 +62,7 @@ func importChoices(conversations []*sessionsv1.Importable) []tui.Choice {
 			where = ", in " + folder
 		}
 		name := cmp.Or(plain(f.GetTitle()), plain(strings.TrimSuffix(filepath.Base(f.GetPath()), filepath.Ext(f.GetPath()))))
-		choices[i] = tui.Choice{ID: f.GetPath(), Title: name,
+		choices[i] = tui.Choice{ID: f.GetHandle(), Title: name,
 			Detail: f.GetModified().AsTime().Local().Format("Jan 2 15:04") + where + ", " + strs.Count(int(f.GetMessages()), "message")}
 	}
 	return choices
@@ -70,15 +72,15 @@ func importChoices(conversations []*sessionsv1.Importable) []tui.Choice {
 func (s *storage) fromFile() tea.Cmd {
 	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "Path to a session file from another agent."}
 	return s.kit.Ask(s.hub, "Import a file", field, "Import", func(text string) tea.Cmd {
-		return s.adopt(s.path(text), "")
+		return s.adopt(&sessionsv1.AdoptRequest{Path: s.path(text), Profile: s.profile})
 	})
 }
 
-// adopt imports path using importer (prompting to disambiguate if needed) and opens the resulting session.
-func (s *storage) adopt(path, importer string) tea.Cmd {
+// adopt imports the file request names (prompting for the importer if the file is ambiguous) and opens the resulting session.
+func (s *storage) adopt(request *sessionsv1.AdoptRequest) tea.Cmd {
 	s.hub.Busy("Importing...")
 	return tui.Call(s.hub, func() (*sessionsv1.AdoptResponse, error) {
-		return s.service.Adopt(s.kit.Env.Ctx, &sessionsv1.AdoptRequest{Path: path, Importer: importer, Profile: s.profile})
+		return s.service.Adopt(s.kit.Env.Ctx, request)
 	}, func(adopted *sessionsv1.AdoptResponse) tea.Cmd {
 		s.hub.Quiet()
 		if choices := adopted.GetChoices(); len(choices) > 0 {
@@ -86,7 +88,9 @@ func (s *storage) adopt(path, importer string) tea.Cmd {
 			for i, choice := range choices {
 				picks[i] = tui.Choice{ID: choice.GetName(), Title: choice.GetTitle(), Detail: strs.Capital("stores sessions " + sessions.Kept(choice))}
 			}
-			return s.kit.Pick(s.hub, "Which agent created this file?", "Import", picks, "", func(choice tui.Choice) tea.Cmd { return s.adopt(path, choice.ID) })
+			return s.kit.Pick(s.hub, "Which agent created this file?", "Import", picks, "", func(choice tui.Choice) tea.Cmd {
+				return s.adopt(&sessionsv1.AdoptRequest{Path: request.GetPath(), Handle: request.GetHandle(), Importer: choice.ID, Profile: s.profile})
+			})
 		}
 		note := "Imported session " + adopted.GetTitle() + "."
 		if adopted.GetBefore() {

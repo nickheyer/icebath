@@ -61,6 +61,20 @@ type route struct {
 	// during recovery, triggering a fresh session on the next message.
 	ResumePending time.Time `json:"resume_pending_at,omitzero"`
 	Suspended     bool      `json:"suspended,omitempty"`
+	// Active is when a person last wrote in the chat or a reply to a person last ended: the clock the idle and daily resets count
+	// from, which nothing icebath writes into the session by itself moves (active.go).
+	Active time.Time `json:"active_at,omitzero"`
+	// Awaited is set while a person's message is on its way to a reply that has not begun, and Theirs while the running reply
+	// answers a person (active.go). Both are saved, so a reply that ends after a restart still moves the clock.
+	Awaited bool `json:"awaited,omitempty"`
+	Theirs  bool `json:"theirs,omitempty"`
+	// Next is what the messages that arrived behind the running reply ask of the reply that will answer them (replyrule.go).
+	Next *replyRule `json:"next,omitempty"`
+	// Waiters lists, oldest first, the messages whose reply has not begun, with what each asks of its reply, and Marked the messages
+	// that carry the working reaction until the running reply, which answers them, ends (replyrule.go, receive.go). Both are saved,
+	// so a reply that begins after a restart is still held to its own message and no reaction is left behind.
+	Waiters []waiter `json:"waiters,omitempty"`
+	Marked  []string `json:"marked,omitempty"`
 
 	// mu guards route fields.
 	mu *memlock.Lock
@@ -74,16 +88,18 @@ type route struct {
 	// Active question message ID and keycap reactions (prompts.go).
 	question string
 	keyed    []string
-	// Pending approval prompt IDs.
+	// Pending approval prompt IDs, and the same IDs in the order the agent asks them, oldest first (approvals.go typedAnswer).
 	prompted map[string]bool
+	waiting  []string
 	// Active approval prompt state for updating messages on resolution (approvals.go).
 	prompts map[string]*shownPrompt
 	// tuned caches the last session and chat rules applied to avoid redundant Tune calls.
 	tuned string
 	// read reports whether the active reply was already spoken via live streaming.
 	read bool
-	// marked is the user message ID currently carrying an in-progress reaction.
-	marked string
+	// reacting serializes the reactions put on and taken off the route's messages, so the one that says a reply is being worked on
+	// never lands after the one that says it ended (receive.go).
+	reacting sync.Mutex
 	// private stores the message ID for a private command response.
 	private string
 	// Retry backoff state after a failed delivery.
@@ -93,6 +109,22 @@ type route struct {
 	busy bool
 	// moved identifies the destination profile if this route was forgotten after a session move (moved.go).
 	moved string
+	// starter sent the message the active reply answers, and questioner is the person the pending question batch answers to
+	// (rules.go asked, prompts.go). replyOf is the sender the running reply answers even after someone else wrote behind it, who is
+	// told what becomes of that reply where notices go to one person (replyrule.go replier).
+	starter, questioner, replyOf Person
+	// card is the posted card of the pending question, retired if the question ends unanswered (prompts.go).
+	card questionCard
+	// unshown is set while the pending question could not be posted because the chat app was not connected, so it is posted once the
+	// session is followed again (fallback.go).
+	unshown bool
+	// fresh is set on a route made for a chat that had no session before, until its first reply ended, and restarted holds the
+	// automatic reset the agent is told about with the next message (firsts.go).
+	fresh     bool
+	restarted reset
+	// took is set while the running reply took a person's waiting message for its start, which a reply that turns out to answer
+	// nobody's message gives back (active.go).
+	took bool
 }
 
 // replyPost maps a platform message ID to the session transcript row it delivered.
@@ -124,6 +156,8 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 	if err != nil {
 		return nil, err
 	}
+	// made is the session opened here for a chat that had none.
+	made := ""
 	if recovered != nil {
 		// Recovered routes already delivered existing messages, so follow compression continuations if present.
 		found := recovered.Session.GetId()
@@ -136,11 +170,12 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 			}
 		}
 	} else {
-		session, err := g.open(ctx, link.Config, store, r)
-		if err != nil {
+		if made, err = g.open(ctx, link.Config, store, r); err != nil {
 			return nil, err
 		}
-		r.restart(session, "")
+		r.restart(made, "")
+		// A chat met for the first time is told once how to set a home chat (firsts.go).
+		r.fresh = true
 	}
 	g.mu.Lock()
 	raced := g.routes[key]
@@ -155,6 +190,10 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 	g.mu.Unlock()
 	if again {
 		return g.route(ctx, link, message)
+	}
+	// Two messages that met the chat together made one session each; the chat keeps the first, and the other goes.
+	if raced != nil && made != "" {
+		unmade(ctx, link, store, made)
 	}
 	return r, g.save(ctx, link.Config, r)
 }
@@ -355,6 +394,8 @@ func (g *Gateway) renew(ctx context.Context, link *Link, r *route, from, reason 
 		return true, nil
 	}
 	g.unfollowSession(old)
+	// The messages that waited for a reply in the session the chat left get none there, so they lose their working reaction.
+	g.unstrayed(ctx, link, r)
 	if agent, ok := g.agent(); ok {
 		err = agent.Leave(ctx, old, session, reason)
 	} else {
@@ -363,6 +404,8 @@ func (g *Gateway) renew(ctx context.Context, link *Link, r *route, from, reason 
 	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
 		link.Log().Warn().Str("session", old).Err(err).Msg("Failed to end previous session")
 	}
+	// The first message of a session an automatic reset started tells the agent so (firsts.go).
+	r.noted(reason, old)
 	r.mu.Lock()
 	next := r.Session
 	r.mu.Unlock()

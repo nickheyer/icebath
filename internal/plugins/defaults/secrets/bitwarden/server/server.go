@@ -60,7 +60,7 @@ func (s *service) settings(cfg *config.Config) *bitwardenv1.StateResponse {
 }
 
 func (s *service) State(ctx context.Context, request *bitwardenv1.StateRequest) (*bitwardenv1.StateResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func failure(refusal *bitwardensecrets.Refusal) *bitwardenv1.Failure {
 }
 
 func (s *service) Validate(ctx context.Context, request *bitwardenv1.ValidateRequest) (*bitwardenv1.ValidateResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func (s *service) keep(cfg *config.Config, token string) (string, error) {
 }
 
 func (s *service) SaveToken(ctx context.Context, request *bitwardenv1.SaveTokenRequest) (*bitwardenv1.SaveTokenResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (s *service) binary(ctx context.Context, cfg *config.Config) (string, error
 }
 
 func (s *service) Projects(ctx context.Context, request *bitwardenv1.ProjectsRequest) (*bitwardenv1.ProjectsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (s *service) preview(cfg *config.Config, pulled map[string]string, warnings
 }
 
 func (s *service) Setup(ctx context.Context, request *bitwardenv1.SetupRequest) (*bitwardenv1.Preview, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func chosen(cfg *config.Config, project, address string) error {
 }
 
 func (s *service) Token(ctx context.Context, request *bitwardenv1.TokenRequest) (*bitwardenv1.TokenResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := server.ProfileHere(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

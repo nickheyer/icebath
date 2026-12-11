@@ -63,6 +63,8 @@ const (
 	ModelBodies = "model_extra_body"
 	// Whether to query the provider for models (default true, or false to use only Models).
 	Discover = "discover_models"
+	// Address of a model catalog that orders and describes this provider's models, ahead of the profile's catalog address.
+	CatalogURL = "catalog_url"
 	// Maximum prompt cache TTL for this provider (empty uses the transport setting).
 	PromptCacheMaxTTL = "prompt_cache_max_ttl"
 	// Header used to send API keys (defaults to bearer unless specified).
@@ -244,6 +246,9 @@ func Instance(kind, title, base, baseEnv, keyHeader string, own bool, accounts f
 			Entry: &config.Entry{Noun: "model", Name: "Model"}},
 		{Key: Discover, Title: "List models", About: "Ask the provider's server for the models it offers.",
 			Help: "Turn it off to offer only the models picked in Models.", Default: true, Advanced: true},
+		{Key: CatalogURL, Title: "Catalog address", About: "URL of a model catalog that orders and describes these models.",
+			Help: "Takes precedence over the catalog address under Model list for this provider.", Default: "", Empty: true,
+			Starts: []string{"http://", "https://"}, Advanced: true},
 		{Key: PromptCacheMaxTTL, Title: "Prompt cache limit", About: "Maximum duration this provider caches a prompt.",
 			Help: "A shorter duration in Connections still applies. Leave empty for no limit.", Default: "", Empty: true, Advanced: true,
 			Options: config.Options(config.Option{Value: transportconfig.CacheShort, Title: "5 minutes"},

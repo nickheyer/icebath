@@ -223,6 +223,12 @@ type Standing struct {
 	// Provider failure cause and host stop reason.
 	Cause string `json:"cause,omitempty"`
 	Halt  string `json:"halt,omitempty"`
+	// Tool calls of a completed run for its room tool record, and the number of calls past them.
+	Tools   []room.ToolUse `json:"tools,omitempty"`
+	Omitted int            `json:"omitted,omitempty"`
+	// Tool the live run is in now and the time of its latest step.
+	Tool       string    `json:"tool,omitempty"`
+	Progressed time.Time `json:"progressed,omitzero"`
 }
 
 // Over reports whether the run has reached a terminal status.

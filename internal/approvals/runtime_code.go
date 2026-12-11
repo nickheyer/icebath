@@ -847,7 +847,11 @@ func (rd *reading) generate(w *walk, args []string, depth int) string {
 				if !strings.HasSuffix(entry, ".go") {
 					continue
 				}
-				for _, command := range directives(filepath.Join(folder, entry)) {
+				commands, read := directives(filepath.Join(folder, entry))
+				if !read {
+					rd.unread = true
+				}
+				for _, command := range commands {
 					if found := rd.code(w, command, depth); found != "" {
 						return found
 					}
@@ -858,11 +862,12 @@ func (rd *reading) generate(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// generateDirectives scans a Go file up to maxBig bytes for `//go:generate` commands, marking oversized lines unread.
-func directives(path string) []string {
+// directives scans a Go file up to maxBig bytes for `//go:generate` commands, reporting false when a line too long to scan (or a read
+// error) stopped the scan early, so the caller marks the result unread.
+func directives(path string) ([]string, bool) {
 	f, _, err := openRegular(path)
 	if err != nil {
-		return nil
+		return nil, true
 	}
 	defer f.Close()
 	lines := bufio.NewScanner(io.LimitReader(f, maxBig))
@@ -873,7 +878,7 @@ func directives(path string) []string {
 			out = append(out, command)
 		}
 	}
-	return out
+	return out, lines.Err() == nil
 }
 
 // Matches a justfile recipe header line.

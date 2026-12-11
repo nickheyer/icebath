@@ -6,6 +6,8 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// The relay's client list decides which applications may call it, so nothing but the relay writes or reads it.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: Folder + "/" + ClientsName}}})
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Relay",

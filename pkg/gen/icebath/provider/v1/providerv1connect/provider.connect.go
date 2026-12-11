@@ -84,6 +84,11 @@ const (
 	ProviderServiceKeepKeyProcedure = "/icebath.provider.v1.ProviderService/KeepKey"
 	// ProviderServiceSignOutProcedure is the procedure name of the ProviderService's SignOut RPC.
 	ProviderServiceSignOutProcedure = "/icebath.provider.v1.ProviderService/SignOut"
+	// ProviderServiceRetiredProcedure is the procedure name of the ProviderService's Retired RPC.
+	ProviderServiceRetiredProcedure = "/icebath.provider.v1.ProviderService/Retired"
+	// ProviderServiceMoveRetiredProcedure is the procedure name of the ProviderService's MoveRetired
+	// RPC.
+	ProviderServiceMoveRetiredProcedure = "/icebath.provider.v1.ProviderService/MoveRetired"
 )
 
 var (
@@ -283,6 +288,20 @@ var (
 			Procedure:  ProviderServiceSignOutProcedure,
 		}
 	})
+	providerServiceRetiredSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Retired"),
+			Procedure:  ProviderServiceRetiredProcedure,
+		}
+	})
+	providerServiceMoveRetiredSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("MoveRetired"),
+			Procedure:  ProviderServiceMoveRetiredProcedure,
+		}
+	})
 )
 
 // ProviderServiceClient is a client for the icebath.provider.v1.ProviderService service.
@@ -337,6 +356,11 @@ type ProviderServiceClient interface {
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
 	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
+	// Lists configured models that their provider no longer offers or marks as deprecated, with the setting that holds each and the
+	// models the provider suggests instead.
+	Retired(context.Context, *v1.RetiredRequest) (*v1.RetiredResponse, error)
+	// Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
+	MoveRetired(context.Context, *v1.MoveRetiredRequest) (*v1.MoveRetiredResponse, error)
 }
 
 // NewProviderServiceClient constructs a client for the icebath.provider.v1.ProviderService service.
@@ -397,6 +421,11 @@ type ProviderServiceHandler interface {
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
 	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
+	// Lists configured models that their provider no longer offers or marks as deprecated, with the setting that holds each and the
+	// models the provider suggests instead.
+	Retired(context.Context, *v1.RetiredRequest) (*v1.RetiredResponse, error)
+	// Changes a setting that holds a retired model to another model of the same provider, keeping a list's other entries.
+	MoveRetired(context.Context, *v1.MoveRetiredRequest) (*v1.MoveRetiredResponse, error)
 }
 
 // RegisterProviderServiceHandler registers svc as the icebath.provider.v1.ProviderService
@@ -432,6 +461,8 @@ func RegisterProviderServiceHandler(server *connect.Server, svc ProviderServiceH
 		connect.Method{Spec: providerServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: providerServiceKeepKeySpec(), Handler: adapter.keepKey},
 		connect.Method{Spec: providerServiceSignOutSpec(), Handler: adapter.signOut},
+		connect.Method{Spec: providerServiceRetiredSpec(), Handler: adapter.retired},
+		connect.Method{Spec: providerServiceMoveRetiredSpec(), Handler: adapter.moveRetired},
 	)
 }
 
@@ -548,6 +579,14 @@ func (UnimplementedProviderServiceHandler) KeepKey(context.Context, *v1.KeepKeyR
 
 func (UnimplementedProviderServiceHandler) SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SignOut is not implemented")
+}
+
+func (UnimplementedProviderServiceHandler) Retired(context.Context, *v1.RetiredRequest) (*v1.RetiredResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.Retired is not implemented")
+}
+
+func (UnimplementedProviderServiceHandler) MoveRetired(context.Context, *v1.MoveRetiredRequest) (*v1.MoveRetiredResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.MoveRetired is not implemented")
 }
 
 type providerServiceClient struct {
@@ -773,6 +812,22 @@ func (c *providerServiceClient) KeepKey(ctx context.Context, req *v1.KeepKeyRequ
 func (c *providerServiceClient) SignOut(ctx context.Context, req *v1.SignOutRequest) (*v1.SignOutResponse, error) {
 	var res v1.SignOutResponse
 	if err := c.client.CallUnary(ctx, providerServiceSignOutSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *providerServiceClient) Retired(ctx context.Context, req *v1.RetiredRequest) (*v1.RetiredResponse, error) {
+	var res v1.RetiredResponse
+	if err := c.client.CallUnary(ctx, providerServiceRetiredSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *providerServiceClient) MoveRetired(ctx context.Context, req *v1.MoveRetiredRequest) (*v1.MoveRetiredResponse, error) {
+	var res v1.MoveRetiredResponse
+	if err := c.client.CallUnary(ctx, providerServiceMoveRetiredSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1110,6 +1165,30 @@ func (h providerServiceHandler) signOut(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.SignOut(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h providerServiceHandler) retired(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RetiredRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Retired(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h providerServiceHandler) moveRetired(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MoveRetiredRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.MoveRetired(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               openrouterconfig.Name,
+		Wording:            wording,
 		Rank:               4,
 		Settings:           settings(),
 		ExtraBody:          requestBody,
@@ -106,4 +107,14 @@ func dataPolicy(limits []string) map[string]any {
 // keepsNothing reports whether limits include zero_retention.
 func keepsNothing(limits []string) bool {
 	return slices.ContainsFunc(limits, func(limit string) bool { return strings.EqualFold(strings.TrimSpace(limit), zeroRetention) })
+}
+
+// wording declares the error text OpenRouter sends: its organization budget cap and credit-limited output, the guardrail and data policy
+// refusals that leave no endpoint, its prompt-injection guardrail, and a model with no endpoint serving tools.
+var wording = []provider.Wording{
+	{Reason: provider.ReasonBilling, Phrases: []string{"budget limit exceeded", "can only afford"}},
+	{Reason: provider.ReasonPolicyBlocked, Phrases: []string{"no endpoints available matching your guardrail",
+		"no endpoints available matching your data policy", "no endpoints found matching your data policy"}},
+	{Reason: provider.ReasonGuardrail, Phrases: []string{"prompt injection patterns detected"}},
+	{Reason: provider.ReasonModelNotFound, Phrases: []string{"no endpoints found that support tool use"}},
 }

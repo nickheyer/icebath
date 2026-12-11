@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -599,6 +600,16 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 	if err := json.Unmarshal([]byte(cmp.Or(request.GetArguments(), "{}")), &args); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid JSON arguments: "+err.Error())
 	}
+	if request.GetName() == "messages_send" {
+		// A profile a plugin runs elsewhere sends from there, and a caller on another computer may attach only web links.
+		if why := profile.RunsElsewhere(cfg); why != "" {
+			return &mcpv1.BridgeResponse{Result: failure("Send failed: " + strs.Full(why))}, nil
+		}
+		if !here(ctx) && gateway.LocalFiles(text(args["message"])) {
+			return nil, connect.NewError(connect.CodePermissionDenied, "Files on the server's computer can be sent only from a client on "+
+				"that computer. Send a link to the file instead.")
+		}
+	}
 	b, err := s.bridge(cfg)
 	if err != nil {
 		return nil, err
@@ -608,6 +619,13 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 		return nil, err
 	}
 	return &mcpv1.BridgeResponse{Result: result}, nil
+}
+
+// here reports whether the caller runs on this computer: inside this process, or on a connection that redeemed a ticket minted over
+// this computer's private control channel. A client that signed in with the server password may be on any computer.
+func here(ctx context.Context) bool {
+	_, granted := server.Granted(ctx)
+	return server.Own(ctx) || granted
 }
 
 // apps returns the active gateway host, or nil if no chat registry is configured.
@@ -647,6 +665,12 @@ func (b *bridge) send(ctx context.Context, target, message string) string {
 	}
 	if posted.Told {
 		out["mirrored"] = true
+	}
+	// The text went out but an attachment did not, so the send is not reported as a success.
+	if len(posted.Dropped) > 0 {
+		out["success"], out["partial_success"], out["media_dropped"] = false, true, posted.Dropped
+		out["error"] = fmt.Sprintf("Delivery incomplete: the text was sent, but not %s (see media_dropped).",
+			strs.Count(len(posted.Dropped), "requested attachment"))
 	}
 	return dump(out)
 }

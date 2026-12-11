@@ -377,7 +377,8 @@ func spilledBlock(preview string, more bool, size int, path string) string {
 		preview + tail + "\n" + spillCloseTag
 }
 
-// writeSpill writes content to SpillDir/name and verifies the written byte size, returning "" on failure.
+// writeSpill writes content to SpillDir/name and reads it back byte for byte, returning "" on failure so a partially flushed file
+// is never named as the full output.
 func writeSpill(cfg *config.Config, content, name string) string {
 	dir := spillFolder(cfg)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -390,13 +391,27 @@ func writeSpill(cfg *config.Config, content, name string) string {
 		log.Warn().Msgf("Spillover write failed for %s: %v", name, err)
 		return ""
 	}
-	if st, err := os.Stat(path); err != nil || st.Size() != int64(len(data)) {
-		log.Warn().Msgf("Spillover write for %s was incomplete, removing partial archive", name)
+	if !landed(path, data) {
+		log.Warn().Msgf("Spillover write for %s is not lossless, removing the archive", name)
 		os.Remove(path)
 		return ""
 	}
 	return path
 }
+
+// Sandbox reaches the terminal environment a session's tools run in when that environment does not share the host's files.
+type Sandbox interface {
+	// Hosted returns the identity of the hosted sandbox the profile's agent owns, or "" outside a hosted profile.
+	Hosted() string
+	// Readable reports whether a file at path can be read inside the sandbox.
+	Readable(ctx context.Context, path string) bool
+	// Store writes content to name inside the sandbox's private results folder, verifies the size that landed, and returns the
+	// path the sandbox reads it at.
+	Store(ctx context.Context, name, content string) (string, error)
+}
+
+// Longest a spillover spends probing or writing inside a sandbox before falling back to inline truncation.
+const sandboxWait = 45 * time.Second
 
 // Save writes content to a named file under SpillDir so tools (such as execute_code) can expose large outputs for paging.
 func Save(cfg *config.Config, content, name string) string {
@@ -416,29 +431,79 @@ func Expired(path string) string {
 		"taken effect."
 }
 
-// Spill returns content unchanged if within threshold, or writes it to SpillDir and returns a preview wrapper block.
-// Falls back to inline truncation if writing to disk fails.
+// Spill returns content unchanged if within threshold, or saves it and returns a preview wrapper block naming the saved file.
+//
+// A hosted profile writes straight into its agent's own sandbox, under a name that carries the sandbox identity, and nothing lands
+// on this host. Otherwise the host copy under SpillDir is the canonical home: a session on host files references it directly, and a
+// sandboxed session references the path the sandbox reads it at when a probe confirms it can, else writes a copy into the sandbox.
+// Every path falls back to inline truncation when no write location succeeds.
 func Spill(env *Env, content, tool, id string, threshold, preview int) string {
+	return SpillContext(context.Background(), env, content, tool, id, threshold, preview)
+}
+
+// SpillContext is Spill bound to ctx: a cancelled call stops probing or writing inside the session's sandbox and falls back to inline
+// truncation instead of finishing the sandbox work.
+func SpillContext(ctx context.Context, env *Env, content, tool, id string, threshold, preview int) string {
 	if threshold == Unlimited || utf8.RuneCountInString(content) <= threshold {
 		return content
 	}
 	laid := pageable(content)
 	saved := laid.content()
 	head, more := previewOf(laid, preview)
-	if path := writeSpill(env.Config, saved, spillFile(id)); path != "" {
-		shown := path
-		if env.Visible != nil {
-			shown = env.Visible(path)
-		}
-		suffix := ""
-		if shown != path {
-			suffix = " [host: " + path + "]"
-		}
-		log.Info().Msgf("Persisted large tool result: %s (%s, %d chars -> %s%s)", tool, id, utf8.RuneCountInString(saved), shown, suffix)
-		return spilledBlock(head, more, utf8.RuneCountInString(saved), shown)
+	size := utf8.RuneCountInString(saved)
+	persisted := func(path, suffix string) string {
+		log.Info().Msgf("Persisted large tool result: %s (%s, %d chars -> %s%s)", tool, id, size, path, suffix)
+		return spilledBlock(head, more, size, path)
 	}
-	log.Info().Msgf("Inline-truncating large tool result: %s (%d chars, no sandbox write)", tool, utf8.RuneCountInString(content))
-	return fmt.Sprintf("%s\n\n[Truncated: tool response was %s chars. Full output could not be saved to sandbox.]", head, strs.Thousands(utf8.RuneCountInString(content)))
+	inline := func() string {
+		log.Info().Msgf("Inline-truncating large tool result: %s (%d chars, no sandbox write)", tool, utf8.RuneCountInString(content))
+		return fmt.Sprintf("%s\n\n[Truncated: tool response was %s chars. Full output could not be saved to sandbox.]", head,
+			strs.Thousands(utf8.RuneCountInString(content)))
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxWait)
+	defer cancel()
+	if env.Hosted() {
+		// Nothing lands on this computer for a hosted profile: without its own sandbox to write into, the result is truncated inline.
+		key := ""
+		if env.Sandbox != nil {
+			key = env.Sandbox.Hosted()
+		}
+		if key == "" {
+			log.Warn().Msgf("Refused to persist %s outside the hosted agent's own sandbox", id)
+			return inline()
+		}
+		sum := sha256.Sum256([]byte(key))
+		path, err := env.Sandbox.Store(ctx, hex.EncodeToString(sum[:])[:16]+"-"+spillFile(id), saved)
+		if err != nil {
+			log.Warn().Err(err).Msgf("Sandbox write failed for %s", id)
+			return inline()
+		}
+		return persisted(path, "")
+	}
+	host := writeSpill(env.Config, saved, spillFile(id))
+	shown := host
+	if host != "" && env.Visible != nil {
+		shown = env.Visible(host)
+	}
+	suffix := ""
+	if shown != host {
+		suffix = " [host: " + host + "]"
+	}
+	if env.Sandbox == nil {
+		if host == "" {
+			return inline()
+		}
+		return persisted(shown, suffix)
+	}
+	if host != "" && env.Sandbox.Readable(ctx, shown) {
+		return persisted(shown, suffix)
+	}
+	path, err := env.Sandbox.Store(ctx, spillFile(id), saved)
+	if err != nil {
+		log.Warn().Err(err).Msgf("Sandbox write failed for %s", id)
+		return inline()
+	}
+	return persisted(path, "")
 }
 
 // SpillNames extracts deduplicated spillover filenames and PrunedMarker-prefixed archive names referenced in texts,

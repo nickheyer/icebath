@@ -52,7 +52,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 		return nil, err
 	}
 	p.limits = transport.Limits{Config: cfg, Settings: p.settings, Model: model, Local: p.local, Tokens: p.tokens}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Sent: body, Known: known}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Kinds: c.r.providers, Sent: body, Known: known}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build provider request: %w", err)

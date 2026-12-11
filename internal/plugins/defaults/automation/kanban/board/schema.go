@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS task_runs (
   resumes INTEGER NOT NULL DEFAULT 0,
   turns INTEGER NOT NULL DEFAULT 0,
   max_runtime INTEGER NOT NULL DEFAULT 0,
+  lease INTEGER NOT NULL DEFAULT 0,
+  expires INTEGER,
   heartbeat_at INTEGER,
   started_at INTEGER NOT NULL,
   ended_at INTEGER,

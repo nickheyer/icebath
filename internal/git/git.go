@@ -49,13 +49,19 @@ func environ(env map[string]string) map[string]string {
 	return env
 }
 
-// Installed reports whether git is available in env (or on the host PATH when env is nil).
+// executable returns the git env resolves to, with a broken Git for Windows launcher shim replaced by the real git it fails to start.
+func executable(env map[string]string) string {
+	return unshim(packages.Lookup("git", env), env)
+}
+
+// Installed reports whether a git that can run is available in env (or on the host PATH when env is nil); the macOS developer tools
+// placeholder does not count.
 func Installed(env map[string]string) bool {
-	if packages.Lookup("git", environ(env)) != "git" {
-		return true
+	if found := packages.Lookup("git", environ(env)); found != "git" {
+		return guard(found, env) == nil
 	}
-	_, err := exec.LookPath("git")
-	return err == nil
+	found, err := exec.LookPath("git")
+	return err == nil && guard(found, env) == nil
 }
 
 // Run executes git in dir with env and optional stdin, killing its process group on timeout.
@@ -66,8 +72,14 @@ func Run(ctx context.Context, dir string, env map[string]string, timeout time.Du
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
+	explicit := env
 	env = environ(env)
-	cmd := exec.CommandContext(ctx, packages.Lookup("git", env), args...)
+	exe := executable(env)
+	// Launching the macOS placeholder opens an install dialog and fails, so it is refused before any process starts.
+	if err := guard(exe, explicit); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = dir
 	cmd.Env = proc.Environ(env)
 	if input != nil {

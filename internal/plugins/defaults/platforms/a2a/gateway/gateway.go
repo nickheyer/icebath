@@ -24,11 +24,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Orphan task expiration bounds and recheck interval for active requests.
+// Orphan task expiration bounds and recheck interval for active requests, and the most accepted requests remembered for resends.
 const (
 	leastOrphan = 5 * time.Minute
 	mostOrphan  = 24 * time.Hour
 	orphanEvery = time.Minute
+	mostHanded  = 1000
 )
 
 // reserved lists top-level URL path segments reserved for server endpoints.
@@ -208,8 +209,9 @@ type agent struct {
 	// Pending request waiters per context ID (oldest first) and latest non-answer side message.
 	pending map[string][]*waiting
 	asides  map[string]string
-	// Deduplication ring of recently processed inbound context/message keys.
-	handed []string
+	// Recently accepted inbound requests: admission ID to the task that accepted it, with the IDs oldest first for eviction.
+	handed map[string]string
+	order  []string
 	stop   context.CancelFunc
 }
 
@@ -244,6 +246,7 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 		records:      recordsOf(cfg),
 		pending:      map[string][]*waiting{},
 		asides:       map[string]string{},
+		handed:       map[string]string{},
 	}
 	a.shownSlug = slugOf(written(cfg, a2aconfig.Path))
 	if reserved[a.slug] {
@@ -251,12 +254,12 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	}
 	a.security = security{
 		bearer:     strings.TrimSpace(cfg.GetString(a2aconfig.BearerToken)),
-		peers:      peerTokens(cfg.GetStringSlice(a2aconfig.PeerTokens)),
 		trusted:    map[string]bool{},
 		any:        cfg.GetBool(a2aconfig.AnyPeer),
 		host:       cfg.GetString(a2aconfig.Host),
 		pushSecret: strings.TrimSpace(cfg.GetString(a2aconfig.PushSecret)),
 	}
+	a.security.peers, a.security.skipped = peerTokens(cfg.GetStringSlice(a2aconfig.PeerTokens))
 	for _, peer := range cfg.GetStringSlice(a2aconfig.TrustedPeers) {
 		for _, name := range strings.Split(peer, ",") {
 			if name = strings.TrimSpace(name); name != "" {
@@ -278,11 +281,24 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 		return nil, err
 	}
 	switch {
+	case a.security.unusable() && a.security.bearer != "":
+		link.Tell("Agent tokens in /settings a2a have no name:token pair (expected alice:token1,bob:token2), so only the shared token " +
+			"is accepted. Fix the agent tokens to let named agents connect.")
+	case a.security.unusable():
+		link.Tell("Agent tokens in /settings a2a have no name:token pair (expected alice:token1,bob:token2), so every request is " +
+			"refused until they are fixed.")
+	case a.security.skipped > 0:
+		link.Tell(fmt.Sprintf("%d agent token entries in /settings a2a are not name:token pairs and were ignored.", a.security.skipped))
+	}
+	switch {
 	case a.security.narrowed():
 		link.Tell("Your A2A agent only accepts local requests because no token is configured. Set a token in /settings a2a to listen on " +
 			written(cfg, a2aconfig.Host) + ".")
 	case a.security.closed():
 		link.Tell("Your A2A agent is reachable externally but has no trusted peers, so all requests will be rejected. " +
+			"Add peers under Trusted agents in /settings a2a, or enable Any agent.")
+	case a.security.unlisted():
+		link.Tell("Your A2A agent requires a token but lists no trusted agents, so all requests will be rejected. " +
 			"Add peers under Trusted agents in /settings a2a, or enable Any agent.")
 	}
 	link.Log().Info().Str("address", a.told()).Str("path", a.shownSlug).Bool("guarded", !a.security.local()).
@@ -437,17 +453,29 @@ func (a *agent) forget(w *waiting) {
 	a.pending[w.talk] = left
 }
 
-// again records input and reports whether it was already seen recently.
-func (a *agent) again(input string) bool {
+// accept records task as the one accepting inbound request input, or returns the task that accepted it first when this is a resend.
+func (a *agent) accept(input, task string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if slices.Contains(a.handed, input) {
-		return true
+	if prior, seen := a.handed[input]; seen {
+		return prior, true
 	}
-	if a.handed = append(a.handed, input); len(a.handed) > 1000 {
-		a.handed = a.handed[len(a.handed)-1000:]
+	a.handed[input] = task
+	if a.order = append(a.order, input); len(a.order) > mostHanded {
+		delete(a.handed, a.order[0])
+		a.order = slices.Delete(a.order, 0, 1)
 	}
-	return false
+	return "", false
+}
+
+// unaccept forgets a request refused before it was accepted, so a resend is judged again rather than taken for a retry.
+func (a *agent) unaccept(input string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, seen := a.handed[input]; seen {
+		delete(a.handed, input)
+		a.order = slices.DeleteFunc(a.order, func(other string) bool { return other == input })
+	}
 }
 
 // base returns the agent's external base URL from config or the incoming request.
@@ -466,8 +494,19 @@ func origin(r *http.Request) string {
 	return strings.TrimSpace(scheme) + "://" + strings.TrimSpace(host)
 }
 
-// card builds the A2A Agent Card JSON payload for r.
+// card builds the public A2A Agent Card JSON payload for r.
 func (a *agent) card(r *http.Request) object {
+	return a.cardOf(r, false)
+}
+
+// extended builds the extended Agent Card served to authenticated, trusted peers: the public card with every active tool group
+// listed as a skill, including groups left out of the public card.
+func (a *agent) extended(r *http.Request) object {
+	return a.cardOf(r, true)
+}
+
+// cardOf builds the Agent Card for r, listing every active tool group when full is set.
+func (a *agent) cardOf(r *http.Request, full bool) object {
 	address := a.base(r)
 	served := object{"url": address, "protocolBinding": "JSONRPC", "protocolVersion": protocolVersion}
 	if a.slug != "" {
@@ -476,8 +515,9 @@ func (a *agent) card(r *http.Request) object {
 	card := object{"name": a.name, "description": a.description, "url": address, "version": "1.0.0",
 		"provider":            object{"organization": a.organisation, "url": strs.Filled(a.provider, address)},
 		"supportedInterfaces": []any{served},
-		"capabilities":        object{"streaming": true, "pushNotifications": true, "stateTransitionHistory": false, "extendedAgentCard": false},
-		"defaultInputModes":   []any{"text/plain"}, "defaultOutputModes": []any{"text/plain"}, "skills": a.skills()}
+		"capabilities":        object{"streaming": true, "pushNotifications": true, "stateTransitionHistory": true, "extendedAgentCard": true},
+		"defaultInputModes":   []any{"text/plain", "image/*", "audio/*", "application/octet-stream"}, "defaultOutputModes": []any{"text/plain"},
+		"skills": a.skills(full), "supportsAuthenticatedExtendedCard": true}
 	if !a.security.local() {
 		card["securitySchemes"] = object{"bearer": object{"type": "http", "scheme": "bearer"}}
 		card["security"] = []any{object{"bearer": []any{}}}
@@ -485,11 +525,11 @@ func (a *agent) card(r *http.Request) object {
 	return card
 }
 
-// skills returns the agent card skills derived from configured toolsets or active A2A tools.
-func (a *agent) skills() []any {
+// skills returns the agent card skills derived from configured toolsets or, when none are configured or full is set, active A2A tools.
+func (a *agent) skills(full bool) []any {
 	groups := map[string][]string{}
 	if a.owner.toolset != nil {
-		if len(a.listed) > 0 {
+		if len(a.listed) > 0 && !full {
 			sets := a.owner.toolset.Sets(a.link.Config)
 			for _, name := range a.listed {
 				if name = strings.TrimSpace(name); name != "" {
@@ -506,6 +546,9 @@ func (a *agent) skills() []any {
 	}
 	// Include explicitly configured toolsets even if they currently contain no tools.
 	for _, name := range a.listed {
+		if full {
+			break
+		}
 		if name = strings.TrimSpace(name); name != "" && groups[name] == nil {
 			groups[name] = []string{}
 		}

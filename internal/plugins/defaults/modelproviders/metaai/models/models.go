@@ -1,8 +1,6 @@
 package models
 
 import (
-	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -15,18 +13,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// ExtraTrains records whether Meta may train on inputs to the model.
-const ExtraTrains = "trains_on_input"
-
-// training is the warning kind emitted by guard.
-const training = "training"
-
 // subjects are field-name substrings paired with "train" to detect input-training flags.
 var subjects = []string{"input", "prompt", "data", "user", "content", "request"}
 
 func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: metaaiconfig.Name, Read: Read})
-	registry.Register(guard{})
 }
 
 // Read extracts Meta-specific input/output modalities and input-training policy flags from a model listing entry.
@@ -53,10 +44,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	if !stated {
 		return
 	}
-	if facts.Extra == nil {
-		facts.Extra = map[string]any{}
-	}
-	facts.Extra[ExtraTrains] = trains
+	facts.Trains = trains
 }
 
 // visit traverses object and nested objects in sorted key order, invoking see for each field.
@@ -142,29 +130,4 @@ func listed(value any) []string {
 // words splits text on '+', ',', and whitespace into lowercase tokens.
 func words(text string) []string {
 	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return r == '+' || r == ',' || unicode.IsSpace(r) })
-}
-
-// guard warns when a selected Meta model listing allows training on user inputs.
-type guard struct{}
-
-func (guard) Kinds() []string {
-	return []string{metaaiconfig.Name}
-}
-
-// Guard returns a warning if the selected model listing permits training on inputs.
-func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []models.Warning {
-	if strings.TrimSpace(pick.Route.Model) == "" {
-		return nil
-	}
-	// Custom provider routes pointing at Meta's base URL also use Meta's model listing.
-	if pick.Route.Spec != metaaiconfig.Name && env.Host.Kind(pick.Route.BaseURL) != metaaiconfig.Name {
-		return nil
-	}
-	facts := env.Host.Facts(ctx, env.Config, pick.Route)
-	if trains, _ := facts.Extra[ExtraTrains].(bool); !trains {
-		return nil
-	}
-	text := fmt.Sprintf("Meta's model listing indicates that prompts sent to %s and their responses may be used to train future models. "+
-		"Avoid sending confidential, private, or sensitive data.", pick.Route.Model)
-	return []models.Warning{{Kind: training, Title: "Data-training model", Text: text, Lasting: true}}
 }

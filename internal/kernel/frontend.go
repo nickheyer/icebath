@@ -72,6 +72,8 @@ type Reach struct {
 	Profile string
 	// Server is the remote server address, or empty when using the local in-process server.
 	Server string
+	// Local reports that Server is the server of this settings folder on this machine, which shares this process's profile settings.
+	Local bool
 	// Fell is the configured remote server address while temporarily falling back to the local server; empty otherwise.
 	Fell string
 	// Answers reports whether the fallback remote server is reachable again.
@@ -86,6 +88,24 @@ type Terminal struct {
 	getenv   func(profile, name string) string
 	refuses  func(profile, backend, then string) string
 	connects func(profile string) bool
+	computer *computer
+}
+
+// DeviceMode returns whether this computer is offered to the agent of a server on another machine: off, ask or always.
+func (t *Terminal) DeviceMode() string {
+	if t.computer == nil {
+		return client.DeviceOff
+	}
+	return t.computer.DeviceMode()
+}
+
+// SetDeviceMode switches how this computer is offered to the agent of a server on another machine, keeps the choice on this computer
+// and tells the server the window is connected to.
+func (t *Terminal) SetDeviceMode(mode string) error {
+	if t.computer == nil {
+		return errors.New("This window cannot offer its computer: it is not connected through icebath's own terminal.")
+	}
+	return t.computer.SetDeviceMode(mode)
 }
 
 // Window returns the client window, which tracks profile switches made by the frontend.
@@ -130,6 +150,11 @@ func (p *Program) say(text string) {
 }
 
 // reached updates the connection state under reachMu and notifies Reacher frontends in order.
+// remote reports whether the terminal uses a server on another machine, whose profile settings this process cannot read.
+func (p *Program) remote() bool {
+	return p.st.Running() != "" && !p.attached.Load()
+}
+
 func (p *Program) reached(change func(reach *Reach)) {
 	p.reachMu.Lock()
 	defer p.reachMu.Unlock()

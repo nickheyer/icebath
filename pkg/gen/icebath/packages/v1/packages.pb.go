@@ -209,6 +209,150 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{2}
 }
 
+// Outcome of verifying one program against the lockfile and its recorded digest.
+type Verdict int32
+
+const (
+	Verdict_VERDICT_UNSPECIFIED Verdict = 0
+	// Installed at the pinned version, verified, and its files match the recorded digest.
+	Verdict_VERDICT_OK Verdict = 1
+	// Not installed.
+	Verdict_VERDICT_ABSENT Verdict = 2
+	// Installed at a version or build that differs from the pin.
+	Verdict_VERDICT_OUTDATED Verdict = 3
+	// Installed but failed verification.
+	Verdict_VERDICT_BROKEN Verdict = 4
+	// Installed files no longer match the digest recorded at install time.
+	Verdict_VERDICT_TAMPERED Verdict = 5
+	// Installed files could not be read.
+	Verdict_VERDICT_UNREADABLE Verdict = 6
+	// No build exists for this machine.
+	Verdict_VERDICT_UNSUPPORTED Verdict = 7
+	// Supplied by the system package that installed icebath rather than the managed store.
+	Verdict_VERDICT_PROVIDED Verdict = 8
+	// Staged files verified, but this machine cannot run them.
+	Verdict_VERDICT_STAGED Verdict = 9
+)
+
+// Enum value maps for Verdict.
+var (
+	Verdict_name = map[int32]string{
+		0: "VERDICT_UNSPECIFIED",
+		1: "VERDICT_OK",
+		2: "VERDICT_ABSENT",
+		3: "VERDICT_OUTDATED",
+		4: "VERDICT_BROKEN",
+		5: "VERDICT_TAMPERED",
+		6: "VERDICT_UNREADABLE",
+		7: "VERDICT_UNSUPPORTED",
+		8: "VERDICT_PROVIDED",
+		9: "VERDICT_STAGED",
+	}
+	Verdict_value = map[string]int32{
+		"VERDICT_UNSPECIFIED": 0,
+		"VERDICT_OK":          1,
+		"VERDICT_ABSENT":      2,
+		"VERDICT_OUTDATED":    3,
+		"VERDICT_BROKEN":      4,
+		"VERDICT_TAMPERED":    5,
+		"VERDICT_UNREADABLE":  6,
+		"VERDICT_UNSUPPORTED": 7,
+		"VERDICT_PROVIDED":    8,
+		"VERDICT_STAGED":      9,
+	}
+)
+
+func (x Verdict) Enum() *Verdict {
+	p := new(Verdict)
+	*p = x
+	return p
+}
+
+func (x Verdict) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Verdict) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_packages_v1_packages_proto_enumTypes[3].Descriptor()
+}
+
+func (Verdict) Type() protoreflect.EnumType {
+	return &file_icebath_packages_v1_packages_proto_enumTypes[3]
+}
+
+func (x Verdict) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Verdict.Descriptor instead.
+func (Verdict) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{3}
+}
+
+// How a command was found.
+type Found int32
+
+const (
+	Found_FOUND_UNSPECIFIED Found = 0
+	// Given as an absolute path to an executable file.
+	Found_FOUND_EXPLICIT Found = 1
+	// Found on the profile PATH.
+	Found_FOUND_PATH Found = 2
+	// Found in the managed program store.
+	Found_FOUND_STORE Found = 3
+	// Found in a directory where tools install outside PATH.
+	Found_FOUND_KNOWN_DIR Found = 4
+	// Not found anywhere.
+	Found_FOUND_MISSING Found = 5
+)
+
+// Enum value maps for Found.
+var (
+	Found_name = map[int32]string{
+		0: "FOUND_UNSPECIFIED",
+		1: "FOUND_EXPLICIT",
+		2: "FOUND_PATH",
+		3: "FOUND_STORE",
+		4: "FOUND_KNOWN_DIR",
+		5: "FOUND_MISSING",
+	}
+	Found_value = map[string]int32{
+		"FOUND_UNSPECIFIED": 0,
+		"FOUND_EXPLICIT":    1,
+		"FOUND_PATH":        2,
+		"FOUND_STORE":       3,
+		"FOUND_KNOWN_DIR":   4,
+		"FOUND_MISSING":     5,
+	}
+)
+
+func (x Found) Enum() *Found {
+	p := new(Found)
+	*p = x
+	return p
+}
+
+func (x Found) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Found) Descriptor() protoreflect.EnumDescriptor {
+	return file_icebath_packages_v1_packages_proto_enumTypes[4].Descriptor()
+}
+
+func (Found) Type() protoreflect.EnumType {
+	return &file_icebath_packages_v1_packages_proto_enumTypes[4]
+}
+
+func (x Found) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Found.Descriptor instead.
+func (Found) EnumDescriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{4}
+}
+
 // Output formatting options for streaming job events.
 type Terminal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -422,7 +566,9 @@ type Done struct {
 	// True if the operation completed successfully.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	// Error message if the failure was not already emitted as a log line.
-	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	// Value the operation produced, such as the interpreter path of a prepared Python environment.
+	Result        string `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -467,6 +613,13 @@ func (x *Done) GetOk() bool {
 func (x *Done) GetError() string {
 	if x != nil {
 		return x.Error
+	}
+	return ""
+}
+
+func (x *Done) GetResult() string {
+	if x != nil {
+		return x.Result
 	}
 	return ""
 }
@@ -548,7 +701,9 @@ type Program struct {
 	// True if another profile also uses this package, preventing machine-wide deletion.
 	Shared bool `protobuf:"varint,16,opt,name=shared,proto3" json:"shared,omitempty"`
 	// True if this Python set was resolved to newer packages than the build-pinned versions.
-	Updated       bool `protobuf:"varint,17,opt,name=updated,proto3" json:"updated,omitempty"`
+	Updated bool `protobuf:"varint,17,opt,name=updated,proto3" json:"updated,omitempty"`
+	// True if the system package that installed icebath supplies this program, so the managed store does not install it.
+	Provided      bool `protobuf:"varint,18,opt,name=provided,proto3" json:"provided,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -702,6 +857,13 @@ func (x *Program) GetUpdated() bool {
 	return false
 }
 
+func (x *Program) GetProvided() bool {
+	if x != nil {
+		return x.Provided
+	}
+	return false
+}
+
 type ListResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Programs      []*Program             `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
@@ -752,7 +914,13 @@ type InstallRequest struct {
 	Profile  string    `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Terminal *Terminal `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	// Program and Python set names to install; installs required and non-removed defaults if empty.
-	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	Names []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
+	// Optional default programs to leave out of this and later default installs for the profile; installing one by name opts back in.
+	Without []string `protobuf:"bytes,4,rep,name=without,proto3" json:"without,omitempty"`
+	// Target to stage the named programs for instead of this machine, such as linux-arm64-bionic; files are staged but not recorded as installed.
+	Target string `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`
+	// True to trust each installed program's recorded digest instead of re-hashing its files.
+	Trust         bool `protobuf:"varint,6,opt,name=trust,proto3" json:"trust,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -806,6 +974,27 @@ func (x *InstallRequest) GetNames() []string {
 		return x.Names
 	}
 	return nil
+}
+
+func (x *InstallRequest) GetWithout() []string {
+	if x != nil {
+		return x.Without
+	}
+	return nil
+}
+
+func (x *InstallRequest) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *InstallRequest) GetTrust() bool {
+	if x != nil {
+		return x.Trust
+	}
+	return false
 }
 
 type RemoveRequest struct {
@@ -1071,7 +1260,9 @@ type UpdatesResponse struct {
 	// Feature Python environments with packages eligible for upgrade within constraints.
 	Environments []string `protobuf:"bytes,3,rep,name=environments,proto3" json:"environments,omitempty"`
 	// Directories containing feature Node packages that would be updated.
-	Node          []string `protobuf:"bytes,4,rep,name=node,proto3" json:"node,omitempty"`
+	Node []string `protobuf:"bytes,4,rep,name=node,proto3" json:"node,omitempty"`
+	// Node packages whose newer versions are held back by the minimum release age, as name@version.
+	Held          []string `protobuf:"bytes,5,rep,name=held,proto3" json:"held,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1130,6 +1321,13 @@ func (x *UpdatesResponse) GetEnvironments() []string {
 func (x *UpdatesResponse) GetNode() []string {
 	if x != nil {
 		return x.Node
+	}
+	return nil
+}
+
+func (x *UpdatesResponse) GetHeld() []string {
+	if x != nil {
+		return x.Held
 	}
 	return nil
 }
@@ -1774,6 +1972,530 @@ func (x *LogResponse) GetText() string {
 	return ""
 }
 
+type VerifyRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// True to delete corrupt entries from the shared uv cache so they are fetched again.
+	Repair        bool `protobuf:"varint,2,opt,name=repair,proto3" json:"repair,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyRequest) Reset() {
+	*x = VerifyRequest{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyRequest) ProtoMessage() {}
+
+func (x *VerifyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyRequest.ProtoReflect.Descriptor instead.
+func (*VerifyRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *VerifyRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *VerifyRequest) GetRepair() bool {
+	if x != nil {
+		return x.Repair
+	}
+	return false
+}
+
+// Verification result for one program.
+type Verified struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Verdict Verdict                `protobuf:"varint,2,opt,name=verdict,proto3,enum=icebath.packages.v1.Verdict" json:"verdict,omitempty"`
+	// Installed version, if any.
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// Explanation of the verdict, such as the verification failure.
+	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// True if the program is optional or internal, so a problem with it does not fail the check.
+	Optional      bool `protobuf:"varint,5,opt,name=optional,proto3" json:"optional,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Verified) Reset() {
+	*x = Verified{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Verified) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Verified) ProtoMessage() {}
+
+func (x *Verified) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Verified.ProtoReflect.Descriptor instead.
+func (*Verified) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *Verified) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Verified) GetVerdict() Verdict {
+	if x != nil {
+		return x.Verdict
+	}
+	return Verdict_VERDICT_UNSPECIFIED
+}
+
+func (x *Verified) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *Verified) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *Verified) GetOptional() bool {
+	if x != nil {
+		return x.Optional
+	}
+	return false
+}
+
+type VerifyResponse struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Programs []*Verified            `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
+	// Shared uv cache directory that was checked.
+	Cache string `protobuf:"bytes,2,opt,name=cache,proto3" json:"cache,omitempty"`
+	// Packages with corrupt uv cache entries remaining after the check.
+	Corrupt []string `protobuf:"bytes,3,rep,name=corrupt,proto3" json:"corrupt,omitempty"`
+	// Packages whose corrupt uv cache entries were removed.
+	Repaired []string `protobuf:"bytes,4,rep,name=repaired,proto3" json:"repaired,omitempty"`
+	// Error from checking or repairing the uv cache, if any.
+	CacheError string `protobuf:"bytes,5,opt,name=cache_error,json=cacheError,proto3" json:"cache_error,omitempty"`
+	// True if no required program and no cache entry has a problem.
+	Ok            bool `protobuf:"varint,6,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VerifyResponse) Reset() {
+	*x = VerifyResponse{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VerifyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VerifyResponse) ProtoMessage() {}
+
+func (x *VerifyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VerifyResponse.ProtoReflect.Descriptor instead.
+func (*VerifyResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *VerifyResponse) GetPrograms() []*Verified {
+	if x != nil {
+		return x.Programs
+	}
+	return nil
+}
+
+func (x *VerifyResponse) GetCache() string {
+	if x != nil {
+		return x.Cache
+	}
+	return ""
+}
+
+func (x *VerifyResponse) GetCorrupt() []string {
+	if x != nil {
+		return x.Corrupt
+	}
+	return nil
+}
+
+func (x *VerifyResponse) GetRepaired() []string {
+	if x != nil {
+		return x.Repaired
+	}
+	return nil
+}
+
+func (x *VerifyResponse) GetCacheError() string {
+	if x != nil {
+		return x.CacheError
+	}
+	return ""
+}
+
+func (x *VerifyResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+type EnvironmentRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Terminal *Terminal              `protobuf:"bytes,2,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	// Environment name made of letters, digits, dots, dashes, and underscores.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Python sets whose requirements the environment installs.
+	Sets []string `protobuf:"bytes,4,rep,name=sets,proto3" json:"sets,omitempty"`
+	// Additional PEP 508 requirements.
+	Requirements []string `protobuf:"bytes,5,rep,name=requirements,proto3" json:"requirements,omitempty"`
+	// Directory of a Python project whose locked dependencies (pyproject.toml and uv.lock) the environment installs, without the project
+	// itself; sets and requirements must be empty when it is given.
+	Project string `protobuf:"bytes,6,opt,name=project,proto3" json:"project,omitempty"`
+	// Optional dependency extras of the locked project to install as well; only with project.
+	Extras []string `protobuf:"bytes,7,rep,name=extras,proto3" json:"extras,omitempty"`
+	// Dependency groups of the locked project to install as well, such as a test group; only with project.
+	Groups        []string `protobuf:"bytes,8,rep,name=groups,proto3" json:"groups,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnvironmentRequest) Reset() {
+	*x = EnvironmentRequest{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnvironmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnvironmentRequest) ProtoMessage() {}
+
+func (x *EnvironmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnvironmentRequest.ProtoReflect.Descriptor instead.
+func (*EnvironmentRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *EnvironmentRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *EnvironmentRequest) GetTerminal() *Terminal {
+	if x != nil {
+		return x.Terminal
+	}
+	return nil
+}
+
+func (x *EnvironmentRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *EnvironmentRequest) GetSets() []string {
+	if x != nil {
+		return x.Sets
+	}
+	return nil
+}
+
+func (x *EnvironmentRequest) GetRequirements() []string {
+	if x != nil {
+		return x.Requirements
+	}
+	return nil
+}
+
+func (x *EnvironmentRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *EnvironmentRequest) GetExtras() []string {
+	if x != nil {
+		return x.Extras
+	}
+	return nil
+}
+
+func (x *EnvironmentRequest) GetGroups() []string {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+// One place checked for a command, in lookup order.
+type Candidate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Executable path, or the path or name that was checked when absent.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// Where it was checked: explicit, PATH, store, or known_dir:<directory>.
+	Source  string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	Present bool   `protobuf:"varint,3,opt,name=present,proto3" json:"present,omitempty"`
+	// Reason a present file is not used, such as an app execution alias without its package.
+	Excluded      string `protobuf:"bytes,4,opt,name=excluded,proto3" json:"excluded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Candidate) Reset() {
+	*x = Candidate{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Candidate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Candidate) ProtoMessage() {}
+
+func (x *Candidate) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Candidate.ProtoReflect.Descriptor instead.
+func (*Candidate) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *Candidate) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *Candidate) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Candidate) GetPresent() bool {
+	if x != nil {
+		return x.Present
+	}
+	return false
+}
+
+func (x *Candidate) GetExcluded() string {
+	if x != nil {
+		return x.Excluded
+	}
+	return ""
+}
+
+type ResolveRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Command name or absolute path to resolve.
+	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
+	// Managed program providing the command; defaults to the program whose binary has the command's name.
+	Program       string `protobuf:"bytes,3,opt,name=program,proto3" json:"program,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveRequest) Reset() {
+	*x = ResolveRequest{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveRequest) ProtoMessage() {}
+
+func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveRequest.ProtoReflect.Descriptor instead.
+func (*ResolveRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ResolveRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ResolveRequest) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *ResolveRequest) GetProgram() string {
+	if x != nil {
+		return x.Program
+	}
+	return ""
+}
+
+type ResolveResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Found Found                  `protobuf:"varint,1,opt,name=found,proto3,enum=icebath.packages.v1.Found" json:"found,omitempty"`
+	// Path of the first usable candidate, or empty when missing.
+	Path          string       `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Candidates    []*Candidate `protobuf:"bytes,3,rep,name=candidates,proto3" json:"candidates,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveResponse) Reset() {
+	*x = ResolveResponse{}
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveResponse) ProtoMessage() {}
+
+func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_packages_v1_packages_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveResponse.ProtoReflect.Descriptor instead.
+func (*ResolveResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_packages_v1_packages_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ResolveResponse) GetFound() Found {
+	if x != nil {
+		return x.Found
+	}
+	return Found_FOUND_UNSPECIFIED
+}
+
+func (x *ResolveResponse) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ResolveResponse) GetCandidates() []*Candidate {
+	if x != nil {
+		return x.Candidates
+	}
+	return nil
+}
+
 var File_icebath_packages_v1_packages_proto protoreflect.FileDescriptor
 
 const file_icebath_packages_v1_packages_proto_rawDesc = "" +
@@ -1789,12 +2511,13 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x04line\x18\x01 \x01(\v2\x19.icebath.packages.v1.LineH\x00R\x04line\x12\x18\n" +
 	"\x06status\x18\x02 \x01(\tH\x00R\x06status\x12/\n" +
 	"\x04done\x18\x03 \x01(\v2\x19.icebath.packages.v1.DoneH\x00R\x04doneB\x06\n" +
-	"\x04kind\",\n" +
+	"\x04kind\"D\n" +
 	"\x04Done\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"'\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\x12\x16\n" +
+	"\x06result\x18\x03 \x01(\tR\x06result\"'\n" +
 	"\vListRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xca\x03\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xe6\x03\n" +
 	"\aProgram\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1813,13 +2536,17 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\tneeded_by\x18\x0e \x03(\tR\bneededBy\x12\x12\n" +
 	"\x04used\x18\x0f \x01(\bR\x04used\x12\x16\n" +
 	"\x06shared\x18\x10 \x01(\bR\x06shared\x12\x18\n" +
-	"\aupdated\x18\x11 \x01(\bR\aupdated\"H\n" +
+	"\aupdated\x18\x11 \x01(\bR\aupdated\x12\x1a\n" +
+	"\bprovided\x18\x12 \x01(\bR\bprovided\"H\n" +
 	"\fListResponse\x128\n" +
-	"\bprograms\x18\x01 \x03(\v2\x1c.icebath.packages.v1.ProgramR\bprograms\"{\n" +
+	"\bprograms\x18\x01 \x03(\v2\x1c.icebath.packages.v1.ProgramR\bprograms\"\xc3\x01\n" +
 	"\x0eInstallRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
 	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
-	"\x05names\x18\x03 \x03(\tR\x05names\"z\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\x12\x18\n" +
+	"\awithout\x18\x04 \x03(\tR\awithout\x12\x16\n" +
+	"\x06target\x18\x05 \x01(\tR\x06target\x12\x14\n" +
+	"\x05trust\x18\x06 \x01(\bR\x05trust\"z\n" +
 	"\rRemoveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
 	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
@@ -1836,12 +2563,13 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x06pinned\x18\x02 \x01(\tR\x06pinned\x12\x16\n" +
 	"\x06newest\x18\x03 \x01(\tR\x06newest\x12\x18\n" +
 	"\arebuilt\x18\x04 \x01(\bR\arebuilt\x12\x18\n" +
-	"\afailure\x18\x05 \x01(\tR\afailure\"\x95\x01\n" +
+	"\afailure\x18\x05 \x01(\tR\afailure\"\xa9\x01\n" +
 	"\x0fUpdatesResponse\x126\n" +
 	"\bprograms\x18\x01 \x03(\v2\x1a.icebath.packages.v1.NewerR\bprograms\x12\x12\n" +
 	"\x04sets\x18\x02 \x03(\tR\x04sets\x12\"\n" +
 	"\fenvironments\x18\x03 \x03(\tR\fenvironments\x12\x12\n" +
-	"\x04node\x18\x04 \x03(\tR\x04node\"z\n" +
+	"\x04node\x18\x04 \x03(\tR\x04node\x12\x12\n" +
+	"\x04held\x18\x05 \x03(\tR\x04held\"z\n" +
 	"\rUpdateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
 	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x14\n" +
@@ -1887,7 +2615,48 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"!\n" +
 	"\vLogResponse\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text*e\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"A\n" +
+	"\rVerifyRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06repair\x18\x02 \x01(\bR\x06repair\"\xa4\x01\n" +
+	"\bVerified\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x126\n" +
+	"\averdict\x18\x02 \x01(\x0e2\x1c.icebath.packages.v1.VerdictR\averdict\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12\x16\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\x12\x1a\n" +
+	"\boptional\x18\x05 \x01(\bR\boptional\"\xc8\x01\n" +
+	"\x0eVerifyResponse\x129\n" +
+	"\bprograms\x18\x01 \x03(\v2\x1d.icebath.packages.v1.VerifiedR\bprograms\x12\x14\n" +
+	"\x05cache\x18\x02 \x01(\tR\x05cache\x12\x18\n" +
+	"\acorrupt\x18\x03 \x03(\tR\acorrupt\x12\x1a\n" +
+	"\brepaired\x18\x04 \x03(\tR\brepaired\x12\x1f\n" +
+	"\vcache_error\x18\x05 \x01(\tR\n" +
+	"cacheError\x12\x0e\n" +
+	"\x02ok\x18\x06 \x01(\bR\x02ok\"\xff\x01\n" +
+	"\x12EnvironmentRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x129\n" +
+	"\bterminal\x18\x02 \x01(\v2\x1d.icebath.packages.v1.TerminalR\bterminal\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
+	"\x04sets\x18\x04 \x03(\tR\x04sets\x12\"\n" +
+	"\frequirements\x18\x05 \x03(\tR\frequirements\x12\x18\n" +
+	"\aproject\x18\x06 \x01(\tR\aproject\x12\x16\n" +
+	"\x06extras\x18\a \x03(\tR\x06extras\x12\x16\n" +
+	"\x06groups\x18\b \x03(\tR\x06groups\"o\n" +
+	"\tCandidate\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12\x18\n" +
+	"\apresent\x18\x03 \x01(\bR\apresent\x12\x1a\n" +
+	"\bexcluded\x18\x04 \x01(\tR\bexcluded\"^\n" +
+	"\x0eResolveRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
+	"\acommand\x18\x02 \x01(\tR\acommand\x12\x18\n" +
+	"\aprogram\x18\x03 \x01(\tR\aprogram\"\x97\x01\n" +
+	"\x0fResolveResponse\x120\n" +
+	"\x05found\x18\x01 \x01(\x0e2\x1a.icebath.packages.v1.FoundR\x05found\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12>\n" +
+	"\n" +
+	"candidates\x18\x03 \x03(\v2\x1e.icebath.packages.v1.CandidateR\n" +
+	"candidates*e\n" +
 	"\x04Tone\x12\x14\n" +
 	"\x10TONE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tTONE_STEP\x10\x01\x12\r\n" +
@@ -1911,7 +2680,27 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\vKIND_UPDATE\x10\x04\x12\f\n" +
 	"\bKIND_PIN\x10\x05\x12\x0e\n" +
 	"\n" +
-	"KIND_CLEAN\x10\x062\xdd\x06\n" +
+	"KIND_CLEAN\x10\x06*\xe1\x01\n" +
+	"\aVerdict\x12\x17\n" +
+	"\x13VERDICT_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"VERDICT_OK\x10\x01\x12\x12\n" +
+	"\x0eVERDICT_ABSENT\x10\x02\x12\x14\n" +
+	"\x10VERDICT_OUTDATED\x10\x03\x12\x12\n" +
+	"\x0eVERDICT_BROKEN\x10\x04\x12\x14\n" +
+	"\x10VERDICT_TAMPERED\x10\x05\x12\x16\n" +
+	"\x12VERDICT_UNREADABLE\x10\x06\x12\x17\n" +
+	"\x13VERDICT_UNSUPPORTED\x10\a\x12\x14\n" +
+	"\x10VERDICT_PROVIDED\x10\b\x12\x12\n" +
+	"\x0eVERDICT_STAGED\x10\t*{\n" +
+	"\x05Found\x12\x15\n" +
+	"\x11FOUND_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eFOUND_EXPLICIT\x10\x01\x12\x0e\n" +
+	"\n" +
+	"FOUND_PATH\x10\x02\x12\x0f\n" +
+	"\vFOUND_STORE\x10\x03\x12\x13\n" +
+	"\x0fFOUND_KNOWN_DIR\x10\x04\x12\x11\n" +
+	"\rFOUND_MISSING\x10\x052\xdc\b\n" +
 	"\x0ePackageService\x12K\n" +
 	"\x04List\x12 .icebath.packages.v1.ListRequest\x1a!.icebath.packages.v1.ListResponse\x12L\n" +
 	"\aInstall\x12#.icebath.packages.v1.InstallRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12J\n" +
@@ -1923,7 +2712,10 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x05Clean\x12!.icebath.packages.v1.CleanRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12H\n" +
 	"\x03Env\x12\x1f.icebath.packages.v1.EnvRequest\x1a .icebath.packages.v1.EnvResponse\x12T\n" +
 	"\aHistory\x12#.icebath.packages.v1.HistoryRequest\x1a$.icebath.packages.v1.HistoryResponse\x12H\n" +
-	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponseB\xde\x01\n" +
+	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponse\x12Q\n" +
+	"\x06Verify\x12\".icebath.packages.v1.VerifyRequest\x1a#.icebath.packages.v1.VerifyResponse\x12T\n" +
+	"\vEnvironment\x12'.icebath.packages.v1.EnvironmentRequest\x1a\x1a.icebath.packages.v1.Event0\x01\x12T\n" +
+	"\aResolve\x12#.icebath.packages.v1.ResolveRequest\x1a$.icebath.packages.v1.ResolveResponseB\xde\x01\n" +
 	"\x17com.icebath.packages.v1B\rPackagesProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1;packagesv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Packages.V1\xca\x02\x13Icebath\\Packages\\V1\xe2\x02\x1fIcebath\\Packages\\V1\\GPBMetadata\xea\x02\x15Icebath::Packages::V1b\x06proto3"
 
 var (
@@ -1938,86 +2730,106 @@ func file_icebath_packages_v1_packages_proto_rawDescGZIP() []byte {
 	return file_icebath_packages_v1_packages_proto_rawDescData
 }
 
-var file_icebath_packages_v1_packages_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_icebath_packages_v1_packages_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_icebath_packages_v1_packages_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_icebath_packages_v1_packages_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_icebath_packages_v1_packages_proto_goTypes = []any{
 	(Tone)(0),                     // 0: icebath.packages.v1.Tone
 	(State)(0),                    // 1: icebath.packages.v1.State
 	(Kind)(0),                     // 2: icebath.packages.v1.Kind
-	(*Terminal)(nil),              // 3: icebath.packages.v1.Terminal
-	(*Line)(nil),                  // 4: icebath.packages.v1.Line
-	(*Event)(nil),                 // 5: icebath.packages.v1.Event
-	(*Done)(nil),                  // 6: icebath.packages.v1.Done
-	(*ListRequest)(nil),           // 7: icebath.packages.v1.ListRequest
-	(*Program)(nil),               // 8: icebath.packages.v1.Program
-	(*ListResponse)(nil),          // 9: icebath.packages.v1.ListResponse
-	(*InstallRequest)(nil),        // 10: icebath.packages.v1.InstallRequest
-	(*RemoveRequest)(nil),         // 11: icebath.packages.v1.RemoveRequest
-	(*CheckRequest)(nil),          // 12: icebath.packages.v1.CheckRequest
-	(*UpdatesRequest)(nil),        // 13: icebath.packages.v1.UpdatesRequest
-	(*Newer)(nil),                 // 14: icebath.packages.v1.Newer
-	(*UpdatesResponse)(nil),       // 15: icebath.packages.v1.UpdatesResponse
-	(*UpdateRequest)(nil),         // 16: icebath.packages.v1.UpdateRequest
-	(*PinRequest)(nil),            // 17: icebath.packages.v1.PinRequest
-	(*CleanRequest)(nil),          // 18: icebath.packages.v1.CleanRequest
-	(*EnvRequest)(nil),            // 19: icebath.packages.v1.EnvRequest
-	(*EnvResponse)(nil),           // 20: icebath.packages.v1.EnvResponse
-	(*HistoryRequest)(nil),        // 21: icebath.packages.v1.HistoryRequest
-	(*Step)(nil),                  // 22: icebath.packages.v1.Step
-	(*Run)(nil),                   // 23: icebath.packages.v1.Run
-	(*HistoryResponse)(nil),       // 24: icebath.packages.v1.HistoryResponse
-	(*LogRequest)(nil),            // 25: icebath.packages.v1.LogRequest
-	(*LogResponse)(nil),           // 26: icebath.packages.v1.LogResponse
-	nil,                           // 27: icebath.packages.v1.EnvResponse.EnvEntry
-	(*timestamppb.Timestamp)(nil), // 28: google.protobuf.Timestamp
+	(Verdict)(0),                  // 3: icebath.packages.v1.Verdict
+	(Found)(0),                    // 4: icebath.packages.v1.Found
+	(*Terminal)(nil),              // 5: icebath.packages.v1.Terminal
+	(*Line)(nil),                  // 6: icebath.packages.v1.Line
+	(*Event)(nil),                 // 7: icebath.packages.v1.Event
+	(*Done)(nil),                  // 8: icebath.packages.v1.Done
+	(*ListRequest)(nil),           // 9: icebath.packages.v1.ListRequest
+	(*Program)(nil),               // 10: icebath.packages.v1.Program
+	(*ListResponse)(nil),          // 11: icebath.packages.v1.ListResponse
+	(*InstallRequest)(nil),        // 12: icebath.packages.v1.InstallRequest
+	(*RemoveRequest)(nil),         // 13: icebath.packages.v1.RemoveRequest
+	(*CheckRequest)(nil),          // 14: icebath.packages.v1.CheckRequest
+	(*UpdatesRequest)(nil),        // 15: icebath.packages.v1.UpdatesRequest
+	(*Newer)(nil),                 // 16: icebath.packages.v1.Newer
+	(*UpdatesResponse)(nil),       // 17: icebath.packages.v1.UpdatesResponse
+	(*UpdateRequest)(nil),         // 18: icebath.packages.v1.UpdateRequest
+	(*PinRequest)(nil),            // 19: icebath.packages.v1.PinRequest
+	(*CleanRequest)(nil),          // 20: icebath.packages.v1.CleanRequest
+	(*EnvRequest)(nil),            // 21: icebath.packages.v1.EnvRequest
+	(*EnvResponse)(nil),           // 22: icebath.packages.v1.EnvResponse
+	(*HistoryRequest)(nil),        // 23: icebath.packages.v1.HistoryRequest
+	(*Step)(nil),                  // 24: icebath.packages.v1.Step
+	(*Run)(nil),                   // 25: icebath.packages.v1.Run
+	(*HistoryResponse)(nil),       // 26: icebath.packages.v1.HistoryResponse
+	(*LogRequest)(nil),            // 27: icebath.packages.v1.LogRequest
+	(*LogResponse)(nil),           // 28: icebath.packages.v1.LogResponse
+	(*VerifyRequest)(nil),         // 29: icebath.packages.v1.VerifyRequest
+	(*Verified)(nil),              // 30: icebath.packages.v1.Verified
+	(*VerifyResponse)(nil),        // 31: icebath.packages.v1.VerifyResponse
+	(*EnvironmentRequest)(nil),    // 32: icebath.packages.v1.EnvironmentRequest
+	(*Candidate)(nil),             // 33: icebath.packages.v1.Candidate
+	(*ResolveRequest)(nil),        // 34: icebath.packages.v1.ResolveRequest
+	(*ResolveResponse)(nil),       // 35: icebath.packages.v1.ResolveResponse
+	nil,                           // 36: icebath.packages.v1.EnvResponse.EnvEntry
+	(*timestamppb.Timestamp)(nil), // 37: google.protobuf.Timestamp
 }
 var file_icebath_packages_v1_packages_proto_depIdxs = []int32{
 	0,  // 0: icebath.packages.v1.Line.tone:type_name -> icebath.packages.v1.Tone
-	4,  // 1: icebath.packages.v1.Event.line:type_name -> icebath.packages.v1.Line
-	6,  // 2: icebath.packages.v1.Event.done:type_name -> icebath.packages.v1.Done
+	6,  // 1: icebath.packages.v1.Event.line:type_name -> icebath.packages.v1.Line
+	8,  // 2: icebath.packages.v1.Event.done:type_name -> icebath.packages.v1.Done
 	1,  // 3: icebath.packages.v1.Program.state:type_name -> icebath.packages.v1.State
-	8,  // 4: icebath.packages.v1.ListResponse.programs:type_name -> icebath.packages.v1.Program
-	3,  // 5: icebath.packages.v1.InstallRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	3,  // 6: icebath.packages.v1.RemoveRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	3,  // 7: icebath.packages.v1.CheckRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	14, // 8: icebath.packages.v1.UpdatesResponse.programs:type_name -> icebath.packages.v1.Newer
-	3,  // 9: icebath.packages.v1.UpdateRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	3,  // 10: icebath.packages.v1.PinRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	3,  // 11: icebath.packages.v1.CleanRequest.terminal:type_name -> icebath.packages.v1.Terminal
-	27, // 12: icebath.packages.v1.EnvResponse.env:type_name -> icebath.packages.v1.EnvResponse.EnvEntry
-	28, // 13: icebath.packages.v1.Step.at:type_name -> google.protobuf.Timestamp
+	10, // 4: icebath.packages.v1.ListResponse.programs:type_name -> icebath.packages.v1.Program
+	5,  // 5: icebath.packages.v1.InstallRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	5,  // 6: icebath.packages.v1.RemoveRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	5,  // 7: icebath.packages.v1.CheckRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	16, // 8: icebath.packages.v1.UpdatesResponse.programs:type_name -> icebath.packages.v1.Newer
+	5,  // 9: icebath.packages.v1.UpdateRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	5,  // 10: icebath.packages.v1.PinRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	5,  // 11: icebath.packages.v1.CleanRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	36, // 12: icebath.packages.v1.EnvResponse.env:type_name -> icebath.packages.v1.EnvResponse.EnvEntry
+	37, // 13: icebath.packages.v1.Step.at:type_name -> google.protobuf.Timestamp
 	2,  // 14: icebath.packages.v1.Run.kind:type_name -> icebath.packages.v1.Kind
-	28, // 15: icebath.packages.v1.Run.started:type_name -> google.protobuf.Timestamp
-	28, // 16: icebath.packages.v1.Run.finished:type_name -> google.protobuf.Timestamp
-	22, // 17: icebath.packages.v1.Run.steps:type_name -> icebath.packages.v1.Step
-	23, // 18: icebath.packages.v1.HistoryResponse.runs:type_name -> icebath.packages.v1.Run
-	7,  // 19: icebath.packages.v1.PackageService.List:input_type -> icebath.packages.v1.ListRequest
-	10, // 20: icebath.packages.v1.PackageService.Install:input_type -> icebath.packages.v1.InstallRequest
-	11, // 21: icebath.packages.v1.PackageService.Remove:input_type -> icebath.packages.v1.RemoveRequest
-	12, // 22: icebath.packages.v1.PackageService.Check:input_type -> icebath.packages.v1.CheckRequest
-	13, // 23: icebath.packages.v1.PackageService.Updates:input_type -> icebath.packages.v1.UpdatesRequest
-	16, // 24: icebath.packages.v1.PackageService.Update:input_type -> icebath.packages.v1.UpdateRequest
-	17, // 25: icebath.packages.v1.PackageService.Pin:input_type -> icebath.packages.v1.PinRequest
-	18, // 26: icebath.packages.v1.PackageService.Clean:input_type -> icebath.packages.v1.CleanRequest
-	19, // 27: icebath.packages.v1.PackageService.Env:input_type -> icebath.packages.v1.EnvRequest
-	21, // 28: icebath.packages.v1.PackageService.History:input_type -> icebath.packages.v1.HistoryRequest
-	25, // 29: icebath.packages.v1.PackageService.Log:input_type -> icebath.packages.v1.LogRequest
-	9,  // 30: icebath.packages.v1.PackageService.List:output_type -> icebath.packages.v1.ListResponse
-	5,  // 31: icebath.packages.v1.PackageService.Install:output_type -> icebath.packages.v1.Event
-	5,  // 32: icebath.packages.v1.PackageService.Remove:output_type -> icebath.packages.v1.Event
-	5,  // 33: icebath.packages.v1.PackageService.Check:output_type -> icebath.packages.v1.Event
-	15, // 34: icebath.packages.v1.PackageService.Updates:output_type -> icebath.packages.v1.UpdatesResponse
-	5,  // 35: icebath.packages.v1.PackageService.Update:output_type -> icebath.packages.v1.Event
-	5,  // 36: icebath.packages.v1.PackageService.Pin:output_type -> icebath.packages.v1.Event
-	5,  // 37: icebath.packages.v1.PackageService.Clean:output_type -> icebath.packages.v1.Event
-	20, // 38: icebath.packages.v1.PackageService.Env:output_type -> icebath.packages.v1.EnvResponse
-	24, // 39: icebath.packages.v1.PackageService.History:output_type -> icebath.packages.v1.HistoryResponse
-	26, // 40: icebath.packages.v1.PackageService.Log:output_type -> icebath.packages.v1.LogResponse
-	30, // [30:41] is the sub-list for method output_type
-	19, // [19:30] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	37, // 15: icebath.packages.v1.Run.started:type_name -> google.protobuf.Timestamp
+	37, // 16: icebath.packages.v1.Run.finished:type_name -> google.protobuf.Timestamp
+	24, // 17: icebath.packages.v1.Run.steps:type_name -> icebath.packages.v1.Step
+	25, // 18: icebath.packages.v1.HistoryResponse.runs:type_name -> icebath.packages.v1.Run
+	3,  // 19: icebath.packages.v1.Verified.verdict:type_name -> icebath.packages.v1.Verdict
+	30, // 20: icebath.packages.v1.VerifyResponse.programs:type_name -> icebath.packages.v1.Verified
+	5,  // 21: icebath.packages.v1.EnvironmentRequest.terminal:type_name -> icebath.packages.v1.Terminal
+	4,  // 22: icebath.packages.v1.ResolveResponse.found:type_name -> icebath.packages.v1.Found
+	33, // 23: icebath.packages.v1.ResolveResponse.candidates:type_name -> icebath.packages.v1.Candidate
+	9,  // 24: icebath.packages.v1.PackageService.List:input_type -> icebath.packages.v1.ListRequest
+	12, // 25: icebath.packages.v1.PackageService.Install:input_type -> icebath.packages.v1.InstallRequest
+	13, // 26: icebath.packages.v1.PackageService.Remove:input_type -> icebath.packages.v1.RemoveRequest
+	14, // 27: icebath.packages.v1.PackageService.Check:input_type -> icebath.packages.v1.CheckRequest
+	15, // 28: icebath.packages.v1.PackageService.Updates:input_type -> icebath.packages.v1.UpdatesRequest
+	18, // 29: icebath.packages.v1.PackageService.Update:input_type -> icebath.packages.v1.UpdateRequest
+	19, // 30: icebath.packages.v1.PackageService.Pin:input_type -> icebath.packages.v1.PinRequest
+	20, // 31: icebath.packages.v1.PackageService.Clean:input_type -> icebath.packages.v1.CleanRequest
+	21, // 32: icebath.packages.v1.PackageService.Env:input_type -> icebath.packages.v1.EnvRequest
+	23, // 33: icebath.packages.v1.PackageService.History:input_type -> icebath.packages.v1.HistoryRequest
+	27, // 34: icebath.packages.v1.PackageService.Log:input_type -> icebath.packages.v1.LogRequest
+	29, // 35: icebath.packages.v1.PackageService.Verify:input_type -> icebath.packages.v1.VerifyRequest
+	32, // 36: icebath.packages.v1.PackageService.Environment:input_type -> icebath.packages.v1.EnvironmentRequest
+	34, // 37: icebath.packages.v1.PackageService.Resolve:input_type -> icebath.packages.v1.ResolveRequest
+	11, // 38: icebath.packages.v1.PackageService.List:output_type -> icebath.packages.v1.ListResponse
+	7,  // 39: icebath.packages.v1.PackageService.Install:output_type -> icebath.packages.v1.Event
+	7,  // 40: icebath.packages.v1.PackageService.Remove:output_type -> icebath.packages.v1.Event
+	7,  // 41: icebath.packages.v1.PackageService.Check:output_type -> icebath.packages.v1.Event
+	17, // 42: icebath.packages.v1.PackageService.Updates:output_type -> icebath.packages.v1.UpdatesResponse
+	7,  // 43: icebath.packages.v1.PackageService.Update:output_type -> icebath.packages.v1.Event
+	7,  // 44: icebath.packages.v1.PackageService.Pin:output_type -> icebath.packages.v1.Event
+	7,  // 45: icebath.packages.v1.PackageService.Clean:output_type -> icebath.packages.v1.Event
+	22, // 46: icebath.packages.v1.PackageService.Env:output_type -> icebath.packages.v1.EnvResponse
+	26, // 47: icebath.packages.v1.PackageService.History:output_type -> icebath.packages.v1.HistoryResponse
+	28, // 48: icebath.packages.v1.PackageService.Log:output_type -> icebath.packages.v1.LogResponse
+	31, // 49: icebath.packages.v1.PackageService.Verify:output_type -> icebath.packages.v1.VerifyResponse
+	7,  // 50: icebath.packages.v1.PackageService.Environment:output_type -> icebath.packages.v1.Event
+	35, // 51: icebath.packages.v1.PackageService.Resolve:output_type -> icebath.packages.v1.ResolveResponse
+	38, // [38:52] is the sub-list for method output_type
+	24, // [24:38] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_icebath_packages_v1_packages_proto_init() }
@@ -2035,8 +2847,8 @@ func file_icebath_packages_v1_packages_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_packages_v1_packages_proto_rawDesc), len(file_icebath_packages_v1_packages_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   25,
+			NumEnums:      5,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

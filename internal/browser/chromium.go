@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -153,12 +155,33 @@ func Docker() bool {
 	return err == nil && strings.Contains(string(data), "docker")
 }
 
-// Bypass reports whether Chromium requires --no-sandbox on this host.
-func Bypass() bool {
+// Bypass reports whether Chromium requires --no-sandbox on this host: root, a Docker container, Ubuntu's AppArmor user namespace
+// restriction, or a kernel that refuses the namespaces Chromium's sandbox needs. Container markers alone cannot answer the last one, since
+// a seccomp-filtered runtime without /.dockerenv blocks unshare just as Docker does.
+func (b *Browser) Bypass() bool {
 	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
 		return true
 	}
-	return Docker() || AppArmor()
+	return Docker() || AppArmor() || b.usernsBlocked()
+}
+
+// usernsBlocked reports whether the kernel refuses this user a user namespace, keeping only a standing answer.
+func (b *Browser) usernsBlocked() bool {
+	b.userns.Lock()
+	defer b.userns.Unlock()
+	if b.userns.known {
+		return b.userns.blocked
+	}
+	blocked, standing := usernsProbe()
+	if !standing {
+		return false
+	}
+	b.userns.known, b.userns.blocked = true, blocked
+	if blocked {
+		log.Info().Msgf("browser: this host refuses the namespaces Chromium's sandbox needs, so Chromium starts with %s",
+			strings.Join(BypassArgs, " "))
+	}
+	return blocked
 }
 
 // Headless reports whether exe is a headless-only build such as headless_shell.

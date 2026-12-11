@@ -46,6 +46,12 @@ const (
 	PackageServiceHistoryProcedure = "/icebath.packages.v1.PackageService/History"
 	// PackageServiceLogProcedure is the procedure name of the PackageService's Log RPC.
 	PackageServiceLogProcedure = "/icebath.packages.v1.PackageService/Log"
+	// PackageServiceVerifyProcedure is the procedure name of the PackageService's Verify RPC.
+	PackageServiceVerifyProcedure = "/icebath.packages.v1.PackageService/Verify"
+	// PackageServiceEnvironmentProcedure is the procedure name of the PackageService's Environment RPC.
+	PackageServiceEnvironmentProcedure = "/icebath.packages.v1.PackageService/Environment"
+	// PackageServiceResolveProcedure is the procedure name of the PackageService's Resolve RPC.
+	PackageServiceResolveProcedure = "/icebath.packages.v1.PackageService/Resolve"
 )
 
 var (
@@ -126,6 +132,27 @@ var (
 			Procedure:  PackageServiceLogProcedure,
 		}
 	})
+	packageServiceVerifySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Verify"),
+			Procedure:  PackageServiceVerifyProcedure,
+		}
+	})
+	packageServiceEnvironmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Environment"),
+			Procedure:  PackageServiceEnvironmentProcedure,
+		}
+	})
+	packageServiceResolveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_packages_v1_packages_proto.Services().ByName("PackageService").Methods().ByName("Resolve"),
+			Procedure:  PackageServiceResolveProcedure,
+		}
+	})
 )
 
 // PackageServiceClient is a client for the icebath.packages.v1.PackageService service.
@@ -152,6 +179,12 @@ type PackageServiceClient interface {
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	// Returns the full log output for a failed step in a profile run.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
+	// Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache.
+	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
+	// Prepares or reuses a named isolated Python environment for the profile and returns its interpreter in the final event.
+	Environment(context.Context, *v1.EnvironmentRequest) (PackageServiceEnvironmentClientStream, error)
+	// Reports where a command resolves, listing every place checked in order.
+	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
 }
 
 // NewPackageServiceClient constructs a client for the icebath.packages.v1.PackageService service.
@@ -280,6 +313,27 @@ func (s PackageServiceCleanClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// PackageServiceEnvironmentClientStream is the client stream for the PackageService's Environment
+// RPC.
+type PackageServiceEnvironmentClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PackageServiceEnvironmentClientStream) Receive() (*v1.Event, error) {
+	var res v1.Event
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PackageServiceEnvironmentClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // PackageServiceHandler is an implementation of the icebath.packages.v1.PackageService service.
 type PackageServiceHandler interface {
 	// Lists all programs and Python package sets with machine status, profile selection, and owning feature.
@@ -304,6 +358,12 @@ type PackageServiceHandler interface {
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
 	// Returns the full log output for a failed step in a profile run.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
+	// Verifies installed programs against the lockfile and their recorded digests without changing them, and checks the shared uv cache.
+	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
+	// Prepares or reuses a named isolated Python environment for the profile and returns its interpreter in the final event.
+	Environment(context.Context, *v1.EnvironmentRequest, PackageServiceEnvironmentServerStream) error
+	// Reports where a command resolves, listing every place checked in order.
+	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
 }
 
 // RegisterPackageServiceHandler registers svc as the icebath.packages.v1.PackageService
@@ -322,6 +382,9 @@ func RegisterPackageServiceHandler(server *connect.Server, svc PackageServiceHan
 		connect.Method{Spec: packageServiceEnvSpec(), Handler: adapter.env},
 		connect.Method{Spec: packageServiceHistorySpec(), Handler: adapter.history},
 		connect.Method{Spec: packageServiceLogSpec(), Handler: adapter.log},
+		connect.Method{Spec: packageServiceVerifySpec(), Handler: adapter.verify},
+		connect.Method{Spec: packageServiceEnvironmentSpec(), Handler: adapter.environment},
+		connect.Method{Spec: packageServiceResolveSpec(), Handler: adapter.resolve},
 	)
 }
 
@@ -415,6 +478,22 @@ func (s PackageServiceCleanServerStream) Send(res *v1.Event) error {
 	return s.stream.Send(res)
 }
 
+// PackageServiceEnvironmentServerStream is the server stream for the PackageService's Environment
+// RPC.
+type PackageServiceEnvironmentServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PackageServiceEnvironmentServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PackageServiceEnvironmentServerStream) Send(res *v1.Event) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedPackageServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedPackageServiceHandler struct{}
 
@@ -460,6 +539,18 @@ func (UnimplementedPackageServiceHandler) History(context.Context, *v1.HistoryRe
 
 func (UnimplementedPackageServiceHandler) Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.packages.v1.PackageService.Log is not implemented")
+}
+
+func (UnimplementedPackageServiceHandler) Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.packages.v1.PackageService.Verify is not implemented")
+}
+
+func (UnimplementedPackageServiceHandler) Environment(context.Context, *v1.EnvironmentRequest, PackageServiceEnvironmentServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.packages.v1.PackageService.Environment is not implemented")
+}
+
+func (UnimplementedPackageServiceHandler) Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.packages.v1.PackageService.Resolve is not implemented")
 }
 
 type packageServiceClient struct {
@@ -549,6 +640,30 @@ func (c *packageServiceClient) History(ctx context.Context, req *v1.HistoryReque
 func (c *packageServiceClient) Log(ctx context.Context, req *v1.LogRequest) (*v1.LogResponse, error) {
 	var res v1.LogResponse
 	if err := c.client.CallUnary(ctx, packageServiceLogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *packageServiceClient) Verify(ctx context.Context, req *v1.VerifyRequest) (*v1.VerifyResponse, error) {
+	var res v1.VerifyResponse
+	if err := c.client.CallUnary(ctx, packageServiceVerifySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *packageServiceClient) Environment(ctx context.Context, req *v1.EnvironmentRequest) (PackageServiceEnvironmentClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, packageServiceEnvironmentSpec(), req)
+	if err != nil {
+		return PackageServiceEnvironmentClientStream{}, err
+	}
+	return PackageServiceEnvironmentClientStream{stream: stream}, nil
+}
+
+func (c *packageServiceClient) Resolve(ctx context.Context, req *v1.ResolveRequest) (*v1.ResolveResponse, error) {
+	var res v1.ResolveResponse
+	if err := c.client.CallUnary(ctx, packageServiceResolveSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -658,6 +773,38 @@ func (h packageServiceHandler) log(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Log(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h packageServiceHandler) verify(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.VerifyRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Verify(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h packageServiceHandler) environment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EnvironmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Environment(ctx, &req, PackageServiceEnvironmentServerStream{stream: stream})
+}
+
+func (h packageServiceHandler) resolve(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ResolveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Resolve(ctx, &req)
 	if err != nil {
 		return err
 	}

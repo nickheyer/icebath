@@ -38,6 +38,11 @@ func refusal(err error) error {
 // asker identifies the requesting window and verifies remote local-process PIDs by start time.
 func asker(ctx context.Context, pid, start int64) uninstall.Asker {
 	asker := uninstall.Asker{Window: server.WindowID(ctx)}
+	// The transport confines a profile-scoped ticket only through a single profile field, and this scope names a list, so the core
+	// checks the normalized scope against the ticket's profile.
+	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
+		asker.Profile = grant.Profile
+	}
 	if !server.Remote(ctx) {
 		asker.Pid = os.Getpid()
 		asker.Start, _ = terminal.StartTime(asker.Pid)

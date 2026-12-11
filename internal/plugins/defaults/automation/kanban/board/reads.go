@@ -287,6 +287,15 @@ func (s *Store) Runs(ctx context.Context, id string) ([]Run, error) {
 	return listed(ctx, s, scanRun, `SELECT `+runColumns+` FROM task_runs WHERE task_id = ? ORDER BY id ASC`, id)
 }
 
+// Working returns the open runs of running tasks, oldest first: the workers busy right now.
+func (s *Store) Working(ctx context.Context) ([]Run, error) {
+	return listed(ctx, s, scanRun, `SELECT `+runColumns+` FROM task_runs WHERE ended_at IS NULL AND task_id IN `+
+		`(SELECT id FROM tasks WHERE status = ?) ORDER BY started_at ASC, id ASC`, Running)
+}
+
+// Missing reports whether err means a run was not found on the board.
+func Missing(err error) bool { return errors.Is(err, errNoRun) }
+
 // Run returns a single run by ID, or errNoRun if missing.
 func (s *Store) Run(ctx context.Context, id int64) (Run, error) {
 	var run Run

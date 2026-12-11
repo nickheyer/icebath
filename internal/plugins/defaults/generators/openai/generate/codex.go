@@ -18,10 +18,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
-	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -242,7 +241,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	if err != nil {
 		return nil, "", 0, err
 	}
-	identity := openaimodels.Headers(route.APIKey, base)
+	identity := openaiprovider.CodexHeaders(route.APIKey, base)
 	for name, value := range identity {
 		request.Header.Set(name, value)
 	}
@@ -251,7 +250,7 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	}
 	route.KeyForm().Set(request.Header, route.APIKey)
 	// Enforce official Codex identity headers over any custom route overrides.
-	if provider.OfficialCodex(base) {
+	if openaiprovider.IsCodexBackend(base) {
 		for name, value := range identity {
 			request.Header.Set(name, value)
 		}

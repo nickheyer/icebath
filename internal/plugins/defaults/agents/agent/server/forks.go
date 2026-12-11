@@ -408,6 +408,103 @@ func (a *Agent) fenceForks(r *run) {
 	}
 }
 
+// forkWait bounds how long a turn an integration started lets the session's running background work finish, over the whole turn.
+const forkWait = 2 * time.Minute
+
+// awaitForks lets the session's running extension forks finish before a turn an integration's message started, instead of cancelling
+// them with the very message that may report on them; the caller fences whatever still runs. The wait lasts at most forkWait over the
+// whole turn and ends at once when a person's input is queued behind the turn or steered or redirected into it, when the turn is
+// stopped and when icebath stops. A fork deferred until the session goes idle is not waited for, since no turn brings that idle. It
+// returns ctx carrying the wait, so the turn's hooks let other background work of the session finish by the same rule
+// (hooks.BackgroundWait), and the function that ends the wait, which the caller runs when the turn ends.
+func (a *Agent) awaitForks(ctx context.Context, r *run) (context.Context, func()) {
+	wait, end := context.WithTimeout(ctx, forkWait)
+	r.mu.Lock()
+	r.unwait = end
+	// A person's input that reached the session before the wait began ends it at once, and so does a stop already under way.
+	if a.stopping.Load() || slices.ContainsFunc(r.queue, personal) || r.redirect != nil ||
+		slices.ContainsFunc(r.steering, func(s *steer) bool { return s.from == fromPerson && s.of == nil && s.to == nil }) {
+		r.endWait()
+	}
+	r.mu.Unlock()
+	unwait := func() {
+		end()
+		r.mu.Lock()
+		r.unwait = nil
+		r.mu.Unlock()
+	}
+	// shown marks a hook's wait for other background work of the session (hooks.BackgroundWaiting), such as the memory review, as the
+	// turn's work, as the fork wait below is, and shows the session what the turn waits for.
+	shown := func(what string) func() {
+		working := r.progress.begin()
+		r.waiting(what)
+		return sync.OnceFunc(func() {
+			r.waiting("")
+			working()
+		})
+	}
+	waits := hooks.WithBackgroundWaiting(hooks.WithBackgroundWait(ctx, wait.Done()), shown)
+	session := r.sessionID()
+	// running returns a fork of the session still running, nil when none is, and how many are.
+	running := func() (*fork, int) {
+		a.forks.mu.Lock()
+		defer a.forks.mu.Unlock()
+		var first *fork
+		count := 0
+		for _, f := range a.forks.byID {
+			if f.session == session && f.ended.IsZero() && f.outcome != ForkDeferred {
+				count++
+				if first == nil {
+					first = f
+				}
+			}
+		}
+		return first, count
+	}
+	f, count := running()
+	if f == nil || wait.Err() != nil {
+		return waits, unwait
+	}
+	log.Info().Str("session", session).Msgf("Turn waits for %s of the session before starting", strs.Count(count, "background fork"))
+	// The wait is work the turn does on purpose, so neither the liveness watchdog nor a chat waiting behind the reply counts it as a
+	// stall, and the session shows what it waits for.
+	working := r.progress.begin()
+	r.waiting(fmt.Sprintf("Waiting for %s of this session to finish...", strs.Count(count, "background task")))
+	defer func() {
+		r.waiting("")
+		working()
+	}()
+	for f != nil {
+		select {
+		case <-f.done:
+			f, _ = running()
+		case <-wait.Done():
+			log.Info().Str("session", session).Msg("Background work of the session still runs, so the turn supersedes it")
+			return waits, unwait
+		}
+	}
+	return waits, unwait
+}
+
+// personal reports whether q is input a person sent, not a notice, an automated prompt or a message an integration sent.
+func personal(q queued) bool {
+	return q.mine() && !q.waiting
+}
+
+// queuedBehind ends the background wait of a turn an integration started when q is a person's input queued behind it (r.mu held).
+func (r *run) queuedBehind(q queued) {
+	if personal(q) {
+		r.endWait()
+	}
+}
+
+// endWait ends the background wait of the turn an integration started in r, if one waits (r.mu held).
+func (r *run) endWait() {
+	if r.unwait != nil {
+		r.unwait()
+	}
+}
+
 // stopForks cancels all forks for the session when the user stops the run.
 func (a *Agent) stopForks(r *run) {
 	session := r.sessionID()
@@ -462,6 +559,11 @@ func (a *Agent) forkable(settings *config.Config, extension, profile string, own
 			out = append(out, name)
 		}
 	}
+	// A fork cannot reach the user, so it may not call a tool that waits on an answer from them.
+	out = slices.DeleteFunc(out, func(name string) bool {
+		def, _ := a.forkDef(name, profile)
+		return def.Unforked
+	})
 	return slices.Compact(slices.Sorted(slices.Values(out)))
 }
 
@@ -778,7 +880,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 	var messages []*sessionsv1.Message
 	summaryTools := true
 	if job.task == "" {
-		instance, _, err := a.current(r)
+		_, _, err := a.current(r)
 		if err != nil {
 			return ForkRefused + ":" + forkMoved, "", nil
 		}
@@ -791,7 +893,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 		// Omit tools when requesting a summary on Responses and Messages transports.
 		summaryTools = route.Mode != provider.ModeCodexResponses && route.Mode != provider.ModeAnthropicMessages
 		call = func(ctx context.Context, messages []*sessionsv1.Message, offered []map[string]any) (*sessionsv1.Message, error) {
-			sending := a.healRequest(r, settings, a.routeImages(r, instance.Spec, messages))
+			sending := a.healRequest(r, settings, a.routeImages(r, route, messages))
 			request := &provider.Request{Model: asked.Model, Messages: sending, Tools: offered, Temperature: asked.Temperature,
 				MaxTokens: asked.MaxTokens, Reasoning: asked.Reasoning, SessionID: asked.SessionID, CacheScope: asked.CacheScope,
 				StaticSystemPrefix: asked.StaticSystemPrefix, WebSearch: asked.WebSearch, Extra: asked.Extra, Config: asked.Config,
@@ -965,12 +1067,17 @@ func (a *Agent) forkTool(ctx context.Context, env *tools.Env, settings *config.C
 	if run.Refused {
 		return text, run.Media, dataUse(nil, run.DataUse)
 	}
-	broke, _ := tools.Broke(tool, text)
+	broke, _ := tools.Failure(def, text)
 	reference, after := guard.fold(tool, run.Args, text, call.GetId(), broke || tools.Failed(text), len(run.Media) > 0)
 	if reference != "" {
 		text = reference
+		a.tools.Replaced(env.Config, f.session, call.GetId(), text)
 	} else {
-		text = tools.Kept(def, run, text)
+		kept := tools.KeptContext(ctx, def, run, text)
+		if kept != text {
+			a.tools.Replaced(env.Config, f.session, call.GetId(), kept)
+		}
+		text = kept
 		guard.kept(call.GetId(), text)
 	}
 	text += after

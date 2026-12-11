@@ -7,8 +7,13 @@ import (
 	"time"
 )
 
-// closeGrace is the time a closing child process gets to exit before being killed.
-const closeGrace = 2 * time.Second
+// Close escalation: a closing child gets closeGrace to exit after the hangup, then termGrace after SIGTERM before it is killed, and
+// helpers that outlive it get helperGrace before the group is killed.
+const (
+	closeGrace  = 2 * time.Second
+	termGrace   = 500 * time.Millisecond
+	helperGrace = 1500 * time.Millisecond
+)
 
 // readSize is the PTY read buffer size.
 const readSize = 32 << 10
@@ -56,6 +61,7 @@ func Open(c Command, cols, rows int, o Options) (*Session, error) {
 	}
 	s := &Session{cmd: c, wake: make(chan struct{}, 1), done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	o.Reply = s
+	cols, rows = clampSize(cols, rows)
 	s.Emu = New(cols, rows, o)
 	p, err := startProcess(c, cols, rows)
 	if err != nil {
@@ -147,7 +153,7 @@ func (s *Session) enqueue(b []byte, answer bool) {
 
 // Resize updates the terminal and PTY dimensions to cols by rows.
 func (s *Session) Resize(cols, rows int) {
-	cols, rows = max(cols, 1), max(rows, 1)
+	cols, rows = clampSize(cols, rows)
 	s.Emu.Resize(cols, rows)
 	if !s.Exited() {
 		s.proc.Resize(cols, rows)

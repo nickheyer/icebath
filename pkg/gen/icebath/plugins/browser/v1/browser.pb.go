@@ -932,6 +932,265 @@ func (x *DisconnectResponse) GetHeld() bool {
 	return false
 }
 
+type CodesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Agent session whose one-time code requests this client collects.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Profile the session belongs to; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CodesRequest) Reset() {
+	*x = CodesRequest{}
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CodesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CodesRequest) ProtoMessage() {}
+
+func (x *CodesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CodesRequest.ProtoReflect.Descriptor instead.
+func (*CodesRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CodesRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *CodesRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+// A request for a one-time code a site sent the user by text message, email or app.
+type CodeAsk struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Request ID passed to Code.
+	Id      string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// Host of the page that asks for the code.
+	Site string `protobuf:"bytes,3,opt,name=site,proto3" json:"site,omitempty"`
+	// Where the page says it sent the code; empty when it does not say.
+	Hint string `protobuf:"bytes,4,opt,name=hint,proto3" json:"hint,omitempty"`
+	// Unix time in seconds when the request stops waiting.
+	Deadline float64 `protobuf:"fixed64,5,opt,name=deadline,proto3" json:"deadline,omitempty"`
+	// True when the request ended (answered, timed out or cancelled), so the client withdraws its prompt.
+	Ended bool `protobuf:"varint,6,opt,name=ended,proto3" json:"ended,omitempty"`
+	// Profile the session belongs to.
+	Profile       string `protobuf:"bytes,7,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CodeAsk) Reset() {
+	*x = CodeAsk{}
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CodeAsk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CodeAsk) ProtoMessage() {}
+
+func (x *CodeAsk) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CodeAsk.ProtoReflect.Descriptor instead.
+func (*CodeAsk) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CodeAsk) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *CodeAsk) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *CodeAsk) GetSite() string {
+	if x != nil {
+		return x.Site
+	}
+	return ""
+}
+
+func (x *CodeAsk) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
+}
+
+func (x *CodeAsk) GetDeadline() float64 {
+	if x != nil {
+		return x.Deadline
+	}
+	return 0
+}
+
+func (x *CodeAsk) GetEnded() bool {
+	if x != nil {
+		return x.Ended
+	}
+	return false
+}
+
+func (x *CodeAsk) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type CodeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Code  string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	// Profile of the session whose request the code answers; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CodeRequest) Reset() {
+	*x = CodeRequest{}
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CodeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CodeRequest) ProtoMessage() {}
+
+func (x *CodeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CodeRequest.ProtoReflect.Descriptor instead.
+func (*CodeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *CodeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *CodeRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *CodeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type CodeReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the request already ended or the code was empty, in which case nothing was entered.
+	Accepted      bool `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CodeReply) Reset() {
+	*x = CodeReply{}
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CodeReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CodeReply) ProtoMessage() {}
+
+func (x *CodeReply) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CodeReply.ProtoReflect.Descriptor instead.
+func (*CodeReply) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *CodeReply) GetAccepted() bool {
+	if x != nil {
+		return x.Accepted
+	}
+	return false
+}
+
 type CloseProfileRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -943,7 +1202,7 @@ type CloseProfileRequest struct {
 
 func (x *CloseProfileRequest) Reset() {
 	*x = CloseProfileRequest{}
-	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[15]
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -955,7 +1214,7 @@ func (x *CloseProfileRequest) String() string {
 func (*CloseProfileRequest) ProtoMessage() {}
 
 func (x *CloseProfileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[15]
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -968,7 +1227,7 @@ func (x *CloseProfileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseProfileRequest.ProtoReflect.Descriptor instead.
 func (*CloseProfileRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{15}
+	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CloseProfileRequest) GetProfile() string {
@@ -995,7 +1254,7 @@ type CloseProfileResponse struct {
 
 func (x *CloseProfileResponse) Reset() {
 	*x = CloseProfileResponse{}
-	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[16]
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1266,7 @@ func (x *CloseProfileResponse) String() string {
 func (*CloseProfileResponse) ProtoMessage() {}
 
 func (x *CloseProfileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[16]
+	mi := &file_icebath_plugins_browser_v1_browser_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1279,7 @@ func (x *CloseProfileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseProfileResponse.ProtoReflect.Descriptor instead.
 func (*CloseProfileResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{16}
+	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CloseProfileResponse) GetClosed() bool {
@@ -1098,13 +1357,30 @@ const file_icebath_plugins_browser_v1_browser_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"<\n" +
 	"\x12DisconnectResponse\x12\x12\n" +
 	"\x04note\x18\x01 \x01(\tR\x04note\x12\x12\n" +
-	"\x04held\x18\x02 \x01(\bR\x04held\"I\n" +
+	"\x04held\x18\x02 \x01(\bR\x04held\"B\n" +
+	"\fCodesRequest\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"\xa7\x01\n" +
+	"\aCodeAsk\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\asession\x18\x02 \x01(\tR\asession\x12\x12\n" +
+	"\x04site\x18\x03 \x01(\tR\x04site\x12\x12\n" +
+	"\x04hint\x18\x04 \x01(\tR\x04hint\x12\x1a\n" +
+	"\bdeadline\x18\x05 \x01(\x01R\bdeadline\x12\x14\n" +
+	"\x05ended\x18\x06 \x01(\bR\x05ended\x12\x18\n" +
+	"\aprofile\x18\a \x01(\tR\aprofile\"K\n" +
+	"\vCodeRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x18\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\"'\n" +
+	"\tCodeReply\x12\x1a\n" +
+	"\baccepted\x18\x01 \x01(\bR\baccepted\"I\n" +
 	"\x13CloseProfileRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\abrowser\x18\x02 \x01(\tR\abrowser\"H\n" +
 	"\x14CloseProfileResponse\x12\x16\n" +
 	"\x06closed\x18\x01 \x01(\bR\x06closed\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage2\x85\x05\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage2\xb7\x06\n" +
 	"\x0eBrowserService\x12_\n" +
 	"\x06Status\x12).icebath.plugins.browser.v1.StatusRequest\x1a*.icebath.plugins.browser.v1.StatusResponse\x12a\n" +
 	"\aConnect\x12*.icebath.plugins.browser.v1.ConnectRequest\x1a(.icebath.plugins.browser.v1.ConnectEvent0\x01\x12k\n" +
@@ -1112,7 +1388,9 @@ const file_icebath_plugins_browser_v1_browser_proto_rawDesc = "" +
 	"Disconnect\x12-.icebath.plugins.browser.v1.DisconnectRequest\x1a..icebath.plugins.browser.v1.DisconnectResponse\x12q\n" +
 	"\fCloseProfile\x12/.icebath.plugins.browser.v1.CloseProfileRequest\x1a0.icebath.plugins.browser.v1.CloseProfileResponse\x12e\n" +
 	"\bServices\x12+.icebath.plugins.browser.v1.ServicesRequest\x1a,.icebath.plugins.browser.v1.ServicesResponse\x12h\n" +
-	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponseB\x87\x02\n" +
+	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponse\x12X\n" +
+	"\x05Codes\x12(.icebath.plugins.browser.v1.CodesRequest\x1a#.icebath.plugins.browser.v1.CodeAsk0\x01\x12V\n" +
+	"\x04Code\x12'.icebath.plugins.browser.v1.CodeRequest\x1a%.icebath.plugins.browser.v1.CodeReplyB\x87\x02\n" +
 	"\x1ecom.icebath.plugins.browser.v1B\fBrowserProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1;browserv1\xa2\x02\x03IPB\xaa\x02\x1aIcebath.Plugins.Browser.V1\xca\x02\x1aIcebath\\Plugins\\Browser\\V1\xe2\x02&Icebath\\Plugins\\Browser\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Browser::V1b\x06proto3"
 
 var (
@@ -1127,7 +1405,7 @@ func file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_browser_v1_browser_proto_rawDescData
 }
 
-var file_icebath_plugins_browser_v1_browser_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_icebath_plugins_browser_v1_browser_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_icebath_plugins_browser_v1_browser_proto_goTypes = []any{
 	(*InstalledRequest)(nil),     // 0: icebath.plugins.browser.v1.InstalledRequest
 	(*Program)(nil),              // 1: icebath.plugins.browser.v1.Program
@@ -1144,8 +1422,12 @@ var file_icebath_plugins_browser_v1_browser_proto_goTypes = []any{
 	(*Connected)(nil),            // 12: icebath.plugins.browser.v1.Connected
 	(*DisconnectRequest)(nil),    // 13: icebath.plugins.browser.v1.DisconnectRequest
 	(*DisconnectResponse)(nil),   // 14: icebath.plugins.browser.v1.DisconnectResponse
-	(*CloseProfileRequest)(nil),  // 15: icebath.plugins.browser.v1.CloseProfileRequest
-	(*CloseProfileResponse)(nil), // 16: icebath.plugins.browser.v1.CloseProfileResponse
+	(*CodesRequest)(nil),         // 15: icebath.plugins.browser.v1.CodesRequest
+	(*CodeAsk)(nil),              // 16: icebath.plugins.browser.v1.CodeAsk
+	(*CodeRequest)(nil),          // 17: icebath.plugins.browser.v1.CodeRequest
+	(*CodeReply)(nil),            // 18: icebath.plugins.browser.v1.CodeReply
+	(*CloseProfileRequest)(nil),  // 19: icebath.plugins.browser.v1.CloseProfileRequest
+	(*CloseProfileResponse)(nil), // 20: icebath.plugins.browser.v1.CloseProfileResponse
 }
 var file_icebath_plugins_browser_v1_browser_proto_depIdxs = []int32{
 	1,  // 0: icebath.plugins.browser.v1.InstalledResponse.programs:type_name -> icebath.plugins.browser.v1.Program
@@ -1156,17 +1438,21 @@ var file_icebath_plugins_browser_v1_browser_proto_depIdxs = []int32{
 	7,  // 5: icebath.plugins.browser.v1.BrowserService.Status:input_type -> icebath.plugins.browser.v1.StatusRequest
 	9,  // 6: icebath.plugins.browser.v1.BrowserService.Connect:input_type -> icebath.plugins.browser.v1.ConnectRequest
 	13, // 7: icebath.plugins.browser.v1.BrowserService.Disconnect:input_type -> icebath.plugins.browser.v1.DisconnectRequest
-	15, // 8: icebath.plugins.browser.v1.BrowserService.CloseProfile:input_type -> icebath.plugins.browser.v1.CloseProfileRequest
+	19, // 8: icebath.plugins.browser.v1.BrowserService.CloseProfile:input_type -> icebath.plugins.browser.v1.CloseProfileRequest
 	4,  // 9: icebath.plugins.browser.v1.BrowserService.Services:input_type -> icebath.plugins.browser.v1.ServicesRequest
 	0,  // 10: icebath.plugins.browser.v1.BrowserService.Installed:input_type -> icebath.plugins.browser.v1.InstalledRequest
-	8,  // 11: icebath.plugins.browser.v1.BrowserService.Status:output_type -> icebath.plugins.browser.v1.StatusResponse
-	10, // 12: icebath.plugins.browser.v1.BrowserService.Connect:output_type -> icebath.plugins.browser.v1.ConnectEvent
-	14, // 13: icebath.plugins.browser.v1.BrowserService.Disconnect:output_type -> icebath.plugins.browser.v1.DisconnectResponse
-	16, // 14: icebath.plugins.browser.v1.BrowserService.CloseProfile:output_type -> icebath.plugins.browser.v1.CloseProfileResponse
-	6,  // 15: icebath.plugins.browser.v1.BrowserService.Services:output_type -> icebath.plugins.browser.v1.ServicesResponse
-	3,  // 16: icebath.plugins.browser.v1.BrowserService.Installed:output_type -> icebath.plugins.browser.v1.InstalledResponse
-	11, // [11:17] is the sub-list for method output_type
-	5,  // [5:11] is the sub-list for method input_type
+	15, // 11: icebath.plugins.browser.v1.BrowserService.Codes:input_type -> icebath.plugins.browser.v1.CodesRequest
+	17, // 12: icebath.plugins.browser.v1.BrowserService.Code:input_type -> icebath.plugins.browser.v1.CodeRequest
+	8,  // 13: icebath.plugins.browser.v1.BrowserService.Status:output_type -> icebath.plugins.browser.v1.StatusResponse
+	10, // 14: icebath.plugins.browser.v1.BrowserService.Connect:output_type -> icebath.plugins.browser.v1.ConnectEvent
+	14, // 15: icebath.plugins.browser.v1.BrowserService.Disconnect:output_type -> icebath.plugins.browser.v1.DisconnectResponse
+	20, // 16: icebath.plugins.browser.v1.BrowserService.CloseProfile:output_type -> icebath.plugins.browser.v1.CloseProfileResponse
+	6,  // 17: icebath.plugins.browser.v1.BrowserService.Services:output_type -> icebath.plugins.browser.v1.ServicesResponse
+	3,  // 18: icebath.plugins.browser.v1.BrowserService.Installed:output_type -> icebath.plugins.browser.v1.InstalledResponse
+	16, // 19: icebath.plugins.browser.v1.BrowserService.Codes:output_type -> icebath.plugins.browser.v1.CodeAsk
+	18, // 20: icebath.plugins.browser.v1.BrowserService.Code:output_type -> icebath.plugins.browser.v1.CodeReply
+	13, // [13:21] is the sub-list for method output_type
+	5,  // [5:13] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name
 	5,  // [5:5] is the sub-list for extension extendee
 	0,  // [0:5] is the sub-list for field type_name
@@ -1187,7 +1473,7 @@ func file_icebath_plugins_browser_v1_browser_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_browser_v1_browser_proto_rawDesc), len(file_icebath_plugins_browser_v1_browser_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

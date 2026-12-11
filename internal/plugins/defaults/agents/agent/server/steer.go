@@ -98,10 +98,12 @@ func (r *run) push(q queued) {
 		q.seq = r.next()
 	}
 	r.queue = append(r.queue, q)
+	r.queuedBehind(q)
 }
 
 // place inserts q into r.queue ordered by sequence number (r.mu held).
 func (r *run) place(q queued) {
+	defer r.queuedBehind(q)
 	at := slices.IndexFunc(r.queue, func(other queued) bool { return other.seq > q.seq })
 	if at < 0 {
 		r.queue = append(r.queue, q)
@@ -228,6 +230,8 @@ func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, p
 func (r *run) joined(sender string) {
 	// Unmute turns started unattended once a user message joins.
 	r.unmute()
+	// A turn an integration started stops waiting for the session's background work once a person's input joins it (forks.go).
+	r.endWait()
 	r.started = ""
 	if r.asker.ID != sender {
 		r.asker.ID, r.asker.Name = "", ""

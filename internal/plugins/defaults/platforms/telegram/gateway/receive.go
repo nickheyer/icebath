@@ -3,9 +3,11 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,9 +19,11 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
+	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -31,14 +35,9 @@ type update struct {
 	Message *message `json:"message"`
 	Post    *message `json:"channel_post"`
 	// Edited and EditedPost hold updated messages or channel posts after an edit.
-	Edited     *message `json:"edited_message"`
-	EditedPost *message `json:"edited_channel_post"`
-	Callback   *struct {
-		ID      string   `json:"id"`
-		From    *user    `json:"from"`
-		Message *message `json:"message"`
-		Data    string   `json:"data"`
-	} `json:"callback_query"`
+	Edited     *message  `json:"edited_message"`
+	EditedPost *message  `json:"edited_channel_post"`
+	Callback   *callback `json:"callback_query"`
 	// Stopped indicates the user pressed the stop button on a streaming draft.
 	Stopped *struct {
 		Chat   chat  `json:"chat"`
@@ -69,6 +68,14 @@ type update struct {
 		Before  []reaction `json:"old_reaction"`
 		After   []reaction `json:"new_reaction"`
 	} `json:"message_reaction"`
+}
+
+// callback is a button press on an inline keyboard. Message is nil when Telegram omits the message the button sits on.
+type callback struct {
+	ID      string   `json:"id"`
+	From    *user    `json:"from"`
+	Message *message `json:"message"`
+	Data    string   `json:"data"`
 }
 
 // reaction represents a standard or custom emoji reaction.
@@ -166,8 +173,17 @@ type message struct {
 	Location *struct {
 		Latitude  float64 `json:"latitude"`
 		Longitude float64 `json:"longitude"`
+		// LivePeriod is set while the location is a live share Telegram keeps editing.
+		LivePeriod int `json:"live_period"`
 	} `json:"location"`
-	Venue *struct {
+	// Dice is an animated emoji with a value Telegram rolled.
+	Dice *struct {
+		Emoji string `json:"emoji"`
+		Value int    `json:"value"`
+	} `json:"dice"`
+	// EditDate is when the message was last edited, or 0 for a new message.
+	EditDate int64 `json:"edit_date"`
+	Venue    *struct {
 		Title   string `json:"title"`
 		Address string `json:"address"`
 	} `json:"venue"`
@@ -191,12 +207,15 @@ type message struct {
 	} `json:"direct_messages_topic"`
 	// Rich holds structured text blocks for Telegram rich messages.
 	Rich map[string]any `json:"rich_message"`
+	// Markup is the inline keyboard a bot message carries, kept raw so a card edit can keep it.
+	Markup json.RawMessage `json:"reply_markup"`
 }
 
-// held buffers an incomplete multi-part message until its debounce timer expires.
+// held buffers an incomplete multi-part message until its debounce timer expires. arrival orders held messages across connections.
 type held struct {
 	message gateway.Message
 	timer   *time.Timer
+	arrival int64
 }
 
 // topicNote decodes the topic name from a forum topic service message.
@@ -322,17 +341,7 @@ func (e entity) of(text []uint16) string {
 func (b *bot) took(u update) {
 	switch {
 	case u.Callback != nil:
-		press := u.Callback
-		if press.Message == nil || press.From == nil {
-			b.answerPress(press.ID, "")
-			return
-		}
-		pressed := gateway.Message{ID: press.ID, Chat: press.Message.place(), From: press.From.person(),
-			Press: &gateway.Press{Data: b.uncarried(press.Data), Message: strconv.FormatInt(press.Message.ID, 10), Token: press.ID}}
-		b.remember(pressed)
-		// Flush any buffered messages from this sender so ordering matches user actions.
-		b.before(writer(pressed))
-		b.link.Receive(pressed)
+		b.pressedOn(u.Callback)
 	case u.Message != nil:
 		b.arrived(u.Message)
 	case u.Post != nil:
@@ -383,6 +392,52 @@ func (b *bot) took(u update) {
 		b.link.Receive(gateway.Message{Chat: stopped.place(), Stop: true, From: gateway.Person{ID: strconv.FormatInt(u.Stopped.Chat.ID, 10),
 			Name: strings.TrimSpace(u.Stopped.Chat.FirstName + " " + u.Stopped.Chat.LastName)}})
 	}
+}
+
+// Answers to button presses the bot cannot act on.
+const (
+	staleButton   = "This button is no longer active. Send the command again to get a fresh one."
+	foreignButton = "This button belongs to another message, so it was not used."
+)
+
+// pressedOn routes a button press. A press Telegram delivers without its message (in a private chat with topics) gets the only live card
+// carrying its button back; a press on a message that never carried its button is refused; picker presses are handled here; the rest go
+// to the gateway.
+func (b *bot) pressedOn(press *callback) {
+	if press.From == nil {
+		b.answerPress(press.ID, "")
+		return
+	}
+	var place gateway.Chat
+	var id int64
+	var keys json.RawMessage
+	text := ""
+	switch {
+	case press.Message != nil:
+		place, id, text, keys = press.Message.place(), press.Message.ID, strs.Filled(press.Message.Text, press.Message.Caption), press.Message.Markup
+		if !b.cards.bound(place.ID, press.Data, id) {
+			b.link.Log().Warn().Str("chat", place.ID).Int64("message", id).Str("press", press.ID).Int64("user", press.From.ID).
+				Msg("Refused a button press on a message that does not carry the button")
+			b.answerPress(press.ID, foreignButton)
+			return
+		}
+	default:
+		found, ok := b.cards.restore(press.From.ID, press.Data)
+		if !ok {
+			b.answerPress(press.ID, staleButton)
+			return
+		}
+		place, id, text = found.place, found.message, found.text
+	}
+	pressed := gateway.Message{ID: press.ID, Chat: place, From: press.From.person(),
+		Press: &gateway.Press{Data: b.uncarried(press.Data), Message: strconv.FormatInt(id, 10), Token: press.ID}}
+	b.remember(pressed, text, keys)
+	if b.picked(pressed) {
+		return
+	}
+	// Flush any buffered messages from this sender so ordering matches user actions.
+	b.before(writer(pressed))
+	b.link.Receive(pressed)
 }
 
 // marks extracts emoji strings (or custom emoji IDs) from a reaction list.
@@ -453,6 +508,17 @@ func (b *bot) changed(m *message) {
 	if m.From != nil && m.From.ID == b.id || m.TopicCreated != nil || m.TopicEdited != nil || b.foreign(m) {
 		return
 	}
+	if m.Location != nil {
+		// A live location is one message Telegram keeps editing; a refresh is input again only once the user moved or after a quiet spell.
+		if b.located(m) {
+			return
+		}
+		out := b.convert(m)
+		out.ID = out.ID + ":" + strconv.FormatInt(m.EditDate, 10)
+		b.before(writer(out))
+		b.link.Receive(out)
+		return
+	}
 	out := b.convert(m)
 	if out.Text == "" && len(out.Files) == 0 {
 		return
@@ -485,6 +551,13 @@ func (b *bot) arrived(m *message) {
 	if m.From != nil && m.From.ID == b.id || b.foreign(m) {
 		return
 	}
+	// A reply to a one-time code card is the code: it is deleted and never becomes a message.
+	if b.codes.consume(b, m) {
+		return
+	}
+	if m.Location != nil {
+		b.located(m)
+	}
 	if m.private() && m.From != nil {
 		if thread := b.adopted(strconv.FormatInt(m.Chat.ID, 10), m.From.ID, m.Date, m.Thread != 0); thread != 0 {
 			m.Thread = thread
@@ -512,7 +585,13 @@ func (b *bot) arrived(m *message) {
 		}
 	}
 	who := writer(out)
-	switch wait := b.link.Config.GetDuration(telegramconfig.PhotoWait); {
+	wait := b.link.Config.GetDuration(telegramconfig.PhotoWait)
+	// Media sent right after a question carries it, so both reach the agent in one message. Only the message's own attachments count:
+	// files taken from the message it replies to do not make it media.
+	if len(m.files()) > 0 {
+		b.absorb(who, &out)
+	}
+	switch {
 	case m.Album != "":
 		b.before(who)
 		b.hold("album:"+m.Album, out, albumWait)
@@ -525,6 +604,65 @@ func (b *bot) arrived(m *message) {
 	}
 }
 
+// Text grouping tiers: a held text of at most quickText characters settles after quickWait, one of at most shortText after shortWait, and
+// a longer one after Text grouping delay, each capped by that setting.
+const (
+	quickText = 320
+	quickWait = 180 * time.Millisecond
+	shortText = 1024
+	shortWait = 240 * time.Millisecond
+)
+
+// textWait returns how long a held text of total characters waits for its sender's next text or media: a chunk near Telegram's split size
+// waits for its continuation, short texts settle fast so a single message feels instant, and longer ones wait the configured cap. It
+// returns 0 when only a split chunk may be held.
+func (b *bot) textWait(total int, split bool) time.Duration {
+	most := b.link.Config.GetDuration(telegramconfig.TextWait)
+	switch {
+	case split:
+		return max(pasteWait, most)
+	case most <= 0:
+		return 0
+	case total <= quickText:
+		return min(most, quickWait)
+	case total <= shortText:
+		return min(most, shortWait)
+	}
+	return most
+}
+
+// absorb moves a held text from the same sender into out, text first and then the caption, unless the caption is a command, which must
+// lead to parse.
+func (b *bot) absorb(who string, out *gateway.Message) {
+	key := "text:" + who
+	b.mu.Lock()
+	waiting := b.held[key]
+	if waiting == nil || len(waiting.message.Files) > 0 {
+		b.mu.Unlock()
+		return
+	}
+	delete(b.held, key)
+	b.mu.Unlock()
+	waiting.timer.Stop()
+	comment, caption := strings.TrimSpace(waiting.message.Text), strings.TrimSpace(out.Text)
+	switch {
+	case caption == "":
+		out.Text = comment
+	case strings.HasPrefix(caption, "/"):
+		out.Text = caption + "\n\n" + comment
+	default:
+		out.Text = comment + "\n\n" + caption
+	}
+	out.Mentioned = out.Mentioned || waiting.message.Mentioned
+	out.Others = (out.Others || waiting.message.Others) && !out.Mentioned
+	if out.Reply == nil {
+		out.Reply = waiting.message.Reply
+	}
+	b.mu.Lock()
+	b.alias(out.Chat.ID, waiting.message.ID, out.ID)
+	b.mu.Unlock()
+}
+
 // hold buffers out under key and resets its flush timer when additional parts arrive.
 func (b *bot) hold(key string, out gateway.Message, wait time.Duration) {
 	b.mu.Lock()
@@ -534,7 +672,8 @@ func (b *bot) hold(key string, out gateway.Message, wait time.Duration) {
 		waiting.timer.Reset(wait)
 		return
 	}
-	waiting := &held{message: out}
+	b.arrivals++
+	waiting := &held{message: out, arrival: b.arrivals}
 	waiting.timer = time.AfterFunc(wait, func() { b.expire(key, waiting) })
 	b.held[key] = waiting
 }
@@ -576,35 +715,38 @@ func (b *bot) joins(who string, out gateway.Message) bool {
 	return joined
 }
 
-// continued coalesces consecutive split text chunks near Telegram's message size limit into one message.
+// continued groups a sender's quick consecutive texts into one message: Telegram splits a long paste into several messages, and a person
+// often sends a thought in a few short ones. A held text also waits for media its sender sends right after it, which carries it. Each
+// text resets the wait, measured by textWait on the text held so far.
 func (b *bot) continued(who string, m *message, out gateway.Message) bool {
 	key := "text:" + who
 	if len(out.Files) > 0 || out.Press != nil || strings.HasPrefix(strings.TrimSpace(out.Text), "/") {
 		b.release(key)
 		return false
 	}
-	long := markup.UTF16(m.Text) >= pasteFloor
+	split := markup.UTF16(m.Text) >= pasteFloor
 	b.mu.Lock()
 	if waiting := b.held[key]; waiting != nil {
 		whole := &waiting.message
 		whole.Text = whole.Text + "\n" + out.Text
 		whole.Mentioned = whole.Mentioned || out.Mentioned
 		whole.Others = (whole.Others || out.Others) && !whole.Mentioned
-		b.alias(out.Chat.ID, out.ID, whole.ID)
-		if long {
-			waiting.timer.Reset(pasteWait)
-		} else {
-			waiting.timer.Reset(pasteSettle)
+		if whole.Reply == nil {
+			whole.Reply = out.Reply
 		}
+		b.alias(out.Chat.ID, out.ID, whole.ID)
+		waiting.timer.Reset(b.textWait(utf8.RuneCountInString(whole.Text), split))
 		b.mu.Unlock()
 		return true
 	}
-	if !long {
+	wait := b.textWait(utf8.RuneCountInString(out.Text), split)
+	if wait <= 0 {
 		b.mu.Unlock()
 		return false
 	}
-	waiting := &held{message: out}
-	waiting.timer = time.AfterFunc(pasteWait, func() { b.expire(key, waiting) })
+	b.arrivals++
+	waiting := &held{message: out, arrival: b.arrivals}
+	waiting.timer = time.AfterFunc(wait, func() { b.expire(key, waiting) })
 	b.held[key] = waiting
 	b.mu.Unlock()
 	return true
@@ -624,9 +766,7 @@ func (b *bot) release(key string) {
 	b.mu.Unlock()
 	if waiting != nil {
 		waiting.timer.Stop()
-		if b.link.Context().Err() == nil {
-			b.link.Receive(waiting.message)
-		}
+		b.deliver(waiting)
 	}
 }
 
@@ -638,28 +778,32 @@ func (b *bot) expire(key string, waiting *held) {
 		delete(b.held, key)
 	}
 	b.mu.Unlock()
-	if current && b.link.Context().Err() == nil {
-		b.link.Receive(waiting.message)
+	if current {
+		b.deliver(waiting)
 	}
 }
 
-// flush dispatches all remaining buffered messages on shutdown.
+// flush dispatches all remaining buffered messages in arrival order on shutdown, holding them for the next connection when the link is
+// closing.
 func (b *bot) flush() {
 	b.mu.Lock()
-	waiting := b.held
+	waiting := slices.Collect(maps.Values(b.held))
 	b.held = map[string]*held{}
 	b.mu.Unlock()
+	slices.SortFunc(waiting, func(x, y *held) int { return cmp.Compare(x.arrival, y.arrival) })
 	for _, each := range waiting {
 		each.timer.Stop()
-		b.link.Receive(each.message)
 	}
+	b.deliverAll(waiting)
 }
 
-// alias maps a merged part message ID to the combined message head ID, evicting oldest entries past joinedKept.
+// alias maps a merged part message ID to the combined message head ID, evicting oldest entries past joinedKept, and lets the head's
+// reply expectation answer for the part too. Caller must hold b.mu.
 func (b *bot) alias(chat, id, head string) {
 	if id == "" || id == head {
 		return
 	}
+	b.mergeExpect(chat, head, id)
 	key := chat + "\x00" + id
 	if _, known := b.joined[key]; !known {
 		b.joining = append(b.joining, key)
@@ -703,35 +847,47 @@ func (b *bot) convert(m *message) gateway.Message {
 	handle := strings.ToLower(b.handle())
 	ours := "@" + handle
 	units := utf16.Encode([]rune(text))
+	// named is true when the text names someone other than this bot, so the bot's own handle stays in a group message's text.
+	named := false
 	for _, e := range entities {
 		switch said := strings.ToLower(e.of(units)); {
 		case handle != "" && (e.Type == "mention" && said == ours || e.Type == "bot_command" && strings.HasSuffix(said, ours)),
 			e.Type == "text_mention" && e.User != nil && e.User.ID == b.id:
 			out.Mentioned = true
-		case e.Type == "mention" && botLike.MatchString(strings.TrimPrefix(said, "@")),
-			e.Type == "text_mention" && e.User != nil && e.User.Bot, e.Type == "bot_command" && strings.Contains(said, "@"):
-			out.Others = true
+		case e.Type == "mention" && said != "", e.Type == "text_mention" && e.User != nil:
+			named = true
 		}
 	}
 	// Fall back to plain-text @handle matching when entities are absent (e.g. messages from other bots).
-	if len(entities) == 0 {
+	if len(entities) == 0 && handle != "" {
 		for _, found := range atHandle.FindAllStringSubmatch(text, -1) {
-			switch called := strings.ToLower(found[1]); {
-			case handle != "" && called == handle:
+			if strings.ToLower(found[1]) == handle {
 				out.Mentioned = true
-			case botLike.MatchString(called):
-				out.Others = true
 			}
 		}
 	}
+	// Only an opening command or a leading run of handles addresses another bot: a foreign handle later in the text only talks about it.
+	switch target := foreignCommand(text, entities, units, handle); {
+	case target != "":
+		out.Others = true
+		if out.Chat.Kind != gateway.Direct {
+			out.Mentioned = false
+		}
+	case handle != "" && !out.Mentioned && slices.ContainsFunc(leadingHandles(text, entities, units), func(called string) bool {
+		return called != handle && botLike.MatchString(called)
+	}):
+		out.Others = true
+	}
+	if out.Others && !out.Mentioned {
+		// The bot's own handle may be stale after a rename in @BotFather, so check it again out of band.
+		b.recheck()
+	}
+	b.expect(out, m, text, entities, units, handle)
 	// Inline hyperlink URLs so the agent sees both link text and target URL.
 	text = linked(text, entities)
-	// Strip mentions of the bot's own @username from the prompt text.
-	if handle != "" {
-		callout := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_.@/])@` + regexp.QuoteMeta(handle) + `\b[,:\-]*\s*`)
-		if rest := strings.TrimSpace(callout.ReplaceAllString(text, "${1}")); rest != "" {
-			text = rest
-		}
+	// Strip the bot's own @username from the prompt text, unless the group message also names someone else.
+	if handle != "" && !(out.Chat.Kind == gateway.Group && named) {
+		text = cleanTrigger(text, handle)
 	}
 	out.Text = text
 	if shared := m.shared(); shared != "" {
@@ -752,15 +908,29 @@ func (b *bot) convert(m *message) gateway.Message {
 	}
 	out.Others = out.Others && !out.Mentioned
 	out.Files = m.files()
-	// Include attachments from the replied-to message so questions about an earlier image have context.
+	// Include attachments from the replied-to message so questions about an earlier image have context, marked as not sent with this one.
 	if reply := m.Reply; reply != nil && reply.TopicCreated == nil {
-		out.Files = append(out.Files, reply.files()...)
+		for _, file := range reply.files() {
+			file.Caption = strings.TrimSpace(repliedFile + " " + file.Caption)
+			file.Replied = true
+			// Only a person's replied-to voice note goes to speech to text; a bot's (such as the bot's own spoken reply) is plain audio.
+			if file.Kind == gateway.Voice && reply.From != nil && reply.From.Bot {
+				file.Kind = gateway.Audio
+			}
+			out.Files = append(out.Files, file)
+		}
 	}
 	if s := m.Sticker; s != nil {
 		out.Text = strs.Filled(out.Text, s.sticker())
 	}
+	if d := m.Dice; d != nil {
+		out.Text = strs.Filled(out.Text, fmt.Sprintf("[The user sent a Telegram dice: %s rolled %d.]", d.Emoji, d.Value))
+	}
 	return out
 }
+
+// repliedFile labels an attachment taken from the message being replied to.
+const repliedFile = "[This file is from the message being replied to, not sent with this one.]"
 
 // sticker returns a text summary of a sticker (emoji, set name, and animated note).
 func (a *attachment) sticker() string {
@@ -919,7 +1089,9 @@ func linked(text string, entities []entity) string {
 	return string(utf16.Decode(units))
 }
 
-// Fetch downloads an incoming Telegram file via getFile, reading directly from disk when served by a local Bot API server.
+// Fetch downloads an incoming Telegram file via getFile, reading directly from disk when served by a local Bot API server or when its
+// storage is mounted at Server file folder. getFile and the download are a pure read, so a transport failure is replayed after
+// fetchDelays.
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	limit := int64(fetchLimit)
 	if b.local {
@@ -928,6 +1100,20 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	if file.Size > limit {
 		return nil, b.tooBig(file, limit)
 	}
+	for attempt := 0; ; attempt++ {
+		body, err := b.fetchOnce(ctx, file, limit)
+		if err == nil || attempt >= len(fetchDelays) || !fetchAgain(err) || ctx.Err() != nil {
+			return body, err
+		}
+		b.link.Log().Warn().Err(err).Str("file", file.Name).Int("attempt", attempt+1).Msg("Telegram file fetch failed; retrying")
+		if !wire.Sleep(ctx, fetchDelays[attempt]) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// fetchOnce resolves file with getFile and opens its bytes once.
+func (b *bot) fetchOnce(ctx context.Context, file gateway.File, limit int64) (io.ReadCloser, error) {
 	var found struct {
 		Path string `json:"file_path"`
 	}
@@ -937,9 +1123,16 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 		}
 		return nil, err
 	}
-	if b.local && served(found.Path, b.token) && fsx.IsFile(found.Path) {
-		if kept, err := os.Open(found.Path); err == nil {
-			return onDisk{file: kept, token: b.token}, nil
+	if b.local {
+		if path, ok := mounted(found.Path, b.localRoot()); ok {
+			if kept, err := os.Open(path); err == nil {
+				return onDisk{file: kept, token: b.token}, nil
+			}
+		}
+		if served(found.Path, b.token) && fsx.IsFile(found.Path) {
+			if kept, err := os.Open(found.Path); err == nil {
+				return onDisk{file: kept, token: b.token}, nil
+			}
 		}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.files+"/"+found.Path, nil)

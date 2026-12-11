@@ -1,0 +1,199 @@
+package server
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Ticket purposes a local client may ask the control channel for.
+const (
+	// PurposeInteractive admits a client connection to the Connect services.
+	PurposeInteractive = "interactive"
+	// PurposeNativeHTTP admits HTTP API requests as the profile's owner.
+	PurposeNativeHTTP = "native-http"
+	// PurposeProfileCreate admits creating a profile on this host, never reading or changing another one.
+	PurposeProfileCreate = "native-profile-create"
+	// PurposeProfileRegistry admits renaming or deleting the one profile the ticket was minted for.
+	PurposeProfileRegistry = "native-profile-registry"
+	// PurposeExposure admits delegating this server's transport.
+	PurposeExposure = "exposure"
+	// PurposeWorkerAdoption admits adopting a worker.
+	PurposeWorkerAdoption = "worker-adoption"
+)
+
+// Ticket scopes: a grant reaches its own profile, or every profile this server hosts (interactive only).
+const (
+	ScopeProfile = "profile"
+	ScopeHost    = "host"
+)
+
+// purposeCapabilities lists the capabilities each purpose grants.
+var purposeCapabilities = map[string][]string{
+	PurposeInteractive:     {"session:create", "session:read", "session:submit", "session:control", "session:approve", "session:respond"},
+	PurposeNativeHTTP:      {"http:owner"},
+	PurposeProfileCreate:   {"profiles:create"},
+	PurposeProfileRegistry: {"profiles:registry"},
+	PurposeExposure:        {"transport:delegate"},
+	PurposeWorkerAdoption:  {"worker:adopt"},
+}
+
+// TicketLife is how long a minted ticket stays redeemable.
+const TicketLife = 30 * time.Second
+
+// Ticket store limits.
+const (
+	ticketsMax = 1024
+	// ticketLongest is the longest ticket text accepted for redemption.
+	ticketLongest = 256
+)
+
+// Ticket refusals. Their text never says which part of a binding failed.
+var (
+	ErrTicketBinding  = errors.New("The ticket binding was rejected. Ask the control channel for a new ticket.")
+	ErrTicketFull     = errors.New("Too many tickets are waiting to be redeemed. Try again in a few seconds.")
+	ErrTicketInvalid  = errors.New("The ticket is not valid. Ask the control channel for a new ticket.")
+	ErrTicketExpired  = errors.New("The ticket expired before it was redeemed. Ask the control channel for a new ticket.")
+	ErrTicketStore    = errors.New("Tickets need a server instance and at least one hosted profile.")
+	ErrTicketDisabled = errors.New("This server mints tickets only while it is serving.")
+)
+
+// Grant is what a redeemed ticket admits.
+type Grant struct {
+	Instance, Profile string
+	// Verified identity of the local peer that asked for the ticket, such as uid:1000 or sid:S-1-5-21-....
+	Subject string
+	Purpose string
+	Scope   string
+	// Capabilities the purpose grants, sorted.
+	Capabilities []string
+	// RefuseDrain refuses the connection while the server is stopping, for machine pollers that must not attach to a server on its
+	// way out.
+	RefuseDrain bool
+	// window is the terminal window publication that minted the ticket, nil for a server's ticket.
+	window *Hosted
+}
+
+// Can reports whether the grant carries capability.
+func (g Grant) Can(capability string) bool {
+	_, found := slices.BinarySearch(g.Capabilities, capability)
+	return found
+}
+
+// Reaches reports whether the grant may act for profile.
+func (g Grant) Reaches(profile string) bool {
+	return g.Scope == ScopeHost || g.Profile == profile
+}
+
+// ticket is one minted, unredeemed ticket.
+type ticket struct {
+	expires time.Time
+	grant   Grant
+}
+
+// Tickets is the single-use bootstrap ticket store for local clients. Tickets live in memory only, expire after 30 seconds and are
+// kept by hash, so the store never holds a redeemable credential.
+type Tickets struct {
+	instance string
+	// Reports whether profile is hosted by this server.
+	hosted func(profile string) bool
+	// window is the terminal window publication minting the tickets, nil for a server.
+	window *Hosted
+	mu     sync.Mutex
+	kept   map[[sha256.Size]byte]ticket
+}
+
+// NewTickets returns a ticket store for the server instance, admitting tickets only for profiles hosted reports.
+func NewTickets(instance string, hosted func(profile string) bool) (*Tickets, error) {
+	if instance == "" || hosted == nil {
+		return nil, ErrTicketStore
+	}
+	return &Tickets{instance: instance, hosted: hosted, kept: map[[sha256.Size]byte]ticket{}}, nil
+}
+
+// Instance returns the server instance the store mints tickets for.
+func (t *Tickets) Instance() string {
+	return t.instance
+}
+
+// Mint returns a new ticket for subject to redeem once within 30 seconds for purpose on profile. A host scope lets an interactive
+// connection select every profile this server hosts; the default binds exactly profile.
+func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool) (string, error) {
+	if scope == "" {
+		scope = ScopeProfile
+	}
+	capabilities, known := purposeCapabilities[purpose]
+	if !known || subject == "" || len(subject) > ticketLongest || !t.hosted(profile) || scope != ScopeProfile && scope != ScopeHost ||
+		scope == ScopeHost && purpose != PurposeInteractive {
+		return "", ErrTicketBinding
+	}
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	text := base64.RawURLEncoding.EncodeToString(raw)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	maps.DeleteFunc(t.kept, func(_ [sha256.Size]byte, kept ticket) bool { return !kept.expires.After(now) })
+	if len(t.kept) >= ticketsMax {
+		return "", ErrTicketFull
+	}
+	t.kept[sha256.Sum256([]byte(text))] = ticket{expires: now.Add(TicketLife), grant: Grant{Instance: t.instance, Profile: profile,
+		Subject: subject, Purpose: purpose, Scope: scope, Capabilities: slices.Sorted(slices.Values(capabilities)), RefuseDrain: refuseDrain,
+		window: t.window}}
+	return text, nil
+}
+
+// Spend redeems text for whatever purpose it was minted, so the grant itself decides what the connection may do. An empty profile
+// accepts a ticket minted for any hosted profile, and the grant's profile then selects it; a named profile must match exactly. A ticket
+// is spent only when its binding matches.
+func (t *Tickets) Spend(text, profile string) (Grant, error) {
+	if text == "" || len(text) > ticketLongest {
+		return Grant{}, ErrTicketInvalid
+	}
+	key := sha256.Sum256([]byte(text))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	kept, found := t.kept[key]
+	switch {
+	case !found:
+		return Grant{}, ErrTicketInvalid
+	case !kept.expires.After(time.Now()):
+		delete(t.kept, key)
+		return Grant{}, ErrTicketExpired
+	}
+	served := t.hosted(kept.grant.Profile)
+	if profile != "" {
+		served = kept.grant.Profile == profile
+	}
+	if !served {
+		return Grant{}, ErrTicketBinding
+	}
+	delete(t.kept, key)
+	kept.grant.Capabilities = slices.Clone(kept.grant.Capabilities)
+	return kept.grant, nil
+}
+
+// Outstanding reports whether an unexpired ticket was minted and not yet redeemed: a client is attaching right now.
+func (t *Tickets) Outstanding() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	for _, kept := range t.kept {
+		if kept.expires.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// Revoke forgets every unredeemed ticket.
+func (t *Tickets) Revoke() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.kept)
+}

@@ -1,0 +1,189 @@
+syntax = "proto3";
+
+package icebath.plugins.computeruse.v1;
+
+import "google/protobuf/struct.proto";
+import "icebath/plugins/computeruse/v1/computeruse.proto";
+
+// Computer use driver provided by an extension, registered under the grant "computer_use" and selected by name as the computer use driver.
+// An extension built with extensionsdk registers it as an extensionsdk.Kind whose Spec is this message and whose Serve answers the
+// requests below; its manifest lists "computer_use" under grants.kinds. The name "cua" is reserved for the built-in driver.
+// The extension answers DriverOpen (returns DriverOpened), DriverClose (returns DriverClosed), DriverCapture (returns DriverScreen),
+// DriverAct (returns DriverOutcome) and DriverList (returns DriverListing). It answers DriverCheck (returns DriverReady) when checks is set,
+// and DriverDoctor (returns DriverReport) when doctor is set. An action the driver cannot perform returns DriverOutcome with ok false and
+// code "unsupported_action" instead of failing the call. A request naming a handle the driver does not know, as after the extension
+// restarted, fails with the UNKNOWN error code: icebath then opens a new session and repeats captures, listings, focus_app and wait,
+// while other actions report code "driver_restarted" so the agent captures again.
+message Driver {
+  // Value that selects this driver, its picker title, and a one-line summary.
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Environment or config variables that must be set before the driver is offered.
+  repeated string needs = 4;
+  // True if the driver answers DriverCheck with whether it can run on this computer.
+  bool checks = 5;
+  // True if the driver answers DriverDoctor with its own health report.
+  bool doctor = 6;
+}
+
+// Opens a driver session for one icebath session. Mode is "standard", "bounded" (limited by the capability file), or "unrestricted"
+// (approvals are bypassed for the session).
+message DriverOpen {
+  string session = 1;
+  string mode = 2;
+  // Capability file path for the bounded and unrestricted modes, or empty when none is configured. Bounded actions stay within it, and
+  // an unrestricted session keeps it as a ceiling.
+  string manifest = 3;
+}
+
+message DriverOpened {
+  // Handle passed back on every later request for this session.
+  string handle = 1;
+}
+
+message DriverClose {
+  string handle = 1;
+}
+
+message DriverClosed {}
+
+// Captures a window and makes it the target for later input. Mode is "som" (screenshot with numbered elements), "vision" (screenshot only),
+// or "ax" (element list only). App selects a window by app name ("screen" for the whole display, "desktop" for the desktop shell); a
+// positive pid and window_id together select an exact window.
+message DriverCapture {
+  string handle = 1;
+  string mode = 2;
+  string app = 3;
+  int64 pid = 4;
+  int64 window_id = 5;
+}
+
+message DriverScreen {
+  string mode = 1;
+  // Screenshot size in pixels.
+  int32 width = 2;
+  int32 height = 3;
+  // Encoded screenshot and its MIME type, empty when the mode carries no image.
+  bytes image = 4;
+  string mime = 5;
+  repeated DriverElement elements = 6;
+  string app = 7;
+  string window_title = 8;
+  // Guidance added to the capture summary, such as how to reach interactive elements.
+  string note = 9;
+  // Element limit the driver stopped its walk at, or 0 when the walk was not limited.
+  int32 max_elements = 10;
+  // Window that later input goes to.
+  DriverTarget target = 11;
+}
+
+// Interactable element from a capture. Bounds are in screen pixels; zero bounds mean the geometry is unknown.
+message DriverElement {
+  // Element number shown on the screenshot, starting at 1.
+  int32 index = 1;
+  string role = 2;
+  string label = 3;
+  int32 x = 4;
+  int32 y = 5;
+  int32 width = 6;
+  int32 height = 7;
+  string app = 8;
+  int64 pid = 9;
+  int64 window_id = 10;
+}
+
+// Window that input goes to, with zero pid and window_id when the driver has no target.
+message DriverTarget {
+  string app = 1;
+  int64 pid = 2;
+  int64 window_id = 3;
+}
+
+// One action on the target window. Action is "click", "double_click", "drag", "scroll", "type", "key", "set_value", "focus_app", or
+// "wait".
+message DriverAct {
+  string handle = 1;
+  string action = 2;
+  // Element number or coordinate for click, scroll and set_value, and the start of a drag.
+  optional int32 element = 3;
+  optional int32 x = 4;
+  optional int32 y = 5;
+  // End of a drag by element number or coordinate.
+  optional int32 to_element = 6;
+  optional int32 to_x = 7;
+  optional int32 to_y = 8;
+  // Mouse button ("left", "right", "middle"), click count, and held modifier keys.
+  string button = 9;
+  int32 count = 10;
+  repeated string modifiers = 11;
+  // Scroll direction ("up", "down", "left", "right") and wheel ticks.
+  string direction = 12;
+  int32 amount = 13;
+  // Text to type, key combination to press (such as "ctrl+s"), or value to set.
+  string text = 14;
+  // App to target and whether to raise its window, for focus_app.
+  string app = 15;
+  bool raise = 16;
+  // Seconds to wait, for wait.
+  double seconds = 17;
+  // "background" (default) or "foreground" input delivery, and whether to bring the window to the front first.
+  string delivery_mode = 18;
+  bool bring_to_front = 19;
+}
+
+// Result of an action. Ok is transport success only; effect, verified and escalation carry the driver's verdict on whether the input
+// landed.
+message DriverOutcome {
+  bool ok = 1;
+  string action = 2;
+  string message = 3;
+  google.protobuf.Struct meta = 4;
+  optional bool verified = 5;
+  // "confirmed", "unverifiable", or "suspected_noop".
+  optional string effect = 6;
+  // Recommended next delivery rung, such as {"recommended": "foreground", "reason": "..."}.
+  google.protobuf.Struct escalation = 7;
+  // Delivery rung that ran.
+  optional string path = 8;
+  // True when no actionable elements were found, so input went by coordinate.
+  optional bool degraded = 9;
+  optional string delivery_mode = 10;
+  // Refusal code, such as "unsupported_action" or "stale_element".
+  optional string code = 11;
+  // Window that input goes to after this action.
+  DriverTarget target = 12;
+}
+
+// Lists running apps ("apps") or visible windows ("windows").
+message DriverList {
+  string handle = 1;
+  string what = 2;
+}
+
+message DriverListing {
+  repeated google.protobuf.Struct items = 1;
+}
+
+message DriverCheck {}
+
+message DriverReady {
+  bool ok = 1;
+  // Why the driver cannot run, shown when ok is false.
+  string reason = 2;
+}
+
+// Runs the driver's own health checks, filtered by check name.
+message DriverDoctor {
+  repeated string include = 1;
+  repeated string skip = 2;
+  // True to return the report as JSON in out instead of lines.
+  bool json = 3;
+}
+
+message DriverReport {
+  // 0 when healthy, 1 when degraded or failed, 2 when the checks could not run.
+  int32 exit_code = 1;
+  repeated Line lines = 2;
+  string out = 3;
+}

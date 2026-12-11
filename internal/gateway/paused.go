@@ -26,6 +26,18 @@ func (g *Gateway) Holding(hold Hold) {
 	g.paused.hold = hold
 }
 
+// holds reports whether profile is paused.
+func (p *paused) holds(profile string) bool {
+	p.mu.Lock()
+	hold := p.hold
+	p.mu.Unlock()
+	if hold == nil {
+		return false
+	}
+	notice, _ := hold(profile)
+	return notice != ""
+}
+
 // pausing drops incoming files and notifies the chat once per pause period if its profile is held, returning true if paused.
 func (g *Gateway) pausing(ctx context.Context, link *Link, message Message) bool {
 	g.paused.mu.Lock()
@@ -39,6 +51,11 @@ func (g *Gateway) pausing(ctx context.Context, link *Link, message Message) bool
 		return false
 	}
 	discard(message.Files)
+	// A message nobody in the chat wrote is dropped without the notice, which answers a person.
+	if message.injected {
+		link.Log().Info().Str("chat", link.Hashed(message.Chat.ID)).Msg("Dropped an injected message because the profile is paused")
+		return true
+	}
 	key := link.Platform.Name + "\x00" + link.Config.Profile() + "\x00" + message.Chat.ID + "\x00" + message.Chat.Thread
 	g.paused.mu.Lock()
 	if g.paused.told == nil {

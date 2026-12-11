@@ -37,17 +37,24 @@ var verbs = map[string]string{"install": "Add", "enable": "Enable", "authorize":
 // Header line displayed above the target list on connection cards.
 const asked = "The agent asked to connect these MCP servers, which give it more tools."
 
-// connections manages overlay cards for pending manage_connections operations.
+// connections manages overlay cards for pending manage_connections operations. It watches each session the terminal shows on its own,
+// because the server draws a card only for a session a client watches and returns links to every other session.
 type connections struct {
 	kit     *tui.Kit
 	service mcpv1connect.McpServiceClient
 	cards   map[string]*connection
-	// Watched window profile; empty falls back to the active window profile on the server.
+	// Active window profile, followed so a profile switch resyncs the watched sessions.
 	profile string
-	// Cancels the active watch stream.
+	// Cancels every watch stream and the session list subscription.
 	stop context.CancelFunc
-	// Stream generation counter used to discard updates from superseded streams.
-	epoch int
+	// One watch stream per shown session, read and written only on the UI loop, under ctx.
+	streams map[tui.Shown]*stream
+	ctx     context.Context
+}
+
+// stream is the watch of one shown session.
+type stream struct {
+	cancel context.CancelFunc
 }
 
 // connection tracks the overlay card state for a single operation.
@@ -63,19 +70,55 @@ type connection struct {
 	ended  bool
 }
 
-// watch subscribes to operation updates for the watched profile, reconnecting on stream failure.
+// watch restarts the subscriptions: one operation watch per session the terminal shows, resynced whenever the session list changes.
 func (c *connections) watch() {
 	if c.stop != nil {
 		c.stop()
 	}
 	ctx, stop := context.WithCancel(c.kit.Env.Ctx)
-	c.epoch++
-	c.stop = stop
-	profile, epoch := c.profile, c.epoch
-	// Discard updates from superseded watch streams after a profile switch.
+	unwatch := c.kit.WatchSessions(c.sync)
+	c.stop = func() {
+		unwatch()
+		stop()
+	}
+	c.streams = map[tui.Shown]*stream{}
+	c.ctx = ctx
+	c.kit.Apply(c.sync)
+}
+
+// sync starts a watch for every newly shown session and stops the watch of a session no longer shown, dismissing its cards.
+func (c *connections) sync() tea.Cmd {
+	if c.streams == nil {
+		return nil
+	}
+	wanted := map[tui.Shown]bool{}
+	for _, shown := range c.kit.Shown() {
+		wanted[shown] = true
+		if c.streams[shown] == nil {
+			c.follow(shown)
+		}
+	}
+	var cmds []tea.Cmd
+	for shown, st := range c.streams {
+		if wanted[shown] {
+			continue
+		}
+		st.cancel()
+		delete(c.streams, shown)
+		cmds = append(cmds, c.forget(shown))
+	}
+	return tea.Batch(cmds...)
+}
+
+// follow streams the operations of one shown session, reconnecting on stream failure until the session is no longer shown.
+func (c *connections) follow(shown tui.Shown) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	st := &stream{cancel: cancel}
+	c.streams[shown] = st
+	// Discard updates from a stream that sync already stopped.
 	current := func(then func() tea.Cmd) func() tea.Cmd {
 		return func() tea.Cmd {
-			if c.epoch != epoch {
+			if c.streams[shown] != st {
 				return nil
 			}
 			return then()
@@ -83,30 +126,45 @@ func (c *connections) watch() {
 	}
 	go func() {
 		for ctx.Err() == nil {
-			stream, err := c.service.Watch(ctx, &mcpv1.WatchRequest{Profile: profile})
+			watched, err := c.service.Watch(ctx, &mcpv1.WatchRequest{Profile: shown.Profile, Session: shown.ID})
 			if err == nil {
 				for {
-					op, err := stream.Receive()
+					op, err := watched.Receive()
 					if err != nil {
 						if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-							c.kit.Apply(current(c.clear))
+							c.kit.Apply(current(func() tea.Cmd { return c.forget(shown) }))
 						}
 						break
 					}
-					c.kit.Apply(current(func() tea.Cmd { return c.update(profile, op) }))
+					c.kit.Apply(current(func() tea.Cmd { return c.update(shown.Profile, op) }))
 				}
-				stream.Close()
+				watched.Close()
 			}
+			t := time.NewTimer(rewatch)
 			select {
 			case <-ctx.Done():
+				t.Stop()
 				return
-			case <-time.After(rewatch):
+			case <-t.C:
 			}
 		}
 	}()
 }
 
-// switched updates the watched profile and clears stale cards when the active profile changes.
+// forget dismisses the cards of one session whose stream dropped; the reconnected stream replays its open operation.
+func (c *connections) forget(shown tui.Shown) tea.Cmd {
+	var cmds []tea.Cmd
+	for id, card := range c.cards {
+		if card.op.GetSession() == shown.ID && card.profile == shown.Profile {
+			card.ended = true
+			cmds = append(cmds, c.kit.WM.DismissCard(card.hub))
+			delete(c.cards, id)
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// switched follows the active window profile and resyncs the watched sessions when it changes.
 func (c *connections) switched(kit *tui.Kit, value string) tea.Cmd {
 	var name string
 	yaml.Unmarshal([]byte(value), &name)
@@ -115,20 +173,11 @@ func (c *connections) switched(kit *tui.Kit, value string) tea.Cmd {
 		return nil
 	}
 	c.profile = name
-	cleared := c.clear()
-	c.watch()
-	return cleared
-}
-
-// clear dismisses all active connection cards.
-func (c *connections) clear() tea.Cmd {
-	var cmds []tea.Cmd
-	for id, card := range c.cards {
-		card.ended = true
-		cmds = append(cmds, c.kit.WM.DismissCard(card.hub))
-		delete(c.cards, id)
+	if c.stop == nil {
+		c.watch()
+		return nil
 	}
-	return tea.Batch(cmds...)
+	return c.sync()
 }
 
 // update applies an operation update, dismissing settled cards or updating the active target view.
@@ -237,7 +286,8 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		id := op.GetId()
 		card.hub.Busy(busy)
 		return tui.Call(card.hub, func() (*mcpv1.RespondResponse, error) {
-			return c.service.Respond(c.kit.Env.Ctx, &mcpv1.RespondRequest{Id: id, Answers: answers, Settle: settle, Profile: card.profile})
+			return c.service.Respond(c.kit.Env.Ctx, &mcpv1.RespondRequest{Id: id, Answers: answers, Settle: settle, Profile: card.profile,
+				Session: op.GetSession()})
 		}, func(*mcpv1.RespondResponse) tea.Cmd {
 			card.hub.Quiet()
 			return nil
@@ -266,6 +316,21 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		}
 		return cards.NewPage(c.kit.Env, spec), subject
 	}
+	if display := op.GetDisplay(); display != nil {
+		return page("display", func() []string {
+			out := []string{"The agent asked you to look over your MCP servers. Connect any you want from /mcp, then continue."}
+			if suggested := display.GetSuggested(); len(suggested) > 0 {
+				names := make([]string, len(suggested))
+				for i, name := range suggested {
+					names[i] = plain(name)
+				}
+				out = append(out, "Suggested: "+strings.Join(names, ", ")+".")
+			}
+			return out
+		}, []wm.Hint{{Action: "mcp.connection.continue"}}, map[string]func(*cards.Page) tea.Cmd{
+			"mcp.connection.continue": func(*cards.Page) tea.Cmd { return answer("", nil, true) },
+		}, false)
+	}
 	if target == nil {
 		return page("finishing", func() []string { return []string{cards.Spinning("Finishing...", since, c.kit.Env.Theme)} }, nil, nil, true)
 	}
@@ -279,6 +344,20 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 				out = append(out, line)
 			}
 		}
+		// What the server will run or contact, shown before the user consents.
+		if launch := target.GetLaunch(); launch != nil && target.GetState() == "pending" {
+			verb := "Runs"
+			if launch.GetKind() == "remote" {
+				verb = "Contacts"
+			}
+			out = append(out, verb+": "+plain(launch.GetTarget()))
+			if env := launch.GetEnv(); len(env) > 0 {
+				out = append(out, "Adds environment variables: "+plain(strings.Join(env, ", ")))
+			}
+			if cwd := launch.GetCwd(); cwd != "" {
+				out = append(out, "Starts in: "+plain(cwd))
+			}
+		}
 		return out
 	}
 	skip := func(*cards.Page) tea.Cmd { return answer("skipped", nil, false) }
@@ -286,7 +365,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		id := op.GetId()
 		card.hub.Busy("Checking " + shown + " again...")
 		return tui.Call(card.hub, func() (*mcpv1.WakeResponse, error) {
-			return c.service.Wake(c.kit.Env.Ctx, &mcpv1.WakeRequest{Id: id, Profile: card.profile})
+			return c.service.Wake(c.kit.Env.Ctx, &mcpv1.WakeRequest{Id: id, Profile: card.profile, Session: op.GetSession()})
 		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Done("Checking " + shown + " again.") })
 	}
 	link := strings.TrimSpace(target.GetConnectUrl())
@@ -309,7 +388,8 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 				id := op.GetId()
 				card.hub.Busy("Trying " + shown + " again...")
 				return tui.Call(card.hub, func() (*mcpv1.RetryResponse, error) {
-					return c.service.Retry(c.kit.Env.Ctx, &mcpv1.RetryRequest{Id: id, Names: []string{name}, Profile: card.profile})
+					return c.service.Retry(c.kit.Env.Ctx, &mcpv1.RetryRequest{Id: id, Names: []string{name}, Profile: card.profile,
+						Session: op.GetSession()})
 				}, func(*mcpv1.RetryResponse) tea.Cmd {
 					card.hub.Quiet()
 					return nil

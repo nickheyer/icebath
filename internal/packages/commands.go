@@ -16,12 +16,55 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // InstallArgs specifies the programs and Python sets to install, or all required and default packages when empty.
 type InstallArgs struct {
 	Names []string
+	// Optional default programs the profile declines before a default install; installing one by name opts back in.
+	Without []string
+	// Target to stage the named programs for instead of this machine, without recording them as installed.
+	Target string
+	// Trusts each installed program's recorded digest instead of re-hashing its files.
+	Trust bool
+}
+
+// refusal returns the user-facing reason a combination of install arguments is invalid, or "".
+func (h *Packages) refusal(a InstallArgs) string {
+	if a.Target != "" {
+		if !slices.Contains(Targets, a.Target) && !slices.Contains(AndroidTargets, a.Target) {
+			return fmt.Sprintf("Unknown target %s. Known targets are %s.", a.Target, strs.And(slices.Concat(Targets, AndroidTargets)))
+		}
+		if len(a.Names) == 0 {
+			return "Staging for another target needs the programs to stage."
+		}
+		if len(a.Without) > 0 {
+			return "Staging for another target cannot also leave out default programs."
+		}
+	}
+	if len(a.Without) == 0 {
+		return ""
+	}
+	if len(a.Names) > 0 {
+		return "Leaving out default programs applies to the default install, so it cannot be combined with program names."
+	}
+	var defaults, unknown []string
+	for _, name := range h.Names() {
+		if p, _ := h.Package(name); p.Default && !p.Internal {
+			defaults = append(defaults, name)
+		}
+	}
+	for _, name := range a.Without {
+		if !slices.Contains(defaults, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Sprintf("Only optional default programs (%s) can be left out, not %s.", strs.And(defaults), strs.And(unknown))
+	}
+	return ""
 }
 
 // Install installs named programs and Python sets for the active profile, or all required and non-excluded default packages when empty.
@@ -35,6 +78,25 @@ func (h *Packages) Install(ctx context.Context, cfg *config.Config, a InstallArg
 }
 
 func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArgs, r Reporter) (bool, error) {
+	if why := h.refusal(a); why != "" {
+		r.Line(why, ToneBad)
+		return false, nil
+	}
+	if a.Target != "" {
+		return h.stageAll(ctx, cfg, strs.Unique(a.Names), a.Target, r)
+	}
+	if len(a.Without) > 0 {
+		// Declines persist before anything installs, so later default installs and updates leave them out too.
+		err := h.choose(cfg.Profile(), func(c choices) {
+			for _, name := range a.Without {
+				c.removed[name] = true
+			}
+		})
+		if err != nil {
+			return false, err
+		}
+		r.Line(fmt.Sprintf("Leaving %s out of default installs for this profile.", strs.And(strs.Unique(a.Without))), ToneDim)
+	}
 	keepings, asked := h.keepingsIn(cfg, strs.Unique(a.Names))
 	for _, k := range keepings {
 		r.Line(k.Title+" is already downloaded, and its feature re-downloads it automatically when removed.", ToneDim)
@@ -54,14 +116,23 @@ func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArg
 		if names, err = h.required(l.names()); err != nil {
 			return false, err
 		}
+		// A Nix package supplies its programs on PATH, so only the ones it lacks are fetched.
+		names = slices.DeleteFunc(names, func(name string) bool {
+			p, _ := h.Package(name)
+			if found := h.provided(cfg, p); found != "" {
+				r.Line(fmt.Sprintf("%s is supplied by the Nix package at %s.", name, found), ToneDim)
+				return true
+			}
+			return false
+		})
 	}
-	installed, failures, err := h.installNames(ctx, cfg, names, r)
+	installed, failures, err := h.installWith(ctx, cfg, names, a.Trust, r)
 	if err != nil {
 		return false, err
 	}
 	ok := failures == 0
 	if bare && ok {
-		if problems := h.drift(); len(problems) > 0 {
+		if problems := h.drift(cfg); len(problems) > 0 {
 			verb := "are"
 			if len(problems) == 1 {
 				verb = "is"
@@ -102,17 +173,17 @@ func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArg
 		if err != nil {
 			return false, err
 		}
-		if err := h.installDefaults(ctx, cfg, h.defaults(l.names(), c.removed), r); err != nil {
+		if err := h.installDefaults(ctx, cfg, h.defaults(l.names(), c.removed), a.Trust, r); err != nil {
 			return false, err
 		}
 	}
 	return ok, nil
 }
 
-// split partitions names into packages (resolving retired defaults), Python extras, and unknown names.
+// split partitions names into packages, Python extras, and unknown names.
 func (h *Packages) split(names []string) (packages, sets, unknown []string) {
 	for _, name := range names {
-		if p, err := h.Package(canonicalDefault(name)); err == nil {
+		if p, err := h.Package(name); err == nil {
 			packages = append(packages, p.Name)
 		} else if e, ok := h.extra(name); ok {
 			sets = append(sets, e.Name)
@@ -125,7 +196,12 @@ func (h *Packages) split(names []string) (packages, sets, unknown []string) {
 
 // installNames installs each package under a single store lock, runs any post-install settle hooks, and returns ready names and the failure count.
 func (h *Packages) installNames(ctx context.Context, cfg *config.Config, names []string, r Reporter) ([]string, int, error) {
-	op := &operation{store: h.store(), checked: map[string]bool{}}
+	return h.installWith(ctx, cfg, names, false, r)
+}
+
+// installWith installs names like installNames, trusting recorded digests of installed entries instead of re-hashing them when trust is set.
+func (h *Packages) installWith(ctx context.Context, cfg *config.Config, names []string, trust bool, r Reporter) ([]string, int, error) {
+	op := &operation{store: h.store(), checked: map[string]bool{}, trust: trust}
 	defer op.close()
 	var installed []string
 	failures := 0
@@ -175,9 +251,9 @@ func (h *Packages) installNames(ctx context.Context, cfg *config.Config, names [
 }
 
 // installDefaults installs optional default packages one by one, logging warnings instead of failing the overall install.
-func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, names []string, r Reporter) error {
+func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, names []string, trust bool, r Reporter) error {
 	for _, name := range names {
-		_, failures, err := h.installNames(ctx, cfg, []string{name}, r)
+		_, failures, err := h.installWith(ctx, cfg, []string{name}, trust, r)
 		if err != nil {
 			return err
 		}
@@ -191,13 +267,13 @@ func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, name
 }
 
 // drift returns required packages that are missing or not installed at their pinned versions.
-func (h *Packages) drift() []string {
+func (h *Packages) drift(cfg *config.Config) []string {
 	l := h.lock()
 	target := CurrentTarget()
 	var problems []string
 	for _, name := range l.names() {
 		p, err := h.Package(name)
-		if err != nil || p.Optional || p.Internal || p.Missing(target) != "" {
+		if err != nil || p.optionalOn(target) || p.Internal || p.unavailable(target) != "" || h.provided(cfg, p) != "" {
 			continue
 		}
 		if loc, err := h.located(p, l, target, locating{}); err == nil && loc == nil {
@@ -274,7 +350,7 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 		p, _ := h.Package(name)
 		program := known[name]
 		switch {
-		case p.Internal || !p.Optional:
+		case p.Internal || !p.optionalOn(CurrentTarget()):
 			r.Line(fmt.Sprintf("icebath requires %s, so it cannot be removed.", name), ToneBad)
 			ok = false
 			continue
@@ -337,12 +413,16 @@ func (h *Packages) removePackage(p *Package, r Reporter) error {
 	if err != nil {
 		return err
 	}
-	got, ok := f.get(p.Name)
-	if err := f.forget(func(name string) bool { return name != p.Name }); err != nil {
+	rows := f.variants(p.Name)
+	// Only this installation's claim goes; pins other icebath installations on this machine still hold stay.
+	if err := f.release(p.Name, owner(s.root)); err != nil {
 		return err
 	}
-	if ok && got.Entry != "" && !f.entries()[got.Entry] {
-		s.discard(got.Entry)
+	inUse := f.entries()
+	for _, row := range rows {
+		if !inUse[row.Entry] {
+			s.discard(row.Entry)
+		}
 	}
 	return nil
 }
@@ -398,11 +478,17 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 		switch h.standing(p, l, f, s, target) {
 		case Unsupported:
 			if !every {
-				r.Line(fmt.Sprintf("%s is unsupported on this system: %s", name, strs.Full(p.Missing(target))), ToneWarn)
+				r.Line(fmt.Sprintf("%s is unsupported on this system: %s", name, strs.Full(p.unavailable(target))), ToneWarn)
 			}
 			continue
 		case Absent:
-			if !every || !p.Optional && !p.Internal {
+			if found := h.provided(cfg, p); found != "" {
+				if !every {
+					r.Line(fmt.Sprintf("%s is supplied by the Nix package at %s.", name, found), ToneGood)
+				}
+				continue
+			}
+			if !every || !p.optionalOn(target) && !p.Internal {
 				r.Line(name+" is not installed. Run Install in /programs to install it.", ToneWarn)
 				receiptOf(ctx).step(name, false, "Not installed", "")
 				ok = false
@@ -413,7 +499,11 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 		case Outdated:
 			why = "does not match its pinned version"
 		case Current:
-			got, _ := f.get(name)
+			var pinned *string
+			if v, ok := l.version(name); ok {
+				pinned = &v
+			}
+			got, _ := f.pinned(name, pinned, l.identity(name, target)).get(name)
 			entry := s.entry(got.Entry)
 			if reason := h.verify(p, entry, target); reason != "" {
 				why = "failed verification: " + sentenceAbout(reason, name)
@@ -455,9 +545,26 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 		}
 		switch state.Standing {
 		case Current:
-			r.Line(state.Title+" works.", ToneGood)
-			receiptOf(ctx).step(state.Title, true, "Works", "")
-			continue
+			broken := ""
+			if e, ok := h.extra(state.Name); ok {
+				if python, found := h.ExtraPython(state.Name); found {
+					if err := probeImports(ctx, python, e.Anchors, proc.Machine()); err != nil {
+						broken = err.Error()
+					}
+				}
+			}
+			if broken == "" {
+				r.Line(state.Title+" works.", ToneGood)
+				receiptOf(ctx).step(state.Title, true, "Works", "")
+				continue
+			}
+			if pythonClosure() != nil {
+				r.Line(fmt.Sprintf("%s is supplied by the Nix package, but %s. %s", state.Title, broken, nixRepair), ToneBad)
+				receiptOf(ctx).step(state.Title, false, broken, "")
+				ok = false
+				continue
+			}
+			r.Line(fmt.Sprintf("%s is installed, but %s; reinstalling.", state.Title, broken), ToneWarn)
 		case Outdated:
 			r.Line(state.Title+" is outdated for the current pins; reinstalling.", ToneWarn)
 		case Broken:
@@ -523,7 +630,12 @@ func (h *Packages) rebuildEnvironments(ctx context.Context, cfg *config.Config, 
 		if err := os.Remove(filepath.Join(env.root, "active.json")); err != nil {
 			return false, err
 		}
-		_, err := h.environmentAt(ctx, cfg, env.root, EnvironmentOptions{Name: env.name, Requirements: env.requirements(), Explicit: true, Report: r})
+		var err error
+		if project := env.project(); project != "" {
+			_, err = h.projectEnvironment(ctx, cfg, env.root, env.projectOptions(r))
+		} else {
+			_, err = h.environmentAt(ctx, cfg, env.root, EnvironmentOptions{Name: env.name, Requirements: env.requirements(), Explicit: true, Report: r})
+		}
 		if err != nil {
 			_, known := errors.AsType[*InstallError](err)
 			if _, refused := errors.AsType[invalid](err); !known && !refused {
@@ -587,13 +699,29 @@ type recorded struct {
 
 // requirements returns the recorded package requirements for a side environment.
 func (e recorded) requirements() []string {
+	return e.listed("requirements")
+}
+
+// listed returns the strings recorded under key.
+func (e recorded) listed(key string) []string {
 	var out []string
-	if listed, ok := e.record["requirements"].([]any); ok {
-		for _, req := range listed {
-			out = append(out, fmt.Sprint(req))
+	if listed, ok := e.record[key].([]any); ok {
+		for _, item := range listed {
+			out = append(out, fmt.Sprint(item))
 		}
 	}
 	return out
+}
+
+// projectOptions returns the options that rebuild a locked project environment as it was recorded.
+func (e recorded) projectOptions(r Reporter) EnvironmentOptions {
+	return EnvironmentOptions{Name: e.name, Project: e.project(), Extras: e.listed("extras"), Groups: e.listed("groups"), Explicit: true, Report: r}
+}
+
+// project returns the locked project directory a side environment installs the dependencies of, or "" for a requirements environment.
+func (e recorded) project() string {
+	project, _ := e.record["project"].(string)
+	return project
 }
 
 // recordedEnvironments returns all managed Python extras and profile side environments.
@@ -646,9 +774,13 @@ func (h *Packages) clean(ctx context.Context, cfg *config.Config, r Reporter) er
 		if err == nil {
 			err = f.forget(func(name string) bool {
 				_, declared := h.Package(name)
-				_, gone := retired[name]
-				return declared == nil && !gone
+				return declared == nil
 			})
+		}
+		if err == nil {
+			// Pins of icebath installations that no longer exist are released in the same pass, and their records go with them.
+			err = f.dropDead(h.livePin(s.root, h.lock()))
+			sweepInstalls(s.root)
 		}
 		if err != nil {
 			release()
@@ -695,7 +827,52 @@ func (h *Packages) clean(ctx context.Context, cfg *config.Config, r Reporter) er
 		strs.Count(kept, "installed program"))
 	r.Line(detail, ToneGood)
 	receiptOf(ctx).step("Downloads", true, detail, "")
+	h.pruneCache(ctx, r)
 	return nil
+}
+
+// pruneCache removes Python package cache entries no environment can use any more, when uv is installed and the cache exists.
+func (h *Packages) pruneCache(ctx context.Context, r Reporter) {
+	cache := h.uvCache()
+	p, err := h.Package(UV)
+	if err != nil || !fsx.IsDir(cache) {
+		return
+	}
+	got, err := h.installed(p, true)
+	if err != nil || got == nil || got.Binary == "" {
+		return
+	}
+	r.Status("Pruning the Python package cache...")
+	env := proc.Machine()
+	env["UV_CACHE_DIR"] = cache
+	out, err := run(ctx, command{argv: []string{got.Binary, "cache", "prune", "--no-config"}, env: env, timeout: 30 * time.Minute})
+	r.Status("")
+	switch {
+	case err != nil:
+		r.Line("Could not prune the Python package cache: "+strs.Full(err.Error()), ToneWarn)
+	case out.code != 0:
+		r.Line("Could not prune the Python package cache: "+strs.Full(strs.Line(out.stderr+out.stdout)), ToneWarn)
+	default:
+		r.Line("Pruned unused entries from the Python package cache.", ToneGood)
+		receiptOf(ctx).step("Python package cache", true, "Pruned", "")
+	}
+}
+
+// livePin reports whether a recorded row is still pinned: it has no owners (written before ownership was recorded, so nothing proves it
+// dead), it matches this installation's own lock, or an installation that claimed it still exists.
+func (h *Packages) livePin(root string, l *lockfile) func(name string, row fact) bool {
+	return func(name string, row fact) bool {
+		if len(row.Owners) == 0 {
+			return true
+		}
+		if version, ok := l.version(name); ok && row.Version == version {
+			id := l.identity(name, row.Target)
+			if id == nil || id.target == row.Target && slices.Equal(id.digests, row.Artifacts) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(row.Owners, func(id string) bool { return alive(root, id) })
+	}
 }
 
 // collectGenerations deletes unselected environment generations older than minAge under the root lock.
@@ -752,6 +929,8 @@ type Plan struct {
 	Environments []string
 	// Node packages in tracked directories that would be updated.
 	Node []string
+	// Node packages whose newer versions the minimum release age holds back, as name@version.
+	Held []string
 }
 
 // Updates checks upstream versions and returns an update Plan without modifying any state.
@@ -807,6 +986,7 @@ func (h *Packages) Updates(ctx context.Context, cfg *config.Config, names []stri
 	}
 	slices.Sort(plan.Environments)
 	plan.Node = h.nodePackages(cfg)
+	plan.Held = h.heldBack(ctx, cfg, h.trees(cfg))
 	return plan, nil
 }
 
@@ -1128,6 +1308,23 @@ func (h *Packages) refreshPython(ctx context.Context, cfg *config.Config, r Repo
 		if env.extra {
 			continue
 		}
+		if project := env.project(); project != "" {
+			// A locked project environment follows its project's lock, so updating means re-syncing to the lock as it is now.
+			r.Line("Syncing "+env.name+" with the lock of "+project+"...", ToneStep)
+			if _, err := h.projectEnvironment(ctx, cfg, env.root, env.projectOptions(r)); err != nil {
+				if _, known := errors.AsType[*InstallError](err); !known {
+					if _, refused := errors.AsType[invalid](err); !refused {
+						return false, err
+					}
+				}
+				failed(ctx, r, env.name, err)
+				ok = false
+				continue
+			}
+			r.Line(env.name+" is up to date.", ToneGood)
+			receiptOf(ctx).step(env.name, true, "Updated", "")
+			continue
+		}
 		r.Line("Updating "+env.name+" to latest compatible packages...", ToneStep)
 		if err := h.upgrade(ctx, cfg, env.name, env.root, env.requirements(), r); err != nil {
 			if _, known := errors.AsType[*InstallError](err); !known {
@@ -1191,11 +1388,11 @@ func (h *Packages) refreshNode(ctx context.Context, cfg *config.Config, r Report
 		receiptOf(ctx).step("Node packages", false, "npm or Node is not installed", "")
 		return false
 	}
-	runner.Env = npmEnv(filepath.Join(h.storeRoot(), ".npm-cache"), runner.Env)
+	runner.Env = npmEnv(filepath.Join(h.storeRoot(), ".npm-cache"), h.dir(), runner.Env)
 	ok := true
 	for _, tree := range trees {
 		r.Status("Updating Node packages in " + tree + "...")
-		if failure := npmRun(ctx, runner, npm, tree, h.logsDir(cfg), "update"); failure != nil {
+		if failure := h.updateTree(ctx, cfg, runner, npm, tree, r); failure != nil {
 			failed(ctx, r, tree, failure)
 			ok = false
 			continue
@@ -1204,6 +1401,14 @@ func (h *Packages) refreshNode(ctx context.Context, cfg *config.Config, r Report
 		receiptOf(ctx).step(tree, true, "Updated", "")
 	}
 	r.Status("")
+	// Exceptions whose versions no lock holds any more leave with the update that moved past them.
+	dropped, err := h.pruneExemptions(cfg, trees)
+	switch {
+	case err != nil:
+		r.Line("Could not remove release age exceptions that are no longer needed: "+strs.Full(err.Error()), ToneWarn)
+	case len(dropped) > 0:
+		r.Line(fmt.Sprintf("Removed release age exceptions no Node project holds any more: %s.", strs.And(dropped)), ToneDim)
+	}
 	return ok
 }
 
@@ -1218,7 +1423,7 @@ func (h *Packages) Pin(ctx context.Context, cfg *config.Config, name, version st
 }
 
 func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version string, r Reporter) (bool, error) {
-	p, err := h.Package(canonicalDefault(name))
+	p, err := h.Package(name)
 	if err != nil {
 		if e, ok := h.extra(name); ok {
 			return h.resetSet(ctx, cfg, e, version, r)

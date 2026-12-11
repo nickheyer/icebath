@@ -67,6 +67,9 @@ type Env struct {
 	Replayed []int
 	// Summary formats a pruned tool result into a short summary line, or nil outside a turn.
 	Summary func(tool string, args map[string]any, content string, length, lines int) (string, bool)
+	// Tools is the session's tool environment, which decides where a prune or compaction archives the tool output it shortens and
+	// how read_file reaches the archive (host files, a sandbox, a hosted profile), or nil for host files.
+	Tools *tools.Env
 }
 
 // Pruning configures old tool-result pruning.

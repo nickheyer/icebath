@@ -135,6 +135,16 @@ func (p *Progress) Again(now time.Time) {
 	p.Skipped, p.Gone, p.At, p.Finished, p.Started = nil, nil, "", time.Time{}, now
 }
 
+// Begin marks the flow as started without changing anything else, so a run another window already advanced keeps its place.
+func (p *Progress) Begin(now time.Time) {
+	p.start(now)
+}
+
+// Open reports whether a run has started and not yet finished.
+func (p Progress) Open() bool {
+	return !p.Started.IsZero() && p.Finished.IsZero()
+}
+
 func (p *Progress) start(now time.Time) {
 	if p.Started.IsZero() {
 		p.Started = now

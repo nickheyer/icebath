@@ -55,7 +55,7 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 			text := spec.GetText()
 			if text == "" {
 				var built protocolv1.Text
-				err := guest.Call(ctx, kind, item.Key, &protocolv1.SectionBuild{Session: env.SessionID, Cwd: env.Cwd, Provider: env.Provider,
+				err := guest.Call(extensions.ForSession(ctx, env.SessionID), kind, item.Key, &protocolv1.SectionBuild{Session: env.SessionID, Cwd: env.Cwd, Provider: env.Provider,
 					Model: env.Model, Platform: env.Platform}, &built, buildLimit)
 				if err != nil {
 					log.Debug().Str("extension", name).Str("section", id).Err(err).Msg("Failed to build extension prompt section")

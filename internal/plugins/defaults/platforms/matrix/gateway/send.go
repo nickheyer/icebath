@@ -59,7 +59,7 @@ func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outg
 		defer cancel()
 		posted, err := a.client.SendMessageEvent(ctx, room, event.EventMessage, content)
 		if err != nil {
-			return settled(err)
+			return settledSend(err)
 		}
 		sent.IDs = append(sent.IDs, string(posted.EventID))
 		a.wrote(posted.EventID)
@@ -466,6 +466,15 @@ func settled(err error) error {
 	return err
 }
 
+// settledSend is settled for a message posted to a room: the homeserver forbidding it (the bot left, was removed or banned) or not
+// knowing the room proves the bot lost the room for good, so scheduled deliveries stop trying it until it is reached again.
+func settledSend(err error) error {
+	if errors.Is(err, mautrix.MForbidden) || errors.Is(err, mautrix.MNotFound) {
+		return gateway.RefuseGone(fmt.Errorf("Matrix rejected the request: %w", err))
+	}
+	return err
+}
+
 // Edit posts an m.replace edit event, notifying only newly added mentions.
 func (a *account) Edit(ctx context.Context, place gateway.Chat, target string, out gateway.Outgoing) error {
 	message := id.EventID(target)
@@ -700,4 +709,14 @@ func (a *account) Thread(ctx context.Context, place gateway.Chat, under, name st
 // ThreadsDirect reports whether new direct messages always start a Matrix thread.
 func (a *account) ThreadsDirect(gateway.Chat) bool {
 	return a.link.Config.GetString(matrixconfig.DirectThreads) == matrixconfig.ThreadsAlways
+}
+
+// Confidential reports that a direct chat here reaches only the person in it, so /login may post a sign-in link and code there. A
+// room marked direct in m.direct can hold more people, so it counts only while the bot and one other person are its only joined or
+// invited members, and not when the count cannot be read.
+func (a *account) Confidential(chat gateway.Chat) bool {
+	if chat.Kind != gateway.Direct || chat.ID == "" {
+		return false
+	}
+	return a.about(a.running, id.RoomID(chat.ID)).people == 2
 }

@@ -25,4 +25,5 @@ func Register(cfg *config.Config) {
 				Help: "Disable to start each command with a fresh environment.", Default: true, Env: []string{"TERMINAL_PERSISTENT_SHELL"}},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "TERMINAL_SSH_HOST"}, {Name: "TERMINAL_SSH_USER"}, {Name: "TERMINAL_SSH_PORT"}, {Name: "TERMINAL_SSH_KEY"}}})
 }

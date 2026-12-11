@@ -61,6 +61,13 @@ func Register(cfg *config.Config) {
 				Default: DefaultLoopWindow, Min: config.Bound(time.Second), Advanced: true},
 			{Key: BotLoopCooldown, Title: "Loop cooldown", About: "How long to pause replies after detecting a bot loop.",
 				Default: DefaultLoopCooldown, Min: config.Bound(time.Second), Advanced: true},
+			{Key: BotLoopHops, Title: "Bot exchange limit",
+				About:   "Bot messages answered in a row in a chat before a person writes there again.",
+				Help:    "A bot repeating the same message counts once. An exchange idle for the loop cooldown starts over.",
+				Default: DefaultLoopHops, Counts: "messages", Least: config.Num(1), Advanced: true},
+			{Key: BotReplies, Title: "Answer bot replies",
+				About: "Answer a bot that replies to the answer this bot just gave it.",
+				Help:  "When off, a bot answering this bot's reply ends the exchange.", Default: false, Advanced: true},
 		},
 	}})
 }

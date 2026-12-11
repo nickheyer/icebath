@@ -46,7 +46,7 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 		hook := &Hook{Name: r.Name, Description: r.Description, Events: r.Events, Secret: r.Secret, Scheme: r.Scheme, Unsigned: r.Unsigned,
 			Prompt: r.Prompt, Skills: r.Skills, Deliver: r.Deliver, DeliverOnly: r.DeliverOnly, CronJob: r.CronJob, Script: r.Script,
 			Disabled: !r.Enabled, Kind: r.Kind, Resources: r.Resources, Changes: r.Changes, Data: r.ResourceData, Declared: true, Setting: r.Key,
-			Writable: folders}
+			Writable: folders, Mirror: r.Mirror}
 		if r.Filters != "" {
 			hook.Filters = json.RawMessage(r.Filters)
 		}

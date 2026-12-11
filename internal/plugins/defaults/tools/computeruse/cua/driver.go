@@ -70,6 +70,9 @@ func New(host *terminal.Terminal, pm *packages.Packages, desktop *botdesktop.Des
 	return &Driver{host: host, packages: pm, Desktop: desktop}
 }
 
+// Terminal returns the terminal host whose environments the driver runs through.
+func (d *Driver) Terminal() *terminal.Terminal { return d.host }
+
 // Override returns the profile's custom driver binary path, or empty to use the managed driver.
 func (d *Driver) Override(cfg *config.Config) string {
 	return cfg.GetPath(cuconfig.DriverCommand)
@@ -467,17 +470,25 @@ func platformNotes(p Printer) {
 
 // noOverlay reports whether the driver cursor overlay should be disabled via config or platform defaults.
 func (d *Driver) noOverlay(cfg *config.Config) bool {
-	switch strings.ToLower(strings.TrimSpace(cfg.GetString(cuconfig.NoOverlay))) {
-	case cuconfig.OverlayOff, "yes", "on", "1":
-		return true
-	case cuconfig.OverlayOn, "no", "off", "0":
-		return false
+	if hide, set := overlayChoice(cfg); set {
+		return hide
 	}
 	if !linux {
 		return darwin
 	}
 	env := d.Env(cfg)
 	return wsl() || env["DISPLAY"] == "" || env["XDG_SESSION_TYPE"] != "wayland" && env["WAYLAND_DISPLAY"] == ""
+}
+
+// overlayChoice returns whether the Overlay setting explicitly hides the cursor overlay, and false for set when it is automatic.
+func overlayChoice(cfg *config.Config) (hide, set bool) {
+	switch strings.ToLower(strings.TrimSpace(cfg.GetString(cuconfig.NoOverlay))) {
+	case cuconfig.OverlayOff, "yes", "on", "1":
+		return true, true
+	case cuconfig.OverlayOn, "no", "off", "0":
+		return false, true
+	}
+	return false, false
 }
 
 // wsl reports whether the current process is running inside Windows Subsystem for Linux.

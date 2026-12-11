@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -25,6 +26,9 @@ type Ending struct {
 	Counts, Trip bool
 	// Infrastructure marks host/internal failures that never increment failure counts.
 	Infrastructure bool
+	// Lapsed marks a hand claim whose lease ran out; it counts as a failed attempt although its outcome is reclaimed, so an external
+	// worker that keeps claiming and vanishing trips the failure limit.
+	Lapsed bool
 	// Default consecutive failure limit when the task has no limit set.
 	Limit    int
 	Metadata map[string]any
@@ -62,8 +66,12 @@ func (s *Store) Settle(ctx context.Context, id string, ending Ending) (Settled, 
 		if !run.Ended.IsZero() || run.Outcome != "" {
 			return moved(task, ending.Run, "be settled")
 		}
+		// A heartbeat that renewed the lease after the reaper read the run keeps the claim with its holder.
+		if ending.Lapsed && (run.Lease <= 0 || t.now.Before(run.Expires)) {
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the claim on task %s was renewed, so it was not released", id)}
+		}
 		retry := retryStatus(t, run)
-		counts := ending.Counts && !ending.Infrastructure && !slices.Contains(uncounted, ending.Outcome)
+		counts := ending.Counts && !ending.Infrastructure && (ending.Lapsed || !slices.Contains(uncounted, ending.Outcome))
 		failures := task.Failures
 		if counts {
 			failures++

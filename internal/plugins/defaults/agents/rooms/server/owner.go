@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
@@ -21,9 +22,30 @@ func (v *Verbs) actor() (string, room.OwnerRule, error) {
 	return subject, rule, nil
 }
 
+// reaches reports whether the request's connection may act on found. A connection whose ticket reaches a single profile acts only on
+// rooms whose local members all run in that profile and whose remote members were seated through it, so it never drives the agent of
+// a profile its ticket does not reach. The server password, host-wide tickets, and in-process callers reach every room.
+func reaches(ctx context.Context, found room.Room) bool {
+	for _, member := range found.Members {
+		profile := member.Profile
+		if member.Remote() {
+			profile = member.Peer.Via
+		}
+		if profile != "" && !server.Reaches(ctx, profile) {
+			return false
+		}
+	}
+	return true
+}
+
 // admits verifies that the caller owns the room before allowing reads or mutations, claiming ownership at the current epoch if hosted locally.
-// Returns room.ErrAuthority if another instance took over, or room.ErrOwner if unowned or owned by another user.
+// Returns room.ErrAuthority if another instance took over, or room.ErrOwner if unowned, owned by another user, or seating a profile the
+// request's connection does not reach.
 func (v *Verbs) admits(ctx context.Context, found room.Room) error {
+	if !reaches(ctx, found) {
+		return refuse(room.ErrOwner, "%s seats a profile this connection cannot act for, so it cannot be opened or modified from here.",
+			found.Name)
+	}
 	subject, rule, err := v.actor()
 	if err != nil {
 		return err

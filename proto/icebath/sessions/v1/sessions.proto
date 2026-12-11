@@ -43,6 +43,8 @@ service SessionService {
   rpc Importable(ImportableRequest) returns (ImportableResponse);
   // Imports an external agent session file into a profile if not already imported.
   rpc Adopt(AdoptRequest) returns (AdoptResponse);
+  // Reads a page of an external agent session file without importing it.
+  rpc Preview(PreviewRequest) returns (PreviewResponse);
   // Deletes sessions matching a filter, or lists candidates on a dry run.
   rpc Prune(PruneRequest) returns (PruneResponse);
   // Archives sessions matching a filter, or lists candidates on a dry run.
@@ -66,6 +68,10 @@ service SessionService {
   rpc Insights(InsightsRequest) returns (InsightsResponse);
   // Returns aggregated usage breakdown rows (by day, model, route, and helper task) for the usage dashboard.
   rpc Analytics(AnalyticsRequest) returns (AnalyticsResponse);
+  // Summarizes a session's recent turns, tool use, and touched files from its stored transcript, without any model call.
+  rpc Recap(RecapRequest) returns (RecapResponse);
+  // Returns the banner inventory of a session (tools, skills, servers, version, update, branch, project, route), cached briefly.
+  rpc Inventory(InventoryRequest) returns (InventoryResponse);
 }
 
 enum Role {
@@ -198,6 +204,10 @@ message Session {
   bool project_detached = 55;
   // True if any process is actively running a turn in this conversation (populated by List).
   bool turn_running = 56;
+  // Newest visible assistant reply of the current segment, cut to one line (populated by List with picker).
+  string last_reply = 57;
+  // Git repository root, else working directory, of the conversation's first session (populated by List with picker).
+  string workspace = 58;
 }
 
 message ToolCall {
@@ -208,6 +218,24 @@ message ToolCall {
   string uid = 4;
   // Redacted or formatted arguments for UI display; never persisted or sent to the model.
   string shown = 5;
+  // What the call does in words, one entry per call it carries (a bridged call can carry several); never persisted or sent to the model.
+  repeated ToolLabel labels = 6;
+}
+
+// Readable description of one tool call, so clients never parse tool names themselves.
+message ToolLabel {
+  // Where the call runs: "connector", "mcp", or "tool".
+  string kind = 1;
+  // App, server, or tool title, and the action taken on it (empty when the title says it all).
+  string app = 2;
+  string action = 3;
+  string emoji = 4;
+  // Rendered label: the app, followed by the action when there is one.
+  string text = 5;
+  // Tool name as the model called it; empty for a bridged entry that named none.
+  string name = 6;
+  // Short preview of the arguments, such as a path or a query.
+  string preview = 7;
 }
 
 message Message {
@@ -437,6 +465,11 @@ message Filter {
   bool keep_pins = 43;
   // Restricts results to sessions with matching git_root, or matching directory prefix when git_root is empty.
   string workspace_key = 44;
+  // Continuation returned as ListResponse.next_cursor; it replaces offset and is refused with any other filter than the one that issued it.
+  string cursor = 45;
+  // Fills the picker fields of each listed session: workspace and directory from the conversation's first session, and preview, branch,
+  // pin, last activity, and last_reply from its current segment.
+  bool picker = 46;
 }
 
 message CreateRequest {
@@ -483,6 +516,8 @@ message ListResponse {
   int64 revision = 4;
   // Store schema cookie paired with revision to detect schema changes.
   int64 cookie = 5;
+  // Opaque continuation for the next page of the same filter; empty when the listing is exhausted.
+  string next_cursor = 6;
 }
 
 message GetRequest {
@@ -976,10 +1011,12 @@ message ImportersResponse {
 message ImportableRequest {
   // Importer name.
   string importer = 1;
-  // Maximum conversations to list (0 defaults to 50).
+  // Page size, at most 200. With limit and offset both 0 every importable conversation is listed in one response.
   int32 limit = 2;
   // Profile providing agent directory overrides. Defaults to the active profile when empty.
   string profile = 3;
+  // Number of session files to skip, newest first. Files are paged before they are read, so a page never scans the whole folder.
+  int32 offset = 4;
 }
 
 // Summary of an importable external agent conversation file.
@@ -991,21 +1028,68 @@ message Importable {
   google.protobuf.Timestamp modified = 4;
   // Number of user and assistant messages.
   int32 messages = 5;
+  // Start of the first message, at most 200 characters.
+  string excerpt = 6;
+  // Opaque identifier of the file; Preview and Adopt accept it so a client never names a server path.
+  string handle = 7;
 }
 
 message ImportableResponse {
   repeated Importable sessions = 1;
   // Directory scanned for session files.
   string folder = 2;
+  // Offset of the next page; 0 when no session file follows this page.
+  int32 next_offset = 3;
+  // Session files on this page that could not be read or hold no messages.
+  int32 unreadable = 4;
+  // Name of the server host the files live on.
+  string host = 5;
 }
 
 message AdoptRequest {
-  // Path to the session file on the server host.
+  // Path to the session file on the server host; it must lie in the folder an importer scans.
   string path = 1;
+  // Handle from ImportableResponse naming the file instead of path.
+  string handle = 4;
   // Importer name; auto-detected from path when empty.
   string importer = 2;
   // Target profile. Defaults to the active profile when empty.
   string profile = 3;
+}
+
+message PreviewRequest {
+  // Path to the session file on the server host; it must lie in the folder an importer scans.
+  string path = 1;
+  // Handle from ImportableResponse naming the file instead of path.
+  string handle = 6;
+  // Importer name; auto-detected from path when empty.
+  string importer = 2;
+  // Profile checked for an earlier import of the file. Defaults to the active profile when empty.
+  string profile = 3;
+  // Number of user and assistant messages to skip from the start, and the page size (0 defaults to 40, at most 200).
+  // A negative offset counts from the end, so -40 with the default limit returns the last page.
+  int32 offset = 4;
+  int32 limit = 5;
+}
+
+message PreviewResponse {
+  // Page of user and assistant messages, each text cut to 8,000 characters.
+  repeated Message messages = 1;
+  // Number of user and assistant messages in the conversation, and the position of the first returned one.
+  int32 total = 2;
+  int32 offset = 3;
+  // True if the page leaves messages out or any returned text was cut.
+  bool truncated = 4;
+  // Session ID of an earlier import of this file into the profile; empty when it was never imported.
+  string imported = 5;
+  // Working directory the conversation ran in, and its title.
+  string directory = 6;
+  string title = 7;
+  // Importer that read the file.
+  Importer importer = 8;
+  // Candidate importers returned when path detection is ambiguous or unmatched (nothing was read).
+  repeated Importer choices = 9;
+  google.protobuf.Timestamp modified = 10;
 }
 
 message AdoptResponse {
@@ -1679,4 +1763,100 @@ message Owner {
   // True if the responding server process owns the session.
   bool here = 5;
   google.protobuf.Timestamp since = 6;
+}
+
+message RecapRequest {
+  string id = 1;
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 2;
+}
+
+// Number of calls made to one tool.
+message ToolCount {
+  string name = 1;
+  int32 calls = 2;
+}
+
+// Summary of a session's recent activity read from its stored transcript, without any model call.
+message RecapResponse {
+  // Multi-line plain-text recap ready to show as is.
+  string text = 1;
+  string title = 2;
+  // Visible user messages, assistant messages, and tool results in the whole session.
+  int32 user_turns = 3;
+  int32 assistant_turns = 4;
+  int32 tool_results = 5;
+  // User and assistant messages inside the recent window of at most 20 of them.
+  int32 recent_user_turns = 6;
+  int32 recent_assistant_turns = 7;
+  // Tools called in the recent window, most used first.
+  repeated ToolCount tools = 8;
+  // Distinct files the recent window's tool calls touched, newest first, shown relative to the session folder.
+  repeated string files = 9;
+  // Latest user and assistant text in the recent window, cut to one line.
+  string last_ask = 10;
+  string last_reply = 11;
+}
+
+message InventoryRequest {
+  // Session to describe; empty describes a new session in directory on platform.
+  string id = 1;
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 2;
+  string directory = 3;
+  // Client surface such as "tui" or "cli"; defaults to the session's surface.
+  string platform = 4;
+  // True for a reconnecting client, which may reuse an inventory built within the last five minutes.
+  bool reconnect = 5;
+}
+
+// Named group of items, such as the tools of one toolset or the skills of one category.
+message InventoryGroup {
+  string name = 1;
+  repeated string items = 2;
+}
+
+// MCP server state shown in a session banner.
+message InventoryServer {
+  string name = 1;
+  // "connected", "connecting", "failed", "disabled", or "idle".
+  string status = 2;
+  int32 tools = 3;
+  string error = 4;
+}
+
+// Project that owns the session folder.
+message InventoryProject {
+  string id = 1;
+  string name = 2;
+  string path = 3;
+}
+
+// Banner and status inventory for a session: its tools, skills, servers, version, update notice, branch, project, and route.
+message InventoryResponse {
+  // Tool names grouped by toolset, and skill names grouped by category.
+  repeated InventoryGroup tools = 1;
+  repeated InventoryGroup skills = 2;
+  repeated InventoryServer mcp_servers = 3;
+  repeated string enabled_toolsets = 4;
+  // Configured toolset names nothing in this profile provides.
+  repeated string unknown_toolsets = 5;
+  // Startup warnings, such as tools that cannot run in this setup.
+  repeated string warnings = 6;
+  string version = 7;
+  string release_date = 8;
+  // Releases this install is behind, when an update check has answered.
+  optional int32 update_behind = 9;
+  string update_command = 10;
+  string branch = 11;
+  InventoryProject project = 12;
+  string provider = 13;
+  string model = 14;
+  int64 context_length = 15;
+  int32 tool_count = 16;
+  string system_prompt = 17;
+  string platform = 18;
+  string directory = 19;
+  // True if the stable part came from the inventory cache; branch, project, and update fields are always fresh.
+  bool cached = 20;
 }

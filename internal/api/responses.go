@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -39,6 +40,38 @@ type responsesRequest struct {
 	History      json.RawMessage `json:"conversation_history"`
 	Store        any             `json:"store"`
 	Stream       any             `json:"stream"`
+	Truncation   string          `json:"truncation"`
+}
+
+// truncatedHistory is how many history messages a request with truncation "auto" keeps.
+const truncatedHistory = 100
+
+// truncated keeps the newest truncatedHistory messages of history, always keeping compaction summaries wherever they sit.
+func truncated(history []said) []said {
+	if len(history) <= truncatedHistory {
+		return history
+	}
+	keep := make([]bool, len(history))
+	left := truncatedHistory
+	for i, one := range history {
+		if left > 0 && sessions.IsSummary(one.text) {
+			keep[i] = true
+			left--
+		}
+	}
+	for i := len(history) - 1; i >= 0 && left > 0; i-- {
+		if !keep[i] {
+			keep[i] = true
+			left--
+		}
+	}
+	out := make([]said, 0, truncatedHistory)
+	for i, one := range history {
+		if keep[i] {
+			out = append(out, one)
+		}
+	}
+	return out
 }
 
 // withHistory replaces prior input conversation turns with explicit conversation_history entries, preserving system messages and the final user input.
@@ -330,10 +363,30 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	if err != nil {
 		return err
 	}
+	if strings.EqualFold(strings.TrimSpace(body.Truncation), "auto") {
+		asked.history = truncated(asked.history)
+	}
 	key, err := named(r, keyHeader)
 	if err != nil {
 		return err
 	}
+	streaming := Flag(body.Stream, false)
+	// Streaming and buffered requests share one Idempotency-Key record: the transport is not part of the request's identity.
+	var identity map[string]json.RawMessage
+	json.Unmarshal(raw, &identity)
+	delete(identity, "stream")
+	same, _ := json.Marshal(identity)
+	held, done, err := a.reserve(r, cfg, "responses", same, true, "admission_conflict", func(found replay) {
+		if streaming {
+			replayStream(w, found)
+			return
+		}
+		respondKept(w, found)
+	})
+	if err != nil || done {
+		return err
+	}
+	defer held.drop()
 	store, err := a.runner.Store(cfg)
 	if err != nil {
 		return err
@@ -364,6 +417,12 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		if session, err = a.conversing(ctx, cfg, store, "conversation:"+name, key, asked.first, nil, false); err != nil {
 			return err
 		}
+	case held != nil && key == "":
+		// A keyed request without a conversation key lands on one session per Idempotency-Key, so a retry after a failed attempt
+		// continues where that attempt stopped instead of opening another session.
+		if session, err = a.conversing(ctx, cfg, store, "idempotency:"+held.slot, key, asked.first, nil, false); err != nil {
+			return err
+		}
 	default:
 		if session, err = a.conversing(ctx, cfg, store, derived("responses\x00"+key+"\x00"+asked.system, asked.first), key, asked.first,
 			asked.history, true); err != nil {
@@ -379,8 +438,9 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		headers[keyHeader] = key
 	}
 	keeps := Flag(body.Store, true)
-	// Execute the turn, stream or accumulate steps, and store the finished response when requested.
-	work := func(ctx context.Context, t *turn) (map[string]any, error) {
+	// Execute the turn, stream or accumulate steps, and store the finished response when requested. A client that leaves a stream stops
+	// the turn, and the incomplete response is still stored so a retry or a later read sees what ran.
+	work := func(ctx context.Context, t *turn) map[string]any {
 		if answering.out != nil {
 			started := answering.envelope("in_progress")
 			started["output"] = []any{}
@@ -388,48 +448,76 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		}
 		for {
 			taken, over, err := t.steps.next(ctx, keepalive)
-			if err != nil {
+			if err != nil || len(taken) == 0 && answering.out != nil && !answering.out.beat() {
 				t.stop()
-				return nil, err
+				<-t.done
+				for _, step := range t.steps.drain() {
+					answering.take(step)
+				}
+				break
 			}
 			if over {
 				break
-			}
-			if len(taken) == 0 && answering.out != nil && !answering.out.beat() {
-				t.stop()
-				return nil, context.Canceled
 			}
 			for _, step := range taken {
 				answering.take(step)
 			}
 		}
-		reply := t.run.Reply
+		reply := t.reply()
 		answer, status := answering.finish(reply, a.inlined(cfg, reply.Text), t.used(context.WithoutCancel(ctx)))
 		if keeps {
 			a.store(cfg, answering.id, answer, strs.Filled(reply.Session, session))
 		}
 		answering.emit("response."+status, map[string]any{"response": answer})
-		return answer, nil
+		return answer
 	}
-	if Flag(body.Stream, false) {
-		// Validate and start the turn before beginning the SSE stream so errors return HTTP status codes.
-		t, err := a.begin(ctx, cfg, ask)
-		if err != nil {
-			return err
-		}
+	if !streaming {
+		ask.unattended = true
+	}
+	t, err := a.begin(ctx, cfg, ask)
+	if err != nil {
+		return err
+	}
+	if streaming {
+		// The turn starts before the stream opens, so a refused request still answers with its HTTP status.
 		answering.out = events(w, headers)
-		work(ctx, t)
+		answer := work(ctx, t)
+		if body, err := json.Marshal(answer); err == nil {
+			held.settle(http.StatusOK, headers, body)
+		}
 		return nil
 	}
-	ask.unattended = true
-	return a.once(w, r, cfg, "responses", raw, func() (int, map[string]string, any, error) {
-		t, err := a.begin(ctx, cfg, ask)
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		answer, err := work(ctx, t)
-		return http.StatusOK, headers, answer, err
-	})
+	answer := work(ctx, t)
+	if t.run.Reply.Unstarted {
+		return draining()
+	}
+	body2, err := json.Marshal(answer)
+	if err != nil {
+		return err
+	}
+	held.settle(http.StatusOK, headers, body2)
+	respondKept(w, replay{Status: http.StatusOK, Headers: headers, Body: body2})
+	return nil
+}
+
+// replayStream answers a streaming retry of a keyed request with the stored response as one sequence of Responses events.
+func replayStream(w http.ResponseWriter, found replay) {
+	var answer map[string]any
+	if json.Unmarshal(found.Body, &answer) != nil {
+		respondKept(w, found)
+		return
+	}
+	replaying := &responding{out: events(w, found.Headers)}
+	started := maps.Clone(answer)
+	started["status"], started["output"] = "in_progress", []any{}
+	replaying.emit("response.created", map[string]any{"response": started})
+	items, _ := answer["output"].([]any)
+	for index, item := range items {
+		replaying.emit("response.output_item.added", map[string]any{"output_index": index, "item": item})
+		replaying.emit("response.output_item.done", map[string]any{"output_index": index, "item": item})
+	}
+	status, _ := answer["status"].(string)
+	replaying.emit("response."+strs.Filled(status, "completed"), map[string]any{"response": answer})
 }
 
 // response returns a previously stored response by ID.

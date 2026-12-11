@@ -38,6 +38,9 @@ func Register(cfg *config.Config) {
 			{Key: LoopReplies, Title: "Replies need answers", About: "Require replies to a bot to expect an answer.",
 				Help: "When off, replies to a bot are marked no-reply so two bots stop after one round.", Default: false, Advanced: true,
 				ShownWhen: guarded},
+			{Key: Failures, Title: "Failure reports", About: "Deliver failed job reports into the Bot Session.",
+				Help:    "When off, failure reports are recorded as not delivered and the bot is not woken for them.",
+				Default: true, Advanced: true},
 			{Key: Chat, Title: "Bot Session", About: "Use this session as the profile's Bot Session.", Default: false, Internal: true},
 		},
 	}})

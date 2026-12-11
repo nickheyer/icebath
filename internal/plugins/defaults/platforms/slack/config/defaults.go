@@ -13,6 +13,13 @@ var Shape = access.Shape{Env: "SLACK", Groups: true, Mentions: true, Bots: true,
 	ID: "a member ID or email address (use Copy member ID in a profile to get the ID)"}
 
 func Register(cfg *config.Config) {
+	// What Slack's app-level, bot, app, user, refresh and session tokens look like, and its incoming webhook addresses: a workflow
+	// address ends in a number and then the secret, the other kinds in the secret alone.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `xapp-\p{Nd}+-[A-Za-z0-9-]{10,}`}, {Pattern: `xox[baprs]-[A-Za-z0-9-]{10,}`},
+		{Address: `(https?://hooks\.slack(?:-gov)?\.com\.?(?::\d+)?/workflows/[A-Z0-9]+/[A-Z0-9]+/\d+/)([A-Za-z0-9]{8,})`},
+		{Address: `(https?://hooks\.slack(?:-gov)?\.com\.?(?::\d+)?/(?:services|workflows|triggers)/[A-Z0-9]+/[A-Z0-9]+/)(?!\d+/)([A-Za-z0-9]{8,})`},
+	}})
 	settings := []config.Setting{
 		{Key: BotToken, Title: "Bot token", About: "Bot token, starting with xoxb.",
 			Help:    "Install your app, then copy its token from OAuth and Permissions at api.slack.com/apps. Separate workspace tokens with commas.",
@@ -63,10 +70,18 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: PromptsTitle, Title: "Prompts heading", About: "Heading above suggested prompts.",
 			Help: "Leave empty to use Slack's default heading.", Default: "", Empty: true,
 			Advanced: true},
+		config.Setting{Key: ViaIcebath, Title: "Commands under /icebath",
+			About:   "Commands left out of the Slack app manifest and run as /icebath followed by the name.",
+			Help:    "Slack allows 50 slash commands per app. List rarely used commands here so the ones you use most get their own.",
+			Default: []string{}, Empty: true, Entry: &config.Entry{Noun: "command"}, Advanced: true},
 		config.Setting{Key: IgnoreOthers, Title: "Ignore other mentions",
 			About:   "Ignore messages addressed to another person.",
 			Help:    "Applies even in channels that do not require a mention. Messages that also mention the app are still answered.",
 			Default: false, Env: []string{"SLACK_IGNORE_OTHER_USER_MENTIONS"}, Advanced: true},
+		config.Setting{Key: FollowupSilence, Title: "Quiet thread replies",
+			About:   "Let the agent stay silent on channel thread replies that do not mention the app.",
+			Help:    "When this is off, an unanswered thread reply shows a short note saying no reply came, since such replies are usually meant for the app.",
+			Default: false, Env: []string{"SLACK_THREAD_FOLLOWUP_SILENCE"}, Advanced: true},
 		config.Setting{Key: APIPeople, Title: "API users",
 			About: "Treat messages these users post through the API as user messages.",
 			Help:  "Enter member IDs. Other API-posted messages without a Slack client message ID count as bot messages.", Default: []string{}, Entry: &config.Entry{Noun: "person"}, Env: []string{"SLACK_API_HUMAN_USERS"},

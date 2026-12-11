@@ -239,7 +239,7 @@ func keyCombo(keys string) (string, []string) {
 }
 
 // imageOf extracts the base64 screenshot and MIME type from an envelope.
-func imageOf(e *envelope) (string, string) {
+func imageOf(e *Result) (string, string) {
 	if len(e.Images) > 0 && e.Images[0] != "" {
 		mime := ""
 		if len(e.Mimes) > 0 {
@@ -288,7 +288,7 @@ func ingest(raw []any) []map[string]any {
 }
 
 // windowsOf extracts the window slice from structured or legacy response shapes.
-func windowsOf(e *envelope) []any {
+func windowsOf(e *Result) []any {
 	data, _ := e.Data.(map[string]any)
 	for _, c := range []struct {
 		container map[string]any

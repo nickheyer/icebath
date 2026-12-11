@@ -12,11 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/power"
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // refreshing is the task label used when program updates wait for AC power.
@@ -58,6 +60,12 @@ type owed struct {
 	Tries    int               `json:"tries"`
 	Last     time.Time         `json:"last,omitzero"`
 	Page     string            `json:"page,omitempty"`
+	// Snapshot is the pre-update quick snapshot that post-update checks compare the profiles' files with.
+	Snapshot string `json:"snapshot,omitempty"`
+	// Settings lists the setting keys the previous build knew, so the first startup can name the settings this version adds.
+	Settings []string `json:"settings,omitempty"`
+	// Told holds the warnings post-update checks raised, kept until every task is done and the receipt records them.
+	Told []string `json:"told,omitempty"`
 }
 
 // owedPath returns the pending post-update task file path for an installation.
@@ -86,7 +94,10 @@ func (u *Updater) keepOwed(o owed) error {
 // owe writes pending post-update tasks for the new binary's first startup.
 func (r *run) owe(built install.Build) {
 	o := owed{Update: r.receipt.ID, Install: r.id, Program: r.plan.Install.Program, From: r.plan.Build, To: built,
-		Steps: []string{stepDatabases, stepPrograms}, Page: r.plan.Target.Page}
+		Steps: []string{stepDatabases, stepPrograms}, Page: r.plan.Target.Page, Settings: knownSettings(r.u.config)}
+	if r.receipt.Backup != nil {
+		o.Snapshot = r.receipt.Backup.Snapshot
+	}
 	o.Digest, _ = fsx.Digest(o.Program)
 	if r.plan.Retired != "" {
 		o.Retired, o.Destination = r.plan.Retired, r.plan.Channel
@@ -116,9 +127,15 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 		return nil, nil
 	}
 	b := install.Running()
-	if b.Version != o.To.Version || b.Commit != o.To.Commit {
-		// Wait for the new binary to run, and drop tasks if the binary was replaced out-of-band.
+	if !serves(b, o.To, install.Current().Checkout) {
+		// Wait for a binary that carries the update to run, and drop tasks if the binary was replaced out-of-band.
 		if digest, err := fsx.Digest(o.Program); err == nil && o.Digest != "" && digest != o.Digest {
+			// A rebuild that still carries the update keeps the tasks for its own first startup.
+			if rebuilt, err := install.Read(o.Program); err == nil && serves(rebuilt, o.To, install.Current().Checkout) {
+				o.Digest = digest
+				u.keepOwed(o)
+				return o.Steps, nil
+			}
 			os.Remove(u.owedPath(id))
 			u.amend(o.Update, func(r *Receipt) {
 				r.owe("completion", "The updated binary was replaced before its first startup, so pending post-update tasks were dropped.", "")
@@ -148,7 +165,7 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 			left = append(left, step)
 			continue
 		}
-		if err := u.settleStep(ctx, o, step, say); err != nil {
+		if err := u.settleStep(ctx, &o, step, say); err != nil {
 			o.Failures[step] = err.Error()
 			left = append(left, step)
 			failed = append(failed, step)
@@ -177,7 +194,14 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 		return left, errors.New("Some post-update tasks failed: " + o.Failures[failed[0]])
 	}
 	os.Remove(u.owedPath(id))
+	added := addedSettings(u.config, o.Settings)
 	u.amend(o.Update, func(r *Receipt) {
+		for _, line := range o.Told {
+			r.step("checks", true, line)
+		}
+		if len(added) > 0 {
+			r.step("settings", true, addedSaid(added))
+		}
 		r.Completed = time.Now()
 		r.Followups = slices.DeleteFunc(r.Followups, func(f Followup) bool {
 			return slices.Contains([]string{stepDatabases, stepPrograms, stepChannel, "completion"}, f.Step)
@@ -187,6 +211,12 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 		}
 	})
 	text := "Updated icebath from " + o.From.Shown() + " to " + b.Shown() + "."
+	if len(added) > 0 {
+		text += " " + addedSaid(added)
+	}
+	for _, line := range o.Told {
+		text += " " + strs.Full(line)
+	}
 	if o.Page != "" {
 		text += " Release notes: " + o.Page
 	}
@@ -195,15 +225,20 @@ func (u *Updater) settleOwed(ctx context.Context, now bool) ([]string, error) {
 	return nil, nil
 }
 
-// settleStep executes one post-update task.
-func (u *Updater) settleStep(ctx context.Context, o owed, step string, say func(string)) error {
+// settleStep executes one post-update task. Warnings the database checks raise are kept on o for the receipt and the completion notice.
+func (u *Updater) settleStep(ctx context.Context, o *owed, step string, say func(string)) error {
 	switch step {
 	case stepDatabases:
 		if u.backups == nil {
 			return nil
 		}
+		o.Told = nil
+		warn := func(line string) {
+			say(line)
+			o.Told = append(o.Told, line)
+		}
 		var broken []string
-		for _, damage := range u.backups.AfterUpdate(ctx, say) {
+		for _, damage := range u.backups.AfterUpdate(ctx, o.Snapshot, warn) {
 			if damage.Restored == "" {
 				broken = append(broken, fmt.Sprintf("%s of %s (%s)", damage.Title, profileSaid(damage.Profile), damage.Problem))
 			}
@@ -306,4 +341,48 @@ func (u *Updater) Owed() (steps []string, why map[string]string, update string) 
 	}
 	maps.Copy(why, o.Held)
 	return o.Steps, why, o.Update
+}
+
+// settingsNamed is how many added settings the completion notice names before it counts the rest.
+const settingsNamed = 8
+
+// knownSettings returns the keys of the settings this build registers for cfg's profile, leaving out internal ones.
+func knownSettings(cfg *config.Config) []string {
+	var keys []string
+	for _, section := range cfg.Sections() {
+		for _, setting := range section.Settings {
+			if !setting.Internal {
+				keys = append(keys, setting.Key)
+			}
+		}
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// addedSettings returns the titles of the settings this build registers that the previous build, which knew before, did not. A
+// previous build that recorded nothing yields none.
+func addedSettings(cfg *config.Config, before []string) []string {
+	if len(before) == 0 {
+		return nil
+	}
+	var added []string
+	for _, section := range cfg.Sections() {
+		for _, setting := range section.Settings {
+			if setting.Internal || slices.Contains(before, setting.Key) {
+				continue
+			}
+			added = append(added, setting.Title+" in "+section.Title)
+		}
+	}
+	return slices.Compact(added)
+}
+
+// addedSaid words the settings a new version adds.
+func addedSaid(added []string) string {
+	named := added[:min(len(added), settingsNamed)]
+	if rest := len(added) - len(named); rest > 0 {
+		named = append(slices.Clone(named), fmt.Sprintf("%d more", rest))
+	}
+	return "This version adds " + strs.Count(len(added), "setting") + ": " + strs.And(named) + ". Review them in /settings."
 }

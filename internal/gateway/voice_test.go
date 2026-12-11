@@ -155,10 +155,10 @@ func TestVoiceMessagesAreHeardAndAnswered(t *testing.T) {
 	// Deliver transcript to the agent and echo it to the chat.
 	first := speech.note(t, direct, "u1", "one.ogg", "what is the weather")
 	got := answer(first)
-	// Recordings are stored in the profile audio cache.
+	// Recordings are kept by their bytes in the profile's retained inputs folder, which the note names.
 	recording := agent.said().Files[0]
-	want := "[The user sent a voice message of 7 seconds, kept at " + recording.Path + ", transcript:] \"what is the weather\""
-	if got != want || recording.Kind != Voice || filepath.Dir(recording.Path) != filepath.Join(cfg.ProfileDir("default"), "cache", "audio") ||
+	want := "\"what is the weather\"\n[Voice message of 7 seconds, kept at " + recording.Path + "]"
+	if got != want || recording.Kind != Voice || filepath.Dir(filepath.Dir(recording.Path)) != retainedRoot(cfg) ||
 		!strings.HasSuffix(recording.Path, ".ogg") {
 		t.Fatalf("sent %q with %+v", got, recording)
 	}
@@ -171,7 +171,7 @@ func TestVoiceMessagesAreHeardAndAnswered(t *testing.T) {
 		t.Fatalf("sent %q", got)
 	}
 	broken := speech.note(t, direct, "u1", "three.ogg", "\x00")
-	if got := answer(broken); !strings.Contains(got, "transcription failed: The recording has no audio.") {
+	if got := answer(broken); !strings.Contains(got, "which could not be transcribed automatically]") {
 		t.Fatalf("sent %q", got)
 	}
 	if said := posts(); len(said) != 4 {

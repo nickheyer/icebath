@@ -38,3 +38,6 @@ const (
 	Diarize       = STT + ".diarize"
 	STTBaseURLEnv = "XAI_STT_BASE_URL"
 )
+
+// Lender is the provider kind whose credential xAI speech borrows.
+const Lender = "xai"

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -47,7 +48,13 @@ type chatMessage struct {
 		Mention struct {
 			User person `json:"user"`
 		} `json:"userMention"`
+		Slash struct {
+			Name string `json:"commandName"`
+		} `json:"slashCommand"`
 	} `json:"annotations"`
+	Slash *struct {
+		ID string `json:"commandId"`
+	} `json:"slashCommand"`
 	Attachments []struct {
 		Name    string `json:"name"`
 		Content string `json:"contentName"`
@@ -115,6 +122,56 @@ type event struct {
 	CommonObject struct {
 		Parameters parameters `json:"parameters"`
 	} `json:"commonEventObject"`
+	// Flat envelope posted by a relay that forwards Chat messages: present when event_type or sender_email is set.
+	RelayType    *string `json:"event_type"`
+	RelayEmail   *string `json:"sender_email"`
+	RelayName    string  `json:"sender_display_name"`
+	RelaySender  string  `json:"sender_type"`
+	RelayText    string  `json:"text"`
+	RelayMessage string  `json:"message_name"`
+	RelayThread  string  `json:"thread_name"`
+	RelaySpace   string  `json:"space_name"`
+	RelayKind    string  `json:"space_type"`
+}
+
+// relayed builds a Chat message from a relay's flat envelope, or returns false for envelopes of other kinds or non-message events.
+func (e *event) relayed() (*chatMessage, space, bool) {
+	if e.RelayType == nil && e.RelayEmail == nil {
+		return nil, space{}, false
+	}
+	if kind := strings.TrimSpace(strs.Filled(deref(e.RelayType), "MESSAGE")); !strings.EqualFold(kind, "MESSAGE") {
+		return nil, space{}, false
+	}
+	email := strings.TrimSpace(deref(e.RelayEmail))
+	sender := strings.ToUpper(strings.TrimSpace(e.RelaySender))
+	if sender != "BOT" {
+		sender = "HUMAN"
+	}
+	// Relay events carry no Chat user resource name, so a stable stand-in keeps sessions and deduplication deterministic.
+	stand := "users/relay-" + strings.NewReplacer("@", "_at_", ".", "_").Replace(strs.Filled(email, "unknown"))
+	message := &chatMessage{Name: e.RelayMessage, Text: e.RelayText, Argument: e.RelayText,
+		Sender: person{Name: stand, Email: email, Display: strs.Filled(e.RelayName, email, "Unknown"), Type: sender}}
+	message.Thread.Name = e.RelayThread
+	return message, space{Name: e.RelaySpace, Kind: strs.Filled(e.RelayKind, "SPACE")}, true
+}
+
+// deref returns the string a pointer holds, or "".
+func deref(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+// membership is the add-on membership payload sent when the app is added to or removed from a space.
+type membership struct {
+	Chat *struct {
+		Payload *struct {
+			Membership struct {
+				Member person `json:"member"`
+			} `json:"membership"`
+		} `json:"membershipPayload"`
+	} `json:"chat"`
 }
 
 // place converts a Google Chat space and thread name into a gateway.Chat.
@@ -135,15 +192,29 @@ func from(p person) gateway.Person {
 	return out
 }
 
-// event parses a message or button click event and forwards it to the gateway link, ignoring other lifecycle events.
-func (a *app) event(data []byte) {
+// event parses a message or button click event and forwards it to the gateway link, ignoring other lifecycle events, and reports
+// whether it handed a message over. When taken is set, the message carries it with Redelivers, so the caller learns whether the
+// message reached its session and can ask Google Chat to deliver it again when its profile cannot take it now.
+func (a *app) event(data []byte, taken func(error)) bool {
+	if a.debugRaw {
+		a.link.Log().Debug().Str("event", strs.Clip(redact.LogText(string(data)), 2000)).Msg("Google Chat raw event")
+	}
 	var e event
 	if json.Unmarshal(data, &e) != nil {
-		return
+		return false
+	}
+	// Learn the app's own user name when it is added to a space.
+	var joined membership
+	if json.Unmarshal(data, &joined) == nil && joined.Chat != nil && joined.Chat.Payload != nil {
+		if member := joined.Chat.Payload.Membership.Member; member.Type == "BOT" && a.selfName() == "" {
+			a.learnSelf(member.Name)
+		}
 	}
 	var message *chatMessage
 	where, who, pressed := e.Space, e.User, parameters(nil)
-	switch {
+	switch relay, relaySpace, isRelay := e.relayed(); {
+	case isRelay:
+		message, where = relay, relaySpace
 	case e.Chat != nil && e.Chat.Clicked != nil:
 		message, where, who, pressed = &e.Chat.Clicked.Message, e.Chat.Clicked.Space, e.Chat.User, e.CommonObject.Parameters
 	case e.Chat != nil && e.Chat.Payload != nil:
@@ -159,7 +230,7 @@ func (a *app) event(data []byte) {
 	case e.Type == "MESSAGE" && e.Message != nil:
 		message = e.Message
 	default:
-		return
+		return false
 	}
 	if where.Name == "" {
 		where = message.Space
@@ -168,16 +239,24 @@ func (a *app) event(data []byte) {
 	if pressed != nil {
 		if data := pressed["icebath"]; data != "" && chat.ID != "" {
 			a.link.Receive(gateway.Message{ID: strs.Random(12), Chat: chat, From: from(who),
-				Press: &gateway.Press{Data: data, Message: message.Name}})
+				Press: &gateway.Press{Data: data, Message: message.Name}, Taken: taken, Redelivers: taken != nil})
+			return true
 		}
-		return
+		return false
 	}
 	sender := message.Sender
 	if sender.Name == "" {
 		sender = who
 	}
-	if chat.ID == "" || sender.Type == "BOT" {
-		return
+	// Drop the app's own messages: by user name once known, by sender type until then. Other bots reach the gateway's bot rules.
+	self := a.selfName()
+	if chat.ID == "" || self != "" && sender.Name == self || self == "" && sender.Type == "BOT" {
+		return false
+	}
+	// In direct messages a thread seen before is a side thread with its own session and in-thread replies, and a new thread is the
+	// main flow that Chat starts for every top-level message. The app's own messages are not counted: its replies count where they land.
+	if chat.Kind == gateway.Direct && a.counted(chat.ID, message.Thread.Name) > 0 {
+		chat.Thread = message.Thread.Name
 	}
 	if sender.Email != "" {
 		a.mu.Lock()
@@ -188,10 +267,26 @@ func (a *app) event(data []byte) {
 	out.Time, _ = time.Parse(time.RFC3339Nano, message.Created)
 	// Use argumentText when present so the leading @mention of the bot is stripped.
 	out.Text = strings.TrimSpace(strs.Filled(message.Argument, message.Text))
+	command := ""
 	for _, annotation := range message.Annotations {
-		if annotation.Type == "USER_MENTION" && annotation.Mention.User.Type == "BOT" {
-			out.Mentioned = true
+		switch annotation.Type {
+		case "USER_MENTION":
+			if mentioned := annotation.Mention.User; self != "" && mentioned.Name == self || self == "" && mentioned.Type == "BOT" {
+				out.Mentioned = true
+			}
+		case "SLASH_COMMAND":
+			command = strings.TrimSpace(annotation.Slash.Name)
 		}
+	}
+	// A Chat app slash command becomes the matching icebath command: by its name when Chat reports one, otherwise as /cmd_<id>.
+	if message.Slash != nil && !strings.HasPrefix(out.Text, "/") {
+		switch {
+		case strings.HasPrefix(command, "/"):
+			out.Text = strings.TrimSpace(command + " " + out.Text)
+		case message.Slash.ID != "":
+			out.Text = strings.TrimSpace("/cmd_" + message.Slash.ID + " " + out.Text)
+		}
+		out.Mentioned = true
 	}
 	if message.Quoted.Name != "" {
 		out.Reply = &gateway.Quote{ID: message.Quoted.Name}
@@ -225,9 +320,11 @@ func (a *app) event(data []byte) {
 			" from Google Drive, which this app can't read. Ask them to upload the file itself.]")
 	}
 	if out.Text == "" && len(out.Files) == 0 {
-		return
+		return false
 	}
+	out.Taken, out.Redelivers = taken, taken != nil
 	a.link.Receive(out)
+	return true
 }
 
 // googles reports whether address is an HTTPS URL on a Google-owned domain.

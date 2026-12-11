@@ -1,6 +1,7 @@
 package slash
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,16 +14,21 @@ import (
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // usage is the /memory argument syntax summary.
-const usage = "[pending|approve <id|all>|reject <id|all>|approval on|off]"
+const usage = "[pending|approve <id|all>|reject <id|all>|approval on|off|status|services|setup <service|off> [setting=value...]|" +
+	"reset [all|notes|user] [confirm]]"
 
 // guide is the /memory help text shown to users.
 const guide = "/memory lists pending changes to the agent's notes. Changes that need approval wait here when no one can approve them immediately, such as during scheduled jobs or reviews.\n" +
 	"Use /memory approve <id> to apply a change or /memory reject <id> to discard it. Use all instead of an ID to handle every pending change.\n" +
-	"/memory approval on or off enables or disables approval for changes to notes."
+	"/memory approval on or off enables or disables approval for changes to notes.\n" +
+	"/memory status shows the built-in notes, the memory tool, and the memory service. /memory services lists the services, and " +
+	"/memory setup <service> chooses one, with optional setting=value pairs; /memory setup off uses the built-in notes only.\n" +
+	"/memory reset [all|notes|user] shows what would be erased, and adding confirm erases it."
 
 type commands struct {
 	memory *memory.Memory
@@ -34,7 +40,7 @@ func Register(registry *slash.Slash, m *memory.Memory) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "memory", Usage: usage, Help: "Review pending changes to the agent's notes",
-		Run: c.pending}}
+		Run: c.pending}, c.journeyCommand()}
 }
 
 // pending handles the /memory slash command for reviewing and acting on staged note writes.
@@ -62,6 +68,9 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if err := floor(call, verb, given); err != nil {
+		return "", err
+	}
 	switch verb {
 	case "", "pending":
 		return listed(cfg)
@@ -79,8 +88,46 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 		return c.refused(ctx, cfg, id)
 	case "approval", "mode":
 		return approval(cfg, given)
+	case "status":
+		return c.status(ctx, cfg), nil
+	case "services", "providers":
+		return c.services(ctx, cfg), nil
+	case "setup", "use":
+		return c.setup(ctx, cfg, given)
+	case "reset", "erase":
+		return c.reset(ctx, cfg, given)
 	}
 	return "", slash.Wrong("memory", usage, fmt.Sprintf("Unknown /memory subcommand %s. ", strs.Typed(verb))+guide)
+}
+
+// floor refuses every /memory change to a sender whose chat app limits their commands. Choosing a memory service (which can install
+// its program and saves its keys) and erasing notes run only in icebath itself, never from a chat app.
+func floor(call *slash.Call, verb string, given slash.Given) error {
+	reads := map[string]bool{"": true, "pending": true, "status": true, "services": true, "providers": true}
+	switch verb {
+	case "approval", "mode", "setup", "use":
+		reads[verb] = len(given.Words) == 0
+	case "reset", "erase":
+		reads[verb] = !confirms(given.Words)
+	}
+	if reads[verb] {
+		return nil
+	}
+	if call.Commands != nil {
+		return fmt.Errorf("Only command admins can run /memory %s here.", verb)
+	}
+	switch {
+	case (verb == "setup" || verb == "use") && !tools.Local(call.Platform):
+		return errors.New("/memory setup can install programs and saves keys, so it runs only in icebath itself, not from a chat app.")
+	case (verb == "reset" || verb == "erase") && !tools.Local(call.Platform):
+		return errors.New("/memory reset erases notes for good, so it runs only in icebath itself, not from a chat app.")
+	}
+	return nil
+}
+
+// confirms reports whether the last word confirms a destructive command.
+func confirms(words []string) bool {
+	return len(words) > 0 && strings.EqualFold(words[len(words)-1], "confirm")
 }
 
 // state summarizes whether memory.write_approval is enabled.
@@ -216,4 +263,146 @@ func approval(cfg *config.Config, given slash.Given) (string, error) {
 		return "", fmt.Errorf("failed to update note approval setting: %s", strs.Sentence(err.Error()))
 	}
 	return state(cfg), nil
+}
+
+// on names an enabled state.
+func on(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
+}
+
+// status describes the built-in notes, the memory tool, and the memory service with what it still needs.
+func (c commands) status(ctx context.Context, cfg *config.Config) string {
+	own := c.memory.Own(cfg)
+	store := memory.StoreOf(own)
+	lines := []string{"**Memory**",
+		"- " + memory.Title(memory.Notes) + ": " + on(store.Enabled(memory.Notes)),
+		"- " + memory.Title(memory.User) + ": " + on(store.Enabled(memory.User)),
+		"- Memory tool: " + on(c.memory.ToolOffered(own))}
+	if memory.Hosted(own) {
+		return strings.Join(append(lines, "", memory.HostedRefusal+" Its memory lives on its hosted sandbox."), "\n")
+	}
+	name := own.GetString(memoryconfig.Service)
+	if name == "" {
+		return strings.Join(append(lines, "- Service: none, built-in notes only", "", "/memory services lists the services you can add."), "\n")
+	}
+	kind, known := c.memory.KindOf(own, name)
+	if !known {
+		return strings.Join(append(lines, "- Service: "+name+" (not available)", "", c.memory.Unknown(ctx, own, name)), "\n")
+	}
+	lines = append(lines, "- Service: "+cmp.Or(kind.Title, kind.Name))
+	if !c.memory.ProgramReady(kind) {
+		lines = append(lines, "  - Program: "+kind.Program+" is not installed. /memory setup "+kind.Name+" installs it.")
+	}
+	lacks := ""
+	if kind.Lacks != nil {
+		lacks = kind.Lacks(own)
+	}
+	if lacks == "" {
+		lines = append(lines, "  - Status: ready")
+	} else {
+		lines = append(lines, "  - Status: not ready. "+strs.Sentence(lacks))
+	}
+	for _, key := range kind.Settings {
+		_, setting, ok := own.Setting(key)
+		if !ok {
+			continue
+		}
+		value := strings.TrimSpace(own.GetString(key))
+		switch {
+		case value == "":
+			lines = append(lines, "  - "+cmp.Or(setting.Title, key)+" (`"+key+"`): not set")
+		case setting.Secret:
+			lines = append(lines, "  - "+cmp.Or(setting.Title, key)+": set")
+		default:
+			lines = append(lines, "  - "+cmp.Or(setting.Title, key)+": "+value)
+		}
+	}
+	if lacks != "" && kind.Site != "" {
+		lines = append(lines, "", "Get an account or key at "+kind.Site+".")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// services lists the memory services this profile can use, marking the active one, then installable ones.
+func (c commands) services(ctx context.Context, cfg *config.Config) string {
+	own := c.memory.Own(cfg)
+	active := own.GetString(memoryconfig.Service)
+	lines := []string{"**Memory services**"}
+	for _, kind := range c.memory.Of(own) {
+		line := "- `" + kind.Name + "` " + cmp.Or(kind.Title, kind.Name) + " (" + memory.Hint(own, kind) + ")"
+		if kind.Name == active {
+			line += ", active"
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 1 {
+		lines = append(lines, "No memory services are available. The built-in notes work without one.")
+	}
+	if offers := c.memory.Offers(ctx, own); len(offers) > 0 {
+		lines = append(lines, "", "**Installable**")
+		for _, offer := range offers {
+			line := "- " + cmp.Or(offer.Title, offer.Name) + ": " + offer.Install
+			if offer.Off {
+				line = "- " + cmp.Or(offer.Title, offer.Name) + ": installed but turned off. " + offer.Install + " turns it on."
+			}
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(append(lines, "", "/memory setup <service> chooses one. /memory setup off uses the built-in notes only."), "\n")
+}
+
+// setup chooses a memory service, saving any setting=value pairs given after its name.
+func (c commands) setup(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
+	if len(given.Words) == 0 {
+		return c.services(ctx, cfg), nil
+	}
+	name := given.Words[0]
+	if strings.EqualFold(name, "off") || strings.EqualFold(name, "none") {
+		name = ""
+	}
+	values := map[string]string{}
+	for _, pair := range given.Words[1:] {
+		key, value, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return "", given.Wrong("Give settings as setting=value.")
+		}
+		values[strings.TrimSpace(key)] = value
+	}
+	chosen, err := c.memory.Choose(ctx, cfg, name, values)
+	if errors.Is(err, memory.ErrNoService) {
+		return "", errors.New(c.memory.Unknown(ctx, cfg, name))
+	}
+	if err != nil {
+		return "", err
+	}
+	return memory.ChosenSaid(chosen), nil
+}
+
+// reset previews which note files would be erased, or erases them once confirmed.
+func (c commands) reset(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
+	words := given.Words
+	confirmed := confirms(words)
+	if confirmed {
+		words = words[:len(words)-1]
+	}
+	if len(words) > 1 {
+		return "", given.Wrong("Say all, notes, or user, then confirm.")
+	}
+	word := strings.Join(words, "")
+	targets, err := memory.ResetTargets(word)
+	if err != nil {
+		return "", err
+	}
+	erased, err := c.memory.Reset(ctx, cfg, targets, !confirmed)
+	if err != nil {
+		return "", err
+	}
+	said := memory.ResetSaid(erased, !confirmed)
+	if confirmed || len(erased) == 0 {
+		return said, nil
+	}
+	return said + "\n\n/memory reset " + cmp.Or(word, "all") + " confirm erases them.", nil
 }

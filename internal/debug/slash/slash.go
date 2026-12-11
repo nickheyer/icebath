@@ -14,10 +14,13 @@ import (
 )
 
 // usage lists supported /debug subcommands.
-const usage = "[share | local | pending | delete <address>...]"
+const usage = "[full | share | local | pending | delete <address>...]"
 
-// app identifies the terminal app platform where /debug local is supported.
-const app = "tui"
+// here reports whether call comes from the terminal app or an interactive shell session, where /debug local shows the report on the
+// person's own screen instead of posting it into a chat.
+func here(call *slash.Call) bool {
+	return call.Platform == "tui" || call.Platform == "cli"
+}
 
 type commands struct {
 	debug *debug.Debug
@@ -33,11 +36,12 @@ func Register(registry *slash.Slash, dg *debug.Debug) {
 
 func (c *commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "debug", Usage: usage, Help: "Share a diagnostic report with secrets masked", Run: c.run},
+		{Name: "debug", Usage: usage, Help: "Share a diagnostic summary, or the full report with secrets masked", Run: c.run},
 	}
 }
 
-// run handles /debug subcommands: preview/collect, share, local, pending, and delete.
+// run handles /debug subcommands: prepare the summary or the full report, share, local, pending, and delete. Nothing leaves this
+// computer until /debug share follows the preview of what it uploads.
 func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -56,16 +60,22 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	}
 	switch verb {
 	case "":
+		return c.summary(ctx, call), nil
+	case "full":
 		return c.collect(ctx, call), nil
 	case "share":
 		return c.share(ctx, call)
 	case "local":
-		if call.Platform != app {
-			return "/debug local is only available in the terminal app. Use /debug to see what would be shared.", nil
+		// A chat cannot keep the report on this computer, so local never falls through to an upload there.
+		if !here(call) {
+			return "/debug local works only in the terminal app, where the report stays on this computer. Nothing was uploaded. " +
+				"Use /debug to prepare the allowlisted summary, then /debug share to upload it.", nil
 		}
 		bundle := c.debug.Collect(ctx, call.Config, 0, true)
 		return "```\n" + bundle.Parts[0].Text + "```", nil
 	case "pending":
+		// Expired pastes are deleted first, so the list shows only what is still online.
+		c.debug.Sweep(ctx)
 		return c.pending(), nil
 	case "delete":
 		if len(given.Words) < 2 {
@@ -81,23 +91,47 @@ func (c *commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return strings.Join(lines, "\n"), nil
 	}
-	return slash.Answered("", given.Wrong("Use /debug share, local, pending or delete."))
+	return slash.Answered("", given.Wrong("Use /debug full, share, local, pending or delete."))
 }
 
-// collect builds and caches a debug report for the session and summarizes its contents and destination.
+// summary builds and caches the allowlisted public summary for the session and shows it with its destination.
+func (c *commands) summary(ctx context.Context, call *slash.Call) string {
+	bundle := c.debug.Summarize(ctx, call.Config, 0)
+	c.mu.Lock()
+	c.made[call.SessionID] = bundle.Token
+	c.mu.Unlock()
+	said := "**Debug summary**\n\n" + c.debug.Notice(false) + "\n\n```\n" + bundle.Parts[0].Text + "```\n\n" +
+		"Nothing was uploaded. Use /debug share within 15 minutes to upload this summary, or /debug full to prepare the full report " +
+		"with logs instead."
+	if here(call) {
+		said += " Use /debug local to view the full report without uploading anything."
+	}
+	return said
+}
+
+// collect builds and caches the full masked report with its full-log attachments for the session and summarizes its contents and
+// destination.
 func (c *commands) collect(ctx context.Context, call *slash.Call) string {
-	bundle := c.debug.Collect(ctx, call.Config, 0, true)
+	bundle := c.debug.Collect(ctx, call.Config, 0, false)
 	c.mu.Lock()
 	c.made[call.SessionID] = bundle.Token
 	c.mu.Unlock()
 	report := bundle.Parts[0].Text
+	var attached []string
+	for _, part := range bundle.Parts[1:] {
+		attached = append(attached, part.Title)
+	}
+	with := ""
+	if len(attached) > 0 {
+		with = " Each full log is uploaded as its own paste: " + strings.Join(attached, ", ") + "."
+	}
 	said := fmt.Sprintf("**Debug report**\n"+
 		"\n"+
 		"%s\n"+
 		"\n"+
-		"Includes setup details and recent logs: %s in %s. Use /debug share within 15 minutes to upload this report.", c.debug.Notice(), strs.Size(float64(len(report))),
-		strs.Count(strings.Count(report, "\n"), "line"))
-	if call.Platform == app {
+		"Includes setup details and recent logs: %s in %s.%s Nothing was uploaded. Use /debug share within 15 minutes to upload this "+
+		"report.", c.debug.Notice(true), strs.Size(float64(len(report))), strs.Count(strings.Count(report, "\n"), "line"), with)
+	if here(call) {
 		said += " Preview it with /debug local."
 	}
 	return said
@@ -110,14 +144,22 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 	delete(c.made, call.SessionID)
 	c.mu.Unlock()
 	if !ok {
-		return "Run /debug to prepare a report and see its contents and destination. Then use /debug share to upload it.", nil
+		return "Nothing was uploaded. Run /debug to prepare the summary, or /debug full for the full report, and see its contents " +
+			"and destination. Then use /debug share to upload it.", nil
 	}
 	shared, err := c.debug.Share(ctx, call.Config, token)
 	if err != nil {
+		if here(call) {
+			return "", fmt.Errorf("%w Use /debug local to view the report on this computer without uploading it.", err)
+		}
 		return "", err
 	}
 	var out strings.Builder
-	out.WriteString("**Debug report shared**\n\n")
+	if shared.Full {
+		out.WriteString("**Debug report shared**\n\n")
+	} else {
+		out.WriteString("**Debug summary shared**\n\n")
+	}
 	for _, link := range shared.Links {
 		fmt.Fprintf(&out, "- %s: %s, %s\n", link.Title, link.Address, until(link))
 	}

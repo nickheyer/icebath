@@ -43,7 +43,7 @@ func guidance(notes, user, skills bool) string {
 }
 
 func (s sections) Sections(_ context.Context, env *prompt.Env) ([]prompt.Section, error) {
-	if env.IgnoreRules {
+	if env.IgnoreRules || memory.Hosted(env.Config) {
 		return nil, nil
 	}
 	cfg := env.Config

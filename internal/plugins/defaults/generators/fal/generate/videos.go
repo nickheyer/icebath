@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -12,8 +13,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shape"
 	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 )
 
 // videoModels returns FAL's video endpoints in FAL order, with cached schema facts populated for the active model.
@@ -127,6 +128,9 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 		log.Warn().Msgf("FAL video gen failed (endpoint=%s): %v", target.ID, err)
 		if errors.Is(err, errInterrupted) {
 			return call.Fail("Video generation was canceled by the user, and the in-flight FAL job was abandoned.", "interrupted")
+		}
+		if status, ok := errors.AsType[*statusError](err); ok && status.Status == http.StatusTooManyRequests {
+			return call.Fail(limited(call.Model, status), "rate_limited")
 		}
 		return call.Fail(fmt.Sprintf("FAL video generation failed: %v", err), "api_error")
 	}

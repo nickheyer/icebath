@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/internal/power"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Retry interval when background update checks are deferred on battery power.
@@ -44,6 +45,13 @@ func (h *Extensions) Updates(cfg *config.Config) map[string]Available {
 // CheckUpdates checks every installed extension's source for updates and updates the cached results.
 // Unreachable sources preserve their prior status; the catalog is only queried if at least one extension came from it.
 func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[string]Available, error) {
+	found, _, err := h.checkUpdates(ctx, cfg)
+	return found, err
+}
+
+// checkUpdates does what CheckUpdates does and also names the installed extensions whose source could not be queried, so their update
+// status is unknown rather than current.
+func (h *Extensions) checkUpdates(ctx context.Context, cfg *config.Config) (map[string]Available, []string, error) {
 	defer h.working(cfg.Profile())()
 	installed := h.Installed(cfg)
 	var entries []Entry
@@ -54,9 +62,11 @@ func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[
 	// Treat the catalog as usable if a cached/embedded fallback supplied entries.
 	catalog := catalogErr == nil || len(entries) > 0
 	moved := false
+	var unchecked []string
 	for _, e := range installed {
 		available, found, asked := h.newer(ctx, cfg, e, entries, catalog)
 		if !asked {
+			unchecked = append(unchecked, e.Name)
 			continue
 		}
 		key := guestKey{cfg.Profile(), e.Name}
@@ -74,7 +84,7 @@ func (h *Extensions) CheckUpdates(ctx context.Context, cfg *config.Config) (map[
 	if moved {
 		h.changed(cfg.Profile())
 	}
-	return h.Updates(cfg), catalogErr
+	return h.Updates(cfg), unchecked, catalogErr
 }
 
 // newer checks e's upstream source for a newer commit or digest, returning asked=false if the source could not be queried.
@@ -263,4 +273,145 @@ func (h *Extensions) applyQuiet(ctx context.Context, cfg *config.Config) {
 			log.Warn().Str("extension", name).Str("profile", cfg.Profile()).Err(err).Msg("Failed to install extension update")
 		}
 	}
+}
+
+// Movable is an update UpdateAll can apply.
+type Movable struct {
+	Name     string
+	From, To string
+	// Install source the update comes from: catalog, git, or folder.
+	Source string
+}
+
+// Skipped is an extension with an update UpdateAll does not apply, and why.
+type Skipped struct {
+	Name, Reason string
+}
+
+// Outcome is what applying one planned update did.
+type Outcome struct {
+	Name string
+	// Status is OutcomeUpdated, OutcomeCurrent, OutcomeReview, or OutcomeFailed.
+	Status string
+	// Version range for an update, what needs review, or why it failed.
+	Detail string
+	// Activation of the updated extension, or nil.
+	Activation *Activation
+}
+
+// Update outcome statuses.
+const (
+	OutcomeUpdated = "updated"
+	OutcomeCurrent = "current"
+	OutcomeReview  = "review"
+	OutcomeFailed  = "failed"
+)
+
+// Plan is what UpdateAll found and, when applying, did.
+type Plan struct {
+	Movable []Movable
+	Skipped []Skipped
+	// Current counts installed extensions already up to date.
+	Current  int
+	Outcomes []Outcome
+	// Err holds a catalog fetch failure; extensions from other sources were still checked.
+	Err error
+}
+
+// short trims a commit or digest for display.
+func short(revision string) string {
+	if len(revision) > 8 {
+		return revision[:8]
+	}
+	return revision
+}
+
+// UpdateAll checks every installed extension for an update and plans which ones can move: a catalog install re-pins to the reviewed commit,
+// a git install pulls, and a folder install copies the folder again. An extension that fails to load, needs a newer icebath, or is held at
+// a requested ref is skipped with the reason. With apply set, each planned update runs through the single-extension path in turn, so its
+// security scan and consent still apply: an update that needs the user's review is left staged for /extensions update instead of being
+// approved here, and one failure does not stop the rest.
+func (h *Extensions) UpdateAll(ctx context.Context, cfg *config.Config, apply bool) Plan {
+	found, unchecked, err := h.checkUpdates(ctx, cfg)
+	plan := Plan{Err: err}
+	var entries []Entry
+	if slices.ContainsFunc(h.Installed(cfg), func(e *Extension) bool { return e.Record.Source == FromCatalog }) {
+		entries, _, _ = h.Offered(ctx, cfg, false)
+	}
+	for _, e := range h.Installed(cfg) {
+		available, ok := found[e.Name]
+		switch {
+		case e.Problem != "":
+			plan.Skipped = append(plan.Skipped, Skipped{Name: e.Name, Reason: "needs fixing: " + e.Problem})
+		case slices.Contains(unchecked, e.Name):
+			plan.Skipped = append(plan.Skipped, Skipped{Name: e.Name, Reason: "update status unknown: its source could not be reached"})
+		case !ok:
+			plan.Current++
+		case e.Record.Source == FromCatalog && e.Record.Ref != "":
+			plan.Skipped = append(plan.Skipped, Skipped{Name: e.Name, Reason: "held at " + e.Record.Ref + "; update it by name with " +
+				"/extensions update " + e.Name + " to move it"})
+		default:
+			if i := slices.IndexFunc(entries, func(entry Entry) bool { return entry.Name == e.Record.Entry }); i >= 0 &&
+				e.Record.Source == FromCatalog && Older(entries[i].Icebath) {
+				plan.Skipped = append(plan.Skipped, Skipped{Name: e.Name, Reason: "the update needs icebath " + entries[i].Icebath + " or newer"})
+				continue
+			}
+			plan.Movable = append(plan.Movable, Movable{Name: e.Name, From: available.From, To: available.To, Source: e.Record.Source})
+		}
+	}
+	if !apply {
+		return plan
+	}
+	for _, move := range plan.Movable {
+		plan.Outcomes = append(plan.Outcomes, h.updateOne(ctx, cfg, move))
+	}
+	return plan
+}
+
+// updateOne applies one planned update when its review needs no consent from the user.
+func (h *Extensions) updateOne(ctx context.Context, cfg *config.Config, move Movable) Outcome {
+	out := Outcome{Name: move.Name}
+	review, err := h.Update(ctx, cfg, move.Name)
+	if err != nil {
+		out.Status, out.Detail = OutcomeFailed, strs.Full(err.Error())
+		return out
+	}
+	if !review.Quiet() {
+		h.Cancel(cfg, review.Token)
+		var needs []string
+		switch {
+		case review.Dangerous:
+			needs = append(needs, "the security scan found dangerous code")
+		case review.Caution:
+			needs = append(needs, "the security scan has findings to read")
+		}
+		if review.Widened {
+			needs = append(needs, "it asks for more permissions")
+		}
+		if len(review.Missing) > 0 {
+			needs = append(needs, "it needs settings that are not set")
+		}
+		if review.Builds {
+			needs = append(needs, "it builds code on install")
+		}
+		out.Status = OutcomeReview
+		out.Detail = "Not applied because " + strings.Join(needs, " and ") + ". Run /extensions update " + move.Name + " to review it."
+		return out
+	}
+	e, err := h.Install(ctx, cfg, review.Token, nil, false)
+	if err != nil {
+		out.Status, out.Detail = OutcomeFailed, strs.Full(err.Error())
+		return out
+	}
+	moved := e.Record.Commit
+	if move.Source == FromFolder {
+		moved = e.Record.Digest
+	}
+	if moved == move.From {
+		out.Status = OutcomeCurrent
+		return out
+	}
+	out.Status, out.Detail = OutcomeUpdated, short(move.From)+".."+short(move.To)
+	out.Activation = h.Activate(ctx, cfg, e.Name)
+	return out
 }

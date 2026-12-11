@@ -73,6 +73,9 @@ func (a *Agent) SwitchModel(ctx context.Context, id, name, model, effort, to str
 	_, was, _ := a.routeBy(r, settings, a.viewing(r))
 	change := reach.Pick(to, values, agentconfig.ModelOnce)
 	if to == reach.Global && len(change.Profile) > 0 {
+		if err := a.profileWrites(r); err != nil {
+			return "", err
+		}
 		// Persist provider and model atomically so readers never see a partial change.
 		kept := map[string]any{}
 		for key, value := range change.Profile {

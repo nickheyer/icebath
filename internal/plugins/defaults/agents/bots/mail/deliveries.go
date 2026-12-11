@@ -19,7 +19,8 @@ const (
 
 // Delivery column list matching the scan order.
 const columns = `id, target, peer, bot, session, kind, author, handle, name, origin, reply_to, hops, category, message, text, status,
-	reason, error, reply, silent, tries, cuts, run, process, expires_at, stop, wait_until, answered, created_at, updated_at, started_at, ended_at`
+	reason, error, reply, silent, tries, cuts, run, process, expires_at, stop, wait_until, answered, created_at, updated_at, started_at, ended_at,
+	fan, link, via, bearer`
 
 // scan reads a single Delivery row.
 func scan(row scanner) (Delivery, error) {
@@ -28,7 +29,8 @@ func scan(row scanner) (Delivery, error) {
 	var expires, until, created, updated, started, ended sql.NullInt64
 	err := row.Scan(&d.ID, &d.Target, &d.Peer, &d.Bot, &d.Session, &d.Author.Kind, &d.Author.Profile, &d.Author.Handle, &d.Author.Name,
 		&d.Author.Origin, &d.Author.Session, &d.Author.Hops, &d.Category, &d.Message, &d.Text, &d.Status, &d.Reason, &d.Error, &d.Reply,
-		&silent, &d.Tries, &d.Cuts, &d.Run, &d.Process, &expires, &d.Stop, &until, &d.Answered, &created, &updated, &started, &ended)
+		&silent, &d.Tries, &d.Cuts, &d.Run, &d.Process, &expires, &d.Stop, &until, &d.Answered, &created, &updated, &started, &ended,
+		&d.Fan, &d.Link, &d.Author.Via, &d.Author.Bearer)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -72,10 +74,10 @@ func (m Mail) check() error {
 	switch {
 	case !Shaped(m.ID):
 		return refuse(causeInvalid, "Message ID must be 32 to 64 lowercase hex digits.")
-	case m.Target == "" && (m.Peer == "" || m.Bot == ""):
-		return refuse(causeInvalid, "Message requires a target: a local bot or a peer bot.")
-	case m.Target != "" && m.Peer != "":
-		return refuse(causeInvalid, "Message must target either a local bot or a peer bot, not both.")
+	case m.Target == "" && (m.Peer == "" && m.Link == "" || m.Bot == ""):
+		return refuse(causeInvalid, "Message requires a target: a local bot, a peer bot, or a bot a client relays to.")
+	case m.Target != "" && (m.Peer != "" || m.Link != ""), m.Peer != "" && m.Link != "":
+		return refuse(causeInvalid, "Message must target exactly one of a local bot, a peer bot, or a relayed bot.")
 	case strings.TrimSpace(m.Message) == "" || strings.TrimSpace(m.Text) == "":
 		return refuse(causeInvalid, "Message body cannot be empty.")
 	case len(m.Text) > MaxText || len(m.Message) > MaxText:
@@ -140,16 +142,22 @@ func (t *tx) admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool,
 	if mail.Wait > 0 {
 		until = t.now.Add(mail.Wait).UnixMilli()
 	}
-	_, err = t.ExecContext(ctx, `INSERT INTO deliveries (id, lane, target, peer, bot, session, kind, author, handle, name, origin, reply_to,
-		hops, category, message, text, digest, status, reason, error, wait_until, created_at, updated_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
-		mail.Session, mail.Author.Kind, mail.Author.Profile, mail.Author.Handle, mail.Author.Name, mail.Author.Origin, mail.Author.Session,
-		mail.Author.Hops, mail.Category, mail.Message, mail.Text, mail.digest(), status, reason, why, until, t.stamp(), t.stamp(), ended)
-	if err != nil {
+	if err := t.insert(ctx, mail, status, reason, why, until, ended); err != nil {
 		return Delivery{}, false, err
 	}
 	kept, err := fetch(ctx, t, mail.ID)
 	return kept, false, err
+}
+
+// insert writes a new delivery row for mail with the given status, reason, error, queue deadline, and end time.
+func (t *tx) insert(ctx context.Context, mail Mail, status, reason, why string, until int64, ended any) error {
+	_, err := t.ExecContext(ctx, `INSERT INTO deliveries (id, lane, target, peer, bot, session, kind, author, handle, name, origin, reply_to,
+		hops, category, message, text, digest, status, reason, error, wait_until, created_at, updated_at, ended_at, fan, link, via, bearer)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer,
+		mail.Bot, mail.Session, mail.Author.Kind, mail.Author.Profile, mail.Author.Handle, mail.Author.Name, mail.Author.Origin,
+		mail.Author.Session, mail.Author.Hops, mail.Category, mail.Message, mail.Text, mail.digest(), status, reason, why, until, t.stamp(),
+		t.stamp(), ended, mail.Fan, mail.Link, mail.Author.Via, mail.Author.Bearer)
+	return err
 }
 
 // guarded reports whether the loop guard applies to this local bot delivery.
@@ -208,12 +216,28 @@ func (s *Store) List(ctx context.Context, filter Filter) ([]Delivery, error) {
 	var where []string
 	var args []any
 	if filter.Profile != "" {
-		if filter.Peer != "" {
+		if filter.With != "" {
+			clause := `(target = ? AND author = ?) OR (target = ? AND author = ?)`
+			args = append(args, filter.Profile, filter.With, filter.With, filter.Profile)
+			if filter.Bearer != "" {
+				clause += ` OR (target = ? AND bearer = ?)`
+				args = append(args, filter.With, filter.Bearer)
+			}
+			where = append(where, `(`+clause+`)`)
+		} else if filter.Link != "" {
+			where = append(where, `((author = ? AND link = ? AND bot = ?) OR (target = ? AND kind = ? AND via = ? AND handle = ?))`)
+			args = append(args, filter.Profile, filter.Link, filter.Bot, filter.Profile, FromPeer, filter.Link, filter.Bot)
+		} else if filter.Peer != "" {
 			where = append(where, `((author = ? AND peer = ? AND bot = ?) OR (target = ? AND kind = ? AND origin = ? AND handle = ?))`)
 			args = append(args, filter.Profile, filter.Peer, filter.Bot, filter.Profile, FromPeer, filter.Peer, filter.Bot)
 		} else {
-			where = append(where, `(target = ? OR (author = ? AND kind IN (?, ?)))`)
+			clause := `target = ? OR (author = ? AND kind IN (?, ?))`
 			args = append(args, filter.Profile, filter.Profile, FromBot, FromPerson)
+			if filter.Bearer != "" {
+				clause += ` OR bearer = ?`
+				args = append(args, filter.Bearer)
+			}
+			where = append(where, `(`+clause+`)`)
 		}
 	}
 	if len(filter.Statuses) > 0 {
@@ -301,6 +325,12 @@ func (s *Store) Unpause(ctx context.Context, profile string) (bool, error) {
 
 // Unsent records an unconfirmed message ID as refused/not_sent, or returns the existing delivery if already admitted with matching payload.
 func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
+	return s.Withhold(ctx, mail, NotSent, "The sender marked this message as not sent, so it was not delivered.")
+}
+
+// Withhold records mail as refused for reason without delivering it, or returns the existing delivery if one was already admitted with a
+// matching payload.
+func (s *Store) Withhold(ctx context.Context, mail Mail, reason, why string) (Delivery, error) {
 	if err := mail.check(); err != nil {
 		return Delivery{}, err
 	}
@@ -321,19 +351,44 @@ func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
 		case !errors.Is(err, ErrNoDelivery):
 			return err
 		}
-		_, err = t.ExecContext(ctx, `INSERT INTO deliveries (id, lane, target, peer, bot, session, kind, author, handle, name, origin,
-			reply_to, hops, category, message, text, digest, status, reason, error, created_at, updated_at, ended_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
-			mail.Session, mail.Author.Kind, mail.Author.Profile, mail.Author.Handle, mail.Author.Name, mail.Author.Origin, mail.Author.Session,
-			mail.Author.Hops, mail.Category, mail.Message, mail.Text, mail.digest(), Refused, NotSent,
-			"The sender marked this message as not sent, so it was not delivered.", t.stamp(), t.stamp(), t.stamp())
-		if err != nil {
+		if err := t.insert(ctx, mail, Refused, reason, why, 0, t.stamp()); err != nil {
 			return err
 		}
 		kept, err = fetch(ctx, t, mail.ID)
 		return err
 	})
 	return kept, err
+}
+
+// Sent returns the messages bot sent to local teammates that are still unsettled, plus those that failed, were refused, cancelled, or
+// left unknown since the given time, newest change first.
+func (s *Store) Sent(ctx context.Context, bot string, since time.Time) ([]Delivery, error) {
+	var out []Delivery
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		var err error
+		out, err = gather(q.QueryContext(ctx, `SELECT `+columns+` FROM deliveries WHERE author = ? AND kind = ? AND target <> '' AND
+			category = ? AND (status IN (?, ?) OR (status IN (?, ?, ?, ?) AND updated_at >= ?)) ORDER BY updated_at DESC, rowid DESC
+			LIMIT ?`, bot, FromBot, Message, Queued, Running, Failed, Refused, Cancelled, Ambiguous, since.UnixMilli(), pageLimit))
+		return err
+	})
+	return out, err
+}
+
+// Answering returns the delivery whose reply is running in the Bot Session of the local profile target, and false when none is.
+func (s *Store) Answering(ctx context.Context, target string) (Delivery, bool, error) {
+	var found Delivery
+	var ok bool
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		var err error
+		found, err = scan(q.QueryRowContext(ctx, `SELECT `+columns+` FROM deliveries WHERE lane = ? AND status = ? AND run <> ''
+			ORDER BY started_at DESC, rowid DESC LIMIT 1`, target, Running))
+		ok = err == nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return found, ok, err
 }
 
 // Pending returns the number of queued or running messages sent from profile to peer.

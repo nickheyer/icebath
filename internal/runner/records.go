@@ -3,7 +3,9 @@ package runner
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -365,9 +367,71 @@ func (r *Runner) elsewhere(profile string) []Record {
 	return out
 }
 
-// ask writes a stop marker file for a run executing in another process.
+// stopKept is how long a stop marker whose run left no live record is kept before a later stop request prunes it. A run killed before
+// it could clean up leaves its marker behind, and only the run it names can ever read it.
+const stopKept = 24 * time.Hour
+
+// ask writes the stop marker for a run executing in another process. A run already asked to stop keeps the first reason, because it may
+// already have reported it, and the first request is the one that says why someone acted. Stale markers are pruned on the way.
 func (r *Runner) ask(profile, id, why string) error {
-	return fsx.Write(r.livePath(profile, id, stopExt), []byte(why), 0o600)
+	defer r.pruneStops(profile)
+	path := r.livePath(profile, id, stopExt)
+	if fsx.Exists(path) {
+		return nil
+	}
+	return publishFirst(path, []byte(why))
+}
+
+// publishFirst creates path holding data unless path already exists. The data is written to a private temporary file and published with
+// a hard link, so overlapping requests never share a temporary file and a reader never sees half a reason. A file system without hard
+// links falls back to an exclusive create, where a reader racing the write sees an empty marker, which still reads as a stop.
+func publishFirst(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if closed := tmp.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	switch err := os.Link(tmp.Name(), path); {
+	case err == nil, errors.Is(err, fs.ErrExist):
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if closed := f.Close(); err == nil {
+		err = closed
+	}
+	return err
+}
+
+// pruneStops removes the profile's stop markers that outlived stopKept without a live record of the run they name.
+func (r *Runner) pruneStops(profile string) {
+	folder := filepath.Join(r.folder(profile), "live")
+	markers, _ := filepath.Glob(filepath.Join(folder, "*"+stopExt))
+	cut := time.Now().Add(-stopKept)
+	for _, path := range markers {
+		id := strings.TrimSuffix(filepath.Base(path), stopExt)
+		info, err := os.Stat(path)
+		if err != nil || !info.ModTime().Before(cut) || fsx.Exists(filepath.Join(folder, id+recordExt)) {
+			continue
+		}
+		os.Remove(path)
+	}
 }
 
 // maxWhy caps the number of bytes read from a remote stop marker file.

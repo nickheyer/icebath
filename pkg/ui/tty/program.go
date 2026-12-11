@@ -407,10 +407,12 @@ func (p *Program) size() (int, int) {
 	return w, h
 }
 
-// close releases the renderer, restores terminal modes, and stops the guard.
+// close releases the renderer, restores terminal modes, discards unread input, and stops the guard.
 func (p *Program) close() error {
 	p.r.Release()
-	return p.closeEnds(errors.Join(p.tty.restore(), p.guard.finish()))
+	err := p.tty.restore()
+	p.tty.drain()
+	return p.closeEnds(errors.Join(err, p.guard.finish()))
 }
 
 // filter intercepts terminal probe replies, resize, color, version, suspend, and mouse events.
@@ -459,7 +461,7 @@ func (p *Program) filter(_ tea.Model, msg tea.Msg) tea.Msg {
 	return msg
 }
 
-// release pauses input reading and restores terminal modes before shell handoff.
+// release pauses input reading, restores terminal modes, and discards unread input before shell handoff.
 func (p *Program) release() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -475,6 +477,7 @@ func (p *Program) release() {
 	if err := p.tty.restore(); err != nil {
 		p.failLocked(fmt.Errorf("tty: restore terminal modes: %w", err))
 	}
+	p.tty.drain()
 }
 
 // reclaim re-enters raw mode, resumes input, and triggers a full repaint after release.

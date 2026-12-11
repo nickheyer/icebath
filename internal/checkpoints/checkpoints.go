@@ -624,8 +624,19 @@ type Scope struct {
 func For(cfg *config.Config, directory string, host *terminal.Terminal) *Scope {
 	store := Open(cfg)
 	scope := &Scope{Store: store, Directory: store.Project(directory), Profile: cfg.Profile()}
-	if backend, err := host.Configured(cfg); err == nil {
+	if refusal := Hosted(cfg); refusal != "" {
+		scope.Refusal = refusal
+	} else if backend, err := host.Configured(cfg); err == nil {
 		scope.Refusal = Refusal(backend)
 	}
 	return scope
+}
+
+// Hosted explains why cfg's profile takes no checkpoints when it is hosted, or returns "" when it runs on this machine. A hosted
+// profile's files live in its sandbox, so nothing on this machine is snapshotted or restored for it.
+func Hosted(cfg *config.Config) string {
+	if _, hosted := terminal.Hosted(cfg); hosted {
+		return "Checkpoints are disabled for a hosted profile because its files live in its sandbox, not on this machine."
+	}
+	return ""
 }

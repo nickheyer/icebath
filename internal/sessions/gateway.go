@@ -89,3 +89,20 @@ type DelegationFilter struct {
 	By       string
 	Failed   bool
 }
+
+// IdleRoute is a chat routing row last written before an idle cutoff.
+type IdleRoute struct {
+	Scope, Key, Entry string
+	Updated           time.Time
+	// Stamp keeps the stored write time exactly, so DropIdleRoute only drops a row nobody wrote since it was listed.
+	Stamp float64
+}
+
+// RouteAging is the optional store capability that finds and drops chat routes nobody wrote for a long time. Only the key-to-session
+// mapping goes; the conversation stays, and a message on that chat starts or finds its session again.
+type RouteAging interface {
+	// IdleRoutes lists routing rows last written before cutoff, oldest first, up to limit.
+	IdleRoutes(ctx context.Context, cutoff time.Time, limit int) ([]IdleRoute, error)
+	// DropIdleRoute deletes route when it was not written since it was listed, reporting whether it did.
+	DropIdleRoute(ctx context.Context, route IdleRoute) (bool, error)
+}

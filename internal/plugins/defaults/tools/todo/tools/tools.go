@@ -106,6 +106,7 @@ func (r registrant) Tools() []tools.Def {
 		Effect:         tools.Mutates,
 		Search:         tools.Rare,
 		Housekeeping:   true,
+		Tasks:          true,
 		// Never truncate results so the UI renders the full checklist card.
 		Preview: tools.Preview{Whole: true},
 		Summary: func(map[string]any, string, int, int) string { return "[todo] updated task list" },

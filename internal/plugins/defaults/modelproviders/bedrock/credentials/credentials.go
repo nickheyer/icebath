@@ -116,7 +116,7 @@ func (s *Source) Region(account credentials.Account) string {
 	if region := s.chain(account).Region(); region != "" {
 		return region
 	}
-	return "us-east-1"
+	return bedrockconfig.DefaultRegion
 }
 
 // detect returns the planned AWS credential link name and whether IMDS probing is still needed.
@@ -160,7 +160,7 @@ func (s *Source) Credential(account credentials.Account) (credentials.Credential
 		origin = credentials.Environment
 	}
 	chain, region := s.chain(account), s.Region(account)
-	return credentials.Credential{Auth: provider.AuthAWSSigV4, Origin: origin, Source: aws.Title(name), Sign: aws.Signer(chain, "bedrock", region),
+	return credentials.Credential{Auth: provider.AuthAWSSigV4, Origin: origin, Source: aws.Title(name), Sign: signer(chain, region),
 		BaseURL: at.URL, Region: region, Endpoint: s.services(account)}, true
 }
 
@@ -199,13 +199,13 @@ func (s *Source) address(account credentials.Account) (aws.Endpoint, error) {
 	}
 	region := s.Region(account)
 	if base := strings.TrimSpace(account.Provider.Spec.BaseURL); account.Provider.Address.Set && base != "" {
-		return aws.Resolve(aws.BedrockRuntime, region, aws.Choice{}, base, account.Provider.Label()+"'s Base URL")
+		return aws.Resolve(bedrockconfig.Runtime, region, aws.Choice{}, base, account.Provider.Label()+"'s Base URL")
 	}
-	return s.chain(account).Endpoint(aws.BedrockRuntime, region)
+	return s.chain(account).Endpoint(bedrockconfig.Runtime, region)
 }
 
 // others maps Bedrock service IDs supported by Route.Endpoint.
-var others = map[string]aws.Service{aws.BedrockControl.ID: aws.BedrockControl, aws.BedrockRuntime.ID: aws.BedrockRuntime}
+var others = map[string]aws.Service{bedrockconfig.Control.ID: bedrockconfig.Control, bedrockconfig.Runtime.ID: bedrockconfig.Runtime}
 
 // services returns a resolver function for Bedrock control and runtime endpoints in a given region.
 func (s *Source) services(account credentials.Account) func(service, region string) (string, error) {
@@ -243,7 +243,7 @@ func (s *Source) Calls(account credentials.Account) []Call {
 	runtime, err := s.address(account)
 	calls := []Call{{Title: Runtime, Endpoint: runtime, Err: err}}
 	chain := s.chain(account)
-	control, err := chain.Endpoint(aws.BedrockControl, region)
+	control, err := chain.Endpoint(bedrockconfig.Control, region)
 	calls = append(calls, Call{Title: ControlPlane, Endpoint: control, Err: err})
 	if account.Name == "" {
 		return calls
@@ -323,7 +323,7 @@ func (s *Source) Report(ctx context.Context, account credentials.Account) ([]cre
 		identity = err.Error()
 	}
 	details = append(details, credentials.Detail{Name: "Identity", Value: identity})
-	if count, err := aws.VerifyBedrock(ctx, account.Fields.Getenv, chain, region); err != nil {
+	if count, err := verify(ctx, account.Fields.Getenv, chain, region); err != nil {
 		details = append(details, credentials.Detail{Name: "Bedrock", Value: err.Error()})
 	} else {
 		details = append(details, credentials.Detail{Name: "Bedrock", Value: fmt.Sprintf("Reachable (%d models)", count)})

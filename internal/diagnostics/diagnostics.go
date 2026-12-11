@@ -1,5 +1,6 @@
 // Package diagnostics manages CPU profiles, memory dumps, and the memory monitor that warns on rapid growth, clears caches at the high
-// threshold, and dumps and exits cleanly before an OS OOM kill.
+// threshold, and dumps and exits cleanly before an OS OOM kill. It also holds the shutdown and liveness watchdogs with their forensics,
+// and the host memory and disk readouts with the verdict on how the previous server life ended.
 package diagnostics
 
 import (
@@ -16,7 +17,6 @@ import (
 	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/running"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -35,19 +35,28 @@ type hostSample struct {
 	pressure    string
 	group, host int64
 	cgroup      uint64
-	at          time.Time
+	// Own resident memory, host total and available memory, and swap in use, in bytes (0 when unread)
+	resident, total, available, swap int64
+	at                               time.Time
 }
 
-// hostNow captures current host memory pressure and OOM kill counts.
+// hostNow captures current host memory, pressure, and OOM kill counts.
 func hostNow(now time.Time) hostSample {
 	group, host, _ := proc.OOMKills()
 	cgroup, _ := proc.OOMGroup()
-	return hostSample{pressure: monitoring.Pressure(proc.ReadMemory()), group: group, host: host, cgroup: cgroup, at: now}
+	memory, read := proc.ReadMemory()
+	sample := hostSample{pressure: monitoring.Pressure(memory, read), group: group, host: host, cgroup: cgroup,
+		resident: max(proc.ReadSelf().Resident, 0), at: now}
+	if read {
+		sample.total, sample.available, sample.swap = max(memory.Total, 0), max(memory.Available, 0), max(memory.Swap, 0)
+	}
+	return sample
 }
 
 // into copies the host sample into a process record.
 func (h hostSample) into(p *running.Process) {
 	p.Pressure, p.OOMGroup, p.OOMHost, p.Cgroup, p.Sampled = h.pressure, h.group, h.host, h.cgroup, h.at
+	p.Resident, p.Total, p.Available, p.Swap = h.resident, h.total, h.available, h.swap
 }
 
 // memSample records one post-warmup heap and resident memory observation.
@@ -82,6 +91,20 @@ type Diagnostics struct {
 	self *running.Self
 	// Timestamp of the last host sample written by the watch goroutine.
 	hosted time.Time
+	// Verdict on how the previous server life ended, judged at Start.
+	prior Prior
+	// Shutdown watchdog armed when shutdown began, nil until then.
+	watchdog *watchdog
+	// Liveness watchdog hand-overs and decision, with a lock of its own so a firing watchdog never waits on mu.
+	live liveness
+	// Continuous CPU profile from settings, nil when none records
+	cpu *cpuProfile
+	// Held while an on-demand CPU profile records
+	profiling sync.Mutex
+	// Held while a memory dump is written, so two dumps never collect and write at once
+	dumping sync.Mutex
+	// launchd's live exit timeout for this process's job, read at start, or zero when launchd does not run it or it could not be read
+	launchd time.Duration
 }
 
 // Ended is the error returned by Close when the memory monitor shuts down the process.
@@ -160,11 +183,27 @@ func (d *Diagnostics) Start() {
 	d.mu.Lock()
 	d.stop = stop
 	d.mu.Unlock()
-	if path := strings.TrimSpace(d.config.GetString(diagnosticsconfig.CPUProfile)); path != "" {
-		if cpu, err := startProfile(fsx.ExpandHome(path)); err != nil {
+	d.judge()
+	d.aligned()
+	d.exitTimed(ctx)
+	if asked := strings.TrimSpace(d.config.GetString(diagnosticsconfig.CPUProfile)); asked != "" {
+		path, moved := d.profilePath(asked)
+		if moved {
+			log.Warn().Str("asked", asked).Str("file", path).Msg("The CPU profile setting names a file outside the logs folder, so the " +
+				"profile is written to the profiles folder instead")
+		}
+		if cpu, err := startProfile(path); err != nil {
 			log.Warn().Str("file", path).Err(err).Msg("Failed to start CPU profile")
 		} else {
-			d.done.Go(func() { cpu.run(ctx) })
+			d.mu.Lock()
+			d.cpu = cpu
+			d.mu.Unlock()
+			d.done.Go(func() {
+				cpu.run(ctx)
+				d.mu.Lock()
+				d.cpu = nil
+				d.mu.Unlock()
+			})
 		}
 	}
 	if d.config.GetBool(diagnosticsconfig.DumpAtStart) {
@@ -180,6 +219,7 @@ func (d *Diagnostics) Start() {
 		d.sampleHost(time.Now())
 		d.watch(ctx)
 	})
+	d.done.Go(func() { d.guard(ctx) })
 }
 
 // Close stops CPU profiling and the memory monitor, returning *Ended if the monitor triggered shutdown.

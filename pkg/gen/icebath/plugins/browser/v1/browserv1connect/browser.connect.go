@@ -37,6 +37,10 @@ const (
 	BrowserServiceServicesProcedure = "/icebath.plugins.browser.v1.BrowserService/Services"
 	// BrowserServiceInstalledProcedure is the procedure name of the BrowserService's Installed RPC.
 	BrowserServiceInstalledProcedure = "/icebath.plugins.browser.v1.BrowserService/Installed"
+	// BrowserServiceCodesProcedure is the procedure name of the BrowserService's Codes RPC.
+	BrowserServiceCodesProcedure = "/icebath.plugins.browser.v1.BrowserService/Codes"
+	// BrowserServiceCodeProcedure is the procedure name of the BrowserService's Code RPC.
+	BrowserServiceCodeProcedure = "/icebath.plugins.browser.v1.BrowserService/Code"
 )
 
 var (
@@ -82,6 +86,20 @@ var (
 			Procedure:  BrowserServiceInstalledProcedure,
 		}
 	})
+	browserServiceCodesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Codes"),
+			Procedure:  BrowserServiceCodesProcedure,
+		}
+	})
+	browserServiceCodeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_browser_v1_browser_proto.Services().ByName("BrowserService").Methods().ByName("Code"),
+			Procedure:  BrowserServiceCodeProcedure,
+		}
+	})
 )
 
 // BrowserServiceClient is a client for the icebath.plugins.browser.v1.BrowserService service.
@@ -98,6 +116,10 @@ type BrowserServiceClient interface {
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
 	// Lists browsers installed on the server host and profiles available in the default browser.
 	Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error)
+	// Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code request the session's browser vault makes and each request's end.
+	Codes(context.Context, *v1.CodesRequest) (BrowserServiceCodesClientStream, error)
+	// Delivers the one-time code for a pending request; the code goes straight to the waiting browser vault and is never stored or shown.
+	Code(context.Context, *v1.CodeRequest) (*v1.CodeReply, error)
 }
 
 // NewBrowserServiceClient constructs a client for the icebath.plugins.browser.v1.BrowserService
@@ -126,6 +148,26 @@ func (s BrowserServiceConnectClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// BrowserServiceCodesClientStream is the client stream for the BrowserService's Codes RPC.
+type BrowserServiceCodesClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s BrowserServiceCodesClientStream) Receive() (*v1.CodeAsk, error) {
+	var res v1.CodeAsk
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s BrowserServiceCodesClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // BrowserServiceHandler is an implementation of the icebath.plugins.browser.v1.BrowserService
 // service.
 type BrowserServiceHandler interface {
@@ -141,6 +183,10 @@ type BrowserServiceHandler interface {
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
 	// Lists browsers installed on the server host and profiles available in the default browser.
 	Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error)
+	// Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code request the session's browser vault makes and each request's end.
+	Codes(context.Context, *v1.CodesRequest, BrowserServiceCodesServerStream) error
+	// Delivers the one-time code for a pending request; the code goes straight to the waiting browser vault and is never stored or shown.
+	Code(context.Context, *v1.CodeRequest) (*v1.CodeReply, error)
 }
 
 // RegisterBrowserServiceHandler registers svc as the icebath.plugins.browser.v1.BrowserService
@@ -154,6 +200,8 @@ func RegisterBrowserServiceHandler(server *connect.Server, svc BrowserServiceHan
 		connect.Method{Spec: browserServiceCloseProfileSpec(), Handler: adapter.closeProfile},
 		connect.Method{Spec: browserServiceServicesSpec(), Handler: adapter.services},
 		connect.Method{Spec: browserServiceInstalledSpec(), Handler: adapter.installed},
+		connect.Method{Spec: browserServiceCodesSpec(), Handler: adapter.codes},
+		connect.Method{Spec: browserServiceCodeSpec(), Handler: adapter.code},
 	)
 }
 
@@ -169,6 +217,21 @@ func (s BrowserServiceConnectServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s BrowserServiceConnectServerStream) Send(res *v1.ConnectEvent) error {
+	return s.stream.Send(res)
+}
+
+// BrowserServiceCodesServerStream is the server stream for the BrowserService's Codes RPC.
+type BrowserServiceCodesServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s BrowserServiceCodesServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s BrowserServiceCodesServerStream) Send(res *v1.CodeAsk) error {
 	return s.stream.Send(res)
 }
 
@@ -197,6 +260,14 @@ func (UnimplementedBrowserServiceHandler) Services(context.Context, *v1.Services
 
 func (UnimplementedBrowserServiceHandler) Installed(context.Context, *v1.InstalledRequest) (*v1.InstalledResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.browser.v1.BrowserService.Installed is not implemented")
+}
+
+func (UnimplementedBrowserServiceHandler) Codes(context.Context, *v1.CodesRequest, BrowserServiceCodesServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.browser.v1.BrowserService.Codes is not implemented")
+}
+
+func (UnimplementedBrowserServiceHandler) Code(context.Context, *v1.CodeRequest) (*v1.CodeReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.browser.v1.BrowserService.Code is not implemented")
 }
 
 type browserServiceClient struct {
@@ -246,6 +317,22 @@ func (c *browserServiceClient) Services(ctx context.Context, req *v1.ServicesReq
 func (c *browserServiceClient) Installed(ctx context.Context, req *v1.InstalledRequest) (*v1.InstalledResponse, error) {
 	var res v1.InstalledResponse
 	if err := c.client.CallUnary(ctx, browserServiceInstalledSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *browserServiceClient) Codes(ctx context.Context, req *v1.CodesRequest) (BrowserServiceCodesClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, browserServiceCodesSpec(), req)
+	if err != nil {
+		return BrowserServiceCodesClientStream{}, err
+	}
+	return BrowserServiceCodesClientStream{stream: stream}, nil
+}
+
+func (c *browserServiceClient) Code(ctx context.Context, req *v1.CodeRequest) (*v1.CodeReply, error) {
+	var res v1.CodeReply
+	if err := c.client.CallUnary(ctx, browserServiceCodeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -315,6 +402,26 @@ func (h browserServiceHandler) installed(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.Installed(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h browserServiceHandler) codes(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CodesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Codes(ctx, &req, BrowserServiceCodesServerStream{stream: stream})
+}
+
+func (h browserServiceHandler) code(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CodeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Code(ctx, &req)
 	if err != nil {
 		return err
 	}

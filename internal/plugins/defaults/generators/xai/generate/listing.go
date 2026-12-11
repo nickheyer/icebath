@@ -11,7 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -29,19 +29,19 @@ const (
 )
 
 // imageList builds a generation.Listing for xAI image models.
-func (s *Services) imageList(cfg *config.Config, bearer web.XAI) generation.Listing {
+func (s *Services) imageList(cfg *config.Config, bearer web.Bearer) generation.Listing {
 	return generation.Listing{Service: xaiconfig.Name, Name: "image", Source: []string{bearer.BaseURL, bearer.Key},
 		Read: reader(cfg, bearer, "/image-generation-models", generation.Image)}
 }
 
 // videoList builds a generation.Listing for xAI video models.
-func (s *Services) videoList(cfg *config.Config, bearer web.XAI) generation.Listing {
+func (s *Services) videoList(cfg *config.Config, bearer web.Bearer) generation.Listing {
 	return generation.Listing{Service: xaiconfig.Name, Name: "video", Source: []string{bearer.BaseURL, bearer.Key},
 		Read: reader(cfg, bearer, "/video-generation-models", generation.Video)}
 }
 
 // reader fetches and parses an xAI model listing endpoint.
-func reader(cfg *config.Config, bearer web.XAI, path string, kind generation.Kind) func(ctx context.Context) ([]generation.Model, error) {
+func reader(cfg *config.Config, bearer web.Bearer, path string, kind generation.Kind) func(ctx context.Context) ([]generation.Model, error) {
 	return func(ctx context.Context) ([]generation.Model, error) {
 		if bearer.Key == "" {
 			return nil, errors.New("xAI model listing requires an API key or Grok sign-in")
@@ -161,13 +161,13 @@ func pick(ctx context.Context, cfg *config.Config, list generation.Listing, sett
 }
 
 // imageRow returns metadata for model or the configured xAI image model.
-func (s *Services) imageRow(ctx context.Context, cfg *config.Config, bearer web.XAI, model string) generation.Model {
+func (s *Services) imageRow(ctx context.Context, cfg *config.Config, bearer web.Bearer, model string) generation.Model {
 	_, row, _, _ := pick(ctx, cfg, s.imageList(cfg, bearer), xaiconfig.ImageModel, model)
 	return row
 }
 
 // videoRow returns metadata for the configured xAI text-to-video model.
-func (s *Services) videoRow(ctx context.Context, cfg *config.Config, bearer web.XAI) generation.Model {
+func (s *Services) videoRow(ctx context.Context, cfg *config.Config, bearer web.Bearer) generation.Model {
 	_, row, _, _ := pick(ctx, cfg, s.videoList(cfg, bearer), xaiconfig.VideoModel, cfg.GetString(xaiconfig.VideoModel), "text")
 	return row
 }

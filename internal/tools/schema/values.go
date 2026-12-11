@@ -88,14 +88,19 @@ func where(location []string) string {
 	for i, token := range location {
 		switch {
 		case isIndex(token):
-			b.WriteString("[" + token + "]")
+			b.WriteByte('[')
+			b.WriteString(token)
+			b.WriteByte(']')
 		case bare.MatchString(token) && i == 0:
 			b.WriteString(token)
 		case bare.MatchString(token):
-			b.WriteString("." + token)
+			b.WriteByte('.')
+			b.WriteString(token)
 		default:
 			quoted, _ := json.Marshal(token)
-			b.WriteString("[" + string(quoted) + "]")
+			b.WriteByte('[')
+			b.Write(quoted)
+			b.WriteByte(']')
 		}
 	}
 	return b.String()

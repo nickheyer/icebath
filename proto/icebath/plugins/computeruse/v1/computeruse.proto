@@ -12,6 +12,33 @@ service ComputerUseService {
   rpc Permissions(PermissionsRequest) returns (stream Event);
   // Requests missing macOS privacy permissions (attributed to CuaDriver).
   rpc Grant(GrantRequest) returns (stream Event);
+  // Lists the computer use drivers a profile can select: the built-in cua-driver and drivers provided by extensions.
+  rpc Drivers(DriversRequest) returns (DriversResponse);
+}
+
+message DriversRequest {
+  string profile = 1;
+}
+
+message DriversResponse {
+  repeated DriverInfo drivers = 1;
+  // Configured driver name, and why it cannot be used when it is not installed or failed to load.
+  string selected = 2;
+  string problem = 3;
+}
+
+message DriverInfo {
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // True if the driver can run on this computer right now.
+  bool available = 4;
+  // True for the driver built into icebath, false for one provided by an extension.
+  bool builtin = 5;
+  // Name of the extension providing the driver, empty for the built-in driver.
+  string extension = 6;
+  // True if the driver ships its own health checks.
+  bool doctor = 7;
 }
 
 message StatusRequest {

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -24,7 +23,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
@@ -92,6 +93,22 @@ type Def struct {
 	Schema map[string]any
 	// Optional per-session schema builder (returning nil falls back to Schema).
 	Dynamic func(env *Env) map[string]any
+	// Argument names the handler accepts although the schema does not declare them (wrong-tool guards such as execute_code's
+	// command). They are never flagged as unknown, and a call carrying one skips the required-argument check so the handler judges it.
+	Accepts []string
+	// Required arguments whose absence the handler answers with its own guidance, so the generic missing-argument refusal skips them.
+	Guides []string
+	// Optional rewrite of the served schema against the other tools the session is offered, so a description never names a tool
+	// the model cannot call. carries reports whether a tool is offered; returning nil withholds this tool from the session.
+	Fit func(schema map[string]any, carries func(name string) bool) map[string]any
+	// True when the tool acts solely through the agent's own sandbox, so a hosted profile may run it.
+	Sandboxed bool
+	// Set on tools whose calls can act on the user's own computer with device="user", or nil.
+	Device *DeviceUse
+	// Left out of background forks, which cannot reach the user for an answer the tool waits on.
+	Unforked bool
+	// True if the tool's result is the session's whole task list, as a JSON object with a todos array and a revision.
+	Tasks   bool
 	Handler Handler
 	Check   func(env *Env) bool
 	// User-facing explanation returned when Check fails (e.g., "Requires a configured web search service.").
@@ -105,6 +122,11 @@ type Def struct {
 	Paths func(env *Env, args map[string]any) (paths []string, writes bool)
 	// True if non-zero/error results are expected normal output (e.g., shell commands) rather than loop signals.
 	Fallible bool
+	// True when the result reports a command's exit_code: a non-zero exit is the failure, and nothing else in the result is judged.
+	Exits bool
+	// Optional judge of an error-free result object that reports whether the tool's file change landed (bytes written, a patch
+	// applied), so such a result counts as progress and never as a failure.
+	Lands func(result map[string]any) bool
 	// True if tool output comes from untrusted external sources and must be wrapped as data.
 	Untrusted bool
 	// True if repeated identical calls are expected polling and should not trigger loop detection.
@@ -147,6 +169,28 @@ type Def struct {
 	Summary func(args map[string]any, content string, length, lines int) string
 	// True when the tool was retained in a pinned request definition (Refit) and must verify readiness at execution time.
 	carried bool
+}
+
+// DeviceUse describes how a tool acts on the user's own computer.
+type DeviceUse struct {
+	// Screen marks a tool that drives the computer's desktop: a session gets its device parameter only when the device can, and gets the
+	// tool for device="user" alone when this machine cannot run it.
+	Screen bool
+	// Describe returns the one-line summary and the full detail the user approves before the call acts on their computer. Nil shows the
+	// tool's label and its arguments.
+	Describe func(args map[string]any) (summary, detail string)
+}
+
+// Devices is implemented by registrants that know the user's own computer a session's tools can act on with device="user". parent names
+// the session a delegated session runs for, whose computer it reaches.
+type Devices interface {
+	Device(cfg *config.Config, session, parent string) *prompt.Device
+}
+
+// DeviceRouter is implemented by the registrant that runs device="user" calls on the user's computer. The device argument is already
+// removed from call; next runs the tool's own handler under the context the router hands it.
+type DeviceRouter interface {
+	Route(ctx context.Context, call *Call, screen bool, summary, detail string, next func(ctx context.Context) string) string
 }
 
 // Cap buckets tracked by Def.Counted within a turn.
@@ -273,14 +317,92 @@ func Groups(defs []Def) map[string]string {
 	return groups
 }
 
-// For returns the session-specific Dynamic schema if available, otherwise d.Schema.
+// For returns the session-specific Dynamic schema if available, otherwise d.Schema, fitted to the tools the session is offered.
 func (d Def) For(env *Env) map[string]any {
+	served := d.served(env)
+	if d.Fit == nil || env == nil || env.offered == nil {
+		return served
+	}
+	if fitted := d.Fit(served, env.carries); fitted != nil {
+		return fitted
+	}
+	return served
+}
+
+// served returns the session-specific Dynamic schema if available, otherwise d.Schema, with the device parameter shaped for the session.
+func (d Def) served(env *Env) map[string]any {
+	schema := d.Schema
 	if d.Dynamic != nil {
 		if built := d.Dynamic(env); built != nil {
-			return built
+			schema = built
 		}
 	}
-	return d.Schema
+	return d.devised(env, schema)
+}
+
+// devised returns schema with the device parameter for a session that can act on the user's computer, or without it otherwise, on a copy.
+// A screen tool gets it only when the device can drive its desktop, and its agent side is described as unusable when this machine cannot
+// run the tool. The same session always gets the same bytes, so a pinned definition restores unchanged.
+func (d Def) devised(env *Env, schema map[string]any) map[string]any {
+	if d.Device == nil || schema == nil {
+		return schema
+	}
+	var property map[string]any
+	if env != nil && env.Device != nil && (!d.Device.Screen || env.Device.ComputerUse) {
+		property = env.Device.Property(!env.deviceOnly[d.Name])
+	}
+	parameters, _ := schema["parameters"].(map[string]any)
+	properties, _ := parameters["properties"].(map[string]any)
+	if property == nil && properties[prompt.DeviceArgument] == nil {
+		return schema
+	}
+	next := maps.Clone(properties)
+	if next == nil {
+		next = map[string]any{}
+	}
+	delete(next, prompt.DeviceArgument)
+	if property != nil {
+		next[prompt.DeviceArgument] = property
+	}
+	params := maps.Clone(parameters)
+	if params == nil {
+		params = map[string]any{"type": "object"}
+	}
+	params["properties"] = next
+	out := maps.Clone(schema)
+	out["parameters"] = params
+	return out
+}
+
+// deviceScreen reports whether def drives a desktop the session's device can drive, so the session may get it for device="user" even
+// when this machine cannot run it.
+func deviceScreen(env *Env, def Def) bool {
+	return def.Device != nil && def.Device.Screen && env != nil && env.Device != nil && env.Device.ComputerUse
+}
+
+// carries reports whether the session's offered tool snapshot includes name.
+func (e *Env) carries(name string) bool { return e.offered[name] }
+
+// Hosted reports whether the session runs for a hosted profile, where only sandboxed tools may run. The profile's hosted tenant
+// decides as well as the session's sandbox, so an environment built without its sandbox still refuses every tool that would act on
+// this computer.
+func (e *Env) Hosted() bool {
+	if e == nil {
+		return false
+	}
+	if e.Sandbox != nil && e.Sandbox.Hosted() != "" {
+		return true
+	}
+	return e.Config != nil && HostedProfile(e.Config)
+}
+
+// Tenant of a profile that runs on its own computer, the same value internal/terminal reads as not hosted.
+const localTenant = "local"
+
+// HostedProfile reports whether cfg's profile is hosted for a tenant, so its tools may act only through the agent's own sandbox.
+func HostedProfile(cfg *config.Config) bool {
+	tenant := strings.TrimSpace(cfg.GetString(terminalconfig.HostedTenant))
+	return tenant != "" && tenant != localTenant
 }
 
 type Call struct {
@@ -294,6 +416,11 @@ type Call struct {
 	Media []*sessionsv1.Media
 	// User-facing display text (e.g., write diff), never sent to the model.
 	Display string
+	// Made lists local files on the host that the tool made for the person to receive, such as a spoken clip or a generated
+	// picture, set by a call that succeeded. A chat sends the ones the reply does not send itself. Voice asks for the audio among
+	// them to go out as a voice message.
+	Made  []string
+	Voice bool
 	// Reports incremental progress (progress, optional total, status message) when a UI is watching.
 	Progress func(progress float64, total *float64, message string)
 	// Precomputed approval decision from Def.Prepare (nil evaluates approval at execution time).
@@ -306,6 +433,19 @@ type Call struct {
 	Refused bool
 	// Post-hook argument validator invoked before execution (returning a *Screened aborts with its Result).
 	Screen func(args map[string]any) *Screened
+	// Undeclared argument names of a built-in call, named in the result's _warning (nil when every name is a parameter).
+	strays *strays
+	// Tool-specific facts the handler recorded with Note for the debug log.
+	notes map[string]any
+}
+
+// Note records a tool-specific fact about the call (a result count, a payload size, a processing step) that the tool's debug log
+// keeps beside the parameters, error, size and duration every call records. It costs nothing when the tool is not being debugged.
+func (c *Call) Note(key string, value any) {
+	if c.notes == nil {
+		c.notes = map[string]any{}
+	}
+	c.notes[key] = value
 }
 
 // Screened contains a pre-execution Screen refusal result and post_tool_call hook metadata.
@@ -358,8 +498,12 @@ type Env struct {
 	Window int
 	// Maps host cache paths to sandbox-visible paths (nil when host paths apply directly).
 	Visible func(host string) string
+	// Terminal environment the session's tools run in when it does not share the host's files (nil when tools run on host files).
+	Sandbox Sandbox
 	// Subagent delegation context (nil in top-level sessions).
 	Delegated *Delegated
+	// The user's own computer this session's tools can act on with device="user", or nil. Set per turn from Registry.Device.
+	Device *prompt.Device
 	// Persists computed session values (such as tool_search descriptions) to keep prompt caches stable (nil recomputes every call).
 	Keep func(name string, make func() string) string
 	// Token counter for text and tool definitions using the session model's tokenizer (nil falls back to an estimate).
@@ -370,6 +514,10 @@ type Env struct {
 	search *searched
 	// Model-facing refusal reasons for RunsCode tools withheld during assembly.
 	withheld map[string]string
+	// Names of the tools assembled for the session's request, the snapshot Def.Fit rewrites against (nil before assembly).
+	offered map[string]bool
+	// Screen tools offered for device="user" alone, because this machine cannot run them (set by available).
+	deviceOnly map[string]bool
 }
 
 // answers caches check results within a single listing or dispatch pass.
@@ -588,6 +736,19 @@ type Compacter interface {
 	Compacted(cfg *config.Config, session string)
 }
 
+// Replacer is notified when a tool result is replaced before the model receives it (a budget spill preview or a reference stub),
+// with the text actually delivered.
+type Replacer interface {
+	Replaced(cfg *config.Config, session, call, delivered string)
+}
+
+// Targeter turns tools on or off that a registrant can address while they are not listed, such as "server:tool" on an MCP server that
+// is not connected.
+type Targeter interface {
+	// Target turns word on or off and reports whether word named something the registrant owns.
+	Target(cfg *config.Config, word string, on bool) (bool, error)
+}
+
 // Outdater is notified when files change externally (e.g., checkpoint restore) to invalidate cached file reads.
 type Outdater interface {
 	Outdated(cfg *config.Config, session, folder string, paths []string)
@@ -609,6 +770,17 @@ type Lingerer interface {
 	// Linger waits until background notification work finishes, deadline passes, or ctx cancels.
 	// Reports whether any tasks existed and whether any remain running.
 	Linger(ctx context.Context, env *Env, session string, deadline time.Time) (waited, running bool)
+}
+
+// Settler reports queued notices that no longer need delivery because the agent already read what they report.
+type Settler interface {
+	Settled(key string) bool
+}
+
+// Floorer declares how long one call of its tools may block, so the generic call deadline is raised to clear it.
+type Floorer interface {
+	// Floor returns the shortest deadline the call may get, grace included, or 0 when it declares none.
+	Floor(name string, env *Env, args map[string]any) time.Duration
 }
 
 // Noter collects asynchronous post-call notes (such as LSP diagnostics) delivered with subsequent results or before turn completion.
@@ -777,6 +949,15 @@ func (r *Registry) Compacted(cfg *config.Config, session string) {
 	}
 }
 
+// Replaced notifies Replacer registrants that the result of tool call call in session was delivered as delivered.
+func (r *Registry) Replaced(cfg *config.Config, session, call, delivered string) {
+	for _, registrant := range r.registrants {
+		if replacer, ok := registrant.(Replacer); ok {
+			replacer.Replaced(cfg, session, call, delivered)
+		}
+	}
+}
+
 // Outdated notifies Outdater registrants that paths changed externally under folder (or all paths under folder when paths is empty).
 func (r *Registry) Outdated(cfg *config.Config, session, folder string, paths []string) {
 	for _, registrant := range r.registrants {
@@ -817,6 +998,30 @@ func (r *Registry) Linger(ctx context.Context, env *Env, session string, deadlin
 		}
 	}
 	return waited, running
+}
+
+// Settled reports whether any Settler registrant reports the notice with key settled; an empty key never is.
+func (r *Registry) Settled(key string) bool {
+	if key == "" {
+		return false
+	}
+	for _, registrant := range r.registrants {
+		if settler, ok := registrant.(Settler); ok && settler.Settled(key) {
+			return true
+		}
+	}
+	return false
+}
+
+// Floor returns the longest deadline floor any Floorer registrant declares for a call of tool name with args, or 0.
+func (r *Registry) Floor(name string, env *Env, args map[string]any) time.Duration {
+	var floor time.Duration
+	for _, registrant := range r.registrants {
+		if floorer, ok := registrant.(Floorer); ok {
+			floor = max(floor, floorer.Floor(name, env, args))
+		}
+	}
+	return floor
 }
 
 // Notes collects follow-up notes from Noter registrants for session, waiting until deadline for pending notes.
@@ -949,7 +1154,13 @@ func (r *Registry) Run(ctx context.Context, def Def, call *Call) string {
 	if def.Name == CallTool {
 		return r.bridged(call, func(def Def, inner *Call) string { return r.Run(ctx, def, inner) })
 	}
-	return Kept(def, call, r.Whole(ctx, def, call))
+	whole := r.Whole(ctx, def, call)
+	kept := KeptContext(ctx, def, call, whole)
+	// Registrants that remember what a call returned forget it when the model receives a spill preview instead.
+	if kept != whole && call.Env != nil && call.Env.Config != nil {
+		r.root().Replaced(call.Env.Config, call.SessionID, call.ToolCallID, kept)
+	}
+	return kept
 }
 
 // Whole executes def for call without spillover truncation so callers can inspect or compare the full result first.
@@ -965,8 +1176,13 @@ func (r *Registry) Whole(ctx context.Context, def Def, call *Call) string {
 
 // Kept applies per-tool spillover limits to result for the session in call.Env.
 func Kept(def Def, call *Call, result string) string {
+	return KeptContext(context.Background(), def, call, result)
+}
+
+// KeptContext is Kept bound to the call's ctx, so a cancelled call never waits on sandbox spillover work.
+func KeptContext(ctx context.Context, def Def, call *Call, result string) string {
 	budget := BudgetFor(call.Env.Config, call.Env.Window)
-	return Spill(call.Env, result, def.Name, call.ToolCallID, budget.Threshold(def), budget.Preview)
+	return SpillContext(ctx, call.Env, result, def.Name, call.ToolCallID, budget.Threshold(def), budget.Preview)
 }
 
 func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
@@ -988,7 +1204,8 @@ func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 		return r.hooked(ctx, def, call, func(ctx context.Context) string {
 			r.Dispatched(call)
 			// Redact vault-injected secrets before the result leaves the handler.
-			result := redact.Filled(call.Env.Config.Profile(), def.Handler(ctx, call))
+			result := redact.Filled(call.Env.Config.Profile(), r.root().device(ctx, def, call))
+			result = flagStrays(result, def.Name, call.strays)
 			r.Finished(call, result)
 			worked(def, call, result)
 			return result
@@ -999,7 +1216,7 @@ func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 		next := inner
 		inner = func(ctx context.Context) string {
 			return wrapper.Wrap(ctx, def, call, func(ctx context.Context, args map[string]any) string {
-				if args != nil && !maps.EqualFunc(args, call.Args, func(a, b any) bool { return reflect.DeepEqual(a, b) }) {
+				if args != nil && !sameArgs(args, call.Args) {
 					raw, err := json.Marshal(args)
 					if err != nil {
 						return ErrorResult(err)
@@ -1014,6 +1231,17 @@ func (r *Registry) run(ctx context.Context, def Def, call *Call) string {
 		}
 	}
 	return inner(ctx)
+}
+
+// sameArgs reports whether two argument maps encode to the same JSON, which sorts keys, so a wrapper that hands back unchanged
+// arguments does not force a second parse.
+func sameArgs(a, b map[string]any) bool {
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	return err == nil && bytes.Equal(left, right)
 }
 
 // worked notifies Env.Worked of directories modified by a successful tool call.
@@ -1048,8 +1276,116 @@ func (r *Registry) wrappers(into []Wrapper) []Wrapper {
 	return into
 }
 
-// parse decodes RawArgs into call.Args, coerces types to match the schema, and verifies required properties.
+// Device returns the user's computer session's tools can act on with device="user", asking every Devices registrant, or nil. A
+// delegated session reaches the computer of the session it runs for.
+func (r *Registry) Device(env *Env, session string) *prompt.Device {
+	if env == nil || env.Config == nil || session == "" {
+		return nil
+	}
+	parent := ""
+	if env.Delegated != nil {
+		parent = env.Delegated.Parent
+	}
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			if device := nested.Device(env, session); device != nil {
+				return device
+			}
+			continue
+		}
+		if devices, ok := registrant.(Devices); ok {
+			if device := devices.Device(env.Config, session, parent); device != nil {
+				return device
+			}
+		}
+	}
+	return nil
+}
+
+// deviceRouter returns the registrant that routes device="user" calls, or nil.
+func (r *Registry) deviceRouter() DeviceRouter {
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			if router := nested.deviceRouter(); router != nil {
+				return router
+			}
+			continue
+		}
+		if router, ok := registrant.(DeviceRouter); ok {
+			return router
+		}
+	}
+	return nil
+}
+
+// device runs call where its device argument says: device="user" on the user's computer through the registrant that routes such calls,
+// device="agent" or none on this machine. The argument never reaches the tool's handler, and a call meant for the user's computer never
+// runs on this machine instead.
+func (r *Registry) device(ctx context.Context, def Def, call *Call) string {
+	run := func(ctx context.Context) string { return handle(ctx, def, call) }
+	if def.Device == nil {
+		return run(ctx)
+	}
+	raw, present := call.Args[prompt.DeviceArgument]
+	if present {
+		args := maps.Clone(call.Args)
+		delete(args, prompt.DeviceArgument)
+		encoded, err := json.Marshal(args)
+		if err != nil {
+			return ErrorResult(err)
+		}
+		call.Args, call.RawArgs = args, string(encoded)
+	}
+	value, text := raw.(string)
+	if raw != nil && (!text || value != "" && value != prompt.DeviceAgent && value != prompt.DeviceUser) {
+		return ErrorResult(fmt.Errorf(`device must be "agent" or "user", not %s.`, strconv.Quote(fmt.Sprint(raw))))
+	}
+	if value != prompt.DeviceUser {
+		if r.deviceOnly(call.Env, def) {
+			return ErrorResult(fmt.Errorf(`%s works here only on the user's computer: this machine cannot run it. Pass device="user".`, def.Name))
+		}
+		return run(ctx)
+	}
+	router := r.deviceRouter()
+	if router == nil {
+		return ErrorResult(fmt.Errorf(`device="user" is not available for %s here. Use device="agent".`, def.Name))
+	}
+	summary, detail := "Use "+def.Label(), call.RawArgs
+	if def.Device.Describe != nil {
+		summary, detail = def.Device.Describe(call.Args)
+	}
+	// Folders on the user's computer are not this machine's, so nothing records them as the session's worked folders.
+	if call.Env != nil && call.Env.Worked != nil {
+		env := *call.Env
+		env.Worked = nil
+		call.Env = &env
+	}
+	return router.Route(ctx, call, def.Device.Screen, summary, detail, run)
+}
+
+// deviceOnly reports whether def is offered to env's session for device="user" alone, because this machine cannot run it.
+func (r *Registry) deviceOnly(env *Env, def Def) bool {
+	if !deviceScreen(env, def) {
+		return false
+	}
+	if env.deviceOnly != nil {
+		return env.deviceOnly[def.Name]
+	}
+	return def.Check != nil && !def.Check(env.Fresh())
+}
+
+// parse decodes RawArgs into call.Args, coerces types to match the schema, and verifies required properties. A call built with only
+// Args gets RawArgs encoded from them, so handlers reading either see the same arguments, and decoding always starts from an empty map
+// so no earlier key survives into the checked arguments.
 func parse(def Def, call *Call) error {
+	if call.RawArgs == "" && call.Args != nil {
+		raw, err := json.Marshal(call.Args)
+		if err != nil {
+			return fmt.Errorf("arguments are not a JSON object: %w", err)
+		}
+		call.RawArgs = string(raw)
+	}
+	call.Args = nil
 	if err := json.Unmarshal([]byte(cmp.Or(call.RawArgs, "{}")), &call.Args); err != nil {
 		return fmt.Errorf("arguments are not a JSON object: %w", err)
 	}
@@ -1057,17 +1393,7 @@ func parse(def Def, call *Call) error {
 	if err := coerce(call, parameters); err != nil {
 		return err
 	}
-	// Only enforce required fields that exist in properties, matching the sanitized schema sent to the model.
-	properties, _ := parameters["properties"].(map[string]any)
-	for _, name := range stringsOf(parameters["required"]) {
-		if _, declared := properties[name]; !declared {
-			continue
-		}
-		if _, ok := call.Args[name]; !ok {
-			return fmt.Errorf("missing argument %s", name)
-		}
-	}
-	return nil
+	return checkArgs(def, call, parameters)
 }
 
 // available returns enabled, surface-permitted, and ready tools for env, excluding tool-search bridge tools
@@ -1076,20 +1402,58 @@ func (r *Registry) available(env *Env) []Def {
 	r.Prepare(env)
 	disabled := env.Config.GetStringSlice(toolsconfig.Disabled)
 	held := r.Select(env.Config, env.Platform)
+	hosted := env.Hosted()
 	defs := slices.DeleteFunc(r.Tools(), func(def Def) bool {
 		return def.Schema == nil || def.Handler == nil || slices.Contains(disabled, def.Name) || toolsearch.Bridge(def.Name) ||
-			!held.Holds(def.Name)
+			!held.Holds(def.Name) || hosted && !def.Sandboxed
 	})
 	checks := env.Fresh()
 	can := make([]bool, len(defs))
 	each(len(defs), func(i int) { can[i] = defs[i].Check == nil || defs[i].Check(checks) })
 	var out []Def
+	only := map[string]bool{}
 	for i, def := range defs {
-		if can[i] {
+		switch {
+		case can[i]:
+			out = append(out, def)
+		case deviceScreen(env, def):
+			// This machine cannot drive a desktop for the tool and the user's computer can: the tool works with device="user" alone.
+			only[def.Name] = true
 			out = append(out, def)
 		}
 	}
-	return gated(out)
+	env.deviceOnly = only
+	return fitted(env, gated(out))
+}
+
+// fitted withholds the tools whose Def.Fit drops them against the offered snapshot, which is taken before any tool is withheld so no
+// rewrite depends on another's outcome.
+func fitted(env *Env, defs []Def) []Def {
+	names := offeredNames(defs)
+	carries := func(name string) bool { return names[name] }
+	return slices.DeleteFunc(defs, func(def Def) bool { return def.Fit != nil && def.Fit(def.served(env), carries) == nil })
+}
+
+// offeredNames returns the set of tool names in defs.
+func offeredNames(defs []Def) map[string]bool {
+	names := make(map[string]bool, len(defs))
+	for _, def := range defs {
+		names[def.Name] = true
+	}
+	return names
+}
+
+// hostedRefusal explains to the model why a hosted profile cannot run name, listing the sandboxed tools it can run.
+func (r *Registry) hostedRefusal(name string) string {
+	var allowed []string
+	for _, def := range r.root().Tools() {
+		if def.Sandboxed && !slices.Contains(allowed, def.Name) {
+			allowed = append(allowed, def.Name)
+		}
+	}
+	slices.Sort(allowed)
+	return fmt.Sprintf("%s is not available to a hosted agent: only tools that act solely through the agent's sandbox are enabled. A hosted "+
+		"agent's tools are %s, all run in its own sandbox.", name, strings.Join(allowed, ", "))
 }
 
 // named looks up a single runnable tool for env, running Checks only for name (and command tools if name runs code).
@@ -1101,9 +1465,13 @@ func (r *Registry) named(env *Env, name string) (Def, bool) {
 	if !toolsearch.Bridge(name) && !r.Select(env.Config, env.Platform).Holds(name) {
 		return Def{}, false
 	}
+	hosted := env.Hosted()
 	checks := env.Fresh()
 	for _, def := range r.Tools() {
-		if def.Name == name && def.Schema != nil && def.Handler != nil && (def.Check == nil || def.Check(checks)) {
+		if def.Name == name && hosted && !def.Sandboxed {
+			return Def{}, false
+		}
+		if def.Name == name && def.Schema != nil && def.Handler != nil && (def.Check == nil || def.Check(checks) || deviceScreen(env, def)) {
 			if def.Runs == RunsCode {
 				if _, shut := r.unrun(checks); shut {
 					return Def{}, false
@@ -1144,6 +1512,7 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Tools {
 	t.Registry.host = t
 	t.Register(verifying{hooks: hk})
 	t.Register(bridging{host: &t.Registry})
+	t.Register(&debugging{})
 	guardDisabled(cfg)
 	t.guardToolsets(cfg)
 	toolsconfig.Register(cfg, func() []config.Option {

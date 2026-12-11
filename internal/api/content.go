@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/images"
 	"github.com/nickheyer/icebath/v2/internal/mediacache"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -29,10 +30,12 @@ import (
 
 // fileLimit is the maximum number of characters from a file included inline in the prompt.
 // remoteLimit and remoteWait bound remote file/image downloads by size and duration.
+// imageLimit caps the images one message may carry, the same count a client may attach to one prompt.
 const (
 	fileLimit   = 65_536
 	remoteLimit = 50 << 20
 	remoteWait  = time.Minute
+	imageLimit  = 10
 )
 
 // content stores extracted text and media attachments from a parsed message.
@@ -80,7 +83,15 @@ type filePart struct {
 	Filename string `json:"filename"`
 }
 
-// content parses a message content field as plain text or a list of parts. When textOnly is true, images and files are skipped.
+// upload is one document part decoded from a message, kept on disk only once the whole message passed its limits.
+type upload struct {
+	data       []byte
+	kind, name string
+}
+
+// content parses a message content field as plain text or a list of parts. When textOnly is true, images and files are skipped. Every
+// part is decoded and the message's images are checked against imageLimit and the attachment size limit before any file is written, so
+// a refused message leaves nothing behind.
 func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessage, textOnly bool) (content, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -95,7 +106,10 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 		return content{}, unreadable("invalid_content", "Message content must be a string or an array of parts.")
 	}
 	var out content
+	// Text parts in order; a document part holds its place with an index into uploads until it is kept.
 	var texts []string
+	var uploads []upload
+	places := map[int]int{}
 	for _, item := range items {
 		var text string
 		if json.Unmarshal(item, &text) == nil {
@@ -126,15 +140,17 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 			if textOnly {
 				continue
 			}
-			told, image, err := a.file(ctx, cfg, p)
+			paper, image, err := a.file(ctx, cfg, p)
 			if err != nil {
 				return content{}, err
 			}
 			if image != nil {
 				out.media = append(out.media, image)
-			} else {
-				texts = append(texts, told)
+				continue
 			}
+			places[len(texts)] = len(uploads)
+			uploads = append(uploads, paper)
+			texts = append(texts, "")
 		default:
 			if textOnly {
 				continue
@@ -143,8 +159,35 @@ func (a *API) content(ctx context.Context, cfg *config.Config, raw json.RawMessa
 				"image_url/input_image, and file/input_file.", p.Type)
 		}
 	}
-	out.text = strings.Join(texts, "\n")
+	if err := admitted(cfg, out.media); err != nil {
+		return content{}, err
+	}
+	for at, index := range places {
+		told, err := a.document(ctx, cfg, uploads[index])
+		if err != nil {
+			return content{}, err
+		}
+		texts[at] = told
+	}
+	out.text = strings.Join(slices.DeleteFunc(texts, func(text string) bool { return text == "" }), "\n")
 	return out, nil
+}
+
+// admitted refuses a message carrying more than imageLimit images, or images whose total size passes the attachment size limit.
+func admitted(cfg *config.Config, media []*sessionsv1.Media) error {
+	if len(media) > imageLimit {
+		return unreadable("too_many_images", "A message can carry at most %d images, and this one has %d. Send the rest in another message.",
+			imageLimit, len(media))
+	}
+	var total int64
+	for _, image := range media {
+		total += int64(len(image.GetData()))
+	}
+	if most := int64(cfg.GetInt(gatewayconfig.MaxInbound)); most > 0 && total > most {
+		return unreadable("images_too_large", "The images in this message total %s, over the %s attachment limit. Send fewer or smaller "+
+			"images.", strs.Size(float64(total)), strs.Size(float64(most)))
+	}
+	return nil
 }
 
 // dataURL decodes a base64 data: URL into raw bytes and a lowercase MIME type.
@@ -264,8 +307,9 @@ func (a *API) image(ctx context.Context, cfg *config.Config, p part) (*sessionsv
 		"Image part requires an http, https, or data URL.")
 }
 
-// file loads a file part as either model-visible image media or cached document text.
-func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *sessionsv1.Media, error) {
+// file decodes a file part into model-visible image media, or into a document that document keeps and reads once the message passed its
+// limits.
+func (a *API) file(ctx context.Context, cfg *config.Config, p part) (upload, *sessionsv1.Media, error) {
 	sent := filePart{Data: p.Data, URL: p.URL, ID: p.ID, Filename: p.Filename}
 	if p.File != nil {
 		sent = *p.File
@@ -278,7 +322,7 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 		if !ok {
 			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sent.Data))
 			if err != nil {
-				return "", nil, unreadable("invalid_file_data",
+				return upload{}, nil, unreadable("invalid_file_data",
 					"file_data must be a base64 string or a data: URL.")
 			}
 			held = decoded
@@ -287,20 +331,20 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	case strings.TrimSpace(sent.URL) != "":
 		address := strings.TrimSpace(sent.URL)
 		if lowered := strings.ToLower(address); !strings.HasPrefix(lowered, "http://") && !strings.HasPrefix(lowered, "https://") {
-			return "", nil, unreadable("invalid_file_url", "file_url must use http or https.")
+			return upload{}, nil, unreadable("invalid_file_url", "file_url must use http or https.")
 		}
 		var err error
 		if data, kind, err = a.remote(ctx, cfg, address); err != nil {
-			return "", nil, err
+			return upload{}, nil, err
 		}
 	case strings.TrimSpace(sent.ID) != "":
-		return "", nil, unreadable("invalid_content_part", "file_id is not supported. "+
+		return upload{}, nil, unreadable("invalid_content_part", "file_id is not supported. "+
 			"Send the file inline via file_data (data URL or base64) or via file_url.")
 	default:
-		return "", nil, unreadable("invalid_content_part", "File parts require file_data (data URL or base64) or file_url.")
+		return upload{}, nil, unreadable("invalid_content_part", "File parts require file_data (data URL or base64) or file_url.")
 	}
 	if len(data) == 0 {
-		return "", nil, unreadable("invalid_file_data", "The file is empty.")
+		return upload{}, nil, unreadable("invalid_file_data", "The file is empty.")
 	}
 	if kind == "" || kind == "application/octet-stream" {
 		detected, _, _ := mime.ParseMediaType(http.DetectContentType(data))
@@ -310,9 +354,9 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	if strings.HasPrefix(kind, "image/") && kind != "image/svg+xml" {
 		image, err := handed(data, kind)
 		if err != nil {
-			return "", nil, err
+			return upload{}, nil, err
 		}
-		return "", image, nil
+		return upload{}, image, nil
 	}
 	name := mediacache.Clean(sent.Filename)
 	if name == "" {
@@ -321,9 +365,15 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 			name += endings[0]
 		}
 	}
+	return upload{data: data, kind: kind, name: name}, nil, nil
+}
+
+// document keeps a decoded document in the media cache and returns the prompt text naming where it was saved, with its extracted text.
+func (a *API) document(ctx context.Context, cfg *config.Config, doc upload) (string, error) {
+	data, kind, name := doc.data, doc.kind, doc.name
 	kept, err := mediacache.Keep(cfg, mediacache.Source{Name: name, MIME: kind, Kind: mediacache.Document}, bytes.NewReader(data), 0)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	at := kept.Path
 	if a.terminal != nil {
@@ -332,13 +382,13 @@ func (a *API) file(ctx context.Context, cfg *config.Config, p part) (string, *se
 	said, err := a.read(ctx, cfg, data, name)
 	if err != nil {
 		return fmt.Sprintf("[Attached file %s saved at %s. Text extraction failed: %s Read the saved file before answering.]",
-			name, at, strings.TrimRight(err.Error(), ".")+"."), nil, nil
+			name, at, strings.TrimRight(err.Error(), ".")+"."), nil
 	}
 	told := fmt.Sprintf("[Attached file %s saved at %s]\n", name, at)
 	if body := capped(said); len(body) < len(said) {
-		return told + body + "\n[Truncated. Read the saved file for the remainder.]", nil, nil
+		return told + body + "\n[Truncated. Read the saved file for the remainder.]", nil
 	}
-	return told + said, nil, nil
+	return told + said, nil
 }
 
 // read extracts text from UTF-8 payloads directly or delegates binary documents to document.Reader.

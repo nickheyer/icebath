@@ -153,6 +153,7 @@ func (s *Scheduler) Ack(ctx context.Context, cfg *config.Config, id string) (*in
 	if err != nil {
 		return nil, err
 	}
+	s.raise(cfg, held.Job)
 	if acked {
 		job := &Job{ID: held.Job}
 		if jobs, err := storeOf(cfg).Load(); err == nil {

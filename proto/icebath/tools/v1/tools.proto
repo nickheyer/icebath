@@ -30,6 +30,10 @@ message Set {
   bool loose = 8;
   // Configuration validation errors (e.g., self-reference cycles or unknown member names).
   repeated string problems = 9;
+  // Estimated tokens the member tools' definitions add to every request, each tool counted once.
+  int32 tokens = 10;
+  // Member tools turned off in the profile's disabled list, so the set runs with only part of its tools.
+  repeated string disabled = 11;
 }
 
 // Tool assigned to a placement and its provenance.
@@ -60,6 +64,8 @@ message Place {
   repeated Reached tools = 11;
   // Configuration validation errors, such as unknown references or cyclic toolsets.
   repeated string problems = 12;
+  // Estimated tokens the resolved tools' definitions add to every request in this placement.
+  int32 tokens = 13;
 }
 
 message ArrangeRequest {
@@ -102,6 +108,8 @@ message Tool {
   string view = 12;
   // Human-readable reason the tool is loaded via tool_search rather than every request, or empty if always included.
   string search = 13;
+  // Estimated tokens the tool's definition adds to every request that includes it.
+  int32 tokens = 14;
 }
 
 // Tool search status for a new session under a profile.
@@ -149,6 +157,8 @@ message Group {
 message ListRequest {
   // Target profile name; defaults to the active profile if empty.
   string profile = 1;
+  // Session placement (such as "cli" or "telegram") whose offered tools fill ListResponse.offered; unset leaves it empty.
+  optional string place = 2;
 }
 
 message ListResponse {
@@ -160,6 +170,8 @@ message ListResponse {
   repeated Place places = 5;
   // Toolset configuration errors, one sentence per item.
   repeated string problems = 6;
+  // Names of the tools a new session in the requested placement is offered (enabled, permitted there, and runnable), sorted by name.
+  repeated string offered = 7;
 }
 
 message SearchRequest {

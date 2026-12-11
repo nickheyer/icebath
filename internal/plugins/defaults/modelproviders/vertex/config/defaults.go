@@ -1,0 +1,12 @@
+package config
+
+import "github.com/nickheyer/icebath/v2/internal/config"
+
+// Register declares what Google API keys and the client secret and tokens of a Google sign-in look like, so one is masked
+// wherever it shows up.
+func Register(cfg *config.Config) {
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `AIza[A-Za-z0-9_-]{30,}`}, {Pattern: `AQ\.[A-Za-z0-9_-]{40,}`}, {Pattern: `GOCSPX-[A-Za-z0-9_-]{8,}`, Glued: true},
+		{Pattern: `ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}`, Glued: true}, {Pattern: `1//0[A-Za-z0-9_-]{20,}`, Glued: true},
+	}})
+}

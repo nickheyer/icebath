@@ -6,7 +6,7 @@ const (
 	Sources = Key + ".sources"
 	// Preserve prevents secret stores from overwriting variables that are already set.
 	Preserve = Key + ".preserve_existing"
-	// ProfileAlias maps profile-suffixed secrets (e.g., OPENAI_API_KEY_WORK) to their base names.
+	// ProfileAlias maps profile-suffixed secrets (e.g., ACME_API_KEY_WORK) to their base names.
 	ProfileAlias = Key + ".profile_alias"
 )
 

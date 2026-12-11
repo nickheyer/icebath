@@ -46,10 +46,8 @@ func (r *Registrant) interpreter(_ context.Context, argv []string, shown string,
 		}
 		return nil, errors.New("The hook " + shown + " is a Python script, and Python is missing from the profile PATH.")
 	}
-	if bash := r.packages.GitBash(); bash != "" {
-		return []string{bash}, nil
-	}
-	if bash := packages.Which("bash", searchPath(env)); bash != "" {
+	// icebath's own Git bash first, then the Git for Windows installs, then PATH without the WSL and app alias stubs.
+	if bash := r.packages.Bash("", searchPath(env)); bash != "" {
 		return []string{bash}, nil
 	}
 	return nil, errors.New("icebath runs hooks with bash, which is not installed. Install Git in /programs or install Git for Windows.")

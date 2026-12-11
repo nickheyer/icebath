@@ -8,15 +8,15 @@ import (
 
 // core lists the baseline toolsets enabled on full-featured surfaces.
 var core = []string{"web", "terminal", "file", "vision", "image_gen", "skills", "browser", "tts", "todo", "memory", "session_search", "clarify",
-	"code_execution", "delegation", "cronjob", "kanban", "computer_use", "connections"}
+	"code_execution", "delegation", "cronjob", "webhooks", "kanban", "computer_use", "connections"}
 
 // coreWithout returns core excluding the named toolsets.
 func coreWithout(left ...string) []string {
 	return slices.DeleteFunc(slices.Clone(core), func(name string) bool { return slices.Contains(left, name) })
 }
 
-// coding is the core toolset minus board, media generation, cron, and desktop tools.
-var coding = coreWithout("kanban", "image_gen", "tts", "cronjob", "computer_use")
+// coding is the core toolset minus board, media generation, cron, webhook, and desktop tools.
+var coding = coreWithout("kanban", "image_gen", "tts", "cronjob", "webhooks", "computer_use")
 
 // safeInput lists the restricted toolsets permitted for untrusted webhook and event payloads.
 var safeInput = []string{"web", "vision", "clarify"}
@@ -72,6 +72,7 @@ func (registrant) Toolsets() []tools.Toolset {
 		{Name: "browser", Title: "Browser", About: "Automate a browser: pages, clicks, forms, pop-ups, raw commands, and saved accounts",
 			Members: []string{"browser-use", "browser-cdp"}},
 		{Name: "cronjob", About: "Create, update, pause, and run scheduled jobs"},
+		{Name: "webhooks", About: "Create, list, test, and remove webhooks that start runs from external events"},
 		{Name: "file", About: "Read, write, patch, and search files"},
 		{Name: "tts", About: "Convert text into audio files"},
 		{Name: "todo", About: "Plan and track task steps"},
@@ -87,6 +88,7 @@ func (registrant) Toolsets() []tools.Toolset {
 		{Name: "discord", About: "Read and post in Discord servers: messages, members, and threads", Off: true},
 		{Name: "discord_admin", About: "Manage Discord servers: channels, roles, and pins", Off: true},
 		{Name: "yuanbao", About: "Group info, members, direct messages, and stickers on Yuanbao"},
+		{Name: "matrix", About: "Create Matrix rooms, invite people, and set presence"},
 		{Name: "feishu_doc", About: "Read Feishu documents"},
 		{Name: "feishu_drive", About: "Read and reply to Feishu document comments"},
 		{Name: "spotify", About: "Search and play music on Spotify", Off: true},
@@ -111,7 +113,7 @@ func (registrant) Toolsets() []tools.Toolset {
 		bundle("icebath-bluebubbles", "BlueBubbles", "All core tools for iMessage via BlueBubbles"),
 		bundle("icebath-email", "Email", "All core tools for email"),
 		bundle("icebath-mattermost", "Mattermost", "All core tools"),
-		bundle("icebath-matrix", "Matrix", "All core tools"),
+		bundle("icebath-matrix", "Matrix", "All core tools plus Matrix room tools", "matrix"),
 		bundle("icebath-dingtalk", "DingTalk", "All core tools"),
 		bundle("icebath-feishu", "Feishu", "All core tools plus Feishu document tools", "feishu_doc", "feishu_drive"),
 		bundle("icebath-weixin", "Weixin", "All core tools"),

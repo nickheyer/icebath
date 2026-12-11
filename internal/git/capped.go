@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -22,8 +21,13 @@ func Capped(ctx context.Context, dir string, env map[string]string, timeout time
 	}
 	run, stop := context.WithCancel(ctx)
 	defer stop()
+	explicit := env
 	env = environ(env)
-	cmd := exec.CommandContext(run, packages.Lookup("git", env), args...)
+	exe := executable(env)
+	if err := guard(exe, explicit); err != nil {
+		return nil, false, err
+	}
+	cmd := exec.CommandContext(run, exe, args...)
 	cmd.Dir = dir
 	cmd.Env = proc.Environ(env)
 	stdout := &heads{most: most, stop: stop}

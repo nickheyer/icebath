@@ -19,4 +19,6 @@ func Register(cfg *config.Config) {
 				Private: true, Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: APIKeyEnv, Title: "Firecrawl"}, {Name: APIURLEnv}},
+		Shapes: []config.CredentialShape{{Pattern: `fc-[A-Za-z0-9]{10,}`}}})
 }

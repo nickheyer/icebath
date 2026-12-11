@@ -6,9 +6,10 @@ import (
 	"os"
 	"regexp"
 	"runtime"
-	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 var productVersion = regexp.MustCompile(`<key>ProductVersion</key>\s*<string>([^<]*)</string>`)
@@ -40,11 +41,7 @@ func Kernel() (system, release string) {
 	return unix.ByteSliceToString(name.Sysname[:]), unix.ByteSliceToString(name.Release[:])
 }
 
-// InWSL reports whether icebath is running inside Windows Subsystem for Linux.
+// InWSL reports whether this Linux runs inside Windows Subsystem for Linux, read from the kernel.
 func InWSL() bool {
-	if os.Getenv("WSL_DISTRO_NAME") != "" {
-		return true
-	}
-	data, err := os.ReadFile("/proc/version")
-	return err == nil && strings.Contains(strings.ToLower(string(data)), "microsoft")
+	return proc.WSL()
 }

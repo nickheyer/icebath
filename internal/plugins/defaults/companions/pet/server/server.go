@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
@@ -31,6 +32,12 @@ type service struct {
 	// layouts caches decoded sheet row layouts and frame counts keyed by sheet path and revision.
 	mu      sync.Mutex
 	layouts map[string]layout
+	// changes carries the pet change signal to clients; seen holds the pet each profile's clients were last told about.
+	changes *hooks.Changes
+	seenMu  sync.Mutex
+	seen    map[string]string
+	// unfollow stops the settings watcher that notices pet changes made outside the pet service, or is nil without one.
+	unfollow func()
 }
 
 // layout stores a sheet's ordered rows, per-row frame counts, and whether it includes looking poses.
@@ -40,8 +47,23 @@ type layout struct {
 	looks  bool
 }
 
-func Register(registry *server.Registry, cfg *config.Config, pets *store.Store, hatches *hatchery.Hatchery, mo *monitoring.Monitoring) {
-	registry.Register(&service{config: cfg, store: pets, hatches: hatches, monitor: mo, layouts: map[string]layout{}})
+func Register(registry *server.Registry, cfg *config.Config, pets *store.Store, hatches *hatchery.Hatchery, mo *monitoring.Monitoring,
+	changes *hooks.Changes) {
+	s := &service{config: cfg, store: pets, hatches: hatches, monitor: mo, layouts: map[string]layout{}, changes: changes,
+		seen: map[string]string{}}
+	registry.Register(s)
+	// Pet settings edited anywhere else reach clients as a pet change too.
+	if changes != nil {
+		s.unfollow = cfg.Follow(s.noticed)
+	}
+}
+
+// Close stops the settings watcher when the server shuts down.
+func (s *service) Close() error {
+	if s.unfollow != nil {
+		s.unfollow()
+	}
+	return nil
 }
 
 // installed records a pet installation metric with the given source label.
@@ -114,7 +136,11 @@ func (s *service) Index(ctx context.Context, request *petv1.IndexRequest) (*petv
 		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
 	}
 	response := &petv1.IndexResponse{Index: store.IndexOf(cfg)}
+	query := strings.ToLower(strings.TrimSpace(request.GetQuery()))
 	for _, e := range entries {
+		if query != "" && !strings.Contains(strings.ToLower(e.Name), query) && !strings.Contains(strings.ToLower(e.Title), query) {
+			continue
+		}
 		_, err := s.store.Find(e.Name)
 		response.Entries = append(response.Entries, &petv1.Entry{Name: e.Name, Title: e.Title, Kind: e.Kind, By: e.By, Curated: e.Curated(),
 			Installed: err == nil})
@@ -146,11 +172,13 @@ func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*
 		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
 	}
 	s.installed(source)
-	if request.GetChoose() {
+	// A profile without a shown pet adopts the one it just installed.
+	if request.GetChoose() || !cfg.GetBool(petconfig.Enabled) || strings.TrimSpace(cfg.GetString(petconfig.Chosen)) == "" {
 		if err := choose(cfg, installed.Name); err != nil {
 			return nil, err
 		}
 	}
+	s.changed(cfg, installed.Name)
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
@@ -173,6 +201,7 @@ func (s *service) Choose(ctx context.Context, request *petv1.NameRequest) (*petv
 	if err := choose(cfg, installed.Name); err != nil {
 		return nil, err
 	}
+	s.changed(cfg, installed.Name)
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
@@ -197,6 +226,7 @@ func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.
 	if err := cfg.Change(petconfig.Enabled, request.GetShown()); err != nil {
 		return nil, err
 	}
+	s.changed(cfg)
 	if !request.GetShown() {
 		return &petv1.ShowResponse{}, nil
 	}
@@ -219,6 +249,8 @@ func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv
 		}
 		return each.Change(petconfig.Enabled, false)
 	})
+	// The pet left every profile's list, so every profile's clients refetch.
+	s.changed(nil, request.GetName())
 	return &petv1.RemoveResponse{Removed: removed}, err
 }
 
@@ -241,6 +273,7 @@ func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*pe
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, said(err))
 	}
+	s.changed(nil, request.GetName(), name)
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
@@ -322,6 +355,9 @@ func (s *service) Refetch(ctx context.Context, request *petv1.RefetchRequest) (*
 			continue
 		}
 		response.Fetched = append(response.Fetched, name)
+	}
+	if len(response.Fetched) > 0 {
+		s.changed(nil, response.Fetched...)
 	}
 	return response, nil
 }

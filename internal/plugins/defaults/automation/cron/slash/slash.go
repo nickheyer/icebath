@@ -27,13 +27,19 @@ func Register(registry *slash.Registry, cfg *config.Config, scheduler *server.Sc
 }
 
 // usage lists accepted /cron subcommands.
-const usage = "[list|incidents [<job>]|ack <incident>|pause <job> [until <time>]|resume <job> [at <time>]|delays|lift <provider>|" +
-	"explain <schedule>]"
+const usage = "[list|status|doctor|tick|create <schedule> <prompt> [key=value...]|edit <job> key=value...|run <job> [context]|" +
+	"stop <job> [<reason>]|remove <job>|runs <job> [count]|notepad <job> [list|get|set|delete]|incidents [<job>]|ack <incident>|" +
+	"pause <job> [until <time>]|resume <job> [at <time>]|delays|lift <provider>|explain <schedule>]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "cron", Usage: usage,
-		Help: "List jobs, incidents, and limit delays; explain schedules; acknowledge incidents; lift delays; or pause/resume jobs",
-		Run:  c.run}}
+		Help: "Create, edit, run, stop, pause, resume and remove jobs; list them with their runs, notepads, incidents and delays; " +
+			"check, report on and diagnose the scheduler",
+		Run: c.run}, {Name: "blueprint", Aliases: []string{"bp"}, Usage: blueprintUsage,
+		Help: "List automation blueprints, set one up with the agent asking for its values, or create it at once with slot=value pairs",
+		Run:  c.blueprint, Values: c.blueprintValues}, {Name: "suggestions", Aliases: []string{"suggest"}, Usage: suggestionsUsage,
+		Help: "List suggested automations, schedule or dismiss one, add the catalog starters, or clear accepted ones",
+		Run:  c.suggestions}}
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -46,6 +52,8 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	switch strings.ToLower(verb) {
 	case "", "list":
 		return c.list(cfg)
+	case "stop", "cancel":
+		return c.stop(cfg, rest)
 	case "incidents":
 		return c.incidents(cfg, rest)
 	case "ack":
@@ -116,6 +124,9 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		}
 		return "Resumed " + job.Title() + ". Missed runs while paused follow its catch-up setting.", nil
 	}
+	if out, handled, err := c.control(ctx, call, cfg, verb, rest); handled {
+		return out, err
+	}
 	return "", fmt.Errorf("Usage: /cron %s", usage)
 }
 
@@ -130,6 +141,13 @@ func (c commands) list(cfg *config.Config) (string, error) {
 	}
 	book := c.scheduler.Incidents(cfg)
 	lines := []string{strs.Count(len(jobs), "scheduled job") + ":", ""}
+	if store := c.scheduler.StoreHealth(cfg); !store.Writable {
+		lines = append(lines, "⚠ The job store "+server.StoreWords(store)+" "+store.Fix+" Due jobs are held until then.", "")
+	}
+	if notice := c.scheduler.Unscheduled(cfg, jobs); notice != "" {
+		lines = append(lines, "⚠ "+notice, "")
+	}
+	now := time.Now()
 	for _, job := range jobs {
 		line := job.Title() + " (" + job.ID + "): " + job.Schedule.Display
 		switch {
@@ -137,6 +155,9 @@ func (c commands) list(cfg *config.Config) (string, error) {
 			line += ", " + job.Effective()
 		case !job.NextRunAt.IsZero():
 			line += ", next " + job.NextRunAt.Local().Format("2006-01-02 15:04")
+			if late := now.Sub(job.NextRunAt); late > server.OverdueSlack && c.scheduler.Holding(cfg, job) == nil {
+				line += ", overdue by " + strs.Span(late.Round(time.Minute))
+			}
 		}
 		lines = append(lines, line, "  "+server.ExplainJob(cfg, job).Meaning)
 		if job.State == server.Paused && !job.ResumeAt.IsZero() {
@@ -157,6 +178,15 @@ func (c commands) list(cfg *config.Config) (string, error) {
 		}
 		if job.Retry != nil {
 			lines = append(lines, "  ↻ "+job.Retry.Said())
+		}
+		if job.LastFireError != "" {
+			lines = append(lines, "  ⏸ "+job.LastFireError)
+		}
+		if !job.Queued.IsZero() {
+			lines = append(lines, "  ⏭ A run-now asked for at "+job.Queued.Local().Format("15:04")+" starts once the current run ends.")
+		}
+		if job.LastDeliveryError != "" {
+			lines = append(lines, "  ⚠ The last result was not delivered: "+strs.Line(job.LastDeliveryError))
 		}
 	}
 	return strings.Join(lines, "\n"), nil

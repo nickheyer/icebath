@@ -18,4 +18,5 @@ func Register(cfg *config.Config) {
 				Env: []string{APIKeyEnv}, Secret: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: APIKeyEnv, Title: "Browser Use"}}})
 }

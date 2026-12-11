@@ -23,9 +23,24 @@ var (
 	homeCredentials = map[string]bool{".netrc": true, "_netrc": true, ".pgpass": true, ".npmrc": true, ".pypirc": true, ".git-credentials": true}
 )
 
-// EnvFiles lists project environment filenames that typically contain secrets.
-var EnvFiles = map[string]bool{".env": true, ".env.local": true, ".env.development": true, ".env.production": true, ".env.test": true,
-	".env.staging": true, ".envrc": true}
+// envTemplates are the suffix words of environment files that document the variables a project needs, or hold its defaults, without
+// holding secret values.
+var envTemplates = map[string]bool{"example": true, "sample": true, "template": true, "dist": true, "defaults": true, "schema": true}
+
+// EnvFile reports whether name, a file's base name, is an environment file that holds secrets: .env, the direnv .envrc, or .env for an
+// environment (.env.local, .env.production), but not a template (.env.example, .env.sample, .env.template, .env.dist, .env.local.example).
+// Names are compared without case.
+func EnvFile(name string) bool {
+	name = strings.ToLower(name)
+	if name == ".env" || name == ".envrc" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(name, ".env.")
+	if !ok || rest == "" {
+		return false
+	}
+	return !slices.ContainsFunc(strings.Split(rest, "."), func(word string) bool { return envTemplates[word] })
+}
 
 // Command redacts shell command output for profile.
 // Environment dumps and secret-file reads enable full assignment and store redaction;
@@ -286,7 +301,7 @@ func SecretFile(path string, icebath []string, under func(path, root string) boo
 		return false
 	}
 	last := parts[len(parts)-1]
-	if EnvFiles[last] || shellRC[last] || homeCredentials[last] {
+	if EnvFile(last) || shellRC[last] || homeCredentials[last] {
 		return true
 	}
 	if len(parts) >= 2 && parts[len(parts)-2] == ".aws" && (last == "credentials" || last == "config") {

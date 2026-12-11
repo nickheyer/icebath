@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package icebath.setup.v1;
+
+// Setup of the chat apps a profile can connect: each app's setup status, the catalog apps an install would add, and installing one.
+service ChatAppsService {
+  // Lists every chat app this profile can connect with its setup status, then the catalog chat apps that are not installed or are
+  // turned off.
+  rpc List(ChatAppsRequest) returns (ChatAppsResponse);
+  // Installs and turns on a catalog chat app, then names the chat apps it added.
+  rpc Install(InstallAppRequest) returns (InstallAppResponse);
+  // Streams the list now and again each time what it shows changes.
+  rpc Watch(ChatAppsRequest) returns (stream ChatAppsResponse);
+}
+
+message ChatAppsRequest {
+  // Target profile name; defaults to the calling window's profile if empty.
+  string profile = 1;
+}
+
+// Chat app this profile can connect, built in or brought by an installed extension.
+message ChatApp {
+  // Session source and settings name, such as the name a scheduled job delivers to.
+  string name = 1;
+  string title = 2;
+  string about = 3;
+  // Setup status: "configured", "incomplete" (turned on but missing credentials), or "off".
+  string status = 4;
+  bool enabled = 5;
+  // Indicates that every credential the app needs to connect is set.
+  bool ready = 6;
+  // Default destination chat for scheduled results and notifications, or empty when none is set.
+  string home = 7;
+  // Settings section key that configures this app.
+  string settings = 8;
+  // Connection state in this process: "connecting", "connected", "failed", or empty when this process does not run it.
+  string connection = 9;
+  // Most recent connection failure, or empty.
+  string problem = 10;
+}
+
+// Catalog chat app that nothing turned on in this profile provides yet: not installed, or installed and turned off.
+message CatalogApp {
+  string name = 1;
+  string title = 2;
+  // Catalog trust tier shown as the badge: "official" or "verified".
+  string badge = 3;
+  // First sentence of the catalog description, and the rest of it.
+  string summary = 4;
+  string disclosure = 5;
+  // Why Install refuses this app here, or empty when Install can add it.
+  string blocked = 6;
+  // Slash command that installs this app either way, or turns it on when it is installed.
+  string install = 7;
+  // Environment variables the app reads its credentials from.
+  repeated string needs = 8;
+  string docs = 9;
+  // Indicates that the app's extension is installed but turned off, so Install turns it on without downloading anything.
+  bool installed = 10;
+}
+
+message ChatAppsResponse {
+  repeated ChatApp apps = 1;
+  repeated CatalogApp catalog = 2;
+  // Plain sentences about setup that needs attention, such as configured apps with no home chat, places where anyone can message the
+  // agent without an allowlist or pairing code, or catalog apps whose credentials are set but which are not installed.
+  repeated string notices = 3;
+  // Digest of what the list shows; it changes whenever an app is configured, installed, removed, or connects.
+  string signature = 4;
+}
+
+message InstallAppRequest {
+  string profile = 1;
+  // Catalog name of the chat app to install.
+  string name = 2;
+}
+
+message InstallAppResponse {
+  // Name of the installed extension.
+  string extension = 1;
+  // Names of the chat apps the extension added, empty when it only takes effect after the extension starts.
+  repeated string apps = 2;
+  repeated string warnings = 3;
+  // Indicates that the extension was already installed and turned on.
+  bool already = 4;
+  // Human-readable result summary.
+  string said = 5;
+}

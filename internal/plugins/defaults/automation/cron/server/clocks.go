@@ -3,9 +3,11 @@ package server
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -14,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
 	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -117,6 +120,7 @@ func (s *Scheduler) drive(ctx context.Context, cfg *config.Config, clock runner.
 	d := &drive{clock: clock.Name, cancel: cancel, done: make(chan struct{}), since: time.Now()}
 	s.drives[profile] = d
 	s.mu.Unlock()
+	arm(cfg, clock.Name)
 	go func() {
 		defer close(d.done)
 		failure := s.decide(run, cfg, clock, d)
@@ -289,7 +293,7 @@ func (f *fires) Claim(ctx context.Context, id string, force, manual bool) (*runn
 		}
 		if force && !job.Runnable() {
 			// Forced fires resume paused jobs.
-			if err := resume(job, now, loc); err != nil {
+			if err := resume(job, now, loc, f.config.GetDuration(cronconfig.Grace)); err != nil {
 				return nil, err
 			}
 		}
@@ -315,15 +319,22 @@ func (f *fires) Claim(ctx context.Context, id string, force, manual bool) (*runn
 	return claimed, nil
 }
 
-func (f *fires) Fire(_ context.Context, claim *runner.Claim) error {
+func (f *fires) Fire(ctx context.Context, claim *runner.Claim) error {
 	if claim == nil {
 		return errors.New("No claimed fire to run.")
 	}
-	if !f.scheduler.start(f.config, claim.Job.ID, "", claim.By) {
-		f.scheduler.unclaim(f.config, claim.Job.ID, claim.By)
-		return errRunning
+	// A fire that claimed no scheduled instant (a manual, forced, or early fire) is an extra run (extra.go).
+	err := f.scheduler.launch(f.config, claim.Job.ID, fire{by: claim.By, at: claim.At, manual: claim.At.IsZero()})
+	if err == nil {
+		return nil
 	}
-	return nil
+	f.scheduler.unclaim(f.config, claim.Job.ID, claim.By)
+	// An occurrence that overlaps the job's run still in progress is booked as missed, as the built-in check books it. Any other failure
+	// leaves the instant unserved, and the next due check hands it back to the job (gate.go).
+	if errors.Is(err, errRunning) && !claim.At.IsZero() {
+		f.scheduler.overlapped(ctx, f.config, claim.Job.ID, claim.Job.Name, claim.At)
+	}
+	return errRunning
 }
 
 // register asks the profile's external clock to register an enabled job after saving.
@@ -344,6 +355,7 @@ func (s *Scheduler) register(ctx context.Context, cfg *config.Config, job *Job) 
 // changed wakes the built-in clock and asynchronously notifies the profile's external clock of job updates.
 func (s *Scheduler) changed(cfg *config.Config) {
 	s.poke()
+	s.raise(cfg)
 	clock, _ := s.Clock(cfg)
 	if clock.Inside || clock.Changed == nil {
 		return
@@ -357,5 +369,83 @@ func (s *Scheduler) changed(cfg *config.Config) {
 			log.Warn().Str("profile", cfg.Profile()).Str("scheduler", clock.Name).Err(err).
 				Msg("Failed to notify external scheduler of job changes")
 		}
+	})
+}
+
+// armedFile records, in a profile's cron folder, the external clock that last armed triggers for its jobs, so they can be removed once the
+// profile moves back to the built-in clock, even after a restart.
+const armedFile = "armed.json"
+
+func (s *Store) armedPath() string { return filepath.Join(s.dir, armedFile) }
+
+// armed is the content of armedFile.
+type armed struct {
+	Clock string `json:"clock"`
+}
+
+// arm records that clock arms triggers for cfg's jobs.
+func arm(cfg *config.Config, clock string) {
+	store := storeOf(cfg)
+	if data, err := os.ReadFile(store.armedPath()); err == nil {
+		var was armed
+		if json.Unmarshal(data, &was) == nil && was.Clock == clock {
+			return
+		}
+	}
+	data, err := json.Marshal(armed{Clock: clock})
+	if err == nil {
+		err = fsx.Replace(store.armedPath(), data, 0o600)
+	}
+	if err != nil {
+		log.Debug().Str("profile", cfg.Profile()).Str("scheduler", clock).Err(err).Msg("Failed to record the external scheduler in use")
+	}
+}
+
+// disarm removes the triggers an external clock armed for cfg's jobs before the profile moved back to the built-in clock, which fires
+// them now: it tells that clock the profile has no jobs. A clock no longer installed cannot be told, so only the record is dropped.
+func (s *Scheduler) disarm(cfg *config.Config) {
+	store := storeOf(cfg)
+	data, err := os.ReadFile(store.armedPath())
+	if err != nil {
+		return
+	}
+	var was armed
+	if json.Unmarshal(data, &was) != nil || was.Clock == "" {
+		os.Remove(store.armedPath())
+		return
+	}
+	var clock *runner.Clock
+	for _, c := range s.host.Clocks(cfg) {
+		if c.Name == was.Clock && !c.Inside {
+			clock = &c
+			break
+		}
+	}
+	if clock == nil || clock.Changed == nil {
+		log.Info().Str("profile", cfg.Profile()).Str("scheduler", was.Clock).Msg("External scheduler is gone, so its triggers could not be removed")
+		os.Remove(store.armedPath())
+		return
+	}
+	s.mu.Lock()
+	if s.disarming[store.dir] {
+		s.mu.Unlock()
+		return
+	}
+	s.disarming[store.dir] = true
+	s.mu.Unlock()
+	changed := clock.Changed
+	s.host.Go(cfg.Profile(), func(ctx context.Context) {
+		defer func() {
+			s.mu.Lock()
+			delete(s.disarming, store.dir)
+			s.mu.Unlock()
+		}()
+		if err := changed(ctx, cfg, []runner.Job{}); err != nil {
+			log.Warn().Str("profile", cfg.Profile()).Str("scheduler", was.Clock).Err(err).
+				Msg("Failed to remove external scheduler triggers; the built-in scheduler fires the jobs and the removal is retried")
+			return
+		}
+		os.Remove(store.armedPath())
+		log.Info().Str("profile", cfg.Profile()).Str("scheduler", was.Clock).Msg("Removed external scheduler triggers; the built-in scheduler fires the jobs")
 	})
 }

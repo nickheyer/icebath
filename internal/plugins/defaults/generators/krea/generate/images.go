@@ -11,8 +11,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shape"
 	kreaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -97,7 +97,7 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 	if id == "" {
 		return call.Fail("Krea submit response missing job_id", "invalid_response")
 	}
-	finished, failed := poll(ctx, cfg.Getenv, token, id, imageWait, func(text, kind string) generation.Result { return call.Fail(text, kind) })
+	finished, failed := poll(ctx, cfg, token, id, imageWait, func(text, kind string) generation.Result { return call.Fail(text, kind) })
 	if failed != nil {
 		return *failed
 	}
@@ -115,7 +115,7 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 			log.Warn().Msg("Krea enhance pass failed, returning image at original resolution")
 		}
 	}
-	path, err := job.Download(ctx, generation.Image, found, generation.Fetch{Prefix: "krea_" + m.ID, Origin: kreaconfig.BaseURL})
+	path, err := job.Download(ctx, generation.Image, found, generation.Fetch{Prefix: "krea_" + m.ID, Origin: base(cfg)})
 	if err != nil {
 		log.Warn().Msgf("Failed to cache Krea image URL %s (%s), returning raw URL", found, err)
 		path = found
@@ -162,7 +162,7 @@ func upscaleImage(ctx context.Context, job *generation.Job, request generation.U
 		return call.Fail("Krea enhancer did not return an image. Check logs for details.", "api_error")
 	}
 	job.Report(100, "Krea image upscale complete")
-	path, err := job.Download(ctx, generation.Image, found, generation.Fetch{Prefix: "krea_upscaled", Origin: kreaconfig.BaseURL})
+	path, err := job.Download(ctx, generation.Image, found, generation.Fetch{Prefix: "krea_upscaled", Origin: base(cfg)})
 	if err != nil {
 		log.Warn().Msgf("Failed to cache Krea image URL %s (%s), returning raw URL", found, err)
 		path = found

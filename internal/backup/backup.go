@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
@@ -121,6 +122,13 @@ type Restorer interface {
 	Restored(scope Scope) error
 }
 
+// Healer repairs field-level damage an update did to a feature's files, comparing them with the pre-update snapshot.
+type Healer interface {
+	// Heal compares cfg's profile files with earlier, which reads a profile-relative file from the pre-update snapshot (fs.ErrNotExist
+	// when the snapshot lacks it), repairs them, and returns lines that tell the user what it restored.
+	Heal(ctx context.Context, cfg *config.Config, earlier func(rel string) ([]byte, error)) ([]string, error)
+}
+
 // Scrubber strips and restores embedded credentials inside Mixed files.
 type Scrubber interface {
 	// Scrub returns data with credentials removed for secret-free archives.
@@ -194,6 +202,10 @@ type Backup struct {
 	config   *config.Config
 	profiles ProfileStore
 	runner   ScheduleState
+
+	// holding counts the backups and restores of this process that hold the backup lock; within counts the profile holds those
+	// restores run themselves, which must not refuse their own work.
+	holding, within atomic.Int32
 
 	mu sync.Mutex
 	// seen tracks the timestamp of the last restore marker processed by this process.
@@ -285,7 +297,7 @@ func (b *Backup) exclusive(ctx context.Context, wait time.Duration, work func() 
 	if err := os.MkdirAll(b.own(), 0o700); err != nil {
 		return err
 	}
-	release, err := fsx.Lock(ctx, filepath.Join(b.own(), ".backup.lock"), wait)
+	release, err := fsx.Lock(ctx, b.lockPath(), wait)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return ErrBusy
 	}
@@ -293,8 +305,60 @@ func (b *Backup) exclusive(ctx context.Context, wait time.Duration, work func() 
 		return err
 	}
 	defer release()
+	b.holding.Add(1)
+	defer b.holding.Add(-1)
 	return work()
 }
+
+// lockPath returns the cross-process backup lock file.
+func (b *Backup) lockPath() string {
+	return filepath.Join(b.own(), ".backup.lock")
+}
+
+// hold runs work under the profile hold for names. The hold's own checks run marked as this process's own, so the backup lock this
+// process holds does not refuse them; work itself runs unmarked, so anything else asking meanwhile hears that a restore runs.
+func (b *Backup) hold(names []string, window string, others bool, work func() error) (int, error) {
+	b.within.Add(1)
+	marked := true
+	defer func() {
+		if marked {
+			b.within.Add(-1)
+		}
+	}()
+	return b.profiles.Hold(names, window, others, func() error {
+		marked = false
+		b.within.Add(-1)
+		return work()
+	})
+}
+
+// busy returns why profiles must not be deleted or wiped right now: a backup or restore of this or another process holds the backup
+// lock and is copying them. It returns empty when no backup runs.
+func (b *Backup) busy() string {
+	const running = "A backup is running. Try again once it finishes."
+	if b.holding.Load() > 0 {
+		if b.within.Load() > 0 {
+			return ""
+		}
+		return running
+	}
+	if locked, err := fsx.Locked(b.lockPath()); err == nil && locked {
+		return running
+	}
+	return ""
+}
+
+// Profiles reports a running backup to profile operations, so neither a delete nor a data wipe removes a profile while a backup copies
+// it.
+type Profiles struct {
+	Backup *Backup
+}
+
+// Delete keeps backups when a profile is deleted: they are the way back to it.
+func (Profiles) Delete(string) error { return nil }
+
+// Holds returns why profile cannot be removed while a backup runs, or empty.
+func (p Profiles) Holds(string) string { return p.Backup.busy() }
 
 // Temporary staging filename patterns stamped with the owning process PID.
 var (

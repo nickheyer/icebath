@@ -30,11 +30,12 @@ type Registrant interface {
 	Engines(cfg *config.Config) []Engine
 }
 
-// Services registers static voices, recognizers, and wake engines independent of profile config.
+// Services registers static voices, recognizers, wake engines, and live voice services independent of profile config.
 type Services struct {
 	Speakers    []Voice
 	Recognizing []Recognizer
 	Waking      []Engine
+	Talking     []Talker
 }
 
 func (s Services) Voices(*config.Config) []Voice           { return s.Speakers }
@@ -173,8 +174,8 @@ func (r *Registry) CredentialEnv(cfg *config.Config) []string {
 	for _, recognizer := range r.Recognizers(cfg) {
 		add(recognizer.Setup.Keys...)
 	}
-	if slices.ContainsFunc(r.Engines(cfg), func(engine Engine) bool { return engine.Key }) {
-		add(speechconfig.AccessKeyEnv)
+	for _, engine := range r.Engines(cfg) {
+		add(engine.KeyEnv)
 	}
 	return names
 }
@@ -253,6 +254,7 @@ func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *pr
 		hooks: hk, guard: tl}
 	s.Registry.host = s
 	speechconfig.Register(cfg, s.voiceOptions, s.streamerOptions, s.recognizerOptions, s.engineOptions, s.chatApps)
+	speechconfig.RegisterLive(cfg, s.talkerOptions)
 	// Reject invalid user-configured program writes via config guards.
 	for _, programs := range []Programs{s.SpeechPrograms(), s.RecognitionPrograms()} {
 		cfg.Guard(programs.Table, programs.Guard())
@@ -309,7 +311,7 @@ func (s *Speech) recognizerOptions(values *config.Config) []config.Option {
 
 // engineOptions returns config options for wake engines and their aliases.
 func (s *Speech) engineOptions(values *config.Config) []config.Option {
-	options := []config.Option{{Value: speechconfig.AutoWake, Title: "Automatic", About: "Sherpa, or openWakeWord when a model file is set"}}
+	options := []config.Option{{Value: speechconfig.AutoWake, Title: "Automatic", About: "An open-phrase engine, or the best one when a model file is set"}}
 	for _, engine := range s.Engines(values) {
 		options = append(options, config.Option{Value: engine.Name, Title: engine.Title, About: engine.About})
 		for _, alias := range engine.Aliases {

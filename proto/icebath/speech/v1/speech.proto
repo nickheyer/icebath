@@ -12,12 +12,33 @@ service SpeechService {
   rpc Speak(SpeakRequest) returns (stream Audio);
   // Transcribes an audio recording, filtering known silence hallucinations.
   rpc Transcribe(TranscribeRequest) returns (Transcript);
-  // Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript.
+  // Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript. A session that
+  // receives no Feed for a minute before its audio ends closes with a final transcript explaining why.
   rpc Listen(ListenRequest) returns (stream Heard);
   // Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
   rpc Feed(FeedRequest) returns (FeedReply);
-  // Acquires or releases a pre-warming TTS lease for upcoming spoken replies.
+  // Acquires or releases a warm-up lease on the voice (pre-loads it for spoken replies) or the recognizer (pre-loads a local model while
+  // the user speaks), reporting the warm-up outcome.
   rpc Lease(LeaseRequest) returns (LeaseReply);
+  // Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end; the caller holds
+  // the listener until it disarms, the listener fails, or the stream closes.
+  rpc Arm(ArmRequest) returns (stream Armed);
+  // Stops the caller's wake-word listener; persist also turns the wake word off in settings.
+  rpc Disarm(DisarmRequest) returns (WakeReply);
+  // Releases the microphone held by the caller's wake-word listener, keeping the engine loaded.
+  rpc PauseWake(WakeHolder) returns (WakeReply);
+  // Reopens the microphone for the caller's paused wake-word listener, retrying while the device is busy.
+  rpc ResumeWake(WakeHolder) returns (WakeReply);
+  // Pushes client-captured 16 kHz PCM into the caller's wake-word listener armed for client capture.
+  rpc FeedWake(FeedWakeRequest) returns (WakeReply);
+  // Reports wake-word readiness and the server host listener's state.
+  rpc WakeStatus(WakeStatusRequest) returns (WakeStatusReply);
+  // Resolves the speech-to-text and text-to-speech routes a client may call directly with the profile's own credentials.
+  rpc Direct(DirectRequest) returns (DirectReply);
+  // Reports the voice chat mode and whether a live voice session can open.
+  rpc Talk(TalkRequest) returns (TalkReply);
+  // Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server.
+  rpc Converse(ConverseRequest) returns (ConverseReply);
   // Lists available TTS voices and STT recognizers, including custom user programs.
   rpc Services(ServicesRequest) returns (ServicesReply);
   // Adds a custom TTS or STT program, validating name uniqueness and command executability.
@@ -112,6 +133,11 @@ message Mode {
   bool thinking_sound = 15;
   // Displays transcripts in the session before submission.
   bool echo_transcripts = 16;
+  // Voice chat mode: "chained" or "live".
+  string chat_mode = 17;
+  // True when this client may call online speech services directly with the profile's API keys: voice.client_direct covers it ("local"
+  // covers apps on the computer running icebath, "all" covers every app). Direct then returns the routes.
+  bool client_direct = 18;
 }
 
 // Speech-to-text status for the profile.
@@ -172,10 +198,14 @@ message Wake {
   bool routing = 9;
   // All wake_word configuration entries by key, including engine-specific settings.
   map<string, string> settings = 10;
-  // PORCUPINE_ACCESS_KEY from the profile environment.
-  string access_key = 11;
+  reserved 11;
+  reserved "access_key";
   // Wake phrases for all wake-enabled profiles when routing is enabled.
   repeated Phrase profiles = 12;
+  // Configured audio source for a server-hosted listener: "auto", "local", or "client".
+  string capture = 13;
+  // Access key environment variables of registered wake engines that the profile has set. The keys themselves never leave the server.
+  repeated string keys = 14;
 }
 
 message Phrase {
@@ -289,9 +319,262 @@ message LeaseRequest {
   string lease = 2;
   // Acquires the lease if true, releases it if false.
   bool active = 3;
+  // Service the lease warms: KIND_RECOGNIZER pre-loads the speech-to-text engine while the user speaks (release never unloads it,
+  // other clients share it); KIND_VOICE or unspecified pre-loads the voice for spoken replies.
+  Kind kind = 4;
 }
 
-message LeaseReply {}
+message LeaseReply {
+  string lease = 1;
+  bool active = 2;
+  // Service the lease warmed, if any.
+  string provider = 3;
+  // True when the service can run without a cold start.
+  bool warmed = 4;
+  // Warm-up outcome: "loaded", "cached", "warmed" (a program's warm command ran), "noop", or "error".
+  string action = 5;
+  // Warm-up failure with credentials removed; a failed warm-up never fails the RPC.
+  string error = 6;
+  // Warm-up duration in milliseconds.
+  int64 elapsed_ms = 7;
+  // Number of voice leases held after the change.
+  int32 holders = 8;
+}
+
+message ArmRequest {
+  string profile = 1;
+  // Client part asking to host the listener: "cli", "tui", or "gui"; empty counts as "auto".
+  string surface = 2;
+  // Turns the wake word on in settings when it is off (an explicit gesture); automatic re-arming leaves this false.
+  bool persist = 3;
+  // Prefers streaming the client's own microphone through FeedWake when the server host has no usable microphone.
+  bool client_capture = 4;
+  // Session the detections are reported for, if any.
+  string session = 5;
+  // Holder ID from this client's earlier Arm stream; the new stream takes over that listener.
+  string holder = 6;
+}
+
+// Event on an Arm stream: the start outcome first, then each detection, then why the listener ended.
+message Armed {
+  oneof event {
+    Arming started = 1;
+    Woken detected = 2;
+    Unarmed stopped = 3;
+  }
+}
+
+// Outcome of arming the wake-word listener.
+message Arming {
+  bool started = 1;
+  // Why the listener did not start: "unavailable", "disabled", "disabled_for_surface", or "owned".
+  string reason = 2;
+  // What to fix when the listener is unavailable.
+  string hint = 3;
+  // Holder ID for PauseWake, ResumeWake, FeedWake, Disarm, and WakeStatus; empty when not started.
+  string holder = 4;
+  string phrase = 5;
+  // Wake-word engine title.
+  string provider = 6;
+  // Client part that holds the listener.
+  string owner_surface = 7;
+  // True when Arm turned the wake word on in settings.
+  bool enabled_persisted = 8;
+  // Audio source: "local" (the server host microphone) or "client" (PCM sent through FeedWake).
+  string capture = 9;
+  // PCM sample rate and samples per engine frame expected from FeedWake.
+  int32 sample_rate = 10;
+  int32 frame_length = 11;
+}
+
+// Wake phrase heard by the listener, which pauses until ResumeWake.
+message Woken {
+  string phrase = 1;
+  // Profile whose wake phrase was heard when profile routing is on, if any.
+  string profile = 2;
+  // True when the wake word should start a new session.
+  bool new_session = 3;
+  // Session given to Arm, if any.
+  string session = 4;
+}
+
+// End of the wake-word listener.
+message Unarmed {
+  // "stopped" (Disarm), "failed" (the microphone could not recover), or "replaced" (a newer Arm stream took over).
+  string reason = 1;
+}
+
+message WakeHolder {
+  string holder = 1;
+}
+
+message DisarmRequest {
+  string holder = 1;
+  string profile = 2;
+  // Also turns the wake word off in settings.
+  bool persist = 3;
+}
+
+message WakeReply {
+  // True when the holder holds the listener and the action ran.
+  bool ok = 1;
+  // "not_owner" when the holder does not hold the listener, or "empty" for a feed without audio.
+  string reason = 2;
+  // True when Disarm turned the wake word off in settings.
+  bool disabled_persisted = 3;
+}
+
+message FeedWakeRequest {
+  string holder = 1;
+  // 16-bit little-endian mono PCM at 16 kHz, at most 2 seconds per request.
+  bytes pcm = 2;
+  // Sample rate of pcm; 0 means 16000, any other rate is refused.
+  int32 sample_rate = 3;
+}
+
+message WakeStatusRequest {
+  string profile = 1;
+  // Client part asking, used to resolve the audio source.
+  string surface = 2;
+  // Holder ID of the caller, if it armed a listener.
+  string holder = 3;
+  bool client_capture = 4;
+}
+
+message WakeStatusReply {
+  // True when the caller holds the listener and it is reading audio.
+  bool listening = 1;
+  bool owned_by_caller = 2;
+  // Client part holding the listener, or empty when none does.
+  string owner_surface = 3;
+  string phrase = 4;
+  string provider = 5;
+  // Configured wake_word.surface.
+  string configured_surface = 6;
+  InputDevice input_device = 7;
+  // True when the wake word can run.
+  bool available = 8;
+  string hint = 9;
+  // Configured wake_word.enabled; clients re-arm after a voice turn from it.
+  bool enabled = 10;
+  // True when the listener reads only silence from an open microphone.
+  bool audio_silent = 11;
+  // Effective audio source: "local" or "client".
+  string capture = 12;
+  // True when the server host has a microphone.
+  bool local_input_available = 13;
+  int32 sample_rate = 14;
+  int32 frame_length = 15;
+}
+
+// Microphone resolved for the wake-word listener.
+message InputDevice {
+  // Configured selector: an index, a name, "client" for client capture, or empty for the system default.
+  string selector = 1;
+  string name = 2;
+  // Audio backend, such as ALSA.
+  string host = 3;
+  int32 channels = 4;
+  double rate = 5;
+  // Why the device could not be resolved, if it could not.
+  string error = 6;
+}
+
+message DirectRequest {
+  string profile = 1;
+  // Caller can only relay audio (for example a web page), so no credential is resolved. Whether the caller runs on the computer running
+  // icebath is decided by the server from its connection.
+  bool relay = 2;
+}
+
+message DirectReply {
+  Route recognition = 1;
+  Route speaking = 2;
+}
+
+// How a client reaches one speech direction: directly with the profile's own credentials, or relayed through this server.
+message Route {
+  // True when the client may call the service directly; false relays through Transcribe, Listen, and Speak.
+  bool direct = 1;
+  // Why the direction relays, if it does.
+  string reason = 2;
+  // Wire shape the client speaks to the service, named by the speech plugin.
+  string wire = 3;
+  string provider = 4;
+  string base_url = 5;
+  // The profile's own API key for the service, sent only when voice.client_direct covers this client. The client keeps it in memory
+  // only and never writes it to disk or logs.
+  string api_key = 6;
+  string model = 7;
+  // Speech to text: spoken language code, or empty to detect it.
+  string language = 8;
+  // Speech to text: request deadline in seconds.
+  double timeout = 9;
+  // Text to speech: voice, or empty for the service default.
+  string voice = 10;
+  // Text to speech: speed multiplier, or 0 for the service default.
+  double speed = 11;
+  // Extra fields sent in each request: JSON body fields for text to speech, form fields for speech to text.
+  map<string, string> extra = 12;
+  // Text to speech: minimum characters per streamed sentence chunk.
+  int32 min_len = 13;
+  // Speech to text: silence hallucination filter applied to transcripts, so direct and relayed results agree.
+  Filter filter = 14;
+  // Speech to text: live dictation through Listen is available.
+  bool streaming = 15;
+}
+
+// Known silence hallucinations removed from transcripts.
+message Filter {
+  // Lowercase phrases matched after trailing periods and exclamation marks are removed.
+  repeated string phrases = 1;
+  // Case-insensitive regular expression matching repetitive filler.
+  string repeat = 2;
+}
+
+message TalkRequest {
+  string profile = 1;
+}
+
+message TalkReply {
+  // Voice chat mode: "chained" (record, transcribe, reply, speak) or "live" (a live voice model fronts the agent).
+  string mode = 1;
+  // True when a live voice session can open.
+  bool available = 2;
+  // Why a live voice session cannot open, if it cannot.
+  string reason = 3;
+  // Live voice service ID and title.
+  string service = 4;
+  string title = 5;
+  // Configured model and voice; empty when the service picks.
+  string model = 6;
+  string voice = 7;
+  Hindrance hindrance = 8;
+}
+
+message ConverseRequest {
+  string profile = 1;
+  // Client WebRTC SDP offer, byte-exact.
+  string sdp = 2;
+  // Earlier text turns that seed the live voice model, oldest first.
+  repeated Said history = 3;
+}
+
+// Text turn of an earlier exchange.
+message Said {
+  // "user" or "assistant".
+  string role = 1;
+  string text = 2;
+}
+
+message ConverseReply {
+  // Live session ID at the service.
+  string session = 1;
+  // Service WebRTC SDP answer.
+  string sdp = 2;
+  string service = 3;
+  string model = 4;
+}
 
 message ServicesRequest {
   string profile = 1;
@@ -332,6 +615,8 @@ message Service {
   repeated icebath.config.v1.Setting fields = 13;
   // Dedicated configuration section key, if any.
   string section = 14;
+  // Further setting keys shown on the service's own page besides its section, such as a shared setting the service reads.
+  repeated string settings = 15;
 }
 
 // Speech service category.

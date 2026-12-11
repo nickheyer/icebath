@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS system_prompts (
 	// runtime_generation tracks started turns so stale turn writes are rejected.
 	// fork_after_row_id marks the highest source message ID copied into a branch (0 if none).
 	// handoff_claimer identifies the process claiming a chat handoff; tools_hash references system_prompts.
+	// abandoned_by keeps the key of an owner process that stopped while it held the open session, without releasing it (a crash or a
+	// kill), from the moment another process clears that owner until the session ends; Abandoned lists such sessions.
 	`
 CREATE TABLE IF NOT EXISTS sessions (
 	id TEXT PRIMARY KEY,
@@ -33,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	surface TEXT NOT NULL DEFAULT '',
 	owner TEXT NOT NULL DEFAULT '',
 	owner_since REAL,
+	abandoned_by TEXT NOT NULL DEFAULT '',
 	runtime_revision INTEGER NOT NULL DEFAULT 0,
 	runtime_generation INTEGER NOT NULL DEFAULT 0,
 	created_by TEXT NOT NULL DEFAULT '',
@@ -229,6 +232,9 @@ CREATE INDEX IF NOT EXISTS idx_sessions_tool_names ON sessions(tool_names);
 ` +
 	// idx_sessions_owner indexes active process ownership.
 	`CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner) WHERE owner <> '';
+` +
+	// idx_sessions_abandoned indexes the open sessions an owner that stopped without releasing them left.
+	`CREATE INDEX IF NOT EXISTS idx_sessions_abandoned ON sessions(abandoned_by) WHERE abandoned_by <> '';
 ` +
 	`CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_session_active ON messages(session_id, active, id);

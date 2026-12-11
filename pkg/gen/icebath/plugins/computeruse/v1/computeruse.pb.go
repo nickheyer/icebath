@@ -82,6 +82,207 @@ func (Tone) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{0}
 }
 
+type DriversRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DriversRequest) Reset() {
+	*x = DriversRequest{}
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DriversRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DriversRequest) ProtoMessage() {}
+
+func (x *DriversRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DriversRequest.ProtoReflect.Descriptor instead.
+func (*DriversRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *DriversRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type DriversResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Drivers []*DriverInfo          `protobuf:"bytes,1,rep,name=drivers,proto3" json:"drivers,omitempty"`
+	// Configured driver name, and why it cannot be used when it is not installed or failed to load.
+	Selected      string `protobuf:"bytes,2,opt,name=selected,proto3" json:"selected,omitempty"`
+	Problem       string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DriversResponse) Reset() {
+	*x = DriversResponse{}
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DriversResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DriversResponse) ProtoMessage() {}
+
+func (x *DriversResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DriversResponse.ProtoReflect.Descriptor instead.
+func (*DriversResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DriversResponse) GetDrivers() []*DriverInfo {
+	if x != nil {
+		return x.Drivers
+	}
+	return nil
+}
+
+func (x *DriversResponse) GetSelected() string {
+	if x != nil {
+		return x.Selected
+	}
+	return ""
+}
+
+func (x *DriversResponse) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+type DriverInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
+	// True if the driver can run on this computer right now.
+	Available bool `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`
+	// True for the driver built into icebath, false for one provided by an extension.
+	Builtin bool `protobuf:"varint,5,opt,name=builtin,proto3" json:"builtin,omitempty"`
+	// Name of the extension providing the driver, empty for the built-in driver.
+	Extension string `protobuf:"bytes,6,opt,name=extension,proto3" json:"extension,omitempty"`
+	// True if the driver ships its own health checks.
+	Doctor        bool `protobuf:"varint,7,opt,name=doctor,proto3" json:"doctor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DriverInfo) Reset() {
+	*x = DriverInfo{}
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DriverInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DriverInfo) ProtoMessage() {}
+
+func (x *DriverInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DriverInfo.ProtoReflect.Descriptor instead.
+func (*DriverInfo) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DriverInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DriverInfo) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *DriverInfo) GetAbout() string {
+	if x != nil {
+		return x.About
+	}
+	return ""
+}
+
+func (x *DriverInfo) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
+}
+
+func (x *DriverInfo) GetBuiltin() bool {
+	if x != nil {
+		return x.Builtin
+	}
+	return false
+}
+
+func (x *DriverInfo) GetExtension() string {
+	if x != nil {
+		return x.Extension
+	}
+	return ""
+}
+
+func (x *DriverInfo) GetDoctor() bool {
+	if x != nil {
+		return x.Doctor
+	}
+	return false
+}
+
 type StatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -91,7 +292,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[0]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -103,7 +304,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[0]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -116,7 +317,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{0}
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StatusRequest) GetProfile() string {
@@ -140,7 +341,7 @@ type DoctorRequest struct {
 
 func (x *DoctorRequest) Reset() {
 	*x = DoctorRequest{}
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[1]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -152,7 +353,7 @@ func (x *DoctorRequest) String() string {
 func (*DoctorRequest) ProtoMessage() {}
 
 func (x *DoctorRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[1]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -165,7 +366,7 @@ func (x *DoctorRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoctorRequest.ProtoReflect.Descriptor instead.
 func (*DoctorRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{1}
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DoctorRequest) GetProfile() string {
@@ -207,7 +408,7 @@ type PermissionsRequest struct {
 
 func (x *PermissionsRequest) Reset() {
 	*x = PermissionsRequest{}
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[2]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -219,7 +420,7 @@ func (x *PermissionsRequest) String() string {
 func (*PermissionsRequest) ProtoMessage() {}
 
 func (x *PermissionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[2]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -232,7 +433,7 @@ func (x *PermissionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PermissionsRequest.ProtoReflect.Descriptor instead.
 func (*PermissionsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{2}
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PermissionsRequest) GetProfile() string {
@@ -258,7 +459,7 @@ type GrantRequest struct {
 
 func (x *GrantRequest) Reset() {
 	*x = GrantRequest{}
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[3]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -270,7 +471,7 @@ func (x *GrantRequest) String() string {
 func (*GrantRequest) ProtoMessage() {}
 
 func (x *GrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[3]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -283,7 +484,7 @@ func (x *GrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantRequest.ProtoReflect.Descriptor instead.
 func (*GrantRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{3}
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GrantRequest) GetProfile() string {
@@ -303,7 +504,7 @@ type Line struct {
 
 func (x *Line) Reset() {
 	*x = Line{}
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[4]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -315,7 +516,7 @@ func (x *Line) String() string {
 func (*Line) ProtoMessage() {}
 
 func (x *Line) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[4]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -328,7 +529,7 @@ func (x *Line) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Line.ProtoReflect.Descriptor instead.
 func (*Line) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{4}
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Line) GetText() string {
@@ -361,7 +562,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[5]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -373,7 +574,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[5]
+	mi := &file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -386,7 +587,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{5}
+	return file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Event) GetKind() isEvent_Kind {
@@ -466,7 +667,22 @@ var File_icebath_plugins_computeruse_v1_computeruse_proto protoreflect.FileDescr
 
 const file_icebath_plugins_computeruse_v1_computeruse_proto_rawDesc = "" +
 	"\n" +
-	"0icebath/plugins/computeruse/v1/computeruse.proto\x12\x1eicebath.plugins.computeruse.v1\")\n" +
+	"0icebath/plugins/computeruse/v1/computeruse.proto\x12\x1eicebath.plugins.computeruse.v1\"*\n" +
+	"\x0eDriversRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x8d\x01\n" +
+	"\x0fDriversResponse\x12D\n" +
+	"\adrivers\x18\x01 \x03(\v2*.icebath.plugins.computeruse.v1.DriverInfoR\adrivers\x12\x1a\n" +
+	"\bselected\x18\x02 \x01(\tR\bselected\x12\x18\n" +
+	"\aproblem\x18\x03 \x01(\tR\aproblem\"\xba\x01\n" +
+	"\n" +
+	"DriverInfo\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05about\x18\x03 \x01(\tR\x05about\x12\x1c\n" +
+	"\tavailable\x18\x04 \x01(\bR\tavailable\x12\x18\n" +
+	"\abuiltin\x18\x05 \x01(\bR\abuiltin\x12\x1c\n" +
+	"\textension\x18\x06 \x01(\tR\textension\x12\x16\n" +
+	"\x06doctor\x18\a \x01(\bR\x06doctor\")\n" +
 	"\rStatusRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"q\n" +
 	"\rDoctorRequest\x12\x18\n" +
@@ -494,12 +710,13 @@ const file_icebath_plugins_computeruse_v1_computeruse_proto_rawDesc = "" +
 	"\tTONE_GOOD\x10\x02\x12\r\n" +
 	"\tTONE_WARN\x10\x03\x12\f\n" +
 	"\bTONE_BAD\x10\x04\x12\f\n" +
-	"\bTONE_DIM\x10\x052\xa4\x03\n" +
+	"\bTONE_DIM\x10\x052\x90\x04\n" +
 	"\x12ComputerUseService\x12`\n" +
 	"\x06Status\x12-.icebath.plugins.computeruse.v1.StatusRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12`\n" +
 	"\x06Doctor\x12-.icebath.plugins.computeruse.v1.DoctorRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12j\n" +
 	"\vPermissions\x122.icebath.plugins.computeruse.v1.PermissionsRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12^\n" +
-	"\x05Grant\x12,.icebath.plugins.computeruse.v1.GrantRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01B\xa7\x02\n" +
+	"\x05Grant\x12,.icebath.plugins.computeruse.v1.GrantRequest\x1a%.icebath.plugins.computeruse.v1.Event0\x01\x12j\n" +
+	"\aDrivers\x12..icebath.plugins.computeruse.v1.DriversRequest\x1a/.icebath.plugins.computeruse.v1.DriversResponseB\xa7\x02\n" +
 	"\"com.icebath.plugins.computeruse.v1B\x10ComputeruseProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
 
 var (
@@ -515,32 +732,38 @@ func file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescGZIP() []byte 
 }
 
 var file_icebath_plugins_computeruse_v1_computeruse_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_icebath_plugins_computeruse_v1_computeruse_proto_goTypes = []any{
 	(Tone)(0),                  // 0: icebath.plugins.computeruse.v1.Tone
-	(*StatusRequest)(nil),      // 1: icebath.plugins.computeruse.v1.StatusRequest
-	(*DoctorRequest)(nil),      // 2: icebath.plugins.computeruse.v1.DoctorRequest
-	(*PermissionsRequest)(nil), // 3: icebath.plugins.computeruse.v1.PermissionsRequest
-	(*GrantRequest)(nil),       // 4: icebath.plugins.computeruse.v1.GrantRequest
-	(*Line)(nil),               // 5: icebath.plugins.computeruse.v1.Line
-	(*Event)(nil),              // 6: icebath.plugins.computeruse.v1.Event
+	(*DriversRequest)(nil),     // 1: icebath.plugins.computeruse.v1.DriversRequest
+	(*DriversResponse)(nil),    // 2: icebath.plugins.computeruse.v1.DriversResponse
+	(*DriverInfo)(nil),         // 3: icebath.plugins.computeruse.v1.DriverInfo
+	(*StatusRequest)(nil),      // 4: icebath.plugins.computeruse.v1.StatusRequest
+	(*DoctorRequest)(nil),      // 5: icebath.plugins.computeruse.v1.DoctorRequest
+	(*PermissionsRequest)(nil), // 6: icebath.plugins.computeruse.v1.PermissionsRequest
+	(*GrantRequest)(nil),       // 7: icebath.plugins.computeruse.v1.GrantRequest
+	(*Line)(nil),               // 8: icebath.plugins.computeruse.v1.Line
+	(*Event)(nil),              // 9: icebath.plugins.computeruse.v1.Event
 }
 var file_icebath_plugins_computeruse_v1_computeruse_proto_depIdxs = []int32{
-	0, // 0: icebath.plugins.computeruse.v1.Line.tone:type_name -> icebath.plugins.computeruse.v1.Tone
-	5, // 1: icebath.plugins.computeruse.v1.Event.line:type_name -> icebath.plugins.computeruse.v1.Line
-	1, // 2: icebath.plugins.computeruse.v1.ComputerUseService.Status:input_type -> icebath.plugins.computeruse.v1.StatusRequest
-	2, // 3: icebath.plugins.computeruse.v1.ComputerUseService.Doctor:input_type -> icebath.plugins.computeruse.v1.DoctorRequest
-	3, // 4: icebath.plugins.computeruse.v1.ComputerUseService.Permissions:input_type -> icebath.plugins.computeruse.v1.PermissionsRequest
-	4, // 5: icebath.plugins.computeruse.v1.ComputerUseService.Grant:input_type -> icebath.plugins.computeruse.v1.GrantRequest
-	6, // 6: icebath.plugins.computeruse.v1.ComputerUseService.Status:output_type -> icebath.plugins.computeruse.v1.Event
-	6, // 7: icebath.plugins.computeruse.v1.ComputerUseService.Doctor:output_type -> icebath.plugins.computeruse.v1.Event
-	6, // 8: icebath.plugins.computeruse.v1.ComputerUseService.Permissions:output_type -> icebath.plugins.computeruse.v1.Event
-	6, // 9: icebath.plugins.computeruse.v1.ComputerUseService.Grant:output_type -> icebath.plugins.computeruse.v1.Event
-	6, // [6:10] is the sub-list for method output_type
-	2, // [2:6] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	3, // 0: icebath.plugins.computeruse.v1.DriversResponse.drivers:type_name -> icebath.plugins.computeruse.v1.DriverInfo
+	0, // 1: icebath.plugins.computeruse.v1.Line.tone:type_name -> icebath.plugins.computeruse.v1.Tone
+	8, // 2: icebath.plugins.computeruse.v1.Event.line:type_name -> icebath.plugins.computeruse.v1.Line
+	4, // 3: icebath.plugins.computeruse.v1.ComputerUseService.Status:input_type -> icebath.plugins.computeruse.v1.StatusRequest
+	5, // 4: icebath.plugins.computeruse.v1.ComputerUseService.Doctor:input_type -> icebath.plugins.computeruse.v1.DoctorRequest
+	6, // 5: icebath.plugins.computeruse.v1.ComputerUseService.Permissions:input_type -> icebath.plugins.computeruse.v1.PermissionsRequest
+	7, // 6: icebath.plugins.computeruse.v1.ComputerUseService.Grant:input_type -> icebath.plugins.computeruse.v1.GrantRequest
+	1, // 7: icebath.plugins.computeruse.v1.ComputerUseService.Drivers:input_type -> icebath.plugins.computeruse.v1.DriversRequest
+	9, // 8: icebath.plugins.computeruse.v1.ComputerUseService.Status:output_type -> icebath.plugins.computeruse.v1.Event
+	9, // 9: icebath.plugins.computeruse.v1.ComputerUseService.Doctor:output_type -> icebath.plugins.computeruse.v1.Event
+	9, // 10: icebath.plugins.computeruse.v1.ComputerUseService.Permissions:output_type -> icebath.plugins.computeruse.v1.Event
+	9, // 11: icebath.plugins.computeruse.v1.ComputerUseService.Grant:output_type -> icebath.plugins.computeruse.v1.Event
+	2, // 12: icebath.plugins.computeruse.v1.ComputerUseService.Drivers:output_type -> icebath.plugins.computeruse.v1.DriversResponse
+	8, // [8:13] is the sub-list for method output_type
+	3, // [3:8] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_computeruse_v1_computeruse_proto_init() }
@@ -548,7 +771,7 @@ func file_icebath_plugins_computeruse_v1_computeruse_proto_init() {
 	if File_icebath_plugins_computeruse_v1_computeruse_proto != nil {
 		return
 	}
-	file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[5].OneofWrappers = []any{
+	file_icebath_plugins_computeruse_v1_computeruse_proto_msgTypes[8].OneofWrappers = []any{
 		(*Event_Out)(nil),
 		(*Event_Err)(nil),
 		(*Event_ExitCode)(nil),
@@ -560,7 +783,7 @@ func file_icebath_plugins_computeruse_v1_computeruse_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_computeruse_v1_computeruse_proto_rawDesc), len(file_icebath_plugins_computeruse_v1_computeruse_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -2,15 +2,24 @@ package install
 
 import (
 	"os"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
 
-// supervisor detects the Windows service hosting this process by matching PID against active services.
+// supervisor detects the Windows service hosting this process by matching PID against active services, else the scheduled task
+// whose launcher named itself in TaskVariable.
 func supervisor() Supervisor {
 	if is, err := svc.IsWindowsService(); err != nil || !is {
+		if name := strings.TrimSpace(os.Getenv(TaskVariable)); name != "" {
+			found := Supervisor{Kind: Task, Name: name}
+			if os.Getenv(LaunchVariable) == launchStartup {
+				found.Scope = StartupScope
+			}
+			return found
+		}
 		return Supervisor{}
 	}
 	found := Supervisor{Kind: Service}

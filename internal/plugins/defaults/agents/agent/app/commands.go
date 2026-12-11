@@ -28,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 type command struct {
@@ -57,7 +58,7 @@ func locals() []command {
 		{name: "save", usage: saveUsageLine, help: "Save this session to a file", run: (*chat).saveTo},
 		{name: "rewind", usage: rewindUsage, help: "Go back to an earlier message to change it", run: (*chat).rewind},
 		{name: "model", usage: agentslash.ModelUsage, help: "Choose this session's model", run: (*chat).model},
-		{name: "reasoning", usage: "[level|reset|show|hide|full] [--model]", help: "Set reasoning effort or display",
+		{name: "reasoning", usage: "[level|reset|show|hide|full|clamp] [--model|--global]", help: "Set reasoning effort or display",
 			run: (*chat).reasoning},
 		{name: "busy", usage: agentslash.BusyUsage, help: "Choose what Enter does during a reply",
 			run: jobOf(agentScreen, jobBusy)},
@@ -69,7 +70,8 @@ func locals() []command {
 			help: "Queue a message or edit the queue", run: (*chat).queue},
 		{name: "moa", usage: agentslash.MoaUsage, help: "Send a message through a mixture of agents", run: (*chat).moa},
 		{name: "history", help: "Show this session's messages", run: (*chat).history},
-		{name: "prompt", usage: "[text]", help: "Write your next message in your editor, then send it", run: (*chat).compose},
+		{name: "prompt", aliases: []string{"compose"}, usage: "[text]", help: "Write your next message in your editor, then send it",
+			run: (*chat).compose},
 		{name: "copy", usage: copyUsage, help: "Copy selected text or a previous reply",
 			run: (*chat).copy},
 		{name: "paste", help: "Attach the image on the clipboard to the message", run: (*chat).paste},
@@ -183,8 +185,16 @@ func (c *chat) say(command, text string) {
 // fresh opens a new window with a new session, leaving this window unchanged.
 func (c *chat) fresh(argument string) (tea.Cmd, bool) {
 	return c.begin("/new", argument, func(next *chat) tea.Cmd {
-		return c.kit.WM.OpenHere(next)
+		return tea.Batch(c.kit.WM.OpenHere(next), c.tip())
 	}), true
+}
+
+// tip shows one tip as a new session starts, when the tips setting is on and the server sent some.
+func (c *chat) tip() tea.Cmd {
+	if tip := c.kit.Tip(); tip != "" && c.desk.display.tips {
+		return c.kit.WM.Toast("Tip: "+tip, wm.Info, 10*time.Second)
+	}
+	return nil
 }
 
 // clear ends the current session and starts a fresh one in this window.
@@ -233,7 +243,7 @@ func (c *chat) clear(argument string) (tea.Cmd, bool) {
 				return nil
 			}
 		})
-		return tea.Batch(c.kit.WM.Replace(c, next), ended)
+		return tea.Batch(c.kit.WM.Replace(c, next), ended, c.tip())
 	}), true
 }
 
@@ -301,6 +311,11 @@ func (c *chat) resume(argument string) (tea.Cmd, bool) {
 				c.say(echo, "No session matches "+name+". /sessions lists them all.")
 				return nil
 			}
+			// A kanban worker's transcript is continued by the board alone, so it is refused before a window opens on it.
+			if found := response.GetSession(); found.GetSource() == sessions.SourceKanban {
+				c.say(echo, sessions.KanbanRefusal(found.GetId()).Error())
+				return nil
+			}
 			return c.desk.swap(c, response.GetSession(), "")
 		}
 	}), true
@@ -318,11 +333,13 @@ func (c *chat) reasoning(argument string) (tea.Cmd, bool) {
 	switch strings.ToLower(strings.TrimSpace(argument)) {
 	case "":
 		return jobOf(agentScreen, jobReasoning)(c, argument)
-	case "hide":
+	case "hide", "off":
 		thinking, shown = agentconfig.ThinkingHidden, "Hidden"
-	case "full":
+	case "full", "all":
 		thinking, shown = agentconfig.ThinkingOpen, "Expanded"
-	case "show":
+	case "clamp", "collapse", "short":
+		thinking, shown = agentconfig.ThinkingFolded, "Collapsed"
+	case "show", "on":
 		thinking, shown = agentconfig.ThinkingFolded, "Collapsed"
 		if c.thinking == agentconfig.ThinkingOpen {
 			thinking, shown = agentconfig.ThinkingOpen, "Expanded"

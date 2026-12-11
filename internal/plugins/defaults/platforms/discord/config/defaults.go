@@ -14,6 +14,12 @@ var Shape = access.Shape{Env: "DISCORD", Groups: true, Mentions: true, Bots: tru
 	ID: "a user ID or username (enable Developer Mode to use Copy User ID)"}
 
 func Register(cfg *config.Config) {
+	// What this chat app's bot tokens and incoming webhook addresses look like, so one is masked wherever it shows up. A token that
+	// starts with mfa. is held back in a streamed reply from its first character.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Title: "Discord bot token", Mask: maskTokens, Opens: []string{"mfa."}},
+		{Address: `(https?://(?:canary\.|ptb\.|www\.)?discord(?:app)?\.com\.?(?::\d+)?/api/(?:v\d+/)?webhooks/\d+/)([\p{L}\p{N}_-]{8,})`},
+	}})
 	settings := []config.Setting{
 		{Key: Token, Title: "Token", About: "Bot token from your application's Bot page.",
 			Help:    "Create an application at discord.com/developers, add a bot, enable Message Content Intent, and copy its token.",
@@ -29,6 +35,18 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: MaxAttachment, Title: "Attachment size", About: "Maximum attachment size to read.",
 			Default: 32 << 20, Counts: config.Bytes, Empty: true, Least: config.Num(1), Env: []string{"DISCORD_MAX_ATTACHMENT_BYTES"},
 			Advanced: true},
+		config.Setting{Key: BotsInline, Title: "Bots must type mention",
+			About:   "Answer another bot only when it types the bot's @mention.",
+			Help:    "A reply from another bot pings this one without a typed mention. Turn off only for trusted relays that rely on reply pings.",
+			Default: true, Env: []string{"DISCORD_BOTS_REQUIRE_INLINE_MENTION"}, Advanced: true},
+		config.Setting{Key: ApprovalAdmins, Title: "Admin-only approvals",
+			About:   "Let only Discord command admins press approval buttons.",
+			Help:    "Add admins under Command admins. With no admins listed, nobody can press approval buttons.",
+			Default: false, Env: []string{"DISCORD_REQUIRE_ADMIN_FOR_EXEC_APPROVAL"}, Advanced: true},
+		config.Setting{Key: ApprovalMentions, Title: "Mention on approvals",
+			About:   "Mention the allowed users when an approval prompt is posted.",
+			Help:    "Only allowed users listed by user ID are mentioned, since Discord cannot mention a username.",
+			Default: false, Env: []string{"DISCORD_APPROVAL_MENTIONS"}, Advanced: true},
 		config.Setting{Key: IgnoreNoMention, Title: "Ignore other mentions",
 			About:   "Ignore messages that mention other people but not the bot.",
 			Help:    "These messages are still read in threads the bot started and chats that do not require a mention.",

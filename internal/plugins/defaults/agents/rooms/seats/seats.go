@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/files"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -56,6 +57,8 @@ type guest struct {
 	// session and prompts track the backing runner session and pending approval prompts.
 	session string
 	prompts []runner.Approval
+	// tally collects the run's tool calls and the tool it is in now.
+	tally room.Tally
 }
 
 func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *terminal.Terminal, gate *approvals.Approvals) *Seats {
@@ -337,7 +340,7 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 	}
 	g := &guest{run: kept, settings: settings, session: session}
 	request := runner.Request{Profile: claims.Profile, Source: room.Source, Origin: kept.Origin, Title: title, Session: session,
-		Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Hidden: true,
+		Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Hidden: true, Settings: policy.Overrides(settings),
 		Watch: func(step runner.Step) {
 			s.watched(g, step)
 		}}
@@ -395,6 +398,7 @@ func (s *Seats) sessionOf(ctx context.Context, claims link.Claims, session, titl
 
 // watched persists session continuity and pending approval prompts reported by an active guest run.
 func (s *Seats) watched(g *guest, step runner.Step) {
+	g.tally.Note(step)
 	if !step.Prompted && step.Continued == "" {
 		return
 	}
@@ -446,7 +450,9 @@ func (s *Seats) ended(g *guest, reply runner.Reply, current string) {
 	s.mu.Lock()
 	delete(s.running, g.run.Run)
 	s.mu.Unlock()
-	s.conclude(context.Background(), g.run, g.settings, reply, cmp.Or(reply.Session, current, g.session))
+	run := g.run
+	run.Tools, run.Omitted = g.tally.Uses()
+	s.conclude(context.Background(), run, g.settings, reply, cmp.Or(reply.Session, current, g.session))
 }
 
 // conclude records the terminal status, error, output text, and shared files of a finished guest run, then deletes staged inputs.
@@ -493,9 +499,10 @@ func (s *Seats) Status(ctx context.Context, cfg *config.Config, token, id string
 		return run, err
 	}
 	s.mu.Lock()
-	_, followed := s.running[run.Run]
+	g, followed := s.running[run.Run]
 	s.mu.Unlock()
 	if followed {
+		run.Tool, run.Progressed = g.tally.Now()
 		return run, nil
 	}
 	for _, record := range s.host.Live(run.Profile) {

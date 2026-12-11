@@ -60,7 +60,7 @@ var called = regexp.MustCompile(`(^|\s)@(\S+)`)
 // settled marks Yuanbao application-level refusals as permanent via gateway.Refuse.
 func settled(err error) error {
 	if _, refused := errors.AsType[*refusal](err); refused {
-		return gateway.Refuse(err)
+		return gateway.RefuseReason(err)
 	}
 	return err
 }
@@ -470,3 +470,7 @@ func (b *bot) hush(chat gateway.Chat) {
 	delete(b.beating, chat.ID)
 	b.mu.Unlock()
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a chat with one person), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

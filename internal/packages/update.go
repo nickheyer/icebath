@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,8 +62,16 @@ func fetch(cfg *config.Config, rawURL string) ([]byte, error) {
 		}
 	}
 	headers := map[string]string{"User-Agent": "icebath-pm"}
-	if token := cmp.Or(cfg.Getenv("GH_TOKEN"), cfg.Getenv("GITHUB_TOKEN")); token != "" && strings.HasPrefix(rawURL, "https://api.github.com/") {
-		headers["Authorization"] = "Bearer " + token
+	// Credentials go only to the exact origin they belong to: GitHub's API, and Hugging Face for bucket and repository fetches.
+	switch origin(rawURL) {
+	case "https://api.github.com":
+		if token := cmp.Or(cfg.Getenv("GH_TOKEN"), cfg.Getenv("GITHUB_TOKEN")); token != "" {
+			headers["Authorization"] = "Bearer " + token
+		}
+	case "https://huggingface.co":
+		if token := cfg.Getenv("HF_TOKEN"); token != "" {
+			headers["Authorization"] = "Bearer " + token
+		}
 	}
 	body, err := retry(ctx, func() ([]byte, error) {
 		resp, err := open(ctx, cfg.Getenv, rawURL, headers, indexTimeout)
@@ -80,6 +90,52 @@ func fetch(cfg *config.Config, rawURL string) ([]byte, error) {
 		within.mu.Unlock()
 	}
 	return body, nil
+}
+
+// origin returns scheme://host[:port] of rawURL with the default port dropped, or "" when it does not parse.
+func origin(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if port := u.Port(); port != "" && !(u.Scheme == "https" && port == "443") && !(u.Scheme == "http" && port == "80") {
+		host += ":" + port
+	}
+	return strings.ToLower(u.Scheme) + "://" + host
+}
+
+// bucketBuild matches a top-level b<number>/ folder in a Hugging Face bucket tree.
+var bucketBuild = regexp.MustCompile(`^b([0-9]+)/`)
+
+// HuggingFaceBucketTags returns the build numbers a Hugging Face bucket's tree lists as top-level b<number>/ folders, newest first.
+// The bucket tree API ignores its offset, so it only ever lists the oldest thousand paths: the result supplements a release index or
+// the bucket's latest pointer and is never the authority on the newest build.
+func HuggingFaceBucketTags(cfg *config.Config, bucket string) ([]string, error) {
+	var tree []struct {
+		Path string `json:"path"`
+	}
+	if err := fetchJSON(cfg, "https://huggingface.co/api/buckets/"+bucket+"/tree?limit=1000&offset=0", &tree); err != nil {
+		return nil, err
+	}
+	seen := map[int]bool{}
+	var numbers []int
+	for _, entry := range tree {
+		m := bucketBuild.FindStringSubmatch(entry.Path)
+		if m == nil {
+			continue
+		}
+		if n, err := strconv.Atoi(m[1]); err == nil && !seen[n] {
+			seen[n] = true
+			numbers = append(numbers, n)
+		}
+	}
+	slices.SortFunc(numbers, func(a, b int) int { return b - a })
+	out := make([]string, len(numbers))
+	for i, n := range numbers {
+		out[i] = strconv.Itoa(n)
+	}
+	return out, nil
 }
 
 // fetchJSON downloads rawURL and unmarshals the JSON response into into.
@@ -142,7 +198,7 @@ func GitHubTags(cfg *config.Config, repo, strip string) ([]string, error) {
 // NpmLatest returns the "latest" dist-tag version for npm package name.
 func NpmLatest(cfg *config.Config, name string) (string, error) {
 	tags := map[string]string{}
-	if err := fetchJSON(cfg, npmRegistry(cfg.Getenv)+"-/package/"+name+"/dist-tags", &tags); err != nil {
+	if err := fetchJSON(cfg, npmRegistry(cfg.Getenv, cfg.Dir())+"-/package/"+name+"/dist-tags", &tags); err != nil {
 		return "", err
 	}
 	if tags["latest"] == "" {

@@ -42,6 +42,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if st.Going != "" {
 		rows = append(rows, status.Row{Label: "Update", Value: "In progress", Mark: status.Warn, Notes: []string{st.Going}})
 	}
+	// A restart of this server that waits for work in progress, and what it waits for.
+	if w, waiting := r.updater.Waiting(); waiting {
+		row := status.Row{Label: "Restart", Value: "Restarting now", Mark: status.Warn}
+		if w.For != "" {
+			row.Value = "Waiting since " + strs.Relative(w.Since)
+			row.Notes = []string{"Asked by " + w.By + ", it waits for the work in progress to finish. /restart now restarts at once.",
+				strs.Full(w.For)}
+		}
+		rows = append(rows, row)
+	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Icebath, Rows: rows}}
 	}

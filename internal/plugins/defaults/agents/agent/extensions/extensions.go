@@ -15,7 +15,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -42,11 +44,13 @@ type answers struct {
 
 // Register exposes agent tools, messaging, prompts, side questions, background forks, subagents, and delegation methods to extensions.
 func Register(registry *extensions.Registry, agent *server.Agent) {
-	registry.Register(answers{agent: agent, host: registry.Host()})
+	asked := answers{agent: agent, host: registry.Host()}
+	registry.Register(asked)
+	// Clients call the methods extensions register through the agent's service.
+	agent.Calling(asked)
 }
 
 func (answers) Runtimes() []extensions.Runtime { return nil }
-func (answers) Kinds() []extensions.Kind       { return nil }
 
 // Bind returns the tool execution environment for a session or the extension's data folder.
 func (a answers) Bind(ctx context.Context, asker extensions.Asker, session, cwd string) (*tools.Env, func(), error) {
@@ -516,4 +520,30 @@ func checked(asked []*protocolv1.UserQuestion) ([]tools.Question, error) {
 // from returns the display attribution string for an extension caller.
 func from(asker extensions.Asker) string {
 	return "the extension " + asker.Title()
+}
+
+// PostCard admits a card into a session the agent runs (extensions.Carder).
+func (a answers) PostCard(ctx context.Context, cfg *config.Config, card extensions.Card) (bool, error) {
+	return a.agent.PostCard(ctx, cfg, card)
+}
+
+// SessionEvent publishes an extension event to the watchers of a session the agent runs (extensions.Viewers).
+func (a answers) SessionEvent(ctx context.Context, cfg *config.Config, session, extension, name string, payload *structpb.Struct) (bool,
+	error) {
+	return a.agent.SessionEvent(ctx, cfg, session, extension, name, payload)
+}
+
+// NoteOpen queues an activation note for the open sessions of a profile (extensions.Noter).
+func (a answers) NoteOpen(ctx context.Context, cfg *config.Config, text string) int {
+	return a.agent.NoteOpen(ctx, cfg, text)
+}
+
+// PostMessage shows an extension message in a session with no chat link (extensions.Poster); from is the posting extension's name.
+func (a answers) PostMessage(ctx context.Context, cfg *config.Config, session, from, text string) (extensions.Post, bool, error) {
+	return a.agent.PostMessage(ctx, cfg, session, from, text)
+}
+
+// EditMessage replaces a message PostMessage showed (extensions.Poster); from is the posting extension's name.
+func (a answers) EditMessage(ctx context.Context, cfg *config.Config, session, from, message, text string) (extensions.Post, error) {
+	return a.agent.EditMessage(ctx, cfg, session, from, message, text)
 }

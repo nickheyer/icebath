@@ -168,7 +168,7 @@ type recordingSigner struct {
 	answer url.Values
 }
 
-func (s *recordingSigner) Authorize(_ context.Context, link, _ string) (url.Values, error) {
+func (s *recordingSigner) Authorize(_ context.Context, link string, _ Callback) (url.Values, error) {
 	s.link = link
 	return s.answer, nil
 }

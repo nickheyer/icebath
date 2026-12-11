@@ -396,14 +396,16 @@ func render(presets []*Preset) string {
 	var b strings.Builder
 	for _, p := range presets {
 		decision, _ := json.Marshal(p)
-		b.WriteString(decisionMarker + string(decision) + "\n")
+		b.WriteString(decisionMarker)
+		b.Write(decision)
+		b.WriteByte('\n')
 		if p.Refusal != "" {
 			b.WriteString("\n")
 			continue
 		}
-		b.WriteString("[" + p.ID + "]\n")
+		fmt.Fprintf(&b, "[%s]\n", p.ID)
 		for i, key := range p.Keys {
-			b.WriteString(key + " = " + p.Values[i] + "\n")
+			fmt.Fprintf(&b, "%s = %s\n", key, p.Values[i])
 		}
 		b.WriteString("\n")
 	}

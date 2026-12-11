@@ -235,8 +235,9 @@ func (s sections) contextFiles(ctx context.Context, env *prompt.Env) string {
 }
 
 // ContextFiles loads project instructions from env.Cwd regardless of IgnoreRules, verifying symlinks resolve within the project and pass tool read guards.
+// A hosted profile's folder is in its sandbox, so nothing is read from this machine for it.
 func ContextFiles(ctx context.Context, env *prompt.Env, guards *tools.Registry) string {
-	if env.Cwd == "" {
+	if env.Cwd == "" || hosted(env.Config) {
 		return ""
 	}
 	s := sections{guards: guards}
@@ -248,6 +249,12 @@ func ContextFiles(ctx context.Context, env *prompt.Env, guards *tools.Registry) 
 		}
 	}
 	return ""
+}
+
+// hosted reports whether cfg's profile is hosted for a tenant. Its files live in its sandbox, so the prompt reads no project file, hint,
+// or repository state from this machine for it.
+func hosted(cfg *config.Config) bool {
+	return cfg != nil && tools.HostedProfile(cfg)
 }
 
 // Renders the prompt section for one instruction kind and returns per-candidate statuses.

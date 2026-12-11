@@ -12,14 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// waitingUsage lists supported /skills subcommands for chat autocomplete.
-const waitingUsage = "[pending|approve <id|all>|reject <id|all>|diff <id>|approval on|off]"
-
-// waitingGuide documents /skills subcommands for users.
-const waitingGuide = "/skills manages skill edits queued for approval (for example, edits created during scheduled jobs or reviews).\n" +
-	"/skills approve <id> applies a change (and any earlier changes to the same skill), /skills reject <id> discards it (use all for every pending change), " +
-	"/skills diff <id> previews a change, and /skills approval on|off toggles write approval prompts."
-
 // waiting handles the /skills slash command to inspect and act on pending skill edits.
 func (c *commands) waiting(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.answer(ctx, call))
@@ -31,7 +23,7 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 		return "", err
 	}
 	if len(words) > 0 && slash.Helping(words[0].Text) || slash.Asked(words, 0) {
-		return waitingGuide, nil
+		return skillsGuide, nil
 	}
 	if call.Config == nil {
 		return "", errors.New("/skills requires an active session.")
@@ -41,9 +33,12 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 	if len(words) > 0 {
 		verb, words = strings.ToLower(words[0].Text), words[1:]
 	}
-	given, err := slash.Parse("skills", verb, waitingUsage, slash.Options{}, call.Argument, words)
+	given, err := slash.Parse("skills", verb, skillsUsage, skillsOptions[verb], call.Argument, words)
 	if err != nil {
 		return "", err
+	}
+	if said, handled, err := c.hubVerb(ctx, call, verb, given); handled {
+		return said, err
 	}
 	switch verb {
 	case "", "pending":
@@ -61,15 +56,19 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 		}
 		return refused(ctx, scope, id)
 	case "diff":
-		id, err := given.One("Specify a change ID.")
+		target, err := given.One("Specify a pending change ID, or the name of a built-in skill to compare with the shipped copy.")
 		if err != nil {
 			return "", err
 		}
-		return diffed(ctx, scope, id)
+		said, err := diffed(ctx, scope, target)
+		if !errors.Is(err, skills.ErrNotWaiting) {
+			return said, err
+		}
+		return bundledDiff(scope, target)
 	case "approval", "mode":
 		return approval(scope, given)
 	}
-	return "", slash.Wrong("skills", waitingUsage, fmt.Sprintf("Unknown /skills subcommand %s. ", strs.Typed(verb))+waitingGuide)
+	return "", slash.Wrong("skills", skillsUsage, fmt.Sprintf("Unknown /skills subcommand %s. Run /skills help for every subcommand.", strs.Typed(verb)))
 }
 
 // state reports whether skill writes currently require approval.

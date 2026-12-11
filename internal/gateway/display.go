@@ -127,6 +127,10 @@ func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode 
 			return
 		case <-ticker.C:
 		}
+		// A chat that was just told icebath is stopping is not told right after that the reply is still being worked on.
+		if g.winding() {
+			return
+		}
 		r.mu.Lock()
 		quiet := r.Quiet
 		r.mu.Unlock()
@@ -320,12 +324,13 @@ func (g *Gateway) acked(ctx context.Context, f *follow, taken, tip string) {
 		return
 	}
 	f.route.mu.Lock()
-	wrote := f.route.Updated
+	wrote, bot := f.route.Updated, f.route.User.Bot
 	f.route.mu.Unlock()
 	w.mu.Lock()
 	began := w.began
 	w.mu.Unlock()
-	if !wrote.After(began) {
+	// A bot that wrote behind a running reply is told nothing icebath says by itself: it would answer the acknowledgement.
+	if !wrote.After(began) || bot {
 		return
 	}
 	if busy := link.Config.Get(gatewayconfig.BusyAck); busy != nil && !cast.ToBool(busy) {
@@ -417,7 +422,7 @@ func (g *Gateway) dressed(ctx context.Context, f *follow, event Event) (above, b
 		return "", ""
 	}
 	link := f.link
-	whole := f.stream == nil || len(f.stream.ids) == 0
+	whole := !f.stream.posted()
 	if whole && f.thought != "" && link.shows(gatewayconfig.LeafReasoning, false) {
 		above = reasoned(f.thought, link.says(gatewayconfig.LeafReasoningStyle, gatewayconfig.ReasoningCode)) + "\n\n"
 	}

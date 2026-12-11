@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/status/notices"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -73,9 +74,8 @@ func retryTokensStatus(before, after int) string {
 
 // blockedWarning builds a warning when the session exceeds the compaction threshold while compaction is paused.
 func blockedWarning(tokens, threshold int, reason string) string {
-	return "⚠ The session uses about " + strs.Thousands(tokens) + " tokens, past the " + strs.Thousands(threshold) + " threshold, " +
-		"but summarizing is paused " + heldOff(reason) + ", and the model may stop responding. Type /compress to try now, or /new " +
-		"to start a new session."
+	// The text comes from the template chat apps match this warning with, so the two cannot drift apart.
+	return notices.Blocked(tokens, threshold, heldOff(reason))
 }
 
 // heldOff returns the reason compaction is paused (formatted to follow "paused ").
@@ -443,6 +443,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 		Image:    &r.cx.image,
 		Replayed: replay.stored,
 		Summary:  a.toolLine,
+		Tools:    a.archiveEnv(r, settings),
 	}
 }
 
@@ -601,6 +602,7 @@ func (a *Agent) sweep(settings *config.Config) {
 	a.working.Add(1)
 	go func() {
 		defer a.working.Done()
+		defer spared("sweeping old tool output")
 		tools.CollectSpill(a.ctx, settings, store)
 		tools.Sweep(a.ctx, settings, retention, store)
 	}()

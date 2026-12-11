@@ -120,6 +120,15 @@ func Of(err error, route provider.Route, instance provider.Instance, credential 
 		s.Layer, s.Code = LayerProvider, string(provider.ReasonContextOverflow)
 		return s, true
 	}
+	if crash, ok := errors.AsType[*Crash](err); ok {
+		s.Layer, s.Code, s.Retryable, s.Message = LayerGateway, string(Crashed), true, crash.Error()
+		return s, true
+	}
+	// A panic in the provider stream reader ends the request with the transport's own crash error.
+	if crash, ok := errors.AsType[*transport.CrashError](err); ok {
+		s.Layer, s.Code, s.Retryable, s.Message = LayerGateway, string(Crashed), true, crash.Error()
+		return s, true
+	}
 	if signIn, ok := errors.AsType[*credentials.AuthError](err); ok {
 		return s.signIn(signIn, err, route, instance, credential), true
 	}

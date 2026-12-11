@@ -7,13 +7,15 @@ import "google/protobuf/timestamp.proto";
 service LoopsService {
   // Lists active and past loops and heartbeats across profile sessions.
   rpc List(ListRequest) returns (ListResponse);
+  // Describes a session's loop, heartbeat, or both in plain text, with their entries.
+  rpc Status(LoopRequest) returns (StatusResponse);
   // Configures a recurring loop on a session, replacing any existing loop.
   rpc SetLoop(SetLoopRequest) returns (ChangeResponse);
   // Configures an idle heartbeat on a session, replacing any existing heartbeat.
   rpc SetHeartbeat(SetHeartbeatRequest) returns (ChangeResponse);
   // Pauses a session's loop or heartbeat.
   rpc Pause(LoopRequest) returns (ChangeResponse);
-  // Resumes a paused loop or heartbeat.
+  // Resumes a paused or ended loop or heartbeat.
   rpc Resume(LoopRequest) returns (ChangeResponse);
   // Stops a session's loop or heartbeat and cancels any active wakeup.
   rpc Stop(LoopRequest) returns (ChangeResponse);
@@ -35,7 +37,8 @@ message Loop {
   int32 times = 8;
   // Stop condition evaluated after each wakeup.
   string until = 9;
-  // Next scheduled wakeup time; unset while waiting for idle or inactive.
+  // Next scheduled wakeup time; unset while a wakeup runs or while inactive. A heartbeat's next time moves later whenever the session
+  // is used.
   google.protobuf.Timestamp next = 10;
   google.protobuf.Timestamp last = 11;
   // Reason for pause or completion.
@@ -44,6 +47,24 @@ message Loop {
   bool running = 13;
   // Additional directories writable by wakeups without prompting, beyond the session directory.
   repeated string writable = 14;
+  // When the loop or heartbeat was set.
+  google.protobuf.Timestamp created = 15;
+  // True while wakeups wait because the session's goal is still being pursued.
+  bool deferred = 16;
+  // Loop schedule: "interval" for a fixed interval or "paced" for a loop that paces itself; empty for heartbeats.
+  string mode = 17;
+  // Fixed interval of a loop, or the idle interval of a heartbeat, in seconds (0 for a loop that paces itself).
+  double interval_seconds = 18;
+  // Delay in seconds the loop waits after a wakeup ends before the next one, which a loop that paces itself grows while its replies
+  // stay unchanged.
+  double delay_seconds = 19;
+  // True when times is the profile's default run limit, which pauses the loop, rather than a run count asked for, which ends it.
+  bool budget = 20;
+  // True when wakeups deliver only their final reply to a linked chat, as heartbeats and loops set with later and forever do.
+  bool quiet = 21;
+  // Display name of the chat app sender who set it, or empty when the local user or a client set it. Wakeups stop while that sender
+  // may no longer use the linked chat.
+  string set_by = 22;
 }
 
 message ListRequest {
@@ -61,11 +82,15 @@ message SetLoopRequest {
   // Recurrence interval string (for example, "5m"), or empty for agent-paced loops.
   string every = 3;
   string prompt = 4;
-  // Maximum wakeup limit; zero for unlimited.
+  // Maximum wakeup limit; zero applies the profile's default run limit unless forever is set.
   int32 times = 5;
   // Stop condition evaluated after each wakeup, if any.
   string until = 6;
   repeated string writable = 7;
+  // Holds the first wakeup for one interval instead of running it as soon as the session is idle.
+  bool later = 8;
+  // Lifts the profile's default run limit so the loop runs until it is stopped, ends itself, or reaches times.
+  bool forever = 9;
 }
 
 message SetHeartbeatRequest {
@@ -81,11 +106,18 @@ message SetHeartbeatRequest {
 message LoopRequest {
   string profile = 1;
   string session = 2;
-  // Schedule type: "loop" or "heartbeat".
+  // Schedule type: "loop" or "heartbeat". Status also accepts an empty kind to describe both.
   string kind = 3;
 }
 
 message ChangeResponse {
   // Notification text describing the change for the session.
   string message = 1;
+}
+
+message StatusResponse {
+  // One status line for each loop or heartbeat described, or a line saying that none is set.
+  string message = 1;
+  // Entries described by the message, loop first.
+  repeated Loop loops = 2;
 }

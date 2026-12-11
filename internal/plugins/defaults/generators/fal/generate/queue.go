@@ -54,9 +54,14 @@ func ready(cfg *config.Config) bool {
 	return key(cfg) != ""
 }
 
-// queue returns the base FAL queue URL from settings, defaulting to fal.run.
+// queue returns the base FAL queue URL from settings, defaulting to fal.run. A host given as a full URL (a self-hosted queue-compatible
+// proxy) is the queue origin as written; a bare host is reached as https://queue.<host>.
 func queue(cfg *config.Config) string {
-	return "https://queue." + cmp.Or(strings.TrimSpace(cfg.GetString(falconfig.RunHost)), falconfig.QueueRun) + "/"
+	host := cmp.Or(strings.TrimSpace(cfg.GetString(falconfig.RunHost)), falconfig.QueueRun)
+	if strings.Contains(host, "://") {
+		return strings.TrimRight(host, "/") + "/"
+	}
+	return "https://queue." + host + "/"
 }
 
 // statusError represents a non-2xx FAL HTTP response with message and raw body.
@@ -64,6 +69,8 @@ type statusError struct {
 	Status  int
 	Message string
 	Body    string
+	// After is the wait a refusal asked for in Retry-After, or zero when it gave none.
+	After time.Duration
 }
 
 func (e *statusError) Error() string { return e.Message }
@@ -212,33 +219,64 @@ func (h *handle) stopped(ctx context.Context, err error) error {
 	return errInterrupted
 }
 
-// send executes an HTTP request with retries on transient errors and redacts the key on failure.
+// reply is one HTTP answer from the FAL queue.
+type reply struct {
+	status         int
+	kind, location string
+	// after is the wait the answer asked for in Retry-After, or zero when it gave none.
+	after time.Duration
+	raw   []byte
+}
+
+// send executes an HTTP request with retries on transient errors and redacts the key on failure. A Retry-After on a retried answer
+// replaces the backoff; one longer than maxDelay is reported instead of waited out inside a tool call.
 func send(ctx context.Context, env httpx.Env, key, method, address string, body []byte, timeout time.Duration, headers map[string]string) ([]byte, error) {
 	for retry := 0; ; retry++ {
-		status, kind, location, raw, err := attempt(ctx, env, key, method, address, body, timeout, headers)
-		again := err != nil && ctx.Err() == nil || err == nil && (status == 408 || status == 409 || status == 429 ||
-			(status == 502 || status == 503 || status == 504) && !strings.Contains(kind, "application/json"))
+		got, err := attempt(ctx, env, key, method, address, body, timeout, headers)
+		again := err != nil && ctx.Err() == nil || err == nil && (got.status == 408 || got.status == 409 || got.status == 429 ||
+			(got.status == 502 || got.status == 503 || got.status == 504) && !strings.Contains(got.kind, "application/json"))
+		if again && err == nil && got.after > time.Duration(maxDelay*float64(time.Second)) {
+			again = false
+		}
 		if !again || retry >= maxRetries {
 			if err != nil {
 				return nil, err
 			}
-			if status < 200 || status > 299 {
-				return nil, failure(status, location, raw, key)
+			if got.status < 200 || got.status > 299 {
+				return nil, failure(got, key)
 			}
-			return raw, nil
+			return got.raw, nil
 		}
-		delay := math.Min(baseDelay*math.Pow(2, float64(retry)), maxDelay) * (0.5 + rand.Float64())
+		delay := time.Duration(math.Min(baseDelay*math.Pow(2, float64(retry)), maxDelay) * (0.5 + rand.Float64()) * float64(time.Second))
+		if got.after > 0 {
+			delay = got.after
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(time.Duration(math.Min(delay, maxDelay) * float64(time.Second))):
+		case <-time.After(min(delay, time.Duration(maxDelay*float64(time.Second)))):
 		}
 	}
 }
 
+// retryAfter parses a Retry-After header given in seconds or as an HTTP date, returning zero when it is absent or unreadable.
+func retryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 {
+		return time.Duration(seconds * float64(time.Second))
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 0
+}
+
 // attempt performs a single HTTP request without following redirects so the API key is only sent to the target URL.
 func attempt(ctx context.Context, env httpx.Env, key, method, address string, body []byte, timeout time.Duration,
-	headers map[string]string) (int, string, string, []byte, error) {
+	headers map[string]string) (reply, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -250,7 +288,7 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 	}
 	request, err := http.NewRequestWithContext(ctx, method, address, reader)
 	if err != nil {
-		return 0, "", "", nil, err
+		return reply{}, err
 	}
 	request.Header.Set("Authorization", "Key "+key)
 	request.Header.Set("User-Agent", userAgent)
@@ -263,22 +301,24 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 	client := &http.Client{Transport: httpx.Transport(env), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {
-		return 0, "", "", nil, err
+		return reply{}, err
 	}
 	defer response.Body.Close()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
-		return 0, "", "", nil, err
+		return reply{}, err
 	}
-	location := ""
+	got := reply{status: response.StatusCode, kind: strings.ToLower(response.Header.Get("Content-Type")), after: retryAfter(response.Header.Get("Retry-After")),
+		raw: raw}
 	if moved, err := response.Location(); err == nil {
-		location = moved.String()
+		got.location = moved.String()
 	}
-	return response.StatusCode, strings.ToLower(response.Header.Get("Content-Type")), location, raw, nil
+	return got, nil
 }
 
 // failure builds a statusError from an HTTP failure response, rejecting redirects and redacting the key.
-func failure(status int, location string, raw []byte, key string) error {
+func failure(got reply, key string) error {
+	status, location, raw := got.status, got.location, got.raw
 	message := strings.TrimSpace(strings.ToValidUTF8(string(raw), "�"))
 	var reply map[string]any
 	if json.Unmarshal(raw, &reply) == nil {
@@ -298,5 +338,5 @@ func failure(status int, location string, raw []byte, key string) error {
 	case message == "":
 		message = fmt.Sprintf("FAL answered %d %s", status, http.StatusText(status))
 	}
-	return &statusError{Status: status, Message: hidden(message, key), Body: strings.ToValidUTF8(string(raw), "�")}
+	return &statusError{Status: status, Message: hidden(message, key), Body: strings.ToValidUTF8(string(raw), "�"), After: got.after}
 }

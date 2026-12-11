@@ -36,6 +36,15 @@ type Command struct {
 	Uses    int64
 	// Extra indicates the command is provided by an extension rather than built into icebath.
 	Extra bool
+	// Mode says what the command takes after its name (slashmatch.ModeOptions, ModeText or ModeMixed); empty reads it from Usage.
+	Mode string
+	// Busy says what happens when the command is sent while a reply runs (BusyRun, BusyIdle or BusyStop); empty is BusyRun.
+	Busy string
+	// Gate names a boolean setting that turns the command on; empty leaves it on. While the setting is off the command is not
+	// listed, completed or run.
+	Gate string
+	// Forms lists the ways of calling the command that a chat app permits under their own names (forms.go).
+	Forms []Form
 }
 
 // Reports whether the command applies to sessions in cwd.
@@ -95,6 +104,7 @@ func (r *Registry) Commands(cfg *config.Config) []Command {
 	for _, registrant := range r.registrants.All() {
 		for _, command := range registrant.Commands(cfg) {
 			switch {
+			case command.Gate != "" && !cfg.GetBool(command.Gate):
 			case len(command.Folders) > 0:
 				projects = append(projects, command)
 			case command.Own:
@@ -139,12 +149,35 @@ func (r *Registry) Command(cfg *config.Config, text string) (Command, string, bo
 	if !ok || name == "" {
 		return Command{}, "", false
 	}
-	for _, command := range r.Commands(cfg) {
-		if command.Name == name || slices.Contains(command.Aliases, name) {
-			return command, strings.TrimSpace(argument), true
-		}
+	commands := r.Commands(cfg)
+	if at := Find(commands, name); at >= 0 {
+		return commands[at], strings.TrimSpace(argument), true
 	}
 	return Command{}, "", false
+}
+
+// Find returns the index of the command that the typed name calls, or -1. The name as written wins; then the same name in other
+// letter case; then a name spelled with "_" for "-", the way a chat app that cannot send "-" writes it, where the command whose own
+// spelling has the hyphens wins.
+func Find(commands []Command, name string) int {
+	names := func(c Command) []string { return append([]string{c.Name}, c.Aliases...) }
+	if at := slices.IndexFunc(commands, func(c Command) bool { return slices.Contains(names(c), name) }); at >= 0 {
+		return at
+	}
+	if at := slices.IndexFunc(commands, func(c Command) bool {
+		return slices.ContainsFunc(names(c), func(n string) bool { return strings.EqualFold(n, name) })
+	}); at >= 0 {
+		return at
+	}
+	hyphened := strings.ReplaceAll(strings.ToLower(name), "_", "-")
+	if at := slices.IndexFunc(commands, func(c Command) bool {
+		return slices.ContainsFunc(names(c), func(n string) bool { return strings.ToLower(n) == hyphened })
+	}); at >= 0 {
+		return at
+	}
+	return slices.IndexFunc(commands, func(c Command) bool {
+		return slices.ContainsFunc(names(c), func(n string) bool { return strings.ReplaceAll(strings.ToLower(n), "_", "-") == hyphened })
+	})
 }
 
 type Slash struct {

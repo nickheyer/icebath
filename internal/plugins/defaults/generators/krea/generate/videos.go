@@ -11,8 +11,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shape"
 	kreaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 )
 
 // videoTakes returns capabilities, aspect ratios, durations, and options supported by the active video model.
@@ -106,7 +106,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	if id == "" {
 		return call.Fail("Krea submit response missing job_id", "invalid_response")
 	}
-	finished, failed := poll(ctx, cfg.Getenv, token, id, videoWait, func(text, kind string) generation.Result { return call.Fail(text, kind) })
+	finished, failed := poll(ctx, cfg, token, id, videoWait, func(text, kind string) generation.Result { return call.Fail(text, kind) })
 	if failed != nil {
 		return *failed
 	}

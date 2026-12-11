@@ -16,6 +16,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -150,18 +152,49 @@ type Access struct {
 	post func(ctx context.Context, cfg *config.Config, platform, address, text string) error
 	// stores caches file stores keyed by profile pairing directory.
 	stores map[string]*store
-	// loops tracks recent bot message counts per chat for loop detection.
-	loops map[chatKey]*loop
-	swept time.Time
+	// loops tracks recent bot message counts per chat for loop detection, and chains the exchange between bots in each chat.
+	loops  map[chatKey]*loop
+	chains map[chatKey]*chain
+	swept  time.Time
+	// commands resolves typed slash commands and their forms for command permissions, nil until Slashing hands it over.
+	commands *slash.Registry
 	// told deduplicates stranger notifications within this process, oldest first.
 	told []string
 	// words caches compiled mention regex slices by joined pattern key.
 	words map[string][]*regexp.Regexp
+	// changes carries pairing change signals to clients watching a profile's pending codes and approved people, nil until Changing.
+	changes *hooks.Changes
+}
+
+// Changing hands over the carrier pairing changes are raised on, so clients fetch pending codes and approved people again instead of
+// polling.
+func (a *Access) Changing(changes *hooks.Changes) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.changes = changes
+}
+
+// paired tells clients watching profile's pairing state that a code was created, approved, rejected or expired, or a person was
+// approved, blocked or removed.
+func (a *Access) paired(profile string) {
+	a.mu.Lock()
+	changes := a.changes
+	a.mu.Unlock()
+	changes.Raise(hooks.Change{Topic: hooks.ChangedPairing, Profile: profile})
 }
 
 // New creates an Access engine backed by cfg.
 func New(cfg *config.Config) *Access {
-	return &Access{config: cfg, now: time.Now, stores: map[string]*store{}, loops: map[chatKey]*loop{}, words: map[string][]*regexp.Regexp{}}
+	return &Access{config: cfg, now: time.Now, stores: map[string]*store{}, loops: map[chatKey]*loop{}, chains: map[chatKey]*chain{},
+		words: map[string][]*regexp.Regexp{}}
+}
+
+// Slashing hands over the slash command registry, so command permissions know a command by its aliases and a form of a command by
+// the form's own name.
+func (a *Access) Slashing(registry *slash.Registry) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.commands = registry
 }
 
 // Listing sets the callback used to discover registered chat apps for a profile.
@@ -229,7 +262,7 @@ func (a *Access) store(cfg *config.Config) *store {
 	defer a.mu.Unlock()
 	s := a.stores[dir]
 	if s == nil {
-		s = &store{dir: dir, reads: map[string]read{}}
+		s = &store{dir: dir, reads: map[string]read{}, owner: a, profile: cfg.Profile()}
 		a.stores[dir] = s
 	}
 	return s
@@ -284,13 +317,28 @@ func (a *Access) Trusts(cfg *config.Config, request Request) bool {
 		return false
 	}
 	switch {
-	case request.Bot:
+	case request.Bot || p.peer(who):
 		return p.choice(accessconfig.AllowBots, accessconfig.BotsNone) != accessconfig.BotsNone ||
 			listed(p, held, who, rule, several, nil, false) != ""
 	case request.Trusted:
 		return true
 	}
 	return p.admits(held, who, chat, rule, gate, several, request.Roles) != ""
+}
+
+// peer reports whether the app's Bot users list names the sender, which marks another bot on an app whose messages carry no bot flag.
+func (p policy) peer(who names) bool {
+	return len(who.among(p.list(accessconfig.BotUsers))) > 0
+}
+
+// Peer reports whether the Bot users setting of the chat app names the sender known by user and aliases as another bot.
+func (a *Access) Peer(cfg *config.Config, platform, user string, aliases ...string) bool {
+	app := normal(platform)
+	if app == "" || !config.Named(app) {
+		return false
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	return p.peer(known(append([]string{user}, aliases...)...))
 }
 
 // Opens reports whether an addressed message from this sender in this chat would be admitted,
@@ -312,6 +360,8 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 	chat := places(request.Chat, request.ChatAliases...)
 	several := request.Kind == Group || request.Kind == Channel
 	held := a.people(cfg)
+	// A sender the Bot users setting names is another bot even on an app whose messages carry no bot flag.
+	bot := request.Bot || p.peer(who)
 
 	if p.blocked(held, who) {
 		return Decision{Verdict: Ignore, Why: "sender is blocked"}
@@ -348,7 +398,7 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 
 	why := ""
 	switch {
-	case request.Bot:
+	case bot:
 		// Bots require explicit bot admission or explicit ID listing; allow-all user toggles do not admit bots.
 		switch mode := p.choice(accessconfig.AllowBots, accessconfig.BotsNone); {
 		case mode == accessconfig.BotsAll, mode == accessconfig.BotsMentions && named:
@@ -377,22 +427,33 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 
 	if several && !named && p.needsMention(chat, rule, request.Thread) &&
 		!(request.Thread != "" && !p.on(accessconfig.ThreadMention) && (request.Joined || a.joined(cfg, app, request.Chat, request.Thread))) {
-		return Decision{Verdict: Ignore, Why: "message does not mention the bot", Unaddressed: !request.Bot}
+		return Decision{Verdict: Ignore, Why: "message does not mention the bot", Unaddressed: !bot}
 	}
-	if request.Bot && !request.weighed && !a.loopAdmits(cfg, app, request.Chat) {
+	if bot && !request.weighed && !a.loopAdmits(cfg, app, request.Chat) {
 		return Decision{Verdict: Ignore, Why: "bot loop detected in chat"}
 	}
 	if several && request.Thread != "" && named && !request.weighed {
 		a.Engage(ctx, cfg, app, request.Chat, request.Thread)
 	}
+	// A bot's command passes the same restrictions as a person's. A bot is never answered here, since in a room of bots a visible
+	// refusal or identity reply becomes the next bot's input.
 	var commands []string
-	if command := commanded(request.Text); command != "" && !request.Bot {
+	if command := commanded(request.Text); command != "" {
 		limited, all, allowed := p.commands(who, several)
-		switch {
-		case command == whoami:
+		if command == whoami {
+			if bot {
+				return Decision{Verdict: Ignore, Why: "bot asked /whoami"}
+			}
 			return Decision{Verdict: Answer, Reply: a.identity(p, request, several, limited, all, allowed), Why: "handled /whoami"}
-		case limited && !all && !slices.Contains(floor, command) && !slices.Contains(allowed, command):
-			return Decision{Verdict: Refuse, Reply: refusal(command, allowed), Why: "sender not permitted to run /" + command}
+		}
+		// A form of a command is permitted under its own name, apart from the rest of the command, and an alias under its command's.
+		if limited && !all {
+			if shown, ok := a.permits(cfg, command, request.Text, allowed); !ok {
+				if bot {
+					return Decision{Verdict: Ignore, Why: "bot not permitted to run " + shown}
+				}
+				return Decision{Verdict: Refuse, Reply: refusal(shown, allowed), Why: "sender not permitted to run " + shown}
+			}
 		}
 		// Restrict advertised command lists (such as /help) to the sender's permitted commands.
 		if limited && !all {

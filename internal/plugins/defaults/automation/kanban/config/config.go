@@ -59,4 +59,5 @@ const (
 const (
 	SpecifyTask   = "triage_specifier"
 	DecomposeTask = "kanban_decomposer"
+	EstimateTask  = "kanban_estimator"
 )

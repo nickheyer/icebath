@@ -99,20 +99,27 @@ func (m *Manager) manageDef() tools.Def {
 		About:   "Add MCP servers, turn them on and sign in to them",
 		Group:   "MCP servers",
 		Icon:    tools.IconServer,
+		// A background fork cannot show the user a card or a sign-in link, so the tool stays out of its list.
+		Unforked: true,
 		Schema: map[string]any{
 			"description": "Connect the user to MCP servers: a server from the bundled catalog or one already in the user's MCP server settings, each with " +
-				"its own credentials and OAuth. 'install' adds a catalog entry, 'enable' re-enables a disabled configured server, 'authorize' runs its OAuth. " +
-				"Pass SEVERAL names in one call. In the terminal app the call shows the user a connection card and blocks until every server is connected, " +
-				"skipped, or the deadline passes. Where no card exists (a one-shot run, a scheduled job, another client) each target runs at once and the result " +
-				"reports what happened, with a link for the USER to open in a browser when one is needed (never open it yourself). Never hand-edit the MCP server " +
-				"settings. Always use this tool. After a skip or a timeout, do not re-ask on your own: continue without the server or ask in chat. A later " +
-				"request from the USER for that same server is not a re-ask, so run it. A connected server's tools are named in the result and are callable on " +
-				"your next step. This tool can NOT remove a server or revoke its authorization. Only the USER can do that, so direct the user to /mcp.",
+				"its own credentials and OAuth. 'status' lists the configured servers, whether each is connected, and the catalog entries not yet " +
+				"installed. 'display' shows the user a browsable card of servers and waits for Continue; put names to suggest in 'connectors'. It " +
+				"returns connected and newly_connected (plus timed_out), and the user saw the list, so do not repeat it. Where no card exists it returns " +
+				"status. 'install' adds a catalog entry, 'enable' re-enables a disabled configured server, 'authorize' runs its OAuth. " +
+				"Pass SEVERAL names in one call. Where a client watches the session the call shows the user a connection card, with what each server will " +
+				"run or contact, and blocks until every server is connected, skipped, or the deadline passes. Where no card exists (a one-shot run, a " +
+				"scheduled job, a messaging chat) each target runs at once and the result reports what happened, with a link for the USER to open in a " +
+				"browser when one is needed (never open it yourself). Never hand-edit the MCP server settings. Always use this tool. After a skip or a " +
+				"timeout, do not re-ask on your own: continue without the server or ask in chat. A later request from the USER for that same server is " +
+				"not a re-ask, so run it. A connected server's tools are named in the result and are callable on your next step. This tool can NOT " +
+				"remove a server or revoke its authorization. Only the USER can do that, so direct the user to /mcp.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"action": map[string]any{"type": "string", "enum": []any{"install", "enable", "authorize"},
-						"description": "install takes catalog entry names, and enable and authorize take configured server names."},
+					"action": map[string]any{"type": "string", "enum": []any{"status", "display", "install", "enable", "authorize"}, "default": "status",
+						"description": "install takes catalog entry names, enable and authorize take configured server names, and status and display " +
+							"take optional names."},
 					"connectors": map[string]any{
 						"type": "array",
 						"items": map[string]any{"anyOf": []any{
@@ -120,10 +127,11 @@ func (m *Manager) manageDef() tools.Def {
 							map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}, "required": []any{"name"},
 								"additionalProperties": false},
 						}},
-						"description": "The MCP server names, e.g. [\"linear\", \"deepwiki\"].",
+						"description": "The MCP server names, e.g. [\"linear\", \"deepwiki\"]. Required for install, enable and authorize; a filter " +
+							"for status; suggestions for display.",
 					},
 				},
-				"required": []string{"action", "connectors"},
+				"required": []string{},
 			},
 		},
 		Handler: func(ctx context.Context, call *tools.Call) string { return m.manage(ctx, call) },

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,24 +53,34 @@ func client(env httpx.Env) *http.Client {
 	return &http.Client{Transport: transport.(*http.Transport), CheckRedirect: redirected}
 }
 
-// redirected enforces HTTPS (except loopback-to-loopback) and delegates credential/Referer stripping to httpx.Redirect.
+// redirected keeps the transport rule across redirects and delegates credential/Referer stripping to httpx.Redirect. An HTTPS hop
+// never lands on plain HTTP. A request already on plain HTTP (a loopback server, or a plain-HTTP registry or mirror the source allows)
+// may be redirected over plain HTTP only to the same host, as registries such as Nexus and Artifactory do to normalize paths or reach
+// a blob port; another plain-HTTP host is refused, so an injected redirect cannot aim the request at other LAN or loopback services.
+// A refused redirect lets the next source serve the file, and the pinned digest still decides the bytes.
 func redirected(req *http.Request, via []*http.Request) error {
 	next := req.URL.String()
-	if !strings.HasPrefix(next, "https://") && !(loopback(via[len(via)-1].URL.String()) && loopback(next)) {
+	previous := via[len(via)-1].URL
+	sameHost := previous.Scheme == "http" && req.URL.Scheme == "http" && strings.EqualFold(previous.Hostname(), req.URL.Hostname())
+	if !strings.HasPrefix(next, "https://") && !(loopback(previous.String()) && loopback(next)) && !sameHost {
 		shown := url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
-		return &DownloadError{Kind: Failed, Message: "Server redirected to non-HTTPS URL: " + shown.String()}
+		from := url.URL{Scheme: previous.Scheme, Host: previous.Host, Path: previous.Path, RawPath: previous.RawPath}
+		return &DownloadError{Kind: Unreachable, Message: "Server redirected to non-HTTPS URL: " + shown.String(), URL: from.String(), Fallback: true}
 	}
 	return httpx.Redirect(req, via)
 }
 
-// loopback reports whether u is a plain HTTP loopback URL.
+// loopbackHosts are the host names a plain-HTTP loopback URL may name.
+var loopbackHosts = []string{"127.0.0.1", "localhost", "::1"}
+
+// loopback reports whether u is a plain HTTP URL whose host is this machine. The URL is parsed rather than prefix-matched, because
+// http://127.0.0.1:@evil.example/ names evil.example as its host.
 func loopback(u string) bool {
-	for _, prefix := range []string{"http://127.0.0.1:", "http://localhost:", "http://[::1]:"} {
-		if strings.HasPrefix(u, prefix) {
-			return true
-		}
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Scheme != "http" || parsed.User != nil || strings.Contains(parsed.Host, "@") {
+		return false
 	}
-	return false
+	return slices.Contains(loopbackHosts, strings.ToLower(parsed.Hostname()))
 }
 
 // HTTPError represents a non-2xx HTTP status response.

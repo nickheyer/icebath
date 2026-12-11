@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,10 +29,37 @@ import (
 
 const description = `Run shell commands on the OS/shell/backend named in your environment section. The working directory, files and exported variables persist between calls: activate a virtualenv or export once, not before every command.
 
-Use read_file, search_files, patch and write_file instead of cat/head/tail, grep/find/ls, sed/awk and echo/heredoc. Output is auto-truncated with the full text saved to a file, so never pipe through head/tail to shorten it.
+Output is auto-truncated with the full text saved to a file, so never pipe through head/tail to shorten it.
 
-Foreground (default) returns as soon as the command finishes. To wait a fixed time, run the wait in the foreground, and never background a sleep or polling loop. Background is only for commands that must keep running after this call returns. Health-check a server in a separate call and manage jobs with process_manage. When a command changes directory, trust the result's "cwd" instead of prefixing later commands with cd.
-`
+Foreground (default) returns as soon as the command finishes. To wait a fixed time, run the wait in the foreground, and never background a sleep or polling loop. Background is only for commands that must keep running after this call returns. Health-check a server in a separate call and manage jobs with process_manage. When a command changes directory, trust the result's "cwd" instead of prefixing later commands with cd.`
+
+// fileTools are the tools that read, search and edit text files in place of the shell; the description steers file work to them only
+// when the session is offered all of them, since a terminal-only session keeps the shell as its file route.
+var fileTools = []string{"read_file", "search_files", "patch", "write_file"}
+
+// Description hints appended last, where they weigh most, when the session is offered the tools they name.
+const (
+	fileToolsHint   = " Do not use it to read, search or edit text files (cat, head, tail, sed -n, grep, find, sed -i, echo >, heredocs): read_file, search_files, patch and write_file do that and are tracked"
+	executeCodeHint = "; for several files or counts, call them in parallel or loop in execute_code"
+)
+
+// fit steers file work in the terminal description to the file tools when the session is offered all of them, naming execute_code
+// only when it is offered too. The served schema is shared, so a fitted one is a copy.
+func fit(schema map[string]any, carries func(name string) bool) map[string]any {
+	for _, name := range fileTools {
+		if !carries(name) {
+			return schema
+		}
+	}
+	hint := fileToolsHint
+	if carries("execute_code") {
+		hint += executeCodeHint
+	}
+	fitted := maps.Clone(schema)
+	text, _ := schema["description"].(string)
+	fitted["description"] = strings.TrimRight(text, " \n") + hint + "."
+	return fitted
+}
 
 // spillAge is the retention duration for truncated output spill files.
 const spillAge = 7 * 24 * time.Hour
@@ -244,6 +272,8 @@ func (r *registrant) run(ctx context.Context, call *tools.Call, req request) (st
 	if req.timeout != nil {
 		timeout = time.Duration(*req.timeout) * time.Second
 	}
+	// Commands learn the session's chat platform, for credentials that platform entitles its own sessions to.
+	r.host.Seat(cfg, call.SessionID, env.Platform)
 	lease, err := r.host.Acquire(ctx, cfg, call.SessionID, env.Cwd)
 	if err != nil {
 		if broken, ok := errors.AsType[*terminal.ConnectionError](err); ok {
@@ -357,7 +387,7 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 	for attempt := 0; ; attempt++ {
 		cwd = lease.Folder(req.workdir)
 		exec := terminal.Exec{Cwd: cwd, Timeout: timeout, Stdin: stdin, Limit: limit, Spill: r.spill(cfg), Yield: env.Yield, Env: tools.SessionVars(call),
-			Session: call.SessionID, Profile: cfg.Profile()}
+			Session: call.SessionID, Profile: cfg.Profile(), CwdFallback: req.workdir == ""}
 		if _, local := lease.Env.(terminal.Spawner); local {
 			exec.Handoff = r.handoff(ctx, call, command, cwd)
 		}
@@ -374,6 +404,10 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 		if attempt >= retries {
 			log.Error().Int("retries", retries).Str("command", command).Err(err).Str("backend", lease.Backend.Name).
 				Msg("Execution failed after retries")
+			if _, hosted := terminal.Hosted(cfg); hosted {
+				// A hosted agent gets no detail about this computer's internals.
+				return failure(terminal.RedactError("Command execution failed: "+err.Error()), -1, "")
+			}
 			return failure(terminal.RedactError(fmt.Sprintf("Command execution failed: %T: %s", err, err)), -1, "")
 		}
 		wait := time.Duration(1<<(attempt+1)) * time.Second
@@ -413,8 +447,12 @@ func (r *registrant) handoff(ctx context.Context, call *tools.Call, command, cwd
 	}
 }
 
-// spill returns a temporary file path for overflowing command output, pruning files older than spillAge once per directory.
+// spill returns a temporary file path for overflowing command output, pruning files older than spillAge once per directory. A hosted
+// profile's output is never written on this computer, so it gets none.
 func (r *registrant) spill(cfg *config.Config) string {
+	if _, hosted := terminal.Hosted(cfg); hosted {
+		return ""
+	}
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "terminal-output")
 	if _, done := r.pruned.LoadOrStore(dir, true); !done {
 		old, _ := filepath.Glob(filepath.Join(dir, "out-*.log"))

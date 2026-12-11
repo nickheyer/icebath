@@ -37,11 +37,18 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 	if err != nil {
 		return nil, err
 	}
+	return Listed(ctx, s.tools, cfg, request.Place), nil
+}
+
+// Listed builds the tool listing for the profile in cfg: group standings, every tool with its readiness and definition token weight,
+// tool search status, toolsets, and places. When place is set, Offered names the tools a new session in that place is offered.
+// The ToolService List RPC and the /tools slash command both read it.
+func Listed(ctx context.Context, t *tools.Tools, cfg *config.Config, place *string) *toolsv1.ListResponse {
 	disabled := map[string]bool{}
 	for _, name := range cfg.GetStringSlice(toolsconfig.Disabled) {
 		disabled[name] = true
 	}
-	standings, defs, lacks := s.tools.Listing(cfg)
+	standings, defs, lacks := t.Listing(cfg)
 	response := &toolsv1.ListResponse{}
 	for _, standing := range standings {
 		group := standing.Group
@@ -64,28 +71,41 @@ func (s *service) List(ctx context.Context, request *toolsv1.ListRequest) (*tool
 	// Localize tool titles and descriptions using the request language, falling back to English.
 	said := lang.Of(ctx)
 	// Compute tool-search visibility and token budget status for a new session.
-	assembly := s.tools.Catalog(cfg)
+	assembly := t.Catalog(cfg)
+	weights := t.Weights(cfg)
 	for _, r := range rows {
 		def := r.def
 		description, _ := def.Schema["description"].(string)
 		response.Tools = append(response.Tools, &toolsv1.Tool{Name: def.Name, Toolset: def.Toolset, Description: description, Available: r.lacks == "",
 			Title: said.Copy("tool:"+def.Name+":title", def.Label()), Icon: def.Icon, Subject: def.Subject, Disabled: disabled[def.Name],
 			About: said.Copy("tool:"+def.Name+":about", def.About), Group: groups[def.Toolset], Lacks: r.lacks, View: def.View,
-			Search: assembly.Searching.Why(def)})
+			Search: assembly.Searching.Why(def), Tokens: int32(weights[def.Name])})
 	}
 	response.Searching = &toolsv1.Searching{When: assembly.Searching.Enabled, On: assembly.On, About: assembly.About(), Found: int32(assembly.Found),
 		Tokens: int32(assembly.Tokens), Threshold: int32(assembly.Threshold), Listing: assembly.Searching.Listing}
-	response.Sets, response.Places, response.Problems = toolsets(s.tools, cfg)
-	return response, nil
+	response.Sets, response.Places, response.Problems = toolsets(t, cfg, disabled, weights)
+	if place != nil {
+		for _, def := range t.Offered(&tools.Env{Config: cfg, Platform: *place}) {
+			response.Offered = append(response.Offered, def.Name)
+		}
+	}
+	return response
 }
 
 // toolsets builds the toolset, place, and problem lists for the ListResponse.
-func toolsets(t *tools.Tools, cfg *config.Config) ([]*toolsv1.Set, []*toolsv1.Place, []string) {
+func toolsets(t *tools.Tools, cfg *config.Config, disabled map[string]bool, weights map[string]int) ([]*toolsv1.Set, []*toolsv1.Place, []string) {
 	sets := t.Sets(cfg)
 	var listed []*toolsv1.Set
 	for _, set := range sets.List() {
-		listed = append(listed, &toolsv1.Set{Name: set.Name, Title: set.Title, About: set.About, Members: set.Members,
-			Tools: slices.Sorted(maps.Keys(set.Tools)), Off: set.Off, Own: set.Own, Loose: set.Loose, Problems: set.Problems()})
+		names := slices.Sorted(maps.Keys(set.Tools))
+		message := &toolsv1.Set{Name: set.Name, Title: set.Title, About: set.About, Members: set.Members, Tools: names, Off: set.Off, Own: set.Own,
+			Loose: set.Loose, Problems: set.Problems(), Tokens: int32(weigh(weights, names))}
+		for _, name := range names {
+			if disabled[name] {
+				message.Disabled = append(message.Disabled, name)
+			}
+		}
+		listed = append(listed, message)
 	}
 	troubles := t.PlaceProblems(cfg)
 	var places []*toolsv1.Place
@@ -100,14 +120,24 @@ func toolsets(t *tools.Tools, cfg *config.Config) ([]*toolsv1.Set, []*toolsv1.Pl
 				problems = append(problems, trouble.Said)
 			}
 		}
+		names := slices.Sorted(maps.Keys(held.Tools))
 		place := &toolsv1.Place{Name: bundle.Surface, Title: bundle.Title, About: bundle.About, Bundle: bundle.Toolset, Base: held.Base,
-			Open: bundle.Open, Adds: bundle.Adds, Leaves: bundle.Leaves, On: held.On, Off: held.Off, Problems: problems}
-		for _, name := range slices.Sorted(maps.Keys(held.Tools)) {
+			Open: bundle.Open, Adds: bundle.Adds, Leaves: bundle.Leaves, On: held.On, Off: held.Off, Problems: problems, Tokens: int32(weigh(weights, names))}
+		for _, name := range names {
 			place.Tools = append(place.Tools, &toolsv1.Reached{Tool: name, From: held.Tools[name].Said()})
 		}
 		places = append(places, place)
 	}
 	return listed, places, sets.Problems()
+}
+
+// weigh sums the definition token weights of the named tools, each counted once.
+func weigh(weights map[string]int, names []string) int {
+	total := 0
+	for _, name := range names {
+		total += weights[name]
+	}
+	return total
 }
 
 // Arrange updates the tools configured for a profile's place.
@@ -116,12 +146,22 @@ func (s *service) Arrange(ctx context.Context, request *toolsv1.ArrangeRequest) 
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.tools.Arrange(cfg, request.GetPlace(), tools.Arrangement{Base: request.Base, Turn: request.GetTurn(), On: request.GetOn(),
+	said, err := Arranged(s.tools, cfg, request.GetPlace(), tools.Arrangement{Base: request.Base, Turn: request.GetTurn(), On: request.GetOn(),
 		Reset: request.GetReset_()})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		return nil, err
 	}
 	return &toolsv1.ArrangeResponse{Said: said}, nil
+}
+
+// Arranged changes the base toolset, toolset additions and exclusions, or defaults of a place and returns the user-facing summary.
+// A refused arrangement comes back as an invalid-argument error carrying the reason.
+func Arranged(t *tools.Tools, cfg *config.Config, place string, arrangement tools.Arrangement) (string, error) {
+	said, err := t.Arrange(cfg, place, arrangement)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	return said, nil
 }
 
 // Search queries the profile's tool index for matching tools.
@@ -130,8 +170,14 @@ func (s *service) Search(ctx context.Context, request *toolsv1.SearchRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	return Searched(s.tools, cfg, request.GetQueries(), int(request.GetLimit()))
+}
+
+// Searched runs tool_search queries against the profile's searchable tools, best match first per query. Blank queries are dropped,
+// and a request with none left is refused.
+func Searched(t *tools.Tools, cfg *config.Config, asked []string, limit int) (*toolsv1.SearchResponse, error) {
 	var queries []string
-	for _, query := range request.GetQueries() {
+	for _, query := range asked {
 		if query = strings.TrimSpace(query); query != "" {
 			queries = append(queries, query)
 		}
@@ -139,13 +185,13 @@ func (s *service) Search(ctx context.Context, request *toolsv1.SearchRequest) (*
 	if len(queries) == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify search queries, such as github create issue.")
 	}
-	found, total := s.tools.Find(cfg, queries, int(request.GetLimit()))
+	found, total := t.Find(cfg, queries, limit)
 	response := &toolsv1.SearchResponse{Total: int32(total)}
 	for i, query := range queries {
 		answer := &toolsv1.Answer{Query: query}
 		for _, entry := range found[i] {
 			title := entry.Name
-			if def, ok := s.tools.Def(entry.Name); ok {
+			if def, ok := t.Def(entry.Name); ok {
 				title = def.Label()
 			}
 			answer.Tools = append(answer.Tools, &toolsv1.Found{Name: entry.Name, Title: title, Group: entry.Label, Description: entry.Description})
@@ -167,13 +213,21 @@ func (s *service) Turn(ctx context.Context, request *toolsv1.TurnRequest) (*tool
 	if err != nil {
 		return nil, err
 	}
-	turned, err := s.tools.Turn(cfg, request.GetWords(), request.GetOn())
+	return Turned(s.tools, cfg, request.GetWords(), request.GetOn())
+}
+
+// Turned enables or disables the tools that words name (tool names or titles, toolsets, group titles, or "server:tool" for one MCP
+// server tool) in the profile in cfg and reports what changed.
+func Turned(t *tools.Tools, cfg *config.Config, words []string, on bool) (*toolsv1.TurnResponse, error) {
+	turned, err := t.Turn(cfg, words, on)
 	if err != nil {
-		return nil, err
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	response := &toolsv1.TurnResponse{Said: turned.Said, Unknown: turned.Unknown}
 	for _, def := range turned.Tools {
 		response.Turned = append(response.Turned, def.Label())
 	}
+	// Words for tools that are not listed (a stopped MCP server's "server:tool") were turned through their owner.
+	response.Turned = append(response.Turned, turned.Targeted...)
 	return response, nil
 }

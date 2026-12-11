@@ -15,8 +15,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shape"
 	kreaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -43,18 +43,25 @@ var (
 	ended   = strs.Set("completed", "failed", "cancelled")
 )
 
-type services struct{}
+// Services is the Krea image and video generation registrant.
+type Services struct{}
 
-func Register(registry *generation.Registry) {
-	kreaconfig.Enhancers = enhancerNames
-	registry.Register(services{})
+// Register adds the Krea services to registry and returns them so the plugin can list enhancers in its settings.
+func Register(registry *generation.Registry) Services {
+	registry.Register(Services{})
+	return Services{}
+}
+
+// Enhancers lists the Krea enhancers for kind ("image" or "video") as setting options.
+func (Services) Enhancers(values *config.Config, kind string) []config.Option {
+	return enhancerNames(values, kind)
 }
 
 func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(kreaconfig.APIKey))
 }
 
-func (services) Services(*config.Config) []generation.Service {
+func (Services) Services(*config.Config) []generation.Service {
 	return []generation.Service{{
 		Name:  kreaconfig.Name,
 		Title: "Krea",
@@ -142,9 +149,14 @@ func submitMessage(_ int, body []byte) string {
 	return strs.Filled(generation.Text(reply, "message"), generation.Text(reply, "detail"), string(body))
 }
 
+// base returns the address Krea requests go to: the configured host (a Krea-compatible proxy) or Krea's own API.
+func base(cfg *config.Config) string {
+	return strings.TrimRight(strs.Filled(strings.TrimSpace(cfg.GetString(kreaconfig.Host)), kreaconfig.BaseURL), "/")
+}
+
 // submitted posts ask to the model's Krea API endpoint via submit.
 func submitted(ctx context.Context, cfg *config.Config, token string, m generation.Model, ask shape.Ask) (any, map[string]any, *generation.Failure) {
-	return submit(ctx, cfg, kreaconfig.BaseURL, token, m, ask)
+	return submit(ctx, cfg, base(cfg), token, m, ask)
 }
 
 // submit builds a schema-shaped request for the model endpoint on base, retries once if a 4xx error yields a learned schema fix, and
@@ -274,9 +286,10 @@ func address(result map[string]any) string {
 	return ""
 }
 
-// poll waits for a Krea job to finish via watch.
-func poll(ctx context.Context, env httpx.Env, token, id string, limit time.Duration, fail func(text, kind string) generation.Result) (map[string]any, *generation.Result) {
-	return watch(ctx, env, kreaconfig.BaseURL, token, id, limit, fail)
+// poll waits for a Krea job to finish via watch, on the same address the job was submitted to.
+func poll(ctx context.Context, cfg *config.Config, token, id string, limit time.Duration, fail func(text, kind string) generation.Result) (map[string]any,
+	*generation.Result) {
+	return watch(ctx, cfg.Getenv, base(cfg), token, id, limit, fail)
 }
 
 // watch polls a Krea job on base with exponential backoff until completion or timeout. If fail is nil, errors log a warning and return nil.
@@ -402,7 +415,7 @@ func enhance(ctx context.Context, cfg *config.Config, token string, kind generat
 	if kind == generation.Video {
 		limit = videoWait
 	}
-	finished, _ := poll(ctx, cfg.Getenv, token, id, limit, nil)
+	finished, _ := poll(ctx, cfg, token, id, limit, nil)
 	if status := generation.Text(finished, "status"); finished == nil || status == "failed" || status == "cancelled" {
 		log.Warn().Msgf("Krea enhance job %s did not complete successfully", id)
 		return "", "", 0

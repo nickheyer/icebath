@@ -72,11 +72,16 @@ func (r *registrant) background(ctx context.Context, call *tools.Call, lease *te
 		DataUse:     hooks.TurnOf(ctx).DataUse,
 		Call:        call.ToolCallID,
 		Attribution: attribution(call.Env.Delegated),
+		// A working folder the model named is refused, never swapped for a parent.
+		CwdFallback: req.workdir == "",
 	})
 	if err != nil {
 		return failure(terminal.RedactError(fmt.Sprintf("Failed to start background process: %s", err)), -1, "")
 	}
 	out.SessionID, out.Pid = job.ID, job.Pid
+	if fallback := job.Fallback(); fallback != nil {
+		out.CwdFallback = fallbackNote(fallback)
+	}
 	if ptyOff {
 		out.PtyNote = ptyOffNote
 	}

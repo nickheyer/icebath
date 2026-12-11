@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 // Connection returns the live connection for profile and app, for plugin features outside message delivery.
@@ -18,6 +19,10 @@ func (g *Gateway) Connection(profile, name string) (Connection, error) {
 	if !ok {
 		if !Wanted(cfg, platform) {
 			return nil, fmt.Errorf("%s is not configured or is disabled. Configure it in /settings chat apps.", platform.Title)
+		}
+		if carrier, carried := g.carrier(cfg); carried && carrier.Name != platform.Name {
+			return nil, fmt.Errorf("%s carries every chat of %s, so %s stays off. Turn on Direct apps alongside in %s settings to use it.",
+				carrier.Title, cfg.Profile(), platform.Title, carrier.Title)
 		}
 		return nil, fmt.Errorf("%s is not connected in this icebath instance.", platform.Title)
 	}
@@ -117,6 +122,24 @@ func (l *Link) Lets(chat Chat, person Person) bool {
 		return false
 	}
 	return l.host.access.Trusts(l.Config, trusting(l.Platform, chat, person))
+}
+
+// Event runs the chat event hooks for an event named name that the platform observed outside a message, such as a thread created
+// or renamed, when the chat's access rules allow person, the event's actor. fields carries the event's own values; chat_id, thread_id
+// and user_id are filled from chat and person when fields leaves them out. The hooks run in the profile a profile route sends the
+// chat to, as for reactions.
+func (l *Link) Event(chat Chat, person Person, name string, fields map[string]any) {
+	if l.host == nil || name == "" || !l.Lets(chat, person) {
+		return
+	}
+	payload := make(map[string]any, len(fields)+3)
+	payload["chat_id"], payload["thread_id"], payload["user_id"] = chat.ID, chat.Thread, person.ID
+	for key, value := range fields {
+		payload[key] = value
+	}
+	answering := l.host.routed(l, Message{Chat: chat, From: person})
+	ctx := lang.With(l.ctx, l.host.language(l.ctx, answering.Config, "", person))
+	l.host.event(ctx, answering, name, payload)
 }
 
 // trusting builds an access.Request for evaluating out-of-band actions by person in chat.

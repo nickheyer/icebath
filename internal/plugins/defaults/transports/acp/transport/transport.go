@@ -84,6 +84,7 @@ func (r *registrant) started(ctx context.Context, l launch) (*process, error) {
 		return p, nil
 	}
 	go func() {
+		defer transport.Recovered("forgetting an ended ACP provider process")
 		<-p.done
 		r.running.mu.Lock()
 		delete(r.running.held, p)

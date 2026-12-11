@@ -11,7 +11,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Diagnostics",
-		About:  "Performance profiles and memory dumps",
+		About:  "Performance profiles, memory dumps, and watchdogs",
 		Group:  config.GroupApp,
 		Order:  65,
 		Settings: []config.Setting{
@@ -34,8 +34,22 @@ func Register(cfg *config.Config) {
 				Unit: time.Millisecond, Min: config.Bound(0), Env: []string{DumpPauseVariable}, Advanced: true},
 			{Key: DumpAtStart, Title: "Startup dump", About: "Save a memory dump at startup.", Default: false,
 				Env: []string{DumpAtStartVariable}, Apply: config.Restart, Advanced: true},
+			{Key: ShutdownGrace, Title: "Shutdown watchdog", About: "Extra time after the run drain before a stuck shutdown is ended.",
+				Help: "Writes goroutine stacks to logs/shutdown-watchdog.log, records why, and exits. The default fits within the 90 seconds " +
+					"systemd allows a stop. Zero turns it off.",
+				Default: 45 * time.Second, Min: config.Bound(0), Advanced: true},
+			{Key: Liveness, Title: "Liveness watchdog", About: "End a server that stops answering so the service manager can restart it.",
+				Help: "Writes goroutine stacks to logs/shutdown-watchdog.log, records why, and exits with code 75 after the set number of " +
+					"missed checks in a row.", Default: true, Advanced: true},
+			{Key: LivenessEvery, Title: "Liveness interval", About: "Time between checks that the server still answers.",
+				Default: 30 * time.Second, Min: config.Bound(time.Second), Max: config.Bound(time.Hour), Advanced: true},
+			{Key: LivenessTimeout, Title: "Liveness timeout", About: "Longest wait for the server to answer one check.",
+				Default: 10 * time.Second, Min: config.Bound(time.Second), Max: config.Bound(10 * time.Minute), Advanced: true},
+			{Key: LivenessStrikes, Title: "Missed checks", About: "Missed checks in a row before the liveness watchdog ends the server.",
+				Default: 3, Counts: "checks", Least: config.Num(1), Most: config.Num(100), Advanced: true},
 			{Key: CPUProfile, Title: "CPU profile", About: "File for recording CPU usage while icebath runs.",
-				Help:    "Read with go tool pprof. Saved every two seconds so data remains available after forced termination.",
+				Help: "Saved every two seconds for go tool pprof, with a text summary at exit. It stays in the logs folder: a path " +
+					"elsewhere keeps only its file name in logs/profiles.",
 				Default: "", Empty: true, Env: []string{CPUProfileVariable}, Path: &config.Path{Kind: config.PathFile},
 				Apply: config.Restart, Advanced: true},
 		},

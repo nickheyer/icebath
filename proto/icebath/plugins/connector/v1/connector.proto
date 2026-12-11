@@ -1,0 +1,136 @@
+syntax = "proto3";
+
+package icebath.plugins.connector.v1;
+
+service ConnectorService {
+  // Reports a profile's relay connector link: whether it is set up and connected, why it holds no credentials, and per fronted chat app
+  // the negotiated capabilities, the shared bot address, and the chat accounts linked to this agent.
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Mints a one-time code that links the chat account which sends it to the shared bot to this agent.
+  rpc RequestLink(RequestLinkRequest) returns (RequestLinkResponse);
+  // Reports whether a link code is still waiting to be redeemed.
+  rpc LinkState(LinkStateRequest) returns (LinkStateResponse);
+  // Removes a linked chat account from this agent.
+  rpc Unlink(UnlinkRequest) returns (UnlinkResponse);
+  // Executes a /connector slash command line and returns the formatted output.
+  rpc Command(CommandRequest) returns (CommandResponse);
+}
+
+message StatusRequest {
+  // Target profile name; defaults to the terminal's active profile if empty.
+  string profile = 1;
+}
+
+// A chat account linked to this agent through the shared bot.
+message Account {
+  // Chat app user ID of the linked account.
+  string user_id = 1;
+  // Display name the connector reports for the account, or empty.
+  string name = 2;
+  // When the account was linked, as the connector reports it, or empty.
+  string linked_at = 3;
+}
+
+// One chat app the connector fronts for this agent.
+message App {
+  // Chat app name, for example "discord".
+  string platform = 1;
+  // Label the connector advertised at handshake, or empty before the first handshake.
+  string label = 2;
+  // Address that opens a direct chat with the shared bot, or empty when the bot entry names no reachable handle.
+  string bot_url = 3;
+  // Message length limit and its unit ("chars" or "utf16") the connector advertised, or zero and empty before the first handshake.
+  int32 limit = 4;
+  string unit = 5;
+  // Outbound operations the connector implements for this chat app.
+  repeated string ops = 6;
+  // Chat accounts linked to this agent.
+  repeated Account accounts = 7;
+  // Markdown dialect the chat app renders ("plain", "markdown_v2", "discord", ...), or empty before the first handshake.
+  string dialect = 8;
+  // Reports native draft streaming, edit-based streaming and thread creation.
+  bool drafts = 9;
+  bool edits = 10;
+  bool threads = 11;
+  // Reports that the connector attaches surrounding channel messages to messages addressed to this agent in groups.
+  bool context = 12;
+  // Reports that a scheduled job may post its brief at the top of the chat and continue there.
+  bool in_channel = 13;
+  // Reports that the chat app renders block formatting when replies carry block hints.
+  bool blocks = 14;
+  // Reports that personal details are redacted from session descriptions for this chat app.
+  bool pii_safe = 15;
+  // Display emoji and the formatting hint the connector advertised for the chat app.
+  string emoji = 16;
+  string hint = 17;
+}
+
+message StatusResponse {
+  // Reports whether a connector URL is configured for the profile.
+  bool configured = 1;
+  // Reports whether the profile's connector link completed a handshake and is live.
+  bool connected = 2;
+  // Who manages account linking for this agent: "connector", another service name the connector reports, or "unknown" when the
+  // connector could not say.
+  string managed_by = 3;
+  // Why the link holds no per-gateway credentials yet, or why account information could not be read, or empty.
+  string problem = 4;
+  repeated App apps = 5;
+  // Reports that the connector carries every chat for this profile, so chat apps it would otherwise connect directly stay off.
+  bool exclusive = 6;
+  // Reports that the connector revoked this agent's credentials, which keeps the link off until it receives new ones.
+  bool revoked = 7;
+  // Reports that a connector is set up but this agent holds no per-gateway credentials yet; problem says why and whether they can be
+  // requested.
+  bool pending = 8;
+}
+
+message RequestLinkRequest {
+  string profile = 1;
+  // Fronted chat app the code links an account on.
+  string platform = 2;
+}
+
+message RequestLinkResponse {
+  string platform = 1;
+  // One-time link code, and the message to send the shared bot to redeem it.
+  string code = 2;
+  string command = 3;
+  // Expiry the connector reported for the code, or empty.
+  string expires_at = 4;
+  // Address that opens a direct chat with the shared bot, or empty.
+  string bot_url = 5;
+}
+
+message LinkStateRequest {
+  string profile = 1;
+  string code = 2;
+}
+
+message LinkStateResponse {
+  // "pending" until redeemed, "inactive" once used or expired, or "refused".
+  string state = 1;
+  // Connector reason when refused, or empty.
+  string reason = 2;
+}
+
+message UnlinkRequest {
+  string profile = 1;
+  string platform = 2;
+  // Chat app user ID of the account to unlink.
+  string user_id = 3;
+}
+
+message UnlinkResponse {
+  bool unlinked = 1;
+}
+
+message CommandRequest {
+  string profile = 1;
+  // Command arguments after /connector.
+  string line = 2;
+}
+
+message CommandResponse {
+  string said = 1;
+}

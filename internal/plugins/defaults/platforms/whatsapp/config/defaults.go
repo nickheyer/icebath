@@ -15,6 +15,7 @@ import (
 var Shape = access.Shape{Env: "WHATSAPP", Groups: true, Mentions: true, ID: "a phone number with its country code and no plus sign"}
 
 func Register(cfg *config.Config) {
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/whatsapp"}}})
 	settings := []config.Setting{
 		{Key: PhoneNumber, Title: "Number", About: "Phone number for the WhatsApp account to link.",
 			Help: "Include + and the country code. Enter the code shown by icebath under Linked devices in WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},

@@ -444,10 +444,26 @@ func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.
 			m.lacking(ctx, pkg, lack{say: tool + " could not be started. The error was: " + strs.Sentence(err.Error())})
 			return false
 		}
-		m.lacking(ctx, pkg, lack{say: kept(fmt.Sprintf("%s ended with exit code %d.", tool, exit.ExitCode()))})
+		said := fmt.Sprintf("%s ended with exit code %d.", tool, exit.ExitCode())
+		where := m.dir(cfg)
+		if !fsx.IsDir(where) {
+			where = ""
+		}
+		if held := m.packages.HeldBack(ctx, runner, name, where, output.String()); held != "" {
+			said = held
+		}
+		m.lacking(ctx, pkg, lack{say: kept(said)})
 		return false
 	}
 	return true
+}
+
+// managedBinary returns the installed managed program's executable, or "" when it is not installed.
+func (m *Manager) managedBinary(name string) string {
+	if got, err := m.packages.Installed(name, false); err == nil && got != nil {
+		return got.Binary
+	}
+	return ""
 }
 
 // link symlinks or copies target into the profile's bin directory.
@@ -541,12 +557,19 @@ func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name
 	if err != nil {
 		return "", err
 	}
-	if tool == "" && pm == "npm" {
-		if _, err := m.packages.Ensure(ctx, cfg, packages.NPM, packages.Ensuring{Explicit: explicit}); err != nil {
-			m.lacking(ctx, pkg, lack{what: "npm", say: "icebath could not set up npm. " + strs.Full(err.Error())})
+	// pnpm is the user's own when one is on PATH, otherwise the managed copy, which is set up like npm when neither exists.
+	managed := map[string]string{"npm": packages.NPM, "pnpm": packages.PNPM}[pm]
+	if tool == "" && pm == "pnpm" {
+		tool = m.managedBinary(packages.PNPM)
+	}
+	if tool == "" && managed != "" {
+		if _, err := m.packages.Ensure(ctx, cfg, managed, packages.Ensuring{Explicit: explicit}); err != nil {
+			m.lacking(ctx, pkg, lack{what: pm, say: "icebath could not set up " + pm + ". " + strs.Full(err.Error())})
 			return "", nil
 		}
-		if tool, err = m.nodeTool(cfg, "npm"); err != nil {
+		if pm == "pnpm" {
+			tool = m.managedBinary(packages.PNPM)
+		} else if tool, err = m.nodeTool(cfg, "npm"); err != nil {
 			return "", err
 		}
 	}
@@ -559,11 +582,31 @@ func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name
 		return "", err
 	}
 	dir := m.dir(cfg)
-	args := append(append(nodeArgs[pm](dir), pkg), extra...)
+	// The managed pnpm brings its own store and Node; any other installer runs beside the managed Node and npm.
+	env := []string{packages.NPM}
+	if pm == "pnpm" && tool == m.managedBinary(packages.PNPM) {
+		env = []string{packages.PNPM}
+	}
+	runner := &packages.Runner{Name: pm, Env: m.packages.EnvFor(env, m.terminal.ChildEnv(cfg, nil))}
+	specs := append([]string{pkg}, extra...)
+	hold, check := m.releaseHold(ctx, cfg, runner, pm, tool, dir, specs)
+	args := append(append(nodeArgs[pm](dir), specs...), hold...)
 	m.installf(ctx, zerolog.InfoLevel, "Running %s %s", pm, strings.Join(args, " "))
-	runner := &packages.Runner{Name: pm, Env: m.packages.EnvFor([]string{packages.NPM}, m.terminal.ChildEnv(cfg, nil))}
 	if !m.run(ctx, cfg, runner, pkg, 300*time.Second, tool, args...) {
 		return "", nil
+	}
+	// A release age exception covers only its own exact versions: anything else younger than the hold that came in with it is refused.
+	if check != nil {
+		young, err := check.Check(ctx, cfg, runner, tool)
+		if len(young) > 0 {
+			said := "Did not install " + pkg + ": its release age exception would also bring in " + strs.And(young) + ", newer than the " +
+				"minimum release age. Add them to Release age exceptions in /config to allow them as well."
+			if err != nil {
+				said += " " + strs.Full(err.Error())
+			}
+			m.lacking(ctx, pkg, lack{say: said})
+			return "", nil
+		}
 	}
 	if pm == "npm" {
 		if err := m.packages.RecordTree(cfg, dir); err != nil {

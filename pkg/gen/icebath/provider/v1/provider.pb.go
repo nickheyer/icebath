@@ -1088,7 +1088,10 @@ type ModelsRequest struct {
 	// Forces a fresh fetch instead of using cached model lists.
 	Refresh bool `protobuf:"varint,3,opt,name=refresh,proto3" json:"refresh,omitempty"`
 	// Returns cached models immediately and refreshes stale/missing caches asynchronously; sets fallback if no provider cache exists.
-	Cached        bool `protobuf:"varint,4,opt,name=cached,proto3" json:"cached,omitempty"`
+	Cached bool `protobuf:"varint,4,opt,name=cached,proto3" json:"cached,omitempty"`
+	// Keeps only models whose ID, display name, canonical ID, vendor or description contains every word of the query, case-insensitively;
+	// empty returns every model.
+	Query         string `protobuf:"bytes,5,opt,name=query,proto3" json:"query,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1149,6 +1152,13 @@ func (x *ModelsRequest) GetCached() bool {
 		return x.Cached
 	}
 	return false
+}
+
+func (x *ModelsRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
 }
 
 type ModelsResponse struct {
@@ -1253,7 +1263,20 @@ type Model struct {
 	// True if reasoning cannot be disabled.
 	MandatoryReasoning bool `protobuf:"varint,11,opt,name=mandatory_reasoning,json=mandatoryReasoning,proto3" json:"mandatory_reasoning,omitempty"`
 	// Timestamp until which all eligible accounts have rate-limited this model; unset if available.
-	LimitedUntil  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=limited_until,json=limitedUntil,proto3" json:"limited_until,omitempty"`
+	LimitedUntil *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=limited_until,json=limitedUntil,proto3" json:"limited_until,omitempty"`
+	// Speeds beyond normal that the provider lists for the model on this route and has not refused ("fast", "ultrafast", "slow", in
+	// that order), as SetSpeed takes them; empty if none is known.
+	Speeds []string `protobuf:"bytes,13,rep,name=speeds,proto3" json:"speeds,omitempty"`
+	// Display name from the provider's listing, or empty if it lists none.
+	Title string `protobuf:"bytes,14,opt,name=title,proto3" json:"title,omitempty"`
+	// Creator's canonical model ID when the listing serves the model under another ID, or empty.
+	Canonical string `protobuf:"bytes,15,opt,name=canonical,proto3" json:"canonical,omitempty"`
+	// Short description from the provider's listing or the configured model catalog, or empty.
+	Description string `protobuf:"bytes,16,opt,name=description,proto3" json:"description,omitempty"`
+	// True if the provider's listing says the vendor may train on prompts and responses sent to the model.
+	Trains bool `protobuf:"varint,17,opt,name=trains,proto3" json:"trains,omitempty"`
+	// True if the provider's listing or models.dev marks the model as deprecated.
+	Deprecated    bool `protobuf:"varint,18,opt,name=deprecated,proto3" json:"deprecated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1370,6 +1393,48 @@ func (x *Model) GetLimitedUntil() *timestamppb.Timestamp {
 		return x.LimitedUntil
 	}
 	return nil
+}
+
+func (x *Model) GetSpeeds() []string {
+	if x != nil {
+		return x.Speeds
+	}
+	return nil
+}
+
+func (x *Model) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Model) GetCanonical() string {
+	if x != nil {
+		return x.Canonical
+	}
+	return ""
+}
+
+func (x *Model) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *Model) GetTrains() bool {
+	if x != nil {
+		return x.Trains
+	}
+	return false
+}
+
+func (x *Model) GetDeprecated() bool {
+	if x != nil {
+		return x.Deprecated
+	}
+	return false
 }
 
 type GuardRequest struct {
@@ -4720,6 +4785,335 @@ func (x *SignOutResponse) GetReset_() []string {
 	return nil
 }
 
+type RetiredRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Queries each provider for a fresh model list instead of using cached lists.
+	Refresh       bool `protobuf:"varint,2,opt,name=refresh,proto3" json:"refresh,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetiredRequest) Reset() {
+	*x = RetiredRequest{}
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetiredRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetiredRequest) ProtoMessage() {}
+
+func (x *RetiredRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetiredRequest.ProtoReflect.Descriptor instead.
+func (*RetiredRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *RetiredRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RetiredRequest) GetRefresh() bool {
+	if x != nil {
+		return x.Refresh
+	}
+	return false
+}
+
+type RetiredResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Models        []*RetiredModel        `protobuf:"bytes,1,rep,name=models,proto3" json:"models,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetiredResponse) Reset() {
+	*x = RetiredResponse{}
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetiredResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetiredResponse) ProtoMessage() {}
+
+func (x *RetiredResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetiredResponse.ProtoReflect.Descriptor instead.
+func (*RetiredResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *RetiredResponse) GetModels() []*RetiredModel {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+// A configured model its provider no longer offers or marks as deprecated.
+type RetiredModel struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Human-readable setting and section holding the model, and its config key.
+	Where string `protobuf:"bytes,1,opt,name=where,proto3" json:"where,omitempty"`
+	Key   string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	// Configured provider name and its display title.
+	Provider      string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
+	ProviderTitle string `protobuf:"bytes,4,opt,name=provider_title,json=providerTitle,proto3" json:"provider_title,omitempty"`
+	Model         string `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
+	// True if the provider's current model list leaves the model out, so requests to it fail; false when the model is only deprecated.
+	Gone bool `protobuf:"varint,6,opt,name=gone,proto3" json:"gone,omitempty"`
+	// Plain sentence explaining what happened and what to do.
+	Text string `protobuf:"bytes,7,opt,name=text,proto3" json:"text,omitempty"`
+	// Listed models closest to the configured one, best first, that the setting can be changed to.
+	Suggestions []string `protobuf:"bytes,8,rep,name=suggestions,proto3" json:"suggestions,omitempty"`
+	// True if the provider's own refusal names the suggestions, so a single suggestion is the replacement it states.
+	Named         bool `protobuf:"varint,9,opt,name=named,proto3" json:"named,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RetiredModel) Reset() {
+	*x = RetiredModel{}
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetiredModel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetiredModel) ProtoMessage() {}
+
+func (x *RetiredModel) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetiredModel.ProtoReflect.Descriptor instead.
+func (*RetiredModel) Descriptor() ([]byte, []int) {
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *RetiredModel) GetWhere() string {
+	if x != nil {
+		return x.Where
+	}
+	return ""
+}
+
+func (x *RetiredModel) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *RetiredModel) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *RetiredModel) GetProviderTitle() string {
+	if x != nil {
+		return x.ProviderTitle
+	}
+	return ""
+}
+
+func (x *RetiredModel) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *RetiredModel) GetGone() bool {
+	if x != nil {
+		return x.Gone
+	}
+	return false
+}
+
+func (x *RetiredModel) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *RetiredModel) GetSuggestions() []string {
+	if x != nil {
+		return x.Suggestions
+	}
+	return nil
+}
+
+func (x *RetiredModel) GetNamed() bool {
+	if x != nil {
+		return x.Named
+	}
+	return false
+}
+
+type MoveRetiredRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Config key and model of the RetiredModel to change, as Retired returned them.
+	Key   string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Model string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	// Model to use instead, on the same provider; one of the RetiredModel's suggestions or any model the provider lists.
+	To            string `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MoveRetiredRequest) Reset() {
+	*x = MoveRetiredRequest{}
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MoveRetiredRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MoveRetiredRequest) ProtoMessage() {}
+
+func (x *MoveRetiredRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MoveRetiredRequest.ProtoReflect.Descriptor instead.
+func (*MoveRetiredRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *MoveRetiredRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *MoveRetiredRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *MoveRetiredRequest) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *MoveRetiredRequest) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+type MoveRetiredResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Plain sentence saying which setting changed.
+	Said          string `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MoveRetiredResponse) Reset() {
+	*x = MoveRetiredResponse{}
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MoveRetiredResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MoveRetiredResponse) ProtoMessage() {}
+
+func (x *MoveRetiredResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_provider_v1_provider_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MoveRetiredResponse.ProtoReflect.Descriptor instead.
+func (*MoveRetiredResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_provider_v1_provider_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *MoveRetiredResponse) GetSaid() string {
+	if x != nil {
+		return x.Said
+	}
+	return ""
+}
+
 var File_icebath_provider_v1_provider_proto protoreflect.FileDescriptor
 
 const file_icebath_provider_v1_provider_proto_rawDesc = "" +
@@ -4828,18 +5222,19 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\fSpecsRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"@\n" +
 	"\rSpecsResponse\x12/\n" +
-	"\x05specs\x18\x01 \x03(\v2\x19.icebath.provider.v1.SpecR\x05specs\"w\n" +
+	"\x05specs\x18\x01 \x03(\v2\x19.icebath.provider.v1.SpecR\x05specs\"\x8d\x01\n" +
 	"\rModelsRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
 	"\arefresh\x18\x03 \x01(\bR\arefresh\x12\x16\n" +
-	"\x06cached\x18\x04 \x01(\bR\x06cached\"\xe6\x01\n" +
+	"\x06cached\x18\x04 \x01(\bR\x06cached\x12\x14\n" +
+	"\x05query\x18\x05 \x01(\tR\x05query\"\xe6\x01\n" +
 	"\x0eModelsResponse\x12\x16\n" +
 	"\x06models\x18\x01 \x03(\tR\x06models\x124\n" +
 	"\adetails\x18\x02 \x03(\v2\x1a.icebath.provider.v1.ModelR\adetails\x12\x1a\n" +
 	"\bfallback\x18\x03 \x01(\bR\bfallback\x12\x1a\n" +
 	"\bunlisted\x18\x04 \x01(\tR\bunlisted\x12N\n" +
-	"\x15account_limited_until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x13accountLimitedUntil\"\xad\x03\n" +
+	"\x15account_limited_until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x13accountLimitedUntil\"\xd3\x04\n" +
 	"\x05Model\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04note\x18\x02 \x01(\tR\x04note\x12\x18\n" +
@@ -4855,7 +5250,15 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\aefforts\x18\n" +
 	" \x03(\tR\aefforts\x12/\n" +
 	"\x13mandatory_reasoning\x18\v \x01(\bR\x12mandatoryReasoning\x12?\n" +
-	"\rlimited_until\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\flimitedUntilB\f\n" +
+	"\rlimited_until\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\flimitedUntil\x12\x16\n" +
+	"\x06speeds\x18\r \x03(\tR\x06speeds\x12\x14\n" +
+	"\x05title\x18\x0e \x01(\tR\x05title\x12\x1c\n" +
+	"\tcanonical\x18\x0f \x01(\tR\tcanonical\x12 \n" +
+	"\vdescription\x18\x10 \x01(\tR\vdescription\x12\x16\n" +
+	"\x06trains\x18\x11 \x01(\bR\x06trains\x12\x1e\n" +
+	"\n" +
+	"deprecated\x18\x12 \x01(\bR\n" +
+	"deprecatedB\f\n" +
 	"\n" +
 	"_reasoning\"\x82\x01\n" +
 	"\fGuardRequest\x12\x1a\n" +
@@ -5090,13 +5493,35 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\x0fSignOutResponse\x12\x12\n" +
 	"\x04said\x18\x01 \x01(\tR\x04said\x12\x18\n" +
 	"\acleared\x18\x02 \x03(\tR\acleared\x12\x14\n" +
-	"\x05reset\x18\x03 \x03(\tR\x05reset*t\n" +
+	"\x05reset\x18\x03 \x03(\tR\x05reset\"D\n" +
+	"\x0eRetiredRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
+	"\arefresh\x18\x02 \x01(\bR\arefresh\"L\n" +
+	"\x0fRetiredResponse\x129\n" +
+	"\x06models\x18\x01 \x03(\v2!.icebath.provider.v1.RetiredModelR\x06models\"\xef\x01\n" +
+	"\fRetiredModel\x12\x14\n" +
+	"\x05where\x18\x01 \x01(\tR\x05where\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x1a\n" +
+	"\bprovider\x18\x03 \x01(\tR\bprovider\x12%\n" +
+	"\x0eprovider_title\x18\x04 \x01(\tR\rproviderTitle\x12\x14\n" +
+	"\x05model\x18\x05 \x01(\tR\x05model\x12\x12\n" +
+	"\x04gone\x18\x06 \x01(\bR\x04gone\x12\x12\n" +
+	"\x04text\x18\a \x01(\tR\x04text\x12 \n" +
+	"\vsuggestions\x18\b \x03(\tR\vsuggestions\x12\x14\n" +
+	"\x05named\x18\t \x01(\bR\x05named\"f\n" +
+	"\x12MoveRetiredRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12\x14\n" +
+	"\x05model\x18\x03 \x01(\tR\x05model\x12\x0e\n" +
+	"\x02to\x18\x04 \x01(\tR\x02to\")\n" +
+	"\x13MoveRetiredResponse\x12\x12\n" +
+	"\x04said\x18\x01 \x01(\tR\x04said*t\n" +
 	"\x06Origin\x12\x16\n" +
 	"\x12ORIGIN_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fORIGIN_SAVED\x10\x01\x12\x16\n" +
 	"\x12ORIGIN_ENVIRONMENT\x10\x02\x12\x13\n" +
 	"\x0fORIGIN_EXTERNAL\x10\x03\x12\x13\n" +
-	"\x0fORIGIN_UNNEEDED\x10\x042\xa9\x13\n" +
+	"\x0fORIGIN_UNNEEDED\x10\x042\xe1\x14\n" +
 	"\x0fProviderService\x12K\n" +
 	"\x04List\x12 .icebath.provider.v1.ListRequest\x1a!.icebath.provider.v1.ListResponse\x12N\n" +
 	"\x05Specs\x12!.icebath.provider.v1.SpecsRequest\x1a\".icebath.provider.v1.SpecsResponse\x12Q\n" +
@@ -5131,7 +5556,9 @@ const file_icebath_provider_v1_provider_proto_rawDesc = "" +
 	"\rRenameAccount\x12).icebath.provider.v1.RenameAccountRequest\x1a*.icebath.provider.v1.RenameAccountResponse\x12Q\n" +
 	"\x06Status\x12\".icebath.provider.v1.StatusRequest\x1a#.icebath.provider.v1.StatusResponse\x12T\n" +
 	"\aKeepKey\x12#.icebath.provider.v1.KeepKeyRequest\x1a$.icebath.provider.v1.KeepKeyResponse\x12T\n" +
-	"\aSignOut\x12#.icebath.provider.v1.SignOutRequest\x1a$.icebath.provider.v1.SignOutResponseB\xde\x01\n" +
+	"\aSignOut\x12#.icebath.provider.v1.SignOutRequest\x1a$.icebath.provider.v1.SignOutResponse\x12T\n" +
+	"\aRetired\x12#.icebath.provider.v1.RetiredRequest\x1a$.icebath.provider.v1.RetiredResponse\x12`\n" +
+	"\vMoveRetired\x12'.icebath.provider.v1.MoveRetiredRequest\x1a(.icebath.provider.v1.MoveRetiredResponseB\xde\x01\n" +
 	"\x17com.icebath.provider.v1B\rProviderProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1;providerv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Provider.V1\xca\x02\x13Icebath\\Provider\\V1\xe2\x02\x1fIcebath\\Provider\\V1\\GPBMetadata\xea\x02\x15Icebath::Provider::V1b\x06proto3"
 
 var (
@@ -5147,7 +5574,7 @@ func file_icebath_provider_v1_provider_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_provider_v1_provider_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_icebath_provider_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
+var file_icebath_provider_v1_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 71)
 var file_icebath_provider_v1_provider_proto_goTypes = []any{
 	(Origin)(0),                   // 0: icebath.provider.v1.Origin
 	(*Account)(nil),               // 1: icebath.provider.v1.Account
@@ -5215,13 +5642,18 @@ var file_icebath_provider_v1_provider_proto_goTypes = []any{
 	(*KeepKeyResponse)(nil),       // 63: icebath.provider.v1.KeepKeyResponse
 	(*SignOutRequest)(nil),        // 64: icebath.provider.v1.SignOutRequest
 	(*SignOutResponse)(nil),       // 65: icebath.provider.v1.SignOutResponse
-	nil,                           // 66: icebath.provider.v1.ConnectRequest.FieldsEntry
-	(*timestamppb.Timestamp)(nil), // 67: google.protobuf.Timestamp
+	(*RetiredRequest)(nil),        // 66: icebath.provider.v1.RetiredRequest
+	(*RetiredResponse)(nil),       // 67: icebath.provider.v1.RetiredResponse
+	(*RetiredModel)(nil),          // 68: icebath.provider.v1.RetiredModel
+	(*MoveRetiredRequest)(nil),    // 69: icebath.provider.v1.MoveRetiredRequest
+	(*MoveRetiredResponse)(nil),   // 70: icebath.provider.v1.MoveRetiredResponse
+	nil,                           // 71: icebath.provider.v1.ConnectRequest.FieldsEntry
+	(*timestamppb.Timestamp)(nil), // 72: google.protobuf.Timestamp
 }
 var file_icebath_provider_v1_provider_proto_depIdxs = []int32{
 	0,  // 0: icebath.provider.v1.Account.credential_origin:type_name -> icebath.provider.v1.Origin
-	67, // 1: icebath.provider.v1.Account.resets:type_name -> google.protobuf.Timestamp
-	67, // 2: icebath.provider.v1.Account.expires:type_name -> google.protobuf.Timestamp
+	72, // 1: icebath.provider.v1.Account.resets:type_name -> google.protobuf.Timestamp
+	72, // 2: icebath.provider.v1.Account.expires:type_name -> google.protobuf.Timestamp
 	0,  // 3: icebath.provider.v1.Provider.credential_origin:type_name -> icebath.provider.v1.Origin
 	1,  // 4: icebath.provider.v1.Provider.accounts:type_name -> icebath.provider.v1.Account
 	20, // 5: icebath.provider.v1.Provider.account_usage:type_name -> icebath.provider.v1.AccountUsage
@@ -5230,17 +5662,17 @@ var file_icebath_provider_v1_provider_proto_depIdxs = []int32{
 	2,  // 8: icebath.provider.v1.ListResponse.providers:type_name -> icebath.provider.v1.Provider
 	3,  // 9: icebath.provider.v1.SpecsResponse.specs:type_name -> icebath.provider.v1.Spec
 	10, // 10: icebath.provider.v1.ModelsResponse.details:type_name -> icebath.provider.v1.Model
-	67, // 11: icebath.provider.v1.ModelsResponse.account_limited_until:type_name -> google.protobuf.Timestamp
-	67, // 12: icebath.provider.v1.Model.limited_until:type_name -> google.protobuf.Timestamp
+	72, // 11: icebath.provider.v1.ModelsResponse.account_limited_until:type_name -> google.protobuf.Timestamp
+	72, // 12: icebath.provider.v1.Model.limited_until:type_name -> google.protobuf.Timestamp
 	13, // 13: icebath.provider.v1.GuardResponse.warnings:type_name -> icebath.provider.v1.ModelWarning
 	20, // 14: icebath.provider.v1.UsageResponse.usage:type_name -> icebath.provider.v1.AccountUsage
-	67, // 15: icebath.provider.v1.AccountUsage.fetched:type_name -> google.protobuf.Timestamp
+	72, // 15: icebath.provider.v1.AccountUsage.fetched:type_name -> google.protobuf.Timestamp
 	21, // 16: icebath.provider.v1.AccountUsage.windows:type_name -> icebath.provider.v1.UsageWindow
-	67, // 17: icebath.provider.v1.UsageWindow.resets:type_name -> google.protobuf.Timestamp
+	72, // 17: icebath.provider.v1.UsageWindow.resets:type_name -> google.protobuf.Timestamp
 	2,  // 18: icebath.provider.v1.AddResponse.provider:type_name -> icebath.provider.v1.Provider
 	2,  // 19: icebath.provider.v1.RenameResponse.provider:type_name -> icebath.provider.v1.Provider
 	2,  // 20: icebath.provider.v1.SetAddressResponse.provider:type_name -> icebath.provider.v1.Provider
-	66, // 21: icebath.provider.v1.ConnectRequest.fields:type_name -> icebath.provider.v1.ConnectRequest.FieldsEntry
+	71, // 21: icebath.provider.v1.ConnectRequest.fields:type_name -> icebath.provider.v1.ConnectRequest.FieldsEntry
 	1,  // 22: icebath.provider.v1.ConnectResponse.account:type_name -> icebath.provider.v1.Account
 	42, // 23: icebath.provider.v1.LimitsResponse.limits:type_name -> icebath.provider.v1.Limit
 	42, // 24: icebath.provider.v1.SetLimitRequest.limit:type_name -> icebath.provider.v1.Limit
@@ -5249,67 +5681,72 @@ var file_icebath_provider_v1_provider_proto_depIdxs = []int32{
 	1,  // 27: icebath.provider.v1.RenameAccountResponse.account:type_name -> icebath.provider.v1.Account
 	61, // 28: icebath.provider.v1.StatusResponse.details:type_name -> icebath.provider.v1.Detail
 	1,  // 29: icebath.provider.v1.KeepKeyResponse.account:type_name -> icebath.provider.v1.Account
-	4,  // 30: icebath.provider.v1.ProviderService.List:input_type -> icebath.provider.v1.ListRequest
-	6,  // 31: icebath.provider.v1.ProviderService.Specs:input_type -> icebath.provider.v1.SpecsRequest
-	8,  // 32: icebath.provider.v1.ProviderService.Models:input_type -> icebath.provider.v1.ModelsRequest
-	11, // 33: icebath.provider.v1.ProviderService.Guard:input_type -> icebath.provider.v1.GuardRequest
-	14, // 34: icebath.provider.v1.ProviderService.Allow:input_type -> icebath.provider.v1.AllowRequest
-	16, // 35: icebath.provider.v1.ProviderService.SetPrimary:input_type -> icebath.provider.v1.SetPrimaryRequest
-	22, // 36: icebath.provider.v1.ProviderService.Add:input_type -> icebath.provider.v1.AddRequest
-	24, // 37: icebath.provider.v1.ProviderService.Remove:input_type -> icebath.provider.v1.RemoveRequest
-	26, // 38: icebath.provider.v1.ProviderService.Rename:input_type -> icebath.provider.v1.RenameRequest
-	28, // 39: icebath.provider.v1.ProviderService.SetAddress:input_type -> icebath.provider.v1.SetAddressRequest
-	30, // 40: icebath.provider.v1.ProviderService.Connect:input_type -> icebath.provider.v1.ConnectRequest
-	32, // 41: icebath.provider.v1.ProviderService.RemoveAccount:input_type -> icebath.provider.v1.RemoveAccountRequest
-	49, // 42: icebath.provider.v1.ProviderService.UseAccount:input_type -> icebath.provider.v1.UseAccountRequest
-	34, // 43: icebath.provider.v1.ProviderService.SetTurns:input_type -> icebath.provider.v1.SetTurnsRequest
-	36, // 44: icebath.provider.v1.ProviderService.SetOutside:input_type -> icebath.provider.v1.SetOutsideRequest
-	38, // 45: icebath.provider.v1.ProviderService.SetOffered:input_type -> icebath.provider.v1.SetOfferedRequest
-	40, // 46: icebath.provider.v1.ProviderService.SetEnabled:input_type -> icebath.provider.v1.SetEnabledRequest
-	43, // 47: icebath.provider.v1.ProviderService.Limits:input_type -> icebath.provider.v1.LimitsRequest
-	45, // 48: icebath.provider.v1.ProviderService.SetLimit:input_type -> icebath.provider.v1.SetLimitRequest
-	47, // 49: icebath.provider.v1.ProviderService.RemoveLimit:input_type -> icebath.provider.v1.RemoveLimitRequest
-	18, // 50: icebath.provider.v1.ProviderService.Usage:input_type -> icebath.provider.v1.UsageRequest
-	51, // 51: icebath.provider.v1.ProviderService.Renew:input_type -> icebath.provider.v1.RenewRequest
-	53, // 52: icebath.provider.v1.ProviderService.Reset:input_type -> icebath.provider.v1.ResetRequest
-	55, // 53: icebath.provider.v1.ProviderService.MoveAccount:input_type -> icebath.provider.v1.MoveAccountRequest
-	57, // 54: icebath.provider.v1.ProviderService.RenameAccount:input_type -> icebath.provider.v1.RenameAccountRequest
-	59, // 55: icebath.provider.v1.ProviderService.Status:input_type -> icebath.provider.v1.StatusRequest
-	62, // 56: icebath.provider.v1.ProviderService.KeepKey:input_type -> icebath.provider.v1.KeepKeyRequest
-	64, // 57: icebath.provider.v1.ProviderService.SignOut:input_type -> icebath.provider.v1.SignOutRequest
-	5,  // 58: icebath.provider.v1.ProviderService.List:output_type -> icebath.provider.v1.ListResponse
-	7,  // 59: icebath.provider.v1.ProviderService.Specs:output_type -> icebath.provider.v1.SpecsResponse
-	9,  // 60: icebath.provider.v1.ProviderService.Models:output_type -> icebath.provider.v1.ModelsResponse
-	12, // 61: icebath.provider.v1.ProviderService.Guard:output_type -> icebath.provider.v1.GuardResponse
-	15, // 62: icebath.provider.v1.ProviderService.Allow:output_type -> icebath.provider.v1.AllowResponse
-	17, // 63: icebath.provider.v1.ProviderService.SetPrimary:output_type -> icebath.provider.v1.SetPrimaryResponse
-	23, // 64: icebath.provider.v1.ProviderService.Add:output_type -> icebath.provider.v1.AddResponse
-	25, // 65: icebath.provider.v1.ProviderService.Remove:output_type -> icebath.provider.v1.RemoveResponse
-	27, // 66: icebath.provider.v1.ProviderService.Rename:output_type -> icebath.provider.v1.RenameResponse
-	29, // 67: icebath.provider.v1.ProviderService.SetAddress:output_type -> icebath.provider.v1.SetAddressResponse
-	31, // 68: icebath.provider.v1.ProviderService.Connect:output_type -> icebath.provider.v1.ConnectResponse
-	33, // 69: icebath.provider.v1.ProviderService.RemoveAccount:output_type -> icebath.provider.v1.RemoveAccountResponse
-	50, // 70: icebath.provider.v1.ProviderService.UseAccount:output_type -> icebath.provider.v1.UseAccountResponse
-	35, // 71: icebath.provider.v1.ProviderService.SetTurns:output_type -> icebath.provider.v1.SetTurnsResponse
-	37, // 72: icebath.provider.v1.ProviderService.SetOutside:output_type -> icebath.provider.v1.SetOutsideResponse
-	39, // 73: icebath.provider.v1.ProviderService.SetOffered:output_type -> icebath.provider.v1.SetOfferedResponse
-	41, // 74: icebath.provider.v1.ProviderService.SetEnabled:output_type -> icebath.provider.v1.SetEnabledResponse
-	44, // 75: icebath.provider.v1.ProviderService.Limits:output_type -> icebath.provider.v1.LimitsResponse
-	46, // 76: icebath.provider.v1.ProviderService.SetLimit:output_type -> icebath.provider.v1.SetLimitResponse
-	48, // 77: icebath.provider.v1.ProviderService.RemoveLimit:output_type -> icebath.provider.v1.RemoveLimitResponse
-	19, // 78: icebath.provider.v1.ProviderService.Usage:output_type -> icebath.provider.v1.UsageResponse
-	52, // 79: icebath.provider.v1.ProviderService.Renew:output_type -> icebath.provider.v1.RenewResponse
-	54, // 80: icebath.provider.v1.ProviderService.Reset:output_type -> icebath.provider.v1.ResetResponse
-	56, // 81: icebath.provider.v1.ProviderService.MoveAccount:output_type -> icebath.provider.v1.MoveAccountResponse
-	58, // 82: icebath.provider.v1.ProviderService.RenameAccount:output_type -> icebath.provider.v1.RenameAccountResponse
-	60, // 83: icebath.provider.v1.ProviderService.Status:output_type -> icebath.provider.v1.StatusResponse
-	63, // 84: icebath.provider.v1.ProviderService.KeepKey:output_type -> icebath.provider.v1.KeepKeyResponse
-	65, // 85: icebath.provider.v1.ProviderService.SignOut:output_type -> icebath.provider.v1.SignOutResponse
-	58, // [58:86] is the sub-list for method output_type
-	30, // [30:58] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	68, // 30: icebath.provider.v1.RetiredResponse.models:type_name -> icebath.provider.v1.RetiredModel
+	4,  // 31: icebath.provider.v1.ProviderService.List:input_type -> icebath.provider.v1.ListRequest
+	6,  // 32: icebath.provider.v1.ProviderService.Specs:input_type -> icebath.provider.v1.SpecsRequest
+	8,  // 33: icebath.provider.v1.ProviderService.Models:input_type -> icebath.provider.v1.ModelsRequest
+	11, // 34: icebath.provider.v1.ProviderService.Guard:input_type -> icebath.provider.v1.GuardRequest
+	14, // 35: icebath.provider.v1.ProviderService.Allow:input_type -> icebath.provider.v1.AllowRequest
+	16, // 36: icebath.provider.v1.ProviderService.SetPrimary:input_type -> icebath.provider.v1.SetPrimaryRequest
+	22, // 37: icebath.provider.v1.ProviderService.Add:input_type -> icebath.provider.v1.AddRequest
+	24, // 38: icebath.provider.v1.ProviderService.Remove:input_type -> icebath.provider.v1.RemoveRequest
+	26, // 39: icebath.provider.v1.ProviderService.Rename:input_type -> icebath.provider.v1.RenameRequest
+	28, // 40: icebath.provider.v1.ProviderService.SetAddress:input_type -> icebath.provider.v1.SetAddressRequest
+	30, // 41: icebath.provider.v1.ProviderService.Connect:input_type -> icebath.provider.v1.ConnectRequest
+	32, // 42: icebath.provider.v1.ProviderService.RemoveAccount:input_type -> icebath.provider.v1.RemoveAccountRequest
+	49, // 43: icebath.provider.v1.ProviderService.UseAccount:input_type -> icebath.provider.v1.UseAccountRequest
+	34, // 44: icebath.provider.v1.ProviderService.SetTurns:input_type -> icebath.provider.v1.SetTurnsRequest
+	36, // 45: icebath.provider.v1.ProviderService.SetOutside:input_type -> icebath.provider.v1.SetOutsideRequest
+	38, // 46: icebath.provider.v1.ProviderService.SetOffered:input_type -> icebath.provider.v1.SetOfferedRequest
+	40, // 47: icebath.provider.v1.ProviderService.SetEnabled:input_type -> icebath.provider.v1.SetEnabledRequest
+	43, // 48: icebath.provider.v1.ProviderService.Limits:input_type -> icebath.provider.v1.LimitsRequest
+	45, // 49: icebath.provider.v1.ProviderService.SetLimit:input_type -> icebath.provider.v1.SetLimitRequest
+	47, // 50: icebath.provider.v1.ProviderService.RemoveLimit:input_type -> icebath.provider.v1.RemoveLimitRequest
+	18, // 51: icebath.provider.v1.ProviderService.Usage:input_type -> icebath.provider.v1.UsageRequest
+	51, // 52: icebath.provider.v1.ProviderService.Renew:input_type -> icebath.provider.v1.RenewRequest
+	53, // 53: icebath.provider.v1.ProviderService.Reset:input_type -> icebath.provider.v1.ResetRequest
+	55, // 54: icebath.provider.v1.ProviderService.MoveAccount:input_type -> icebath.provider.v1.MoveAccountRequest
+	57, // 55: icebath.provider.v1.ProviderService.RenameAccount:input_type -> icebath.provider.v1.RenameAccountRequest
+	59, // 56: icebath.provider.v1.ProviderService.Status:input_type -> icebath.provider.v1.StatusRequest
+	62, // 57: icebath.provider.v1.ProviderService.KeepKey:input_type -> icebath.provider.v1.KeepKeyRequest
+	64, // 58: icebath.provider.v1.ProviderService.SignOut:input_type -> icebath.provider.v1.SignOutRequest
+	66, // 59: icebath.provider.v1.ProviderService.Retired:input_type -> icebath.provider.v1.RetiredRequest
+	69, // 60: icebath.provider.v1.ProviderService.MoveRetired:input_type -> icebath.provider.v1.MoveRetiredRequest
+	5,  // 61: icebath.provider.v1.ProviderService.List:output_type -> icebath.provider.v1.ListResponse
+	7,  // 62: icebath.provider.v1.ProviderService.Specs:output_type -> icebath.provider.v1.SpecsResponse
+	9,  // 63: icebath.provider.v1.ProviderService.Models:output_type -> icebath.provider.v1.ModelsResponse
+	12, // 64: icebath.provider.v1.ProviderService.Guard:output_type -> icebath.provider.v1.GuardResponse
+	15, // 65: icebath.provider.v1.ProviderService.Allow:output_type -> icebath.provider.v1.AllowResponse
+	17, // 66: icebath.provider.v1.ProviderService.SetPrimary:output_type -> icebath.provider.v1.SetPrimaryResponse
+	23, // 67: icebath.provider.v1.ProviderService.Add:output_type -> icebath.provider.v1.AddResponse
+	25, // 68: icebath.provider.v1.ProviderService.Remove:output_type -> icebath.provider.v1.RemoveResponse
+	27, // 69: icebath.provider.v1.ProviderService.Rename:output_type -> icebath.provider.v1.RenameResponse
+	29, // 70: icebath.provider.v1.ProviderService.SetAddress:output_type -> icebath.provider.v1.SetAddressResponse
+	31, // 71: icebath.provider.v1.ProviderService.Connect:output_type -> icebath.provider.v1.ConnectResponse
+	33, // 72: icebath.provider.v1.ProviderService.RemoveAccount:output_type -> icebath.provider.v1.RemoveAccountResponse
+	50, // 73: icebath.provider.v1.ProviderService.UseAccount:output_type -> icebath.provider.v1.UseAccountResponse
+	35, // 74: icebath.provider.v1.ProviderService.SetTurns:output_type -> icebath.provider.v1.SetTurnsResponse
+	37, // 75: icebath.provider.v1.ProviderService.SetOutside:output_type -> icebath.provider.v1.SetOutsideResponse
+	39, // 76: icebath.provider.v1.ProviderService.SetOffered:output_type -> icebath.provider.v1.SetOfferedResponse
+	41, // 77: icebath.provider.v1.ProviderService.SetEnabled:output_type -> icebath.provider.v1.SetEnabledResponse
+	44, // 78: icebath.provider.v1.ProviderService.Limits:output_type -> icebath.provider.v1.LimitsResponse
+	46, // 79: icebath.provider.v1.ProviderService.SetLimit:output_type -> icebath.provider.v1.SetLimitResponse
+	48, // 80: icebath.provider.v1.ProviderService.RemoveLimit:output_type -> icebath.provider.v1.RemoveLimitResponse
+	19, // 81: icebath.provider.v1.ProviderService.Usage:output_type -> icebath.provider.v1.UsageResponse
+	52, // 82: icebath.provider.v1.ProviderService.Renew:output_type -> icebath.provider.v1.RenewResponse
+	54, // 83: icebath.provider.v1.ProviderService.Reset:output_type -> icebath.provider.v1.ResetResponse
+	56, // 84: icebath.provider.v1.ProviderService.MoveAccount:output_type -> icebath.provider.v1.MoveAccountResponse
+	58, // 85: icebath.provider.v1.ProviderService.RenameAccount:output_type -> icebath.provider.v1.RenameAccountResponse
+	60, // 86: icebath.provider.v1.ProviderService.Status:output_type -> icebath.provider.v1.StatusResponse
+	63, // 87: icebath.provider.v1.ProviderService.KeepKey:output_type -> icebath.provider.v1.KeepKeyResponse
+	65, // 88: icebath.provider.v1.ProviderService.SignOut:output_type -> icebath.provider.v1.SignOutResponse
+	67, // 89: icebath.provider.v1.ProviderService.Retired:output_type -> icebath.provider.v1.RetiredResponse
+	70, // 90: icebath.provider.v1.ProviderService.MoveRetired:output_type -> icebath.provider.v1.MoveRetiredResponse
+	61, // [61:91] is the sub-list for method output_type
+	31, // [31:61] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_icebath_provider_v1_provider_proto_init() }
@@ -5327,7 +5764,7 @@ func file_icebath_provider_v1_provider_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_provider_v1_provider_proto_rawDesc), len(file_icebath_provider_v1_provider_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   66,
+			NumMessages:   71,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

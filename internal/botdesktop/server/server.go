@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/gorilla/websocket"
 
 	"github.com/nickheyer/icebath/v2/internal/botdesktop"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -26,13 +27,19 @@ type service struct {
 	config  *config.Config
 	desktop *botdesktop.Desktop
 
+	// Viewer route upgrader; a web page on another origin never completes a viewer handshake.
+	upgrader websocket.Upgrader
+
 	mu sync.Mutex
 	// Active install password prompts keyed by request ID.
 	passwords map[string]chan string
+	// Unspent viewer route tickets keyed by ticket.
+	tickets map[string]ticket
 }
 
 func Register(srv *server.Server, cfg *config.Config, desktop *botdesktop.Desktop) {
-	srv.Register(&service{config: cfg, desktop: desktop, passwords: map[string]chan string{}})
+	srv.Register(&service{config: cfg, desktop: desktop, passwords: map[string]chan string{}, tickets: map[string]ticket{},
+		upgrader: websocket.Upgrader{ReadBufferSize: viewChunk, WriteBufferSize: viewChunk, CheckOrigin: sameOrigin}})
 }
 
 func (s *service) Mount(services *connect.Server) {

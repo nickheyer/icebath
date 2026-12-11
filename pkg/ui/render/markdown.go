@@ -191,7 +191,8 @@ func splitLinks(out string) string {
 				}
 				carried, live = "", open != ""
 			case n == 0 && seq != " " && carried != "":
-				b.WriteString(carried + seq)
+				b.WriteString(carried)
+				b.WriteString(seq)
 				carried, live = "", true
 			default:
 				b.WriteString(seq)
@@ -394,7 +395,11 @@ func (m *Markdown) blocks(src string, width int, t theme.Theme) [][]string {
 	}
 	var refs strings.Builder
 	for _, ref := range pc.References() {
-		refs.WriteString("\n\n[" + string(ref.Label()) + "]: <" + string(ref.Destination()) + ">")
+		refs.WriteString("\n\n[")
+		refs.Write(ref.Label())
+		refs.WriteString("]: <")
+		refs.Write(ref.Destination())
+		refs.WriteString(">")
 	}
 	var out [][]string
 	var chunk strings.Builder
@@ -497,7 +502,8 @@ func stacked(tb mdTable, source []byte) string {
 	b.WriteString(blank)
 	paragraph := func(lines []string) {
 		for k, line := range lines {
-			b.WriteString(tb.prefix + line)
+			b.WriteString(tb.prefix)
+			b.WriteString(line)
 			if k < len(lines)-1 {
 				b.WriteString("  ")
 			}

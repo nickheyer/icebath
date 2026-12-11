@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/tree"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -30,6 +31,10 @@ type service struct {
 	verbs    *Verbs
 	// Short-lived cache of project folder existence checks
 	folders folders
+	// Session stores read by the project tree
+	stores *sessions.Registry
+	// Shared tree builds and the per-profile snapshots that keep session pages stable
+	trees *tree.Trees
 }
 
 // Cache TTL for directory existence checks during polling
@@ -81,12 +86,18 @@ func (f *folders) forget() {
 // Registers the ProjectService handler and returns the /projects verb runner
 func Register(registry *server.Registry, cfg *config.Config, host *projects.Projects, stores *sessions.Registry) *Verbs {
 	verbs := &Verbs{config: cfg, projects: host, sessions: stores}
-	registry.Register(&service{config: cfg, projects: host, verbs: verbs})
+	registry.Register(&service{config: cfg, projects: host, verbs: verbs, stores: stores, trees: tree.New()})
 	return verbs
 }
 
 func (s *service) Mount(services *connect.Server) {
 	projectsv1connect.RegisterProjectServiceHandler(services, s)
+}
+
+// Offers names what projects add to capability negotiation: Tree and Sessions page each project's sessions with a cursor and keep
+// the sessions a client pinned.
+func (s *service) Offers() server.Offers {
+	return server.Offers{Features: []string{"project_sessions_paging"}}
 }
 
 // Maps project errors to Connect error codes
@@ -106,7 +117,7 @@ func failure(err error) error {
 // Converts a project into its protobuf representation
 func shown(project projects.Project, boards []projects.Board, there func(path string) bool) *projectsv1.Project {
 	out := &projectsv1.Project{Id: project.ID, Slug: project.Slug, Name: project.Name, Title: project.Title(),
-		Description: project.Description, Icon: project.Icon, Archived: project.Archived}
+		Description: project.Description, Icon: project.Icon, Color: project.Color, Archived: project.Archived}
 	if !project.Created.IsZero() {
 		out.Created = timestamppb.New(project.Created)
 	}
@@ -199,7 +210,8 @@ func (s *service) Create(ctx context.Context, request *projectsv1.CreateRequest)
 		return nil, err
 	}
 	made, err := s.projects.Create(ctx, projects.Spec{Name: request.GetName(), Slug: request.GetSlug(),
-		Description: request.GetDescription(), Icon: request.GetIcon(), Folders: request.GetFolders(), Board: request.GetBoard()})
+		Description: request.GetDescription(), Icon: request.GetIcon(), Color: request.GetColor(), Folders: request.GetFolders(),
+		Board: request.GetBoard()})
 	if made.ID == "" {
 		return nil, failure(err)
 	}
@@ -235,7 +247,7 @@ func (s *service) Change(ctx context.Context, request *projectsv1.ChangeRequest)
 		return nil, err
 	}
 	changed, err := s.projects.Update(ctx, project.ID, projects.Change{Name: request.Name, Description: request.Description,
-		Icon: request.Icon})
+		Icon: request.Icon, Color: request.Color})
 	if err != nil {
 		return nil, failure(err)
 	}

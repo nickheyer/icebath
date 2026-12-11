@@ -29,6 +29,15 @@ func Register(cfg *config.Config) {
 					Help: "Longer text is split into several requests. Leave empty to use the service limit.", Default: 0, Empty: true,
 					Counts: "characters", Least: config.Num(1), Advanced: true},
 			}},
+		{Key: Live, Parent: speechconfig.Live, Title: "OpenAI", About: "Live voice sessions through OpenAI-compatible services", Order: 10,
+			Settings: []config.Setting{
+				{Key: LiveModel, Title: "Model", About: "OpenAI live voice model.", Help: "Leave empty to use the first accepted model.",
+					Default: "", Empty: true},
+				{Key: LiveVoice, Title: "Voice", About: "Voice the live model speaks with.", Help: "Leave empty to use the default voice.",
+					Default: "", Empty: true},
+				{Key: LiveBaseURL, Title: "Address", About: "OpenAI or compatible live voice API URL.", Default: openaiconfig.BaseURL,
+					Advanced: true},
+			}},
 		{Key: STT, Parent: speechconfig.STT, Title: "OpenAI", About: "Transcription through OpenAI-compatible services", Order: 30,
 			Settings: []config.Setting{
 				{Key: STTModel, Title: "Model", About: "OpenAI transcription model.", Help: "Leave empty to use the first accepted model.",
@@ -46,4 +55,5 @@ func Register(cfg *config.Config) {
 					Default: 60, Counts: "seconds", Least: config.Num(1), Advanced: true},
 			}},
 	})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: AudioKeyEnv, Title: "OpenAI speech"}}})
 }

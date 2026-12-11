@@ -11,7 +11,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/power"
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // failedLookWait is the retry delay after a failed update check.
@@ -132,7 +131,7 @@ func (u *Updater) checkRefused(ctx context.Context, in install.Install, b instal
 	if err != nil {
 		return err
 	}
-	latest, err := newGithub(r, httpx.Env(u.config.Getenv)).latest(ctx)
+	latest, err := u.github(r).latest(ctx)
 	if err != nil {
 		return err
 	}

@@ -647,9 +647,12 @@ func (v *Verbs) events(c *call) (string, error) {
 // target resolves the chat or session subscription target from command flags or the caller's current origin.
 func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 	app, chat, session, thread := strings.ToLower(c.Value("app")), c.Value("chat"), c.Value("session"), c.Value("thread")
-	as := cmp.Or(strings.TrimSpace(c.from.Profile), profile.Default)
+	person, scope := strings.TrimSpace(c.Value("user")), strings.TrimSpace(c.Value("scope"))
+	as := cmp.Or(strings.TrimSpace(c.Value("owner")), strings.TrimSpace(c.from.Profile), profile.Default)
 	switch {
-	case app == "" && chat == "" && session == "" && thread == "" && !c.Has("kind"):
+	case c.Has("owner") && !v.config.Exists(as):
+		return board.Subscription{}, "", c.Wrong(fmt.Sprintf("--owner names profile %s, which does not exist. Manage profiles in /profiles.", as))
+	case app == "" && chat == "" && session == "" && thread == "" && !c.Has("kind") && person == "" && scope == "" && !c.Has("owner"):
 		sub, ok, err := v.place(c.ctx, c.from)
 		switch {
 		case err != nil:
@@ -660,9 +663,10 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 		return sub, "here", nil
 	case c.from.Chat:
 		return board.Subscription{}, "", errors.New("In a session or chat, /kanban can only subscribe the current target and rejects " +
-			"--app, --chat, --thread, --kind, and --session.")
-	case session != "" && (app != "" || chat != "" || thread != "" || c.Has("kind")):
-		return board.Subscription{}, "", c.Wrong("Specify either --app and --chat, or --session, not both.")
+			"--app, --chat, --thread, --kind, --user, --scope, --owner, and --session.")
+	case session != "" && (app != "" || chat != "" || thread != "" || c.Has("kind") || person != "" || scope != ""):
+		return board.Subscription{}, "", c.Wrong("Specify either --app and --chat, or --session, not both. --user and --scope apply to " +
+			"chat targets only.")
 	case session != "":
 		if err := v.host.Check(v.boards.Settings(as), "session:"+session); err != nil {
 			return board.Subscription{}, "", err
@@ -683,8 +687,8 @@ func (v *Verbs) target(c *call) (board.Subscription, string, error) {
 	if err := v.host.Check(v.boards.Settings(as), address); err != nil {
 		return board.Subscription{}, "", err
 	}
-	return board.Subscription{Place: app, Chat: chat, Thread: thread, Kind: strings.ToLower(c.Value("kind")), Profile: as,
-		Mode: board.ModeNotify}, fmt.Sprintf("in %s chat %s", app, chat), nil
+	return board.Subscription{Place: app, Chat: chat, Thread: thread, Kind: strings.ToLower(c.Value("kind")), Person: person, Scope: scope,
+		Profile: as, Mode: board.ModeNotify}, fmt.Sprintf("in %s chat %s", app, chat), nil
 }
 
 // subscribe subscribes a chat or session to updates for a task.
@@ -807,8 +811,15 @@ func (v *Verbs) dispatch(c *call) (string, error) {
 	case given && most < 1:
 		return "", c.Wrong("--max requires a positive task count.")
 	}
+	limit, limited, err := c.number("failure-limit")
+	switch {
+	case err != nil:
+		return "", err
+	case limited && limit < 1:
+		return "", c.Wrong("--failure-limit requires a positive attempt count; 1 blocks a task on its first failure.")
+	}
 	dry := c.Has("dry-run")
-	result, err := v.dispatcher.Pass(c.ctx, c.slug, dry, most)
+	result, err := v.dispatcher.Pass(c.ctx, c.slug, dry, most, limit)
 	if err != nil {
 		return "", err
 	}

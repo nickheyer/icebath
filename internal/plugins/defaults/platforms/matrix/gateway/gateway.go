@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -53,7 +54,10 @@ const hint = "You are on Matrix. Markdown renders as formatted text (bold, itali
 // Additional prompt hint appended when @room mentions are enabled.
 const roomHint = " Writing @room notifies everyone in the room."
 
-func Register(registry *gateway.Registry) {
+func Register(registry *gateway.Registry, hosts *Hosts) {
+	if hosts == nil {
+		hosts = &Hosts{}
+	}
 	registry.Register(gateway.Platform{
 		Name:        matrixconfig.Name,
 		Title:       "Matrix",
@@ -84,7 +88,9 @@ func Register(registry *gateway.Registry) {
 			password := cfg.GetString(matrixconfig.Password) != "" && strings.TrimSpace(cfg.GetString(matrixconfig.UserID)) != ""
 			return strings.TrimSpace(cfg.GetString(matrixconfig.Homeserver)) != "" && (token || password)
 		},
-		Connect: connect,
+		Connect: func(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
+			return connect(ctx, link, *hosts)
+		},
 	})
 }
 
@@ -95,10 +101,16 @@ type account struct {
 	syncer *syncer
 	keys   *keys
 	db     *sql.DB
-	// Initial sync token and cutoff timestamp used to filter historical messages on connect.
-	first  string
-	missed bool
-	since  time.Time
+	// Initial sync token and startup cutoff: older events of the first batch are answered only when catch-up selects them.
+	first string
+	since time.Time
+	// Startup replay of messages sent while offline, and the store recording when each sync token was saved.
+	catch  catchUp
+	stamps *stamped
+	// Core registries behind the reaction pickers.
+	hosts Hosts
+	// Time of the last processed sync response in Unix milliseconds.
+	synced atomic.Int64
 	// Bot display name captured at connect time.
 	name string
 	// HTML-to-Markdown converter for incoming formatted messages.
@@ -123,6 +135,8 @@ type account struct {
 	own    memory[id.EventID, bool]
 	called memory[id.EventID, event.Mentions]
 	edits  memory[id.EventID, []id.EventID]
+	// Open reaction pickers keyed by their message event ID.
+	pickers map[string]*picker
 	// Bot reaction event IDs keyed by "<targetEventID> <emoji>" for unreact redactions.
 	marks memory[string, id.EventID]
 	// Thread participation cache keyed by thread root event ID.
@@ -149,7 +163,7 @@ func keyFile(folder string) (*sql.DB, error) {
 }
 
 // connect authenticates with the homeserver, initializes E2EE, and starts the sync loop.
-func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
+func connect(ctx context.Context, link *gateway.Link, hosts Hosts) (gateway.Connection, error) {
 	cfg := link.Config
 	user := id.UserID(strings.TrimSpace(cfg.GetString(matrixconfig.UserID)))
 	token := strings.TrimSpace(cfg.GetString(matrixconfig.AccessToken))
@@ -163,10 +177,10 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	client.Log = zerolog.Nop()
 	// Retry transient 429/5xx responses using the server's Retry-After delay.
 	client.DefaultHTTPRetries = 3
-	a := &account{link: link, client: client, rooms: map[id.RoomID]facts{}, direct: map[id.RoomID]bool{}, joined: map[id.RoomID]time.Time{},
+	a := &account{link: link, client: client, hosts: hosts, pickers: map[string]*picker{}, rooms: map[id.RoomID]facts{}, direct: map[id.RoomID]bool{}, joined: map[id.RoomID]time.Time{},
 		joining: map[id.RoomID]bool{}, files: map[string]*event.MessageEventContent{}, typing: map[id.RoomID]<-chan struct{}{},
 		done: make(chan struct{})}
-	a.syncer = &syncer{DefaultSyncer: mautrix.NewDefaultSyncer(), link: link}
+	a.syncer = &syncer{DefaultSyncer: mautrix.NewDefaultSyncer(), link: link, account: a}
 	client.Syncer = a.syncer
 	a.running, a.stop = context.WithCancel(link.Context())
 	if err := os.MkdirAll(link.Folder(), 0o700); err != nil {
@@ -217,9 +231,9 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		}
 		return fail(fmt.Errorf("Failed to initialize Matrix encryption: %w.", err))
 	}
-	// Skip historical messages on initial sync when no next_batch is stored or SkipMissed is enabled.
+	// The first sync resumes from the saved token; its events from before startup are answered only when catch-up selects them.
 	a.first, _ = client.Store.LoadNextBatch(ctx, client.UserID)
-	a.missed, a.since = a.first == "" || cfg.GetBool(matrixconfig.SkipMissed), time.Now().Add(-time.Minute)
+	a.since = time.Now().Add(-time.Minute)
 	// Verify this device and unlock key backups when a recovery key is configured.
 	a.keys.trust(ctx)
 	if shown, err := client.GetOwnDisplayName(ctx); err == nil && shown != nil {
@@ -268,22 +282,30 @@ func (a *account) device(ctx context.Context) {
 	}
 }
 
-// syncer wraps mautrix.DefaultSyncer with exponential backoff and permanent token/deactivation error handling.
+// syncer wraps mautrix.DefaultSyncer with exponential backoff, permanent token/deactivation error handling, and the catch-up cursor rules.
 type syncer struct {
 	*mautrix.DefaultSyncer
-	link *gateway.Link
+	link    *gateway.Link
+	account *account
 	// Consecutive failed sync attempts.
 	failed int
 }
 
+// errFreshSync restarts the sync loop without the saved cursor after the catch-up sync gave up on it.
+var errFreshSync = errors.New("Matrix is starting a fresh sync without the saved cursor.")
+
 func (s *syncer) ProcessResponse(ctx context.Context, response *mautrix.RespSync, since string) error {
 	s.failed = 0
+	s.account.synced.Store(time.Now().UnixMilli())
 	return s.DefaultSyncer.ProcessResponse(ctx, response, since)
 }
 
 func (s *syncer) OnFailedSync(_ *mautrix.RespSync, err error) (time.Duration, error) {
 	if errors.Is(err, mautrix.MUnknownToken) || errors.Is(err, mautrix.MMissingToken) || errors.Is(err, mautrix.MUserDeactivated) {
 		return 0, err
+	}
+	if s.account.catchFailed(s.account.running, err) {
+		return 0, errFreshSync
 	}
 	s.failed++
 	wait := max(wire.Backoff(s.failed, time.Minute), later(err))
@@ -308,6 +330,9 @@ func (a *account) sync(ctx context.Context) {
 		case errors.Is(err, mautrix.MUserDeactivated):
 			a.link.Lost(errors.New("Matrix account has been deactivated. Configure another account in /settings matrix."))
 			return
+		case errors.Is(err, errFreshSync):
+			// The cursor was cleared, so the next sync loads no token and starts fresh at once.
+			continue
 		}
 		if time.Since(began) > time.Minute {
 			failed = 0

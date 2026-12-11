@@ -1,13 +1,11 @@
 // Package redact masks secrets across tool outputs, logs, and outbound messages,
-// covering profile-specific vault/source values, private keys, vendor tokens, JWTs,
-// URL credentials, HTTP headers, CLI flags, connection strings, form bodies, and secret assignments.
+// covering profile-specific vault/source values, private keys, prefixed tokens, the keys plugins declare for the services they speak
+// to, JWTs, URL credentials, HTTP headers, CLI flags, connection strings, form bodies, and secret assignments.
 package redact
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
@@ -61,12 +59,11 @@ func Shapes(text string, m Mode) string {
 	if m.Read {
 		with = nonreusable
 	}
+	declared := inForce()
 	text = keyBlocks(text)
 	text = prefixPass(text, with)
-	if strings.Contains(text, ".") {
-		text = sub(zhipu, text, func(found *regexp2.Match) string { return with(nth(found, 1)) })
-		text = discord(text, with)
-	}
+	// Keys no fixed prefix marks, as the plugins that speak to their services declare them.
+	text = declared.shaped(declared.tokens, text, with)
 	var processKeys [][2]int
 	if m.Secret {
 		// Run store passes before assignment passes so "password=a b" masks completely rather than stopping at the space.
@@ -89,10 +86,11 @@ func Shapes(text string, m Mode) string {
 	text = authorization(text, Ends)
 	if strings.Contains(text, ":") {
 		text = headerValues(text)
-		text = telegramTokens(text)
 	}
+	// Declared keys an ordinary labelled value can look like, once those values are masked.
+	text = declared.shaped(declared.values, text, with)
 	if strings.Contains(text, "://") {
-		text = urlCredentials(text, code, m.Read)
+		text = urlCredentials(declared, text, code, m.Read)
 	}
 	if m.Force && strings.Contains(text, "//") {
 		text = networkPaths(text)
@@ -129,12 +127,6 @@ func File(text string, secret bool) string {
 }
 
 var (
-	// Zhipu key: 32 lowercase hex digits, '.', and >=16 alphanumeric characters, isolated from filename characters.
-	zhipu = regexp2.MustCompile(`(?<![A-Za-z0-9_.-])([0-9a-f]{32}\.[A-Za-z0-9]{16,})(?![A-Za-z0-9_.-])`, regexp2.None)
-	// Telegram bot token: [bot]<id>:<secret> after an identifier boundary, escape sequence, or ANSI color code.
-	telegram = regexp2.MustCompile(`(?<boundary>\\[nrtbfv]|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|%[0-9a-fA-F]{2}`+
-		`|(?<csi>(?:\x1b|\\x1b|\\u001[bB]|\\033)\[[0-?]*[ -/]*[@-~])|(?<![A-Za-z_\d]))(?<bot>bot)?(?<id>\d{8,}):(?<body>[-A-Za-z0-9_]{30,})`,
-		regexp2.ExplicitCapture)
 	// JSON web token with 1 to 3 dot-separated segments.
 	jwt = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}`)
 	// E.164 phone number; excludes version suffixes like python-3.14.7+20260901 and identifier suffixes.
@@ -142,28 +134,6 @@ var (
 	// Control, zero-width, and directional characters stripped from display masks.
 	displayControls = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}]`)
 )
-
-// telegramTokens masks Telegram bot token secrets while preserving the bot ID and preceding boundary
-// (ignoring escapes that decode to identifier characters).
-func telegramTokens(text string) string {
-	return sub(telegram, text, func(m *regexp2.Match) string {
-		boundary := named(m, "boundary")
-		if g := m.GroupByName("csi"); len(boundary) > 2 && (g == nil || len(g.Captures) == 0) {
-			digits := boundary[2:]
-			if boundary[0] == '%' {
-				digits = boundary[1:]
-			}
-			code, err := strconv.ParseUint(digits, 16, 64)
-			if err != nil || code > unicode.MaxRune {
-				return m.String()
-			}
-			if r := rune(code); r == '_' || r < utf8.RuneSelf && unicode.IsLetter(r) || unicode.IsDigit(r) {
-				return m.String()
-			}
-		}
-		return boundary + named(m, "bot") + named(m, "id") + ":***"
-	})
-}
 
 // phones masks E.164 phone numbers, preserving the leading 2 or 4 and trailing 2 or 4 characters.
 func phones(text string) string {
@@ -204,7 +174,7 @@ func Display(value string, head, tail, floor int, short, empty string) string {
 	return strs.Head(value, head) + "..." + strs.Tail(value, tail)
 }
 
-// nonreusable returns a non-reusable redaction marker preserving only the vendor prefix when recognized.
+// nonreusable returns a non-reusable redaction marker preserving only the token's prefix when recognized.
 func nonreusable(value string) string {
 	if value != "" {
 		if label := inForce().label(value); label != "" {

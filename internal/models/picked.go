@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -20,6 +21,8 @@ type Picked struct {
 	Key string
 	// Route is the resolved route for the selected model and provider.
 	Route provider.Route
+	// Field is the entry field holding the model when Key names a table entry, or empty.
+	Field string
 }
 
 // Picked returns all model selections configured in profile settings, excluding Approved models.
@@ -57,7 +60,10 @@ func (m *Models) Picked(cfg *config.Config) []Picked {
 					if beside := providerconfig.Beside(field.Key); beside != "" {
 						named = cast.ToString(fields[beside])
 					}
-					out = append(out, m.picks(cfg, where+", "+name, setting.Key+"."+name, fields[field.Key], named)...)
+					for _, picked := range m.picks(cfg, where+", "+name, setting.Key+"."+name, fields[field.Key], named) {
+						picked.Field = field.Key
+						out = append(out, picked)
+					}
 				}
 			}
 		}
@@ -91,4 +97,28 @@ func (m *Models) landing(cfg *config.Config, named, model string) provider.Route
 		route.Provider, route.Spec, route.BaseURL, route.Mode = instance.ID, instance.Spec.Name, instance.Spec.BaseURL, instance.Spec.Mode
 	}
 	return route
+}
+
+// Move changes the model picked holds to the model named to on the same provider, keeping a list's other entries and provider prefixes.
+func (m *Models) Move(cfg *config.Config, picked Picked, to string) error {
+	key := picked.Key
+	if picked.Field != "" {
+		key += "." + picked.Field
+	}
+	var value any = to
+	switch held := cfg.Get(key).(type) {
+	case []any, []string:
+		items := cast.ToStringSlice(held)
+		for i, item := range items {
+			own, model := providerconfig.Split(item, func(id string) bool { _, ok := m.providers.Instance(cfg, id); return ok })
+			if strings.EqualFold(model, picked.Route.Model) && (own == "" || own == picked.Route.Provider) {
+				items[i] = providerconfig.Pair(own, to)
+			}
+		}
+		value = items
+	}
+	if err := cfg.Set(key, value); err != nil {
+		return fmt.Errorf("Failed to change %s to %s: %w", picked.Where, to, err)
+	}
+	return nil
 }

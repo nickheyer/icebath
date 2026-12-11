@@ -27,6 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -212,7 +213,7 @@ func (t *thread) retire(why string) *appserver.Program {
 	if why != "" {
 		log.Info().Str("session", t.session).Msg(why)
 	}
-	go prog.Close()
+	closeAside(prog)
 	return prog
 }
 
@@ -341,8 +342,11 @@ func (c *Codex) reaching(cfg *config.Config, route provider.Route) (reach, error
 		return reach{}, fmt.Errorf("%s uses custom request signing (such as AWS SigV4), which Codex does not support. Choose another "+
 			"API mode in /providers.", route.Provider)
 	}
-	native := provider.ModeForURL(route.BaseURL)
-	if spec, ok := c.providers.RouteSpec(route); ok && native == "" {
+	claim := c.providers.Claim(route.BaseURL)
+	var native provider.APIMode
+	if claim.Claimed {
+		native = claim.Mode
+	} else if spec, ok := c.providers.RouteSpec(route); ok {
 		native = spec.Mode
 	}
 	if format, refused := Unreachable(native); refused {
@@ -351,7 +355,7 @@ func (c *Codex) reaching(cfg *config.Config, route provider.Route) (reach, error
 	}
 	if account := chatGPTAccount(route.APIKey); account != "" {
 		r := reach{token: route.APIKey, account: account}
-		if base := strings.TrimRight(route.BaseURL, "/"); base != "" && !provider.OfficialCodex(base) {
+		if base := strings.TrimRight(route.BaseURL, "/"); base != "" && !c.providers.Claim(base).SignIn {
 			r.config = map[string]any{"chatgpt_base_url": strings.TrimSuffix(base, "/codex") + "/"}
 		}
 		return r, nil
@@ -416,6 +420,9 @@ func (t *thread) ready(ctx context.Context, cfg *config.Config, route provider.R
 		started, err := appserver.Start(ctx, c.terminal.Host(), appserver.Launch{Command: command, Dir: dir, Env: env, Log: logPath(cfg), Config: cfg},
 			listener{t: t, gen: gen}, provider.Version())
 		if err != nil {
+			if failure := fromCrash(route, route.Model, err); failure != nil {
+				return nil, failure
+			}
 			return nil, own(route, provider.ErrServer, err.Error())
 		}
 		if v, ok := appserver.ParseVersion(started.Hello.UserAgent); ok {
@@ -436,6 +443,7 @@ func (t *thread) ready(ctx context.Context, cfg *config.Config, route provider.R
 
 // watch emits an unexpected-exit monitoring event if the app server terminates before retirement.
 func (t *thread) watch(prog *appserver.Program, gen int) {
+	defer transport.Recovered("handling a Codex app server's exit")
 	<-prog.Done()
 	t.mu.Lock()
 	unexpected := t.gen == gen
@@ -466,6 +474,9 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 		err := prog.Call(asking, appserver.MethodAccountLogin, appserver.LoginParams{Type: appserver.LoginTokens, AccessToken: how.token,
 			AccountID: how.account, PlanType: chatGPTPlan(how.token)}, &answered)
 		if err != nil {
+			if failure := fromCrash(route, route.Model, err); failure != nil {
+				return failure
+			}
 			return own(route, provider.ErrAuth, "Codex rejected the "+route.Provider+" ChatGPT token: "+strs.Full(err.Error()))
 		}
 		t.mu.Lock()
@@ -482,6 +493,9 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 		defer cancel()
 		var account appserver.AccountResponse
 		if err := prog.Call(asking, appserver.MethodAccountRead, map[string]any{}, &account); err != nil {
+			if failure := fromCrash(route, route.Model, err); failure != nil {
+				return failure
+			}
 			return own(route, provider.ErrServer, "Failed to read Codex account status: "+strs.Full(err.Error()))
 		}
 		if account.Account == nil && account.RequiresOpenAIAuth {
@@ -498,6 +512,15 @@ func (t *thread) signIn(ctx context.Context, prog *appserver.Program, route prov
 // own constructs a user-facing provider.APIError generated locally by icebath.
 func own(route provider.Route, kind provider.ErrorKind, message string) *provider.APIError {
 	return &provider.APIError{Provider: route.Provider, Model: route.Model, Kind: kind, Message: message, Own: true}
+}
+
+// fromCrash returns the request error for err when the app server call failed because icebath's own code handling its messages
+// panicked, which is not retried, or nil for any other failure.
+func fromCrash(route provider.Route, model string, err error) error {
+	if crash, ok := errors.AsType[*transport.CrashError](err); ok {
+		return transport.Refused{Route: route, Model: model}.Transport(context.Background(), crash)
+	}
+	return nil
 }
 
 // kept loads the Codex thread metadata persisted on the session record.

@@ -232,10 +232,11 @@ func (r *Jobs) release(session string, only *batch) {
 	if len(live) == 0 {
 		return
 	}
-	var texts []string
+	var texts, ids []string
 	var failed []*Job
 	for _, j := range live {
 		texts = append(texts, r.completionText(j))
+		ids = append(ids, j.ID)
 		if j.failed() {
 			failed = append(failed, j)
 		}
@@ -257,7 +258,29 @@ func (r *Jobs) release(session string, only *batch) {
 			title = completionReport(failed)
 		}
 	}
-	r.tell(first, tools.Notice{Text: text, Title: title, Kind: kindCompletion, Resumes: true})
+	// The key names the batch's jobs, so a notice still queued when the agent reads every result (wait, log, kill, acknowledged poll) is
+	// reported settled and starts no turn of its own.
+	r.tell(first, tools.Notice{Text: text, Title: title, Kind: kindCompletion, Key: completionKey(ids), Resumes: true})
+}
+
+// completionKey returns the notice key of a completion batch of jobs ids.
+func completionKey(ids []string) string {
+	return kindCompletion + ":" + strings.Join(ids, ",")
+}
+
+// Settled reports whether the notice with key no longer needs delivery: a completion batch whose every job's result was already read,
+// by wait, log, kill or an acknowledged poll.
+func (r *Jobs) Settled(key string) bool {
+	ids, ok := strings.CutPrefix(key, kindCompletion+":")
+	if !ok || ids == "" {
+		return false
+	}
+	for _, id := range strings.Split(ids, ",") {
+		if !r.Consumed(id) {
+			return false
+		}
+	}
+	return true
 }
 
 // failed reports whether j exited abnormally.
@@ -362,10 +385,12 @@ func completionStatus(reason, source, exit string) string {
 // completionText formats the model-facing completion notice for j.
 func (r *Jobs) completionText(j *Job) string {
 	j.mu.Lock()
-	output, cut := j.completionLocked()
+	full, limit := term.StripANSI(j.output), cmp.Or(j.completionChars, completionChars)
 	reason, source, code, attribution := j.reason, j.source, j.code, j.attributionLocked()
 	j.mu.Unlock()
-	output = r.Transform(context.Background(), j.Config, j, output, j.Command, code, j.Call)
+	full = r.Transform(context.Background(), j.Config, j, full, j.Command, code, j.Call)
+	// Mask before cutting: a window that starts inside a credential would hide the credential's prefix from the masker.
+	output, cut := snapTail(Redact(j.Config, full, j.Command, false), limit)
 	exit := "?"
 	if code != nil {
 		exit = strconv.Itoa(*code)
@@ -374,7 +399,6 @@ func (r *Jobs) completionText(j *Job) string {
 	if exit == "-15" || exit == "143" {
 		signal = ", SIGTERM"
 	}
-	output = Redact(j.Config, output, j.Command, false)
 	switch {
 	case attribution != "" && utf8.RuneCountInString(output) > attributedChars:
 		output = fmt.Sprintf("...(output trimmed to last %d characters; a subagent started this process and its delegation transcript contains "+
@@ -387,6 +411,20 @@ func (r *Jobs) completionText(j *Job) string {
 	}
 	return fmt.Sprintf("[IMPORTANT: Background process %s %s (exit code %s%s).\n%sCommand: %s\nOutput:\n%s]",
 		j.ID, completionStatus(reason, source, exit), exit, signal, attribution, RedactCommand(j.Config, j.Command, false), output)
+}
+
+// snapTail returns the last limit characters of text, starting after the first newline in that window so a notice never opens mid-line,
+// and how many characters were cut. A window whose only newline ends it keeps the whole window, so a one-line result is never emptied.
+func snapTail(text string, limit int) (string, int) {
+	total := utf8.RuneCountInString(text)
+	if total <= limit {
+		return text, 0
+	}
+	tail := strs.Tail(text, limit)
+	if at := strings.IndexByte(tail, '\n'); at >= 0 && strings.TrimSpace(tail[at+1:]) != "" {
+		tail = tail[at+1:]
+	}
+	return tail, total - utf8.RuneCountInString(tail)
 }
 
 // fullOutput returns a hint pointing the model to the process log tool action.

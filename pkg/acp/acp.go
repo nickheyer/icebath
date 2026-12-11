@@ -156,6 +156,20 @@ func failure(err error) *Error {
 // ErrClosed indicates the underlying connection was closed.
 var ErrClosed = errors.New("connection closed")
 
+// Panic is the error Serve returns, and the calls still waiting on the connection fail with, when reading a message panicked. The panic
+// and its stack go to the error log and the connection closes, so the process keeps running.
+type Panic struct {
+	// Value is the recovered panic value.
+	Value any
+}
+
+func (e *Panic) Error() string {
+	return fmt.Sprintf("the connection closed because reading a message panicked: %v", e.Value)
+}
+
+// Unwrap reports the connection as closed, so a caller checking for ErrClosed treats it like any other ended connection.
+func (e *Panic) Unwrap() error { return ErrClosed }
+
 // TooLong indicates an incoming message exceeded the maximum line length.
 type TooLong struct {
 	Limit int

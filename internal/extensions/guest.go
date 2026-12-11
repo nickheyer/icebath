@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/cast"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
@@ -351,7 +352,7 @@ func (g *Guest) start(ctx context.Context) error {
 		return err
 	}
 	process, err := runtime.Start(ctx, Spec{Name: m.Name, Profile: g.profile, Dir: g.extension.Dir, Data: data, Entry: m.Entry,
-		Env: g.environ(cfg, data), Launcher: cfg.GetStringSlice(extensionsconfig.Launcher), MemoryMB: m.Limits.MemoryMB,
+		Env: g.environ(cfg, data), Launcher: launcherOf(cfg), MemoryMB: m.Limits.MemoryMB,
 		CallLimit: time.Duration(m.Limits.CallSeconds) * time.Second, Cache: g.host.cache(cfg), Log: logs})
 	if err != nil {
 		logs.Close()
@@ -461,6 +462,8 @@ func (g *Guest) ended(conn *wire.Conn, process Process) {
 		g.failed = fmt.Errorf("%s exited: %w", g.extension.Name, cmp.Or(process.Err(), errors.New("unexpected exit")))
 	}
 	g.mu.Unlock()
+	// Handles of messages the process posted die with it.
+	g.host.posts.forget(g.profile, g.extension.Name)
 	if logs != nil {
 		logs.Close()
 	}
@@ -653,4 +656,14 @@ func (h *Extensions) Restart(cfg *config.Config, name string) error {
 		}
 	}
 	return fmt.Errorf("%s failed to start.", name)
+}
+
+// launcherOf returns the command extensions of cfg's profile start under. A profile a plugin runs elsewhere takes it only from an
+// administrator's pin: that backend writes the profile's own config, so a launcher written there never runs on this host.
+func launcherOf(cfg *config.Config) []string {
+	if cfg.Away() == nil {
+		return cfg.GetStringSlice(extensionsconfig.Launcher)
+	}
+	pin, _ := cfg.Pinned(extensionsconfig.Launcher)
+	return cast.ToStringSlice(pin)
 }

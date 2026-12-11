@@ -58,7 +58,7 @@ func (c checks) servers(_ context.Context, cfg *config.Config) ([]doctor.Finding
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "MCP server " + name + " failed to connect", Detail: strs.Line(server.Error),
 				Fix: "Check settings for " + name + " in /mcp, or reconnect with /reload-mcp.", Key: "failed:" + name,
 				Repair: func(ctx context.Context) (string, error) {
-					reload := c.manager.Reload(ctx, cfg)
+					reload := c.manager.Reload(ctx, cfg, "")
 					if len(reload.Failed) > 0 {
 						return "", fmt.Errorf("These MCP servers still failed to connect: %s.", strs.And(reload.Failed))
 					}

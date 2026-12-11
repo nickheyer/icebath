@@ -15,7 +15,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"connectrpc.com/connect/v2"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 	"go.yaml.in/yaml/v3"
 
@@ -26,7 +25,6 @@ import (
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/pkg/display"
-	appv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/app/v1/appv1connect"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
@@ -38,6 +36,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -96,6 +95,12 @@ type App struct {
 	fell fallback
 	// Returns a refusal reason if switching away from the local server is unsafe, or nil when allowed.
 	refusing func(profile, backend, then string) string
+	// Control of how this computer is offered to a remote agent, or nil. Guarded by mu.
+	computer DeviceControl
+	// resume is the pane's OSC 7577 token, claimed when the app is built so no child process inherits it.
+	resume string
+	// tipping shows a startup tip; read from the Feature tips setting at each run.
+	tipping bool
 }
 
 // Refusing sets a callback checked before moving the window to another server.
@@ -246,6 +251,8 @@ func (a *App) Shed(all bool) {
 func (a *App) Window(w *client.Window) {
 	a.window = w
 	w.Waits(a.RequestWait, a.Unanswered)
+	// A session open the server refused because it restarts waits for the server that takes over, and the person hears it once.
+	w.Restarting(func() { a.Say("icebath is restarting. The session opens once it is back.") })
 }
 
 // Speak sets the UI/response language for subsequent window requests.
@@ -263,9 +270,9 @@ func (a *App) Getenv(profile, name string) string {
 	return a.config.EnvOf(cmp.Or(profile, a.window.Profile()), name)
 }
 
-// New creates an App using the given config.
+// New creates an App using the given config. It claims the terminal's resume token before the program starts any child process.
 func New(cfg *config.Config) *App {
-	return &App{config: cfg}
+	return &App{config: cfg, resume: tty.ClaimResumeToken()}
 }
 
 // Run runs the TUI until quit or reconnect, then closes all registrants.
@@ -279,7 +286,13 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	// Read resolved values rather than display strings with unexpanded variable references.
 	get := func(key string) (string, error) { return Used(ctx, settings, key, "") }
 	screens := a.Screens(conn)
-	// Internal screen capturing the TUI kit and draining queued startup notices.
+	styles := appv1connect.NewAppServiceClient(conn)
+	// Cancels the stream that keeps the window's profile styles current; only touched on the UI loop.
+	var unstyle context.CancelFunc
+	// Content tag of the profile styles loaded before the window opened, so the style stream skips an unchanged first answer.
+	var tagged string
+	// Internal screen capturing the TUI kit, draining queued startup notices, following profile styles and terminal resume, and
+	// loading tips.
 	screens = append(screens, tui.Screen{ID: lookScreen, Start: func(kit *tui.Kit) tea.Cmd {
 		a.mu.Lock()
 		a.kit = kit
@@ -289,11 +302,15 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		// Register fallback status bar reporting and server-switch refusal checks.
 		kit.Report(a.report)
 		kit.SetRefusing(a.refusing)
-		var cmds []tea.Cmd
+		unstyle = watchStyles(kit, styles, "", tagged)
+		cmds := []tea.Cmd{loadTips(kit, styles, a.tipping)}
 		for _, text := range saying {
 			cmds = append(cmds, kit.WM.Toast(text, wm.Warn, sayLife))
 		}
 		return tea.Batch(cmds...)
+	}, Follows: map[string]func(*tui.Kit, string) tea.Cmd{
+		// Clear the terminal's resume record when the person turns terminal resume off, and report it again when they turn it on.
+		appconfig.TerminalResume: func(kit *tui.Kit, value string) tea.Cmd { return kit.Resumable(On(value)) },
 	}}, a.againScreen(), tui.Screen{ID: rejoinScreen, Command: RejoinCommand, Group: tui.GroupApp, Title: "Profile server",
 		// Only offer rejoin when running on the local fallback server.
 		Ready: func(*tui.Kit) bool {
@@ -308,19 +325,12 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		a.kit, a.end = nil, nil
 		a.mu.Unlock()
 	}()
-	styles := appv1connect.NewAppServiceClient(conn)
 	if a.window != nil {
 		window := a.window
 		profiles := profilev1connect.NewProfileServiceClient(conn)
 		// Cancellation handles for the active profile's attendance and settings-watch streams.
 		var leave, unwatch context.CancelFunc
-		// Track the active style name so it can be re-applied after loading the new profile's custom styles.
-		var saved string
 		screens = append(screens, tui.Screen{ID: windowScreen, Follows: map[string]func(*tui.Kit, string) tea.Cmd{
-			appconfig.Style: func(_ *tui.Kit, value string) tea.Cmd {
-				saved = text(value)
-				return nil
-			},
 			// Handle profile switches by reconnecting if on a remote server, or updating attendance, settings watch, and styles.
 			profileconfig.Active: func(kit *tui.Kit, value string) tea.Cmd {
 				name := text(value)
@@ -348,22 +358,26 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 				window.Use(name)
 				// Update the OS process title to reflect the active profile.
 				proc.Retitle(proc.Title{Profile: name})
-				return tui.Async(func() func() tea.Cmd {
-					looks := profileStyles(kit.Env.Ctx, styles)
-					return func() tea.Cmd {
-						// Ignore stale style loads if the window switched profiles again before completion.
-						if window.Profile() != name {
-							return nil
-						}
-						kit.Env.Styles.Replace(stylesSource, looks)
-						return kit.Wear(saved)
-					}
-				})
+				// Follow the new profile's styles, and tell the terminal the command that reopens this profile.
+				if unstyle != nil {
+					unstyle()
+				}
+				unstyle = watchStyles(kit, styles, name, "")
+				return kit.ReportResume()
 			},
 		}})
 	}
 	defer func() { err = errors.Join(err, a.Close()) }()
 	options := tui.Options{Settings: map[string]string{}, Read: get, Shown: Shown, ShellEnv: a.shellEnv}
+	// Report which sessions the window shows and how long the person has been idle, for the server's attention logic.
+	options.Presence = present(ctx, conn)
+	// Let a terminal that supports the Program Resume Protocol reopen the window; the look screen follows the setting that turns it off.
+	options.ResumeToken, options.Resume = a.resume, a.resumeCommand
+	tipping, err := get(appconfig.Tips)
+	if err != nil {
+		return err
+	}
+	a.tipping = On(tipping)
 	// Seed initial frame background from the previous run and persist updates.
 	options.Background, options.Remember = a.background(), a.rememberBackground
 	// Persist terminal graphics capabilities for doctor and status reports.
@@ -402,7 +416,9 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		}
 		options.Settings[key] = value
 	}
-	options.Styles = map[string][]theme.Theme{stylesSource: profileStyles(ctx, styles)}
+	var looks []theme.Theme
+	looks, tagged = profileStyles(ctx, styles)
+	options.Styles = map[string][]theme.Theme{stylesSource: looks}
 	if err = tui.Run(ctx, screens, options); err != nil {
 		return err
 	}
@@ -494,25 +510,6 @@ func (a *App) shellEnv() []string {
 
 // Theme source identifier for custom profile styles.
 const stylesSource = "profile"
-
-// profileStyles fetches and parses custom themes stored in the profile's styles directory, skipping invalid files.
-func profileStyles(ctx context.Context, service appv1connect.AppServiceClient) []theme.Theme {
-	response, err := service.Skins(ctx, &appv1.SkinsRequest{})
-	if err != nil {
-		log.Warn().Err(err).Msg("Failed to load profile styles")
-		return nil
-	}
-	var looks []theme.Theme
-	for _, style := range response.GetSkins() {
-		look, err := theme.Parse(style.GetName(), style.GetData())
-		if err != nil {
-			log.Warn().Str("style", style.GetName()).Err(err).Msg("Failed to parse profile style")
-			continue
-		}
-		looks = append(looks, look)
-	}
-	return looks
-}
 
 // Screen IDs for window profile tracking and style synchronization.
 const windowScreen = "window"

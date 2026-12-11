@@ -28,7 +28,8 @@ func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Ma
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "reload-mcp", Aliases: []string{"reload_mcp"}, Usage: "[now]", Help: "Reconnect this session's MCP servers", Run: c.reload},
-		{Name: "mcp-events", Usage: eventsUsage, Help: "List MCP server event subscriptions, or pause, resume, remove, or forget them", Run: c.events}}
+		{Name: "mcp-events", Usage: eventsUsage, Help: "List MCP server event subscriptions, or pause, resume, remove, or forget them", Run: c.events},
+		{Name: "mcp-servers", Usage: serversUsage, Help: "List MCP servers, show or test one, turn one on or off, or sign in or out", Run: c.servers}}
 }
 
 // Usage syntax for /mcp-events.
@@ -115,11 +116,14 @@ func (c commands) reload(ctx context.Context, call *slash.Call) (string, error) 
 	}
 	// Confirm before reloading when ReloadConfirm is enabled, matching the /mcp Reconnect prompt.
 	if argument != "now" && cfg.GetBool(mcpconfig.ReloadConfirm) {
-		return "Reconnecting MCP servers applies config changes, but invalidates the prompt cache so your next message re-sends the full " +
-			"session history.\n\nRun /reload-mcp now to reconnect.", nil
+		return mcptools.ReloadWarning + "\n\nRun /reload-mcp now to reconnect.", nil
 	}
-	r := c.manager.Reload(ctx, cfg)
+	r := c.manager.Reload(ctx, cfg, "")
 	lines := []string{"Reconnected MCP servers.", ""}
+	if r.Coalesced {
+		lines = []string{"A reconnect that finished while this one waited already loaded the current settings, so the servers were not " +
+			"reconnected again.", ""}
+	}
 	for _, change := range []struct {
 		label string
 		names []string

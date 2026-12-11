@@ -26,7 +26,10 @@ func preparing(t *testing.T) (*registrant, *config.Config, *approvals.Approvals)
 	t.Setenv("HOME", dir)
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
+	// An exported empty SUDO_PASSWORD is a configured empty password (one empty line per sudo), so the variable is removed
+	// entirely; t.Setenv restores it after the test.
 	t.Setenv("SUDO_PASSWORD", "")
+	os.Unsetenv("SUDO_PASSWORD")
 	t.Setenv("ICEBATH_YOLO_MODE", "")
 	cfg := config.New(dir)
 	points := hooks.New(cfg)

@@ -18,9 +18,11 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/silence"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -52,6 +54,17 @@ type Reading interface {
 	// Close ends the reading after all the fed text is read aloud, or at once when cut is true
 	Close(cut bool)
 }
+
+// Sounding is implemented by a Reading that can tell whether what it was fed is heard, so a reply whose reading made no sound, such
+// as one the speech service refused, is still read aloud into a file.
+type Sounding interface {
+	// Sounded waits until the text fed so far has begun to play, or has all been tried without a sound, or until ctx ends, and
+	// reports whether any of it was heard.
+	Sounded(ctx context.Context) bool
+}
+
+// readWait is how long a finished reply waits to learn whether its reading made a sound before it is read into a file instead.
+const readWait = 10 * time.Second
 
 // Talk plays speech aloud to a chat, for example in a voice room. Each clip starts with a Clip call that gives the clip format: pcm at a
 // sample rate for 16-bit mono samples, or a file format such as mp3. Write calls then pass the clip bytes. Playback runs behind the
@@ -382,20 +395,77 @@ type hearing struct {
 	length time.Duration
 	// tried reports whether icebath tried to transcribe the recording
 	tried bool
+	// twin marks a recording with the same bytes as one before it in the message, such as a voice note that reached the turn both
+	// as sent and as replied to: it is transcribed, echoed and shown once
+	twin bool
 }
 
-// listen transcribes the voice messages among the files when the profile has speech to text on and a speech engine is registered, and
-// posts each transcript back to the chat when the profile echoes transcripts. It also finds the length of each recording. The result maps
-// each voice file path to its hearing
-func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files []File) map[string]hearing {
+// twins maps each voice file among files whose bytes repeat an earlier one to that earlier file's path. Only files of the same size
+// are hashed, and an unreadable file keeps its own identity, so a failed read never drops a distinct recording.
+func twins(files []File) map[string]string {
+	sizes := map[int64][]string{}
+	var order []int64
+	for _, file := range files {
+		if file.Kind != Voice || file.Path == "" {
+			continue
+		}
+		info, err := os.Stat(file.Path)
+		if err != nil {
+			continue
+		}
+		if _, ok := sizes[info.Size()]; !ok {
+			order = append(order, info.Size())
+		}
+		if !slices.Contains(sizes[info.Size()], file.Path) {
+			sizes[info.Size()] = append(sizes[info.Size()], file.Path)
+		}
+	}
+	var out map[string]string
+	for _, size := range order {
+		paths := sizes[size]
+		if len(paths) < 2 {
+			continue
+		}
+		seen := map[string]string{}
+		for _, path := range paths {
+			digest, err := fsx.Digest(path)
+			if err != nil {
+				continue
+			}
+			if first, ok := seen[digest]; ok {
+				if out == nil {
+					out = map[string]string{}
+				}
+				out[path] = first
+				continue
+			}
+			seen[digest] = path
+		}
+	}
+	return out
+}
+
+// hear transcribes the voice messages among the files when the profile has speech to text on and a speech engine is registered, and
+// finds the length of each recording, showing a typing indicator while it transcribes when typing is set. The result maps each voice
+// file path to its hearing
+func (g *Gateway) hear(ctx context.Context, link *Link, message Message, files []File, typing bool) map[string]hearing {
 	var out map[string]hearing
 	speech, able := g.speech()
+	// A recording that reached the message twice, as sent and as replied to, is transcribed and billed once.
+	same := twins(files)
 	for _, file := range files {
 		if file.Kind != Voice || file.Path == "" {
 			continue
 		}
 		if out == nil {
 			out = map[string]hearing{}
+		}
+		if first, ok := same[file.Path]; ok {
+			if made, ok := out[first]; ok {
+				made.twin = true
+				out[file.Path] = made
+				continue
+			}
 		}
 		made := hearing{length: time.Duration(file.Seconds * float64(time.Second))}
 		if able && made.length == 0 {
@@ -404,41 +474,59 @@ func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files
 		if able && link.Config.GetBool(speechconfig.STTEnabled) {
 			made.tried = true
 			// Transcription takes a moment, so the chat shows a typing indicator while it runs
-			if conn, err := link.connection(); err == nil && link.shows(gatewayconfig.LeafTyping, true) {
+			if conn, err := link.connection(); err == nil && typing && link.shows(gatewayconfig.LeafTyping, true) {
 				if typer, ok := conn.(Typer); ok {
 					typer.Typing(ctx, message.Chat)
 				}
 			}
 			text, err := speech.Transcribe(ctx, link.Config, file.Path, false)
 			if err != nil {
-				link.Log().Info().Str("chat", message.Chat.ID).Err(err).Msg("Failed to transcribe voice message")
+				link.Log().Info().Str("chat", link.Hashed(message.Chat.ID)).Err(err).Msg("Failed to transcribe voice message")
 				made.failed = strs.Full(err.Error())
 			}
 			made.text = strings.TrimSpace(text)
 		}
 		out[file.Path] = made
-		if made.text != "" && link.Config.GetBool(speechconfig.EchoTranscripts) {
-			if _, err := g.post(ctx, link, message.Chat, "🎙️ \""+made.text+"\"", message.ID, true); err != nil {
-				link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("Failed to post voice message transcript")
-			}
-		}
 	}
 	return out
 }
 
-// line returns the text that the agent reads for a voice message: who sent it, its length, the local path, and the transcript or the
-// reason it is missing
-func (h hearing) line(who, path string) string {
-	sent := who + " sent a voice message"
-	if h.length > 0 {
-		sent += " of " + strs.About(h.length)
+// echo posts each transcript in heard back to the chat, in file order, when the profile echoes transcripts
+func (g *Gateway) echo(ctx context.Context, link *Link, message Message, files []File, heard map[string]hearing) {
+	// An echo is an automatic notice, which a bot sender never gets.
+	if len(heard) == 0 || message.From.Bot || !link.Config.GetBool(speechconfig.EchoTranscripts) {
+		return
 	}
-	sent += ", kept at " + path
+	for _, file := range files {
+		made, ok := heard[file.Path]
+		if !ok || made.text == "" || made.twin {
+			continue
+		}
+		if _, err := g.post(ctx, link, message.Chat, "🎙️ \""+made.text+"\"", message.ID, true); err != nil {
+			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("Failed to post voice message transcript")
+		}
+	}
+}
+
+// line returns the text that the agent reads for a voice message: the transcript as a plain quoted line, then who sent it, its length
+// and the local path; or, without a transcript, why it is missing. A failure is one neutral note: the reason (a missing or failing
+// speech service) never enters the history, where it would keep the agent offering speech setup advice.
+func (h hearing) line(who, path string) string {
+	length := ""
+	if h.length > 0 {
+		length = " of " + strs.About(h.length)
+	}
+	if h.text != "" {
+		// The transcript leads, so the agent answers the words instead of remarking on the voice message.
+		if who == "The user" {
+			return "\"" + h.text + "\"\n[Voice message" + length + ", kept at " + path + "]"
+		}
+		return "\"" + h.text + "\"\n[" + who + " sent this as a voice message" + length + ", kept at " + path + "]"
+	}
+	sent := who + " sent a voice message" + length + ", kept at " + path
 	switch {
-	case h.text != "":
-		return "[" + sent + ", transcript:] \"" + h.text + "\""
 	case h.failed != "":
-		return "[" + sent + ", transcription failed: " + h.failed + "]"
+		return "[" + sent + ", which could not be transcribed automatically]"
 	case h.tried:
 		return "[" + sent + ", no speech detected. Do not guess what was said; ask the user to resend or type it.]"
 	}
@@ -489,6 +577,33 @@ func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (M
 	return said, true
 }
 
+// wake transcribes a captionless group voice note that only a spoken mention word could admit, when the chat app counts spoken
+// mentions and speech to text is on for the profile the chat routes to. It returns the message with its files downloaded and
+// transcribed either way, so the turn or the parked note never fetches or transcribes them again, and reports whether a mention word
+// was spoken, which marks the message as mentioning the bot.
+func (g *Gateway) wake(ctx context.Context, link *Link, message Message) (Message, bool) {
+	// Only the sender's own voice note can carry their wake word; one taken from the message being replied to never does.
+	own := func(file File) bool { return file.Kind == Voice && !file.Replied }
+	if message.Chat.Kind == Direct || message.From.Bot || message.Spoken || message.Press != nil || strings.TrimSpace(message.Text) != "" ||
+		!slices.ContainsFunc(message.Files, own) || !g.access.Spoken(link.Config, link.Platform.Name) {
+		return message, false
+	}
+	answering := g.routed(link, message)
+	if _, able := g.speech(); !able || !answering.Config.GetBool(speechconfig.STTEnabled) {
+		return message, false
+	}
+	kept, problems := g.take(ctx, answering, message.Files)
+	message.taken, message.problems = append([]File{}, kept...), problems
+	message.heard = g.hear(ctx, answering, message, message.taken, false)
+	for _, file := range message.taken {
+		if made := message.heard[file.Path]; own(file) && made.text != "" && g.access.Says(link.Config, link.Platform.Name, made.text) {
+			message.Mentioned = true
+			return message, true
+		}
+	}
+	return message, false
+}
+
 // claimWindow is how long a voice message that does not mention the bot waits for its sender to call the bot. parkedKept is the maximum
 // number of waiting voice messages for each sender
 const (
@@ -512,11 +627,12 @@ func waitingSince(kept []parkedVoice, now time.Time) []parkedVoice {
 	return slices.DeleteFunc(slices.Clone(kept), func(parked parkedVoice) bool { return now.Sub(parked.at) > claimWindow })
 }
 
-// park keeps a voice message that an allowed user sent without mentioning the bot, with its downloaded files, until that user calls the
-// bot with only its name. Each user keeps up to parkedKept messages, and a new message pushes out the oldest message. A message waits up
-// to claimWindow. Each call to park also removes every expired message, so no message stays behind for a user who never calls the bot
-func (g *Gateway) park(link *Link, message Message, files []File) {
-	message.Files = files
+// park keeps a voice message that an allowed user sent without mentioning the bot, with its downloaded files (message.taken) and any
+// transcripts, until that user calls the bot with only its name. Each user keeps up to parkedKept messages, and a new message pushes
+// out the oldest message. A message waits up to claimWindow. Each call to park also removes every expired message, so no message stays
+// behind for a user who never calls the bot
+func (g *Gateway) park(link *Link, message Message) {
+	message.Files = message.taken
 	key, now := parkedKey(link, message.Chat, message.From), time.Now()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -823,6 +939,8 @@ type reading struct {
 	text     strings.Builder
 	scrubbed string
 	said     int
+	// Streamed reply text held back while it could still become a silence marker, which is never read aloud
+	hold silence.Hold
 }
 
 // feed redacts completed spans incrementally and streams new segments to Reading without repeating spoken words.
@@ -858,10 +976,14 @@ func (g *Gateway) read(ctx context.Context, f *follow, event Event) {
 	if event.Restart {
 		f.reading.Restart()
 		f.reading.text.Reset()
+		f.reading.hold.Reset()
 		f.reading.scrubbed, f.reading.said, f.reading.fed = "", 0, false
 	}
-	if event.Delta != "" {
-		f.reading.text.WriteString(event.Delta)
+	if event.Delta == "" {
+		return
+	}
+	if safe := f.reading.hold.Feed(event.Delta); safe != "" {
+		f.reading.text.WriteString(safe)
 		f.reading.feed(f.link.Config, false)
 	}
 }
@@ -924,7 +1046,9 @@ func (g *Gateway) reads(ctx context.Context, f *follow) bool {
 }
 
 // readOut reads aloud the rest of a complete reply message, and feeds the full message first when fed is false. Unless the message is
-// interim, the route then records that the host read the reply aloud, so aloud does not also read the reply into files
+// interim, the route then records that the host read the reply aloud, so aloud does not also read the reply into files. A reading
+// that can tell (Sounding) and made no sound within readWait is ended at once and leaves the reply to aloud, so a reply is heard
+// once: live, or from a file, never both and never neither
 func (g *Gateway) readOut(ctx context.Context, f *follow, markdown string, interim bool) {
 	text := g.draft(f.link.Config, f.route.voiced(markdown, interim))
 	if strings.TrimSpace(text) == "" || f.reading == nil && !g.reads(ctx, f) {
@@ -932,7 +1056,8 @@ func (g *Gateway) readOut(ctx context.Context, f *follow, markdown string, inter
 	}
 	f.reading.mu.Lock()
 	if f.reading.fed {
-		// Message is complete; redact and read any buffered trailing text.
+		// Message is complete; redact and read any buffered trailing text, with the held tail the finished reply delivers.
+		f.reading.text.WriteString(f.reading.hold.Finish())
 		f.reading.feed(f.link.Config, true)
 	} else {
 		f.reading.Feed(terminal.RedactChat(f.link.Config, text))
@@ -940,13 +1065,26 @@ func (g *Gateway) readOut(ctx context.Context, f *follow, markdown string, inter
 	f.reading.Flush()
 	f.reading.fed = false
 	f.reading.text.Reset()
+	f.reading.hold.Reset()
 	f.reading.scrubbed, f.reading.said = "", 0
+	sounding, tells := f.reading.Reading.(Sounding)
 	f.reading.mu.Unlock()
-	if !interim {
-		f.route.mu.Lock()
-		f.route.read = true
-		f.route.mu.Unlock()
+	if interim {
+		return
 	}
+	heard := true
+	if tells {
+		waiting, stop := context.WithTimeout(ctx, readWait)
+		heard = sounding.Sounded(waiting)
+		stop()
+	}
+	if !heard {
+		f.link.Log().Info().Str("chat", f.link.Hashed(f.route.chat().ID)).Msg("Live reading of a reply made no sound; reading it into a file instead")
+		g.readEnd(f, true)
+	}
+	f.route.mu.Lock()
+	f.route.read = heard
+	f.route.mu.Unlock()
 }
 
 // readEnd ends the reading for a finished reply, at once when cut is true

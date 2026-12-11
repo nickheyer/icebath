@@ -754,6 +754,8 @@ type core struct {
 	teller func(text string)
 	// Returns protected icebath binary launch variable names rejected by .env writers.
 	launching func() []string
+	// Finds the profiles a plugin runs elsewhere (see away.go).
+	away awayState
 	// Registered write guards keyed by section/setting prefix.
 	guardMu sync.RWMutex
 	guards  map[string]Guard

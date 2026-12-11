@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,12 +90,13 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 	}
 	return packages.Package{
 		Name: b.Package, About: b.About, Feature: Feature, Optional: true, OffPath: true, Gaps: gaps, Pin: pin, NoProbe: true,
-		Binary: map[string]string{"win32": ServerName("win32"), "posix": ServerName("linux")},
-		URLs:   func(version, target string) ([]string, error) { return files(b, version, target) },
-		Latest: func(cfg *config.Config, target, _ string) ([]string, error) { return latest(cfg, b, target) },
-		Digest: digest,
-		Unpack: unpack,
-		Stage:  func(build *packages.Build) error { return stage(b, build) },
+		MinimumGlibc: b.MinimumGlibc,
+		Binary:       map[string]string{"win32": ServerName("win32"), "posix": ServerName("linux")},
+		URLs:         func(version, target string) ([]string, error) { return files(b, version, target) },
+		Latest:       func(cfg *config.Config, target, _ string) ([]string, error) { return latest(cfg, b, target) },
+		Digest:       digest,
+		Unpack:       unpack,
+		Stage:        func(build *packages.Build) error { return stage(b, build) },
 		Verify: func(entry, target string, standard func() string) string {
 			if reason := standard(); reason != "" || target != packages.CurrentTarget() {
 				return reason
@@ -145,6 +147,9 @@ func latest(cfg *config.Config, b Backend, target string) ([]string, error) {
 	}
 	releases, err := packages.GitHubBuilds(cfg, repository, 3)
 	if err != nil {
+		if versions := bucketVersions(cfg, b, target); len(versions) > 0 {
+			return versions, nil
+		}
 		return nil, err
 	}
 	ext := `tar\.gz`
@@ -183,6 +188,49 @@ func latest(cfg *config.Config, b Backend, target string) ([]string, error) {
 		}
 	}
 	return versions, nil
+}
+
+// installBucket is the Hugging Face bucket the official llama.cpp installer reads its builds from.
+const installBucket = "ggml-org/install.sh"
+
+// bucketVersions lists builds for b and target from the installer's Hugging Face bucket when the GitHub release index cannot be read: the
+// installer's latest build first, then the builds the bucket tree lists, newest first, keeping only builds whose archives resolve.
+func bucketVersions(cfg *config.Config, b Backend, target string) []string {
+	var numbers []string
+	if body, err := packages.Fetch(cfg, installerLatest); err == nil {
+		if number := buildNumber.Find(body); number != nil {
+			numbers = append(numbers, string(number))
+		}
+	}
+	if listed, err := packages.HuggingFaceBucketTags(cfg, installBucket); err == nil {
+		numbers = append(numbers, listed...)
+	}
+	var versions []string
+	for _, number := range numbers {
+		version := bucketVersion(b, target, number)
+		if slices.Contains(versions, version) {
+			continue
+		}
+		if _, err := files(b, version, target); err == nil {
+			versions = append(versions, version)
+		}
+	}
+	return versions
+}
+
+// bucketVersion returns the version string for build number of b on target, adding the CUDA toolkit the build was made with when it
+// differs from the table's, as the release asset names carry it.
+func bucketVersion(b Backend, target, number string) string {
+	build, ok := b.Builds[target]
+	n, err := strconv.Atoi(number)
+	if !ok || err != nil || b.Name != "cuda" {
+		return number
+	}
+	toolkit := cudaToolkit(n)
+	if shown := fmt.Sprintf("%d.%d", toolkit[0], toolkit[1]); shown != build.Toolkit {
+		return number + "+" + shown
+	}
+	return number
 }
 
 // carries reports whether release contains all assets expected for urls.

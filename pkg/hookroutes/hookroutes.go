@@ -22,9 +22,10 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 type Route struct {
 	// Name is the normalized route name; Key is its configuration path.
 	Name, Key string
-	// Route configuration fields decoded from settings.
+	// Route configuration fields decoded from settings; Mirror (mirror_to_session) also adds each delivered message to the receiving
+	// chat's conversation.
 	Description, Kind, Secret, Scheme, Prompt, Deliver, CronJob, Script, Filters, CoalesceKey string
-	Unsigned, DeliverOnly, Restricted, Enabled, ResourceData                                  bool
+	Unsigned, DeliverOnly, Restricted, Enabled, ResourceData, Mirror                          bool
 	Events, Skills, Toolsets, Resources, Changes, Writable                                    []string
 	CoalesceWindow, CoalesceMaxWait                                                           float64
 	// Shared reports whether Secret was inherited from the top-level shared webhook secret.
@@ -68,7 +69,7 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		r.Filters, r.CoalesceKey = read.text("filters"), read.text("coalesce_key")
 		r.Scheme = strings.ToLower(read.text("scheme"))
 		r.Unsigned, r.DeliverOnly, r.Restricted = read.truth("unsigned", false), read.truth("deliver_only", false), read.truth("restricted", false)
-		r.Enabled, r.ResourceData = read.truth("enabled", true), read.truth("resource_data", false)
+		r.Enabled, r.ResourceData, r.Mirror = read.truth("enabled", true), read.truth("resource_data", false), read.truth("mirror_to_session", false)
 		r.Events, r.Skills, r.Toolsets = read.list("events"), read.list("skills"), read.list("toolsets")
 		r.Resources, r.Changes, r.Writable = read.list("resources"), read.list("changes"), read.list("writable")
 		r.CoalesceWindow, r.CoalesceMaxWait = read.number("coalesce_window"), read.number("coalesce_max_wait")

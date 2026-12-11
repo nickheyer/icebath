@@ -54,8 +54,8 @@ func sourceOf(name string) string {
 	return cmp.Or(secretOf[name], SignedInBy(name))
 }
 
-// source provides Azure Foundry credentials (API key or Microsoft Entra ID tokens).
-type source struct {
+// Source provides Azure Foundry credentials (API key or Microsoft Entra ID tokens).
+type Source struct {
 	config   *config.Config
 	packages *packages.Registry
 	mu       sync.Mutex
@@ -96,12 +96,17 @@ func (m *minter) kept() (token, error, bool) {
 	return token{}, nil, true
 }
 
-func Register(registry *credentials.Registry, cfg *config.Config, pk *packages.Registry) {
-	registry.Register(&source{config: cfg, packages: pk, minters: map[string]*minter{}})
+// Register adds the Azure Foundry credential source and returns it for the plugin's other facets.
+func Register(registry *credentials.Registry, cfg *config.Config, pk *packages.Registry) *Source {
+	// Microsoft's identity libraries keep their shared token cache in these home folders (sharedCache).
+	cfg.Register(config.Credentials{Home: []string{".IdentityService", "AppData/Local/.IdentityService"}})
+	source := &Source{config: cfg, packages: pk, minters: map[string]*minter{}}
+	registry.Register(source)
+	return source
 }
 
 // library returns an msal loader that installs the msalruntime package on demand.
-func (s *source) library(account credentials.Account) msal {
+func (s *Source) library(account credentials.Account) msal {
 	return func(ctx context.Context) (string, error) {
 		cfg, err := s.config.Of(account.Fields.Profile())
 		if err != nil {
@@ -154,7 +159,7 @@ func open(link string) error {
 }
 
 // minter returns a cached minter for account, rebuilding it if inputs changed or the build failure cooldown expired.
-func (s *source) minter(account credentials.Account) *minter {
+func (s *Source) minter(account credentials.Account) *minter {
 	e, owned := env(account)
 	entraScope := scopeOf(account.Provider.Settings.GetString(azurefoundryconfig.EntraScope))
 	h := sha256.New()
@@ -255,7 +260,7 @@ func identity(value string) string {
 	return cmp.Or(credentials.Identity(value), credentials.Text(claims["appid"]), credentials.Text(claims["azp"]))
 }
 
-func (s *source) Credential(account credentials.Account) (credentials.Credential, bool) {
+func (s *Source) Credential(account credentials.Account) (credentials.Credential, bool) {
 	if account.Spec() != azurefoundryconfig.Name {
 		return credentials.Credential{}, false
 	}
@@ -291,7 +296,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 }
 
 // signer returns an HTTP request signer that acquires an Entra token on demand.
-func (s *source) signer(m *minter) func(request *http.Request, body []byte) error {
+func (s *Source) signer(m *minter) func(request *http.Request, body []byte) error {
 	return func(request *http.Request, _ []byte) error {
 		ctx, cancel := context.WithTimeout(request.Context(), m.wait())
 		defer cancel()
@@ -305,7 +310,7 @@ func (s *source) signer(m *minter) func(request *http.Request, body []byte) erro
 }
 
 // Due reports whether a proactive token refresh is needed before sending a request.
-func (s *source) Due(account credentials.Account) bool {
+func (s *Source) Due(account credentials.Account) bool {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
 		return false
 	}
@@ -322,7 +327,7 @@ func (s *source) Due(account credentials.Account) bool {
 }
 
 // Renew forces a fresh Entra token acquisition after an authentication failure.
-func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
+func (s *Source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
 		return false, nil
 	}
@@ -334,7 +339,7 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 }
 
 // Why returns a human-readable explanation when account has no active credential.
-func (s *source) Why(account credentials.Account) (string, bool) {
+func (s *Source) Why(account credentials.Account) (string, bool) {
 	if account.Spec() != azurefoundryconfig.Name {
 		return "", false
 	}
@@ -357,7 +362,7 @@ func (s *source) Why(account credentials.Account) (string, bool) {
 }
 
 // Report returns Entra credential status details, probing live acquisition when checks are enabled.
-func (s *source) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
+func (s *Source) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
 	if account.Spec() != azurefoundryconfig.Name || Mode(account) != azurefoundryconfig.EntraID {
 		return nil, false
 	}
@@ -401,4 +406,21 @@ func (s *source) Report(ctx context.Context, account credentials.Account) ([]cre
 		details = append(details, credentials.Detail{Name: "Identity", Value: who})
 	}
 	return details, true
+}
+
+// Entra acquires a token for account through the same Microsoft Entra ID credential chain requests use, bounded by wait, and returns the
+// credential that answered and the scope the token was asked for.
+func (s *Source) Entra(ctx context.Context, account credentials.Account, wait time.Duration) (answered, scope string, err error) {
+	m := s.minter(account)
+	if m.failed != nil {
+		return "", m.scope, m.failed
+	}
+	_, late, err := probe(ctx, m, wait)
+	switch {
+	case late:
+		return "", m.scope, fmt.Errorf("Microsoft Entra ID did not return a token within %s.", strs.Span(wait))
+	case err != nil:
+		return "", m.scope, err
+	}
+	return SignedInBy(m.answered()), m.scope, nil
 }

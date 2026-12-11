@@ -26,6 +26,20 @@ const (
 const (
 	// ServerServiceHealthProcedure is the procedure name of the ServerService's Health RPC.
 	ServerServiceHealthProcedure = "/icebath.server.v1.ServerService/Health"
+	// ServerServicePingProcedure is the procedure name of the ServerService's Ping RPC.
+	ServerServicePingProcedure = "/icebath.server.v1.ServerService/Ping"
+	// ServerServiceCapabilitiesProcedure is the procedure name of the ServerService's Capabilities RPC.
+	ServerServiceCapabilitiesProcedure = "/icebath.server.v1.ServerService/Capabilities"
+	// ServerServiceDeclareProcedure is the procedure name of the ServerService's Declare RPC.
+	ServerServiceDeclareProcedure = "/icebath.server.v1.ServerService/Declare"
+	// ServerServiceHelloProcedure is the procedure name of the ServerService's Hello RPC.
+	ServerServiceHelloProcedure = "/icebath.server.v1.ServerService/Hello"
+	// ServerServiceActivityProcedure is the procedure name of the ServerService's Activity RPC.
+	ServerServiceActivityProcedure = "/icebath.server.v1.ServerService/Activity"
+	// ServerServiceViewersProcedure is the procedure name of the ServerService's Viewers RPC.
+	ServerServiceViewersProcedure = "/icebath.server.v1.ServerService/Viewers"
+	// ServerServiceHostingProcedure is the procedure name of the ServerService's Hosting RPC.
+	ServerServiceHostingProcedure = "/icebath.server.v1.ServerService/Hosting"
 )
 
 var (
@@ -36,12 +50,77 @@ var (
 			Procedure:  ServerServiceHealthProcedure,
 		}
 	})
+	serverServicePingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Ping"),
+			Procedure:  ServerServicePingProcedure,
+		}
+	})
+	serverServiceCapabilitiesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Capabilities"),
+			Procedure:  ServerServiceCapabilitiesProcedure,
+		}
+	})
+	serverServiceDeclareSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Declare"),
+			Procedure:  ServerServiceDeclareProcedure,
+		}
+	})
+	serverServiceHelloSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Hello"),
+			Procedure:  ServerServiceHelloProcedure,
+		}
+	})
+	serverServiceActivitySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Activity"),
+			Procedure:  ServerServiceActivityProcedure,
+		}
+	})
+	serverServiceViewersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Viewers"),
+			Procedure:  ServerServiceViewersProcedure,
+		}
+	})
+	serverServiceHostingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_server_v1_server_proto.Services().ByName("ServerService").Methods().ByName("Hosting"),
+			Procedure:  ServerServiceHostingProcedure,
+		}
+	})
 )
 
 // ServerServiceClient is a client for the icebath.server.v1.ServerService service.
 type ServerServiceClient interface {
 	// Checks whether the server is listening and all required services are healthy.
 	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
+	// Cheapest liveness probe. It answers without consulting any subsystem, even while every session is busy.
+	Ping(context.Context, *v1.PingRequest) (*v1.PingResponse, error)
+	// Reports what this server enforces and serves, so a client uses a feature only when the server offers it.
+	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
+	// Records what the calling client handles for the life of its window and returns what this server may send it.
+	Declare(context.Context, *v1.DeclareRequest) (*v1.DeclareResponse, error)
+	// Applies the client's declaration and answers the canonical state a connecting client needs in one response.
+	Hello(context.Context, *v1.HelloRequest) (*v1.HelloResponse, error)
+	// Reports whether the user is at the calling client for the sessions it shows. Each report replaces the last one.
+	Activity(context.Context, *v1.ActivityRequest) (*v1.ActivityResponse, error)
+	// Lists the clients showing a session right now and how recently the user used each of them.
+	Viewers(context.Context, *v1.ViewersRequest) (*v1.ViewersResponse, error)
+	// Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
+	// hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
+	// process that is gone.
+	Hosting(context.Context, *v1.HostingRequest) (ServerServiceHostingClientStream, error)
 }
 
 // NewServerServiceClient constructs a client for the icebath.server.v1.ServerService service.
@@ -50,10 +129,46 @@ func NewServerServiceClient(client *connect.Client) ServerServiceClient {
 	return &serverServiceClient{client: client}
 }
 
+// ServerServiceHostingClientStream is the client stream for the ServerService's Hosting RPC.
+type ServerServiceHostingClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ServerServiceHostingClientStream) Receive() (*v1.HostingEvent, error) {
+	var res v1.HostingEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ServerServiceHostingClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // ServerServiceHandler is an implementation of the icebath.server.v1.ServerService service.
 type ServerServiceHandler interface {
 	// Checks whether the server is listening and all required services are healthy.
 	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
+	// Cheapest liveness probe. It answers without consulting any subsystem, even while every session is busy.
+	Ping(context.Context, *v1.PingRequest) (*v1.PingResponse, error)
+	// Reports what this server enforces and serves, so a client uses a feature only when the server offers it.
+	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
+	// Records what the calling client handles for the life of its window and returns what this server may send it.
+	Declare(context.Context, *v1.DeclareRequest) (*v1.DeclareResponse, error)
+	// Applies the client's declaration and answers the canonical state a connecting client needs in one response.
+	Hello(context.Context, *v1.HelloRequest) (*v1.HelloResponse, error)
+	// Reports whether the user is at the calling client for the sessions it shows. Each report replaces the last one.
+	Activity(context.Context, *v1.ActivityRequest) (*v1.ActivityResponse, error)
+	// Lists the clients showing a session right now and how recently the user used each of them.
+	Viewers(context.Context, *v1.ViewersRequest) (*v1.ViewersResponse, error)
+	// Streams which process hosts the settings folder this connection reaches, and ends with a last event once that process stops
+	// hosting it, so a terminal on the same computer attaches to the next host or hosts the folder itself instead of talking to a
+	// process that is gone.
+	Hosting(context.Context, *v1.HostingRequest, ServerServiceHostingServerStream) error
 }
 
 // RegisterServerServiceHandler registers svc as the icebath.server.v1.ServerService implementation
@@ -62,7 +177,29 @@ func RegisterServerServiceHandler(server *connect.Server, svc ServerServiceHandl
 	adapter := serverServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: serverServiceHealthSpec(), Handler: adapter.health},
+		connect.Method{Spec: serverServicePingSpec(), Handler: adapter.ping},
+		connect.Method{Spec: serverServiceCapabilitiesSpec(), Handler: adapter.capabilities},
+		connect.Method{Spec: serverServiceDeclareSpec(), Handler: adapter.declare},
+		connect.Method{Spec: serverServiceHelloSpec(), Handler: adapter.hello},
+		connect.Method{Spec: serverServiceActivitySpec(), Handler: adapter.activity},
+		connect.Method{Spec: serverServiceViewersSpec(), Handler: adapter.viewers},
+		connect.Method{Spec: serverServiceHostingSpec(), Handler: adapter.hosting},
 	)
+}
+
+// ServerServiceHostingServerStream is the server stream for the ServerService's Hosting RPC.
+type ServerServiceHostingServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ServerServiceHostingServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ServerServiceHostingServerStream) Send(res *v1.HostingEvent) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedServerServiceHandler returns CodeUnimplemented from all methods.
@@ -70,6 +207,34 @@ type UnimplementedServerServiceHandler struct{}
 
 func (UnimplementedServerServiceHandler) Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Health is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Ping(context.Context, *v1.PingRequest) (*v1.PingResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Ping is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Capabilities is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Declare(context.Context, *v1.DeclareRequest) (*v1.DeclareResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Declare is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Hello(context.Context, *v1.HelloRequest) (*v1.HelloResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Hello is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Activity(context.Context, *v1.ActivityRequest) (*v1.ActivityResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Activity is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Viewers(context.Context, *v1.ViewersRequest) (*v1.ViewersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Viewers is not implemented")
+}
+
+func (UnimplementedServerServiceHandler) Hosting(context.Context, *v1.HostingRequest, ServerServiceHostingServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.server.v1.ServerService.Hosting is not implemented")
 }
 
 type serverServiceClient struct {
@@ -84,6 +249,62 @@ func (c *serverServiceClient) Health(ctx context.Context, req *v1.HealthRequest)
 	return &res, nil
 }
 
+func (c *serverServiceClient) Ping(ctx context.Context, req *v1.PingRequest) (*v1.PingResponse, error) {
+	var res v1.PingResponse
+	if err := c.client.CallUnary(ctx, serverServicePingSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Capabilities(ctx context.Context, req *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error) {
+	var res v1.CapabilitiesResponse
+	if err := c.client.CallUnary(ctx, serverServiceCapabilitiesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Declare(ctx context.Context, req *v1.DeclareRequest) (*v1.DeclareResponse, error) {
+	var res v1.DeclareResponse
+	if err := c.client.CallUnary(ctx, serverServiceDeclareSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Hello(ctx context.Context, req *v1.HelloRequest) (*v1.HelloResponse, error) {
+	var res v1.HelloResponse
+	if err := c.client.CallUnary(ctx, serverServiceHelloSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Activity(ctx context.Context, req *v1.ActivityRequest) (*v1.ActivityResponse, error) {
+	var res v1.ActivityResponse
+	if err := c.client.CallUnary(ctx, serverServiceActivitySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Viewers(ctx context.Context, req *v1.ViewersRequest) (*v1.ViewersResponse, error) {
+	var res v1.ViewersResponse
+	if err := c.client.CallUnary(ctx, serverServiceViewersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *serverServiceClient) Hosting(ctx context.Context, req *v1.HostingRequest) (ServerServiceHostingClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, serverServiceHostingSpec(), req)
+	if err != nil {
+		return ServerServiceHostingClientStream{}, err
+	}
+	return ServerServiceHostingClientStream{stream: stream}, nil
+}
+
 type serverServiceHandler struct{ svc ServerServiceHandler }
 
 func (h serverServiceHandler) health(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -96,4 +317,84 @@ func (h serverServiceHandler) health(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h serverServiceHandler) ping(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Ping(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) capabilities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CapabilitiesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Capabilities(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) declare(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeclareRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Declare(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) hello(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HelloRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Hello(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) activity(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ActivityRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Activity(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) viewers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ViewersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Viewers(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h serverServiceHandler) hosting(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HostingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Hosting(ctx, &req, ServerServiceHostingServerStream{stream: stream})
 }

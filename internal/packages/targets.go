@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Supported targets for pinned package archives.
@@ -88,7 +90,7 @@ func detect() string {
 
 // nativeArm64 reports whether the host hardware is arm64, even under x64 emulation.
 func nativeArm64() bool {
-	return runtime.GOARCH == "arm64" || emulatedOnArm64()
+	return proc.ReadHost().NativeArch == "arm64"
 }
 
 // bionic reports whether the host is running under Termux on Android.

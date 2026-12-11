@@ -39,7 +39,8 @@ type Loop struct {
 	Times int32 `protobuf:"varint,8,opt,name=times,proto3" json:"times,omitempty"`
 	// Stop condition evaluated after each wakeup.
 	Until string `protobuf:"bytes,9,opt,name=until,proto3" json:"until,omitempty"`
-	// Next scheduled wakeup time; unset while waiting for idle or inactive.
+	// Next scheduled wakeup time; unset while a wakeup runs or while inactive. A heartbeat's next time moves later whenever the session
+	// is used.
 	Next *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=next,proto3" json:"next,omitempty"`
 	Last *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last,proto3" json:"last,omitempty"`
 	// Reason for pause or completion.
@@ -47,7 +48,25 @@ type Loop struct {
 	// True if a wakeup execution is currently active.
 	Running bool `protobuf:"varint,13,opt,name=running,proto3" json:"running,omitempty"`
 	// Additional directories writable by wakeups without prompting, beyond the session directory.
-	Writable      []string `protobuf:"bytes,14,rep,name=writable,proto3" json:"writable,omitempty"`
+	Writable []string `protobuf:"bytes,14,rep,name=writable,proto3" json:"writable,omitempty"`
+	// When the loop or heartbeat was set.
+	Created *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=created,proto3" json:"created,omitempty"`
+	// True while wakeups wait because the session's goal is still being pursued.
+	Deferred bool `protobuf:"varint,16,opt,name=deferred,proto3" json:"deferred,omitempty"`
+	// Loop schedule: "interval" for a fixed interval or "paced" for a loop that paces itself; empty for heartbeats.
+	Mode string `protobuf:"bytes,17,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Fixed interval of a loop, or the idle interval of a heartbeat, in seconds (0 for a loop that paces itself).
+	IntervalSeconds float64 `protobuf:"fixed64,18,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
+	// Delay in seconds the loop waits after a wakeup ends before the next one, which a loop that paces itself grows while its replies
+	// stay unchanged.
+	DelaySeconds float64 `protobuf:"fixed64,19,opt,name=delay_seconds,json=delaySeconds,proto3" json:"delay_seconds,omitempty"`
+	// True when times is the profile's default run limit, which pauses the loop, rather than a run count asked for, which ends it.
+	Budget bool `protobuf:"varint,20,opt,name=budget,proto3" json:"budget,omitempty"`
+	// True when wakeups deliver only their final reply to a linked chat, as heartbeats and loops set with later and forever do.
+	Quiet bool `protobuf:"varint,21,opt,name=quiet,proto3" json:"quiet,omitempty"`
+	// Display name of the chat app sender who set it, or empty when the local user or a client set it. Wakeups stop while that sender
+	// may no longer use the linked chat.
+	SetBy         string `protobuf:"bytes,22,opt,name=set_by,json=setBy,proto3" json:"set_by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -180,6 +199,62 @@ func (x *Loop) GetWritable() []string {
 	return nil
 }
 
+func (x *Loop) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
+func (x *Loop) GetDeferred() bool {
+	if x != nil {
+		return x.Deferred
+	}
+	return false
+}
+
+func (x *Loop) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *Loop) GetIntervalSeconds() float64 {
+	if x != nil {
+		return x.IntervalSeconds
+	}
+	return 0
+}
+
+func (x *Loop) GetDelaySeconds() float64 {
+	if x != nil {
+		return x.DelaySeconds
+	}
+	return 0
+}
+
+func (x *Loop) GetBudget() bool {
+	if x != nil {
+		return x.Budget
+	}
+	return false
+}
+
+func (x *Loop) GetQuiet() bool {
+	if x != nil {
+		return x.Quiet
+	}
+	return false
+}
+
+func (x *Loop) GetSetBy() string {
+	if x != nil {
+		return x.SetBy
+	}
+	return ""
+}
+
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile if empty.
@@ -276,11 +351,15 @@ type SetLoopRequest struct {
 	// Recurrence interval string (for example, "5m"), or empty for agent-paced loops.
 	Every  string `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
 	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// Maximum wakeup limit; zero for unlimited.
+	// Maximum wakeup limit; zero applies the profile's default run limit unless forever is set.
 	Times int32 `protobuf:"varint,5,opt,name=times,proto3" json:"times,omitempty"`
 	// Stop condition evaluated after each wakeup, if any.
-	Until         string   `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
-	Writable      []string `protobuf:"bytes,7,rep,name=writable,proto3" json:"writable,omitempty"`
+	Until    string   `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	Writable []string `protobuf:"bytes,7,rep,name=writable,proto3" json:"writable,omitempty"`
+	// Holds the first wakeup for one interval instead of running it as soon as the session is idle.
+	Later bool `protobuf:"varint,8,opt,name=later,proto3" json:"later,omitempty"`
+	// Lifts the profile's default run limit so the loop runs until it is stopped, ends itself, or reaches times.
+	Forever       bool `protobuf:"varint,9,opt,name=forever,proto3" json:"forever,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -362,6 +441,20 @@ func (x *SetLoopRequest) GetWritable() []string {
 		return x.Writable
 	}
 	return nil
+}
+
+func (x *SetLoopRequest) GetLater() bool {
+	if x != nil {
+		return x.Later
+	}
+	return false
+}
+
+func (x *SetLoopRequest) GetForever() bool {
+	if x != nil {
+		return x.Forever
+	}
+	return false
 }
 
 type SetHeartbeatRequest struct {
@@ -446,7 +539,7 @@ type LoopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// Schedule type: "loop" or "heartbeat".
+	// Schedule type: "loop" or "heartbeat". Status also accepts an empty kind to describe both.
 	Kind          string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -548,11 +641,65 @@ func (x *ChangeResponse) GetMessage() string {
 	return ""
 }
 
+type StatusResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One status line for each loop or heartbeat described, or a line saying that none is set.
+	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	// Entries described by the message, loop first.
+	Loops         []*Loop `protobuf:"bytes,2,rep,name=loops,proto3" json:"loops,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusResponse) Reset() {
+	*x = StatusResponse{}
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusResponse) ProtoMessage() {}
+
+func (x *StatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_loops_v1_loops_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
+func (*StatusResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *StatusResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetLoops() []*Loop {
+	if x != nil {
+		return x.Loops
+	}
+	return nil
+}
+
 var File_icebath_plugins_loops_v1_loops_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\n" +
-	"$icebath/plugins/loops/v1/loops.proto\x12\x18icebath.plugins.loops.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x80\x03\n" +
+	"$icebath/plugins/loops/v1/loops.proto\x12\x18icebath.plugins.loops.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfb\x04\n" +
 	"\x04Loop\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
@@ -568,11 +715,19 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\x04last\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x04last\x12\x16\n" +
 	"\x06reason\x18\f \x01(\tR\x06reason\x12\x18\n" +
 	"\arunning\x18\r \x01(\bR\arunning\x12\x1a\n" +
-	"\bwritable\x18\x0e \x03(\tR\bwritable\"'\n" +
+	"\bwritable\x18\x0e \x03(\tR\bwritable\x124\n" +
+	"\acreated\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x1a\n" +
+	"\bdeferred\x18\x10 \x01(\bR\bdeferred\x12\x12\n" +
+	"\x04mode\x18\x11 \x01(\tR\x04mode\x12)\n" +
+	"\x10interval_seconds\x18\x12 \x01(\x01R\x0fintervalSeconds\x12#\n" +
+	"\rdelay_seconds\x18\x13 \x01(\x01R\fdelaySeconds\x12\x16\n" +
+	"\x06budget\x18\x14 \x01(\bR\x06budget\x12\x14\n" +
+	"\x05quiet\x18\x15 \x01(\bR\x05quiet\x12\x15\n" +
+	"\x06set_by\x18\x16 \x01(\tR\x05setBy\"'\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"D\n" +
 	"\fListResponse\x124\n" +
-	"\x05loops\x18\x01 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops\"\xba\x01\n" +
+	"\x05loops\x18\x01 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops\"\xea\x01\n" +
 	"\x0eSetLoopRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
@@ -580,7 +735,9 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x12\x14\n" +
 	"\x05times\x18\x05 \x01(\x05R\x05times\x12\x14\n" +
 	"\x05until\x18\x06 \x01(\tR\x05until\x12\x1a\n" +
-	"\bwritable\x18\a \x03(\tR\bwritable\"\x93\x01\n" +
+	"\bwritable\x18\a \x03(\tR\bwritable\x12\x14\n" +
+	"\x05later\x18\b \x01(\bR\x05later\x12\x18\n" +
+	"\aforever\x18\t \x01(\bR\aforever\"\x93\x01\n" +
 	"\x13SetHeartbeatRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x14\n" +
@@ -592,9 +749,13 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\asession\x18\x02 \x01(\tR\asession\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\"*\n" +
 	"\x0eChangeResponse\x12\x18\n" +
-	"\amessage\x18\x01 \x01(\tR\amessage2\xbb\x04\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\"`\n" +
+	"\x0eStatusResponse\x12\x18\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\x124\n" +
+	"\x05loops\x18\x02 \x03(\v2\x1e.icebath.plugins.loops.v1.LoopR\x05loops2\x96\x05\n" +
 	"\fLoopsService\x12U\n" +
-	"\x04List\x12%.icebath.plugins.loops.v1.ListRequest\x1a&.icebath.plugins.loops.v1.ListResponse\x12]\n" +
+	"\x04List\x12%.icebath.plugins.loops.v1.ListRequest\x1a&.icebath.plugins.loops.v1.ListResponse\x12Y\n" +
+	"\x06Status\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.StatusResponse\x12]\n" +
 	"\aSetLoop\x12(.icebath.plugins.loops.v1.SetLoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12g\n" +
 	"\fSetHeartbeat\x12-.icebath.plugins.loops.v1.SetHeartbeatRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12X\n" +
 	"\x05Pause\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\x12Y\n" +
@@ -615,7 +776,7 @@ func file_icebath_plugins_loops_v1_loops_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_loops_v1_loops_proto_rawDescData
 }
 
-var file_icebath_plugins_loops_v1_loops_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_icebath_plugins_loops_v1_loops_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_icebath_plugins_loops_v1_loops_proto_goTypes = []any{
 	(*Loop)(nil),                  // 0: icebath.plugins.loops.v1.Loop
 	(*ListRequest)(nil),           // 1: icebath.plugins.loops.v1.ListRequest
@@ -624,29 +785,34 @@ var file_icebath_plugins_loops_v1_loops_proto_goTypes = []any{
 	(*SetHeartbeatRequest)(nil),   // 4: icebath.plugins.loops.v1.SetHeartbeatRequest
 	(*LoopRequest)(nil),           // 5: icebath.plugins.loops.v1.LoopRequest
 	(*ChangeResponse)(nil),        // 6: icebath.plugins.loops.v1.ChangeResponse
-	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
+	(*StatusResponse)(nil),        // 7: icebath.plugins.loops.v1.StatusResponse
+	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
 }
 var file_icebath_plugins_loops_v1_loops_proto_depIdxs = []int32{
-	7, // 0: icebath.plugins.loops.v1.Loop.next:type_name -> google.protobuf.Timestamp
-	7, // 1: icebath.plugins.loops.v1.Loop.last:type_name -> google.protobuf.Timestamp
-	0, // 2: icebath.plugins.loops.v1.ListResponse.loops:type_name -> icebath.plugins.loops.v1.Loop
-	1, // 3: icebath.plugins.loops.v1.LoopsService.List:input_type -> icebath.plugins.loops.v1.ListRequest
-	3, // 4: icebath.plugins.loops.v1.LoopsService.SetLoop:input_type -> icebath.plugins.loops.v1.SetLoopRequest
-	4, // 5: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:input_type -> icebath.plugins.loops.v1.SetHeartbeatRequest
-	5, // 6: icebath.plugins.loops.v1.LoopsService.Pause:input_type -> icebath.plugins.loops.v1.LoopRequest
-	5, // 7: icebath.plugins.loops.v1.LoopsService.Resume:input_type -> icebath.plugins.loops.v1.LoopRequest
-	5, // 8: icebath.plugins.loops.v1.LoopsService.Stop:input_type -> icebath.plugins.loops.v1.LoopRequest
-	2, // 9: icebath.plugins.loops.v1.LoopsService.List:output_type -> icebath.plugins.loops.v1.ListResponse
-	6, // 10: icebath.plugins.loops.v1.LoopsService.SetLoop:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6, // 11: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6, // 12: icebath.plugins.loops.v1.LoopsService.Pause:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6, // 13: icebath.plugins.loops.v1.LoopsService.Resume:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	6, // 14: icebath.plugins.loops.v1.LoopsService.Stop:output_type -> icebath.plugins.loops.v1.ChangeResponse
-	9, // [9:15] is the sub-list for method output_type
-	3, // [3:9] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	8,  // 0: icebath.plugins.loops.v1.Loop.next:type_name -> google.protobuf.Timestamp
+	8,  // 1: icebath.plugins.loops.v1.Loop.last:type_name -> google.protobuf.Timestamp
+	8,  // 2: icebath.plugins.loops.v1.Loop.created:type_name -> google.protobuf.Timestamp
+	0,  // 3: icebath.plugins.loops.v1.ListResponse.loops:type_name -> icebath.plugins.loops.v1.Loop
+	0,  // 4: icebath.plugins.loops.v1.StatusResponse.loops:type_name -> icebath.plugins.loops.v1.Loop
+	1,  // 5: icebath.plugins.loops.v1.LoopsService.List:input_type -> icebath.plugins.loops.v1.ListRequest
+	5,  // 6: icebath.plugins.loops.v1.LoopsService.Status:input_type -> icebath.plugins.loops.v1.LoopRequest
+	3,  // 7: icebath.plugins.loops.v1.LoopsService.SetLoop:input_type -> icebath.plugins.loops.v1.SetLoopRequest
+	4,  // 8: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:input_type -> icebath.plugins.loops.v1.SetHeartbeatRequest
+	5,  // 9: icebath.plugins.loops.v1.LoopsService.Pause:input_type -> icebath.plugins.loops.v1.LoopRequest
+	5,  // 10: icebath.plugins.loops.v1.LoopsService.Resume:input_type -> icebath.plugins.loops.v1.LoopRequest
+	5,  // 11: icebath.plugins.loops.v1.LoopsService.Stop:input_type -> icebath.plugins.loops.v1.LoopRequest
+	2,  // 12: icebath.plugins.loops.v1.LoopsService.List:output_type -> icebath.plugins.loops.v1.ListResponse
+	7,  // 13: icebath.plugins.loops.v1.LoopsService.Status:output_type -> icebath.plugins.loops.v1.StatusResponse
+	6,  // 14: icebath.plugins.loops.v1.LoopsService.SetLoop:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	6,  // 15: icebath.plugins.loops.v1.LoopsService.SetHeartbeat:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	6,  // 16: icebath.plugins.loops.v1.LoopsService.Pause:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	6,  // 17: icebath.plugins.loops.v1.LoopsService.Resume:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	6,  // 18: icebath.plugins.loops.v1.LoopsService.Stop:output_type -> icebath.plugins.loops.v1.ChangeResponse
+	12, // [12:19] is the sub-list for method output_type
+	5,  // [5:12] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_loops_v1_loops_proto_init() }
@@ -660,7 +826,7 @@ func file_icebath_plugins_loops_v1_loops_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_loops_v1_loops_proto_rawDesc), len(file_icebath_plugins_loops_v1_loops_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

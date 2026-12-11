@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -41,18 +42,26 @@ func (s *service) List(ctx context.Context, request *slashv1.ListRequest) (*slas
 		if surface := request.GetSurface(); surface != "" && slices.Contains(command.Off, surface) || !command.Of(request.GetFolder()) {
 			continue
 		}
-		response.Commands = append(response.Commands, &slashv1.Command{
-			Name:    command.Name,
-			Aliases: command.Aliases,
-			Usage:   said.Copy("slash:"+command.Name+":usage", command.Usage),
-			Help:    said.Copy("slash:"+command.Name+":help", command.Help),
-			Skill:   command.Skill,
-			Bundle:  command.Bundle,
-			Bundled: command.Bundled,
-			Uses:    command.Uses,
-			Extra:   command.Item().Kind == slashmatch.Extra,
-			Group:   command.Group(),
-		})
+		listed := &slashv1.Command{
+			Name:         command.Name,
+			Aliases:      command.Aliases,
+			Usage:        said.Copy("slash:"+command.Name+":usage", command.Usage),
+			Help:         said.Copy("slash:"+command.Name+":help", command.Help),
+			Skill:        command.Skill,
+			Bundle:       command.Bundle,
+			Bundled:      command.Bundled,
+			Uses:         command.Uses,
+			Extra:        command.Item().Kind == slashmatch.Extra,
+			Group:        command.Group(),
+			ArgumentMode: command.ArgumentMode(),
+			Busy:         command.Policy(),
+		}
+		for _, form := range command.Forms {
+			// Several forms can share a permission name, so the copy is keyed by what selects the form too.
+			listed.Forms = append(listed.Forms, &slashv1.Form{Key: form.Key, Usage: form.Usage,
+				Help: said.Copy("slash:"+command.Name+":form:"+form.Key+":"+strings.TrimPrefix(cmp.Or(form.Lead, form.Flag), "--"), form.Help)})
+		}
+		response.Commands = append(response.Commands, listed)
 	}
 	return response, nil
 }
@@ -79,4 +88,15 @@ func (s *service) Complete(ctx context.Context, request *slashv1.CompleteRequest
 		response.Offers = append(response.Offers, &slashv1.Offer{Text: offer.Text, Shown: offer.Shown, About: about, Group: offer.Group})
 	}
 	return response, nil
+}
+
+// Suggest returns the single best continuation of the input line in the requested session, directory, and surface.
+func (s *service) Suggest(ctx context.Context, request *slashv1.SuggestRequest) (*slashv1.SuggestResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	suggestion := s.slash.Suggest(ctx, cfg, request.GetLine(), slash.Where{Session: request.GetSession(), Folder: request.GetFolder(),
+		Platform: request.GetSurface(), Usage: request.GetUsage()})
+	return &slashv1.SuggestResponse{Suffix: suggestion.Suffix, Source: suggestion.Source}, nil
 }

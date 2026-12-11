@@ -9,28 +9,11 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	agentreferences "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/references"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
-	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// Completes profile names for /profile, marking the active profile.
-func profiles(_ context.Context, ask slash.Ask) []slash.Value {
-	names, err := profile.Names(ask.Config)
-	if err != nil {
-		return nil
-	}
-	out := make([]slash.Value, len(names))
-	for i, name := range names {
-		out[i] = slash.Value{Text: name, About: "profile"}
-		if name == ask.Config.Profile() {
-			out[i].About = "active profile"
-		}
-	}
-	return out
-}
 
 // Completes personality names for /personality.
 func personalities(_ context.Context, ask slash.Ask) []slash.Value {

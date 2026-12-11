@@ -51,6 +51,8 @@ type Program struct {
 	Updated bool
 	// Installed programs or sets that depend on this package.
 	NeededBy []string
+	// True if the Nix package that installed icebath supplies this program, so the managed store does not install it.
+	Provided bool
 }
 
 // List returns all non-internal programs, Python sets, and Keepings with their status and profile choices.
@@ -88,15 +90,20 @@ func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 		if p.Internal {
 			continue
 		}
-		program := Program{Name: name, Title: name, About: p.About, Feature: p.Feature, Standing: standings[name], Unsupported: p.Missing(target),
-			Optional: p.Optional, Default: p.Default, Removed: own.removed[name], Used: h.usedWith(own, name), Shared: shared(name), Build: p.Pin.Version,
+		program := Program{Name: name, Title: name, About: p.About, Feature: p.Feature, Standing: standings[name], Unsupported: p.unavailable(target),
+			Optional: p.optionalOn(target), Default: p.Default, Removed: own.removed[name], Used: h.usedWith(own, name), Shared: shared(name), Build: p.Pin.Version,
 			NeededBy: needing(name, dependents, sets)}
 		program.Pinned, _ = l.version(name)
+		program.Provided = program.Standing == Absent && h.provided(cfg, p) != ""
 		// On Termux, packages track the repository version rather than a built-in pin.
 		if p.termux(target) {
 			program.Build = ""
 		}
-		if got, ok := f.get(name); ok && program.Standing.installed() {
+		var pinned *string
+		if v, ok := l.version(name); ok {
+			pinned = &v
+		}
+		if got, ok := f.pinned(name, pinned, l.identity(name, target)).get(name); ok && program.Standing.installed() {
 			program.Version = got.Version
 		}
 		out = append(out, program)
@@ -110,9 +117,14 @@ func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 
 // standing evaluates a package's Standing from facts.json and disk state without mutating anything.
 func (h *Packages) standing(p *Package, l *lockfile, f *facts, s *store, target string) Standing {
-	if p.Missing(target) != "" {
+	if p.unavailable(target) != "" {
 		return Unsupported
 	}
+	var pinned *string
+	if v, ok := l.version(p.Name); ok {
+		pinned = &v
+	}
+	f = f.pinned(p.Name, pinned, l.identity(p.Name, target))
 	got, ok := f.get(p.Name)
 	if !ok {
 		return Absent

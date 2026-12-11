@@ -58,6 +58,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Value += ", " + strs.Agreeing(len(holds), "provider", "is", "are") + " delaying jobs"
 		row.Mark = status.Warn
 	}
+	// A store that cannot be written holds every due run until it accepts writes again.
+	store := r.scheduler.StoreHealth(cfg)
+	if !store.Writable {
+		row.Value += ", job store unwritable"
+		row.Mark = status.Bad
+	}
 	if ask.Depth == status.Brief {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}
 	}
@@ -78,6 +84,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			item.Mark = status.Warn
 			item.Rows = append(item.Rows, status.Row{Label: "Retry", Value: job.Retry.At.Local().Format(time.DateTime), Mark: status.Warn,
 				Notes: []string{job.Retry.Said()}})
+		}
+		if job.LastFireError != "" {
+			item.Mark = status.Warn
+			item.Rows = append(item.Rows, status.Row{Label: "Held", Value: job.LastFireErrorAt.Local().Format(time.DateTime), Mark: status.Warn,
+				Notes: []string{job.LastFireError}})
 		}
 		switch {
 		case !job.Enabled:
@@ -124,6 +135,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Rows = append(row.Rows, item)
 	}
 	rows := []status.Row{row, r.faulted(r.clock(cfg))}
+	if !store.Writable || store.Low {
+		storeRow := status.Row{Label: "Job store", Value: server.StoreWords(store), Mark: status.Bad, Notes: []string{store.Fix}}
+		if store.Writable {
+			storeRow.Value, storeRow.Mark = strs.Size(float64(store.Free))+" free", status.Warn
+			storeRow.Notes = []string{"The disk holding scheduled jobs is nearly full. Free disk space before job runs start failing to save."}
+		}
+		rows = append(rows, storeRow)
+	}
 	for _, h := range holds {
 		rows = append(rows, status.Row{Label: "Held by " + h.Provider, Value: "until " + h.Until.Local().Format(time.DateTime), Mark: status.Warn,
 			Notes: []string{strings.ReplaceAll(cmp.Or(h.Kind, "limit"), "_", " ") + " active since " + h.Since.Local().Format(time.DateTime) +

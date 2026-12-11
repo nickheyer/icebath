@@ -7,6 +7,7 @@ import (
 	"errors"
 	"html"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -329,6 +330,17 @@ func (t *topics) of(chat, thread string) (string, bool) {
 	return "", false
 }
 
+// madeName returns the name the bot created topic thread of chat under (a configured topic or one a delivery addressed by name), or
+// empty when the bot did not create it by name.
+func (t *topics) madeName(chat, thread string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if known := t.known[chat+":"+thread]; known != nil {
+		return known.Made
+	}
+	return ""
+}
+
 // made records a user-created direct-chat topic so immediate unthreaded messages follow into it.
 func (b *bot) made(chat string, person, thread, sent int64) {
 	if thread <= 1 {
@@ -612,6 +624,14 @@ func (b *bot) Command(ctx context.Context, message gateway.Message) (string, boo
 	}
 	word, rest := command(message.Text)
 	direct := message.Chat.Kind == gateway.Direct
+	// A bare /model opens the inline picker in place of the command; a bare command with listed values gets a choice picker beside its
+	// own answer.
+	if rest == "" && word == "model" && b.hosts.Providers != nil {
+		return b.openModels(ctx, message), true
+	}
+	if rest == "" && slices.Contains(choosing, word) {
+		b.openChoices(ctx, message, word)
+	}
 	switch {
 	case (word == "topic" || word == "topics") && !direct:
 		return topicElsewhere, true

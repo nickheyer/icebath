@@ -63,9 +63,10 @@ func waited(age, lifetime time.Duration) string {
 	return strs.And(parts)
 }
 
-// Provider failure causes eligible for automatic retry
+// Provider failure causes eligible for one automatic retry. A context overflow is retried too, because the retry starts from the
+// compacted session, unless the failed message is still the open tail of the session (reconsider).
 var transient = strs.Set(string(provider.ErrRateLimit), string(provider.ErrServer), string(provider.ErrNetwork),
-	string(provider.ErrEmptyResponse))
+	string(provider.ErrEmptyResponse), string(provider.ErrContextOverflow))
 
 // Returns the failure cause from reply, defaulting to mail.Unknown.
 func reason(reply runner.Reply) string {
@@ -112,9 +113,9 @@ func (f *follow) judge(reply runner.Reply, began bool) verdict {
 	return verdict{end: settled(reply.Text)}
 }
 
-// Returns a settled mail.End from text, marking it silent if empty or equal to the silent token.
+// Returns a settled mail.End from text, marking it silent if empty or equal to the silent token and stripping a trailing silent token.
 func settled(text string) mail.End {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(unsilenced(text))
 	if text == "" || runner.IsSilent(text) {
 		return mail.End{Status: mail.Settled, Silent: true}
 	}

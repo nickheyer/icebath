@@ -205,7 +205,7 @@ func profileEnv(cfg *config.Config, name string) (string, bool) {
 	if cfg.EnvOrigin(name) != "" {
 		return value, true
 	}
-	if held, ok := cfg.Dotenv()[name]; ok && held == value {
+	if held, ok := cfg.Loaded()[name]; ok && held == value {
 		return value, true
 	}
 	over, fill := cfg.Layers()

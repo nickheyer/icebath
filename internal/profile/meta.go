@@ -2,12 +2,15 @@ package profile
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +32,13 @@ type Meta struct {
 	BotTitle string
 	// Previous names from past renames, oldest first.
 	PreviousNames []string
+	// Description says what the profile is good at for orchestrators that route work; Generated marks one the describer wrote.
+	Description string
+	Generated   bool
+	// UI holds client display metadata, one JSON document per key, and Revisions the write revision of each key, which outlives the
+	// key so a client holding a stale copy cannot recreate it.
+	UI        map[string]string
+	Revisions map[string]int64
 }
 
 // MetaUpdate specifies fields to update in profile.yaml; nil fields are left unchanged.
@@ -38,12 +48,16 @@ type MetaUpdate struct {
 	// Setting Bot to false removes the bot block; non-nil true or BotTitle updates it.
 	Bot      *bool
 	BotTitle *string
+	// Description replaces the description (empty removes it) and Generated records whether the describer wrote it.
+	Description *string
+	Generated   *bool
 }
 
-// YAML keys in profile.yaml for UI metadata and bot metadata.
+// YAML keys in profile.yaml for UI metadata, the write revision of each of its keys, and bot metadata.
 const (
-	uiMeta  = "ui_meta"
-	botMeta = "icebath-bots"
+	uiMeta      = "ui_meta"
+	uiRevisions = "_ui_meta_revisions"
+	botMeta     = "icebath-bots"
 )
 
 var bom = []byte("\xef\xbb\xbf")
@@ -67,23 +81,95 @@ func readYAML(path string) map[string]any {
 
 // truthy reports whether a decoded YAML value is non-null, non-false, and non-zero/non-empty.
 func truthy(v any) bool {
-	if v == nil {
+	switch v := v.(type) {
+	case nil:
 		return false
-	}
-	value := reflect.ValueOf(v)
-	switch value.Kind() {
-	case reflect.Bool:
-		return value.Bool()
-	case reflect.String, reflect.Slice, reflect.Map:
-		return value.Len() > 0
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return value.Int() != 0
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return value.Uint() != 0
-	case reflect.Float32, reflect.Float64:
-		return value.Float() != 0
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	case map[any]any:
+		return len(v) > 0
+	case int:
+		return v != 0
+	case int64:
+		return v != 0
+	case uint64:
+		return v != 0
+	case float64:
+		return v != 0
 	}
 	return true
+}
+
+// revisions reads a _ui_meta_revisions mapping, keeping non-negative integer revisions and clamping negative ones to zero.
+func revisions(raw any) map[string]int64 {
+	held, _ := raw.(map[string]any)
+	out := make(map[string]int64, len(held))
+	for key, value := range held {
+		switch n := value.(type) {
+		case int:
+			out[key] = max(int64(n), 0)
+		case int64:
+			out[key] = max(n, 0)
+		case uint64:
+			out[key] = int64(min(n, math.MaxInt64))
+		}
+	}
+	return out
+}
+
+// uiDocuments renders each ui_meta key as one JSON document, turning YAML-only values (timestamps, non-string keys) into JSON ones.
+func uiDocuments(raw any) map[string]string {
+	held, _ := raw.(map[string]any)
+	if len(held) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(held))
+	for key, value := range held {
+		if data, err := json.Marshal(jsonable(value)); err == nil {
+			out[key] = string(data)
+		}
+	}
+	return out
+}
+
+// jsonable converts a decoded YAML value into one encoding/json can write.
+func jsonable(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = jsonable(item)
+		}
+		return out
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[fmt.Sprint(key)] = jsonable(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = jsonable(item)
+		}
+		return out
+	case time.Time:
+		if v.Equal(v.Truncate(24*time.Hour)) && v.Location() == time.UTC {
+			return v.Format(time.DateOnly)
+		}
+		return v.Format(time.RFC3339Nano)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return strconv.FormatFloat(v, 'g', -1, 64)
+		}
+	}
+	return v
 }
 
 // text returns v as a non-empty string if truthy, or empty otherwise.
@@ -114,7 +200,9 @@ func ReadMeta(dir string) Meta {
 	path := filepath.Join(dir, metaFile)
 	meta, _ := keptMeta.of(path, func() (Meta, error) {
 		data := readYAML(path)
-		meta := Meta{DisplayName: strings.TrimSpace(text(data["display_name"])), PreviousNames: cleanNames(data["previous_names"])}
+		meta := Meta{DisplayName: strings.TrimSpace(text(data["display_name"])), PreviousNames: cleanNames(data["previous_names"]),
+			Description: strings.TrimSpace(text(data["description"])), Generated: truthy(data["description_auto"]),
+			UI: uiDocuments(data[uiMeta]), Revisions: revisions(data[uiRevisions])}
 		if ui, ok := data[uiMeta].(map[string]any); ok {
 			if bots, ok := ui[botMeta].(map[string]any); ok {
 				meta.Bot, meta.BotTitle = true, strings.TrimSpace(text(bots["title"]))
@@ -123,6 +211,7 @@ func ReadMeta(dir string) Meta {
 		return meta, nil
 	})
 	meta.PreviousNames = slices.Clone(meta.PreviousNames)
+	meta.UI, meta.Revisions = maps.Clone(meta.UI), maps.Clone(meta.Revisions)
 	return meta
 }
 
@@ -277,12 +366,25 @@ func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
 		}
 		errs = append(errs, put(mapping, "previous_names", value))
 	}
+	if update.Description != nil {
+		var value any
+		if described := strings.TrimSpace(*update.Description); described != "" {
+			value = described
+		}
+		errs = append(errs, put(mapping, "description", value))
+		if value == nil {
+			errs = append(errs, put(mapping, "description_auto", nil))
+		}
+	}
+	if update.Generated != nil && (update.Description == nil || strings.TrimSpace(*update.Description) != "") {
+		errs = append(errs, put(mapping, "description_auto", *update.Generated))
+	}
 	switch {
 	case update.Bot != nil && !*update.Bot:
 		// Remove the bot metadata block, and prune ui_meta if it becomes empty.
-		if holds(mapping, uiMeta) {
+		if holds(mapping, uiMeta) && holds(nested(mapping, uiMeta), botMeta) {
 			ui := nested(mapping, uiMeta)
-			errs = append(errs, put(ui, botMeta, nil))
+			errs = append(errs, put(ui, botMeta, nil), bump(mapping, botMeta))
 			if len(ui.Content) == 0 {
 				errs = append(errs, put(mapping, uiMeta, nil))
 			}
@@ -297,9 +399,34 @@ func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
 			}
 			errs = append(errs, put(bots, "title", value))
 		}
+		// The bot block is a ui_meta key, so a client comparing its revision sees this server-side write.
+		errs = append(errs, bump(mapping, botMeta))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
 	return yaml.Marshal(mapping)
+}
+
+// storedRevisions reads the _ui_meta_revisions mapping of a profile.yaml root mapping.
+func storedRevisions(mapping *yaml.Node) map[string]int64 {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == uiRevisions {
+			var raw any
+			if mapping.Content[i+1].Decode(&raw) == nil {
+				return revisions(raw)
+			}
+			break
+		}
+	}
+	return map[string]int64{}
+}
+
+// bump raises the stored write revision of the ui_meta keys in a profile.yaml root mapping by one each.
+func bump(mapping *yaml.Node, keys ...string) error {
+	held := storedRevisions(mapping)
+	for _, key := range keys {
+		held[key]++
+	}
+	return put(mapping, uiRevisions, held)
 }

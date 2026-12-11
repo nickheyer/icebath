@@ -837,7 +837,8 @@ type Sending struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Address string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
 	Tries   int32                  `protobuf:"varint,2,opt,name=tries,proto3" json:"tries,omitempty"`
-	// Error from the last failed attempt; empty once delivered.
+	// Error from the last failed attempt, empty once delivered; a delivered payload keeps the note for a part that did not arrive, such as
+	// a withheld attachment.
 	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
 	// Next scheduled retry time; unset if no retry is planned.
 	Next      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
@@ -986,7 +987,9 @@ type Attempt struct {
 	// Destination address and queued delivery ID for a delivery try.
 	Address  string `protobuf:"bytes,24,opt,name=address,proto3" json:"address,omitempty"`
 	Delivery string `protobuf:"bytes,25,opt,name=delivery,proto3" json:"delivery,omitempty"`
-	// Aggregate delivery outcome: "delivered", "waiting", "given up", or "unknown".
+	// Aggregate delivery outcome: "delivered", "partly delivered", "waiting", "given up" or "unknown" for runs that queued deliveries;
+	// "silent" when the run had nothing to send, "withheld" when a repeated failure notice was held back by its incident, and "local" when
+	// the run delivers only to its saved output.
 	Outcome string `protobuf:"bytes,26,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	// Classifier reason or turn termination code (e.g. "rate_limit" or "truncated").
 	Reason        string `protobuf:"bytes,27,opt,name=reason,proto3" json:"reason,omitempty"`
@@ -2236,8 +2239,11 @@ func (x *ListResponse) GetRecent() []*Run {
 type CancelRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile name; defaults to the active profile when empty.
-	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Id      string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Why the run is stopped, shown in its history and failure notice; a generic reason is used when empty. A second request for a run
+	// already asked to stop keeps the first reason.
+	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2286,8 +2292,19 @@ func (x *CancelRequest) GetId() string {
 	return ""
 }
 
+func (x *CancelRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type CancelResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One-sentence summary of what happened.
+	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	// The run as it was when the stop was requested.
+	Run           *Run `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2322,6 +2339,305 @@ func (*CancelResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{28}
 }
 
+func (x *CancelResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *CancelResponse) GetRun() *Run {
+	if x != nil {
+		return x.Run
+	}
+	return nil
+}
+
+// A delivery destination proven gone for good (a deleted chat, or a bot removed or blocked there). Deliveries to it fail at once without
+// a send until a send to it succeeds again, it is revived, or the mark expires.
+type DeadTarget struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Registry key: the target kind and the chat it resolves to.
+	Key  string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Chat string `protobuf:"bytes,3,opt,name=chat,proto3" json:"chat,omitempty"`
+	// Delivery address that was refused.
+	Address string `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
+	// Refusal reported by the target.
+	Reason string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	Marked *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=marked,proto3" json:"marked,omitempty"`
+	// When deliveries try the target again even without a revive.
+	Expires       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeadTarget) Reset() {
+	*x = DeadTarget{}
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeadTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeadTarget) ProtoMessage() {}
+
+func (x *DeadTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeadTarget.ProtoReflect.Descriptor instead.
+func (*DeadTarget) Descriptor() ([]byte, []int) {
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DeadTarget) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *DeadTarget) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *DeadTarget) GetChat() string {
+	if x != nil {
+		return x.Chat
+	}
+	return ""
+}
+
+func (x *DeadTarget) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *DeadTarget) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *DeadTarget) GetMarked() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Marked
+	}
+	return nil
+}
+
+func (x *DeadTarget) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
+	}
+	return nil
+}
+
+type DeadTargetsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeadTargetsRequest) Reset() {
+	*x = DeadTargetsRequest{}
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeadTargetsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeadTargetsRequest) ProtoMessage() {}
+
+func (x *DeadTargetsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeadTargetsRequest.ProtoReflect.Descriptor instead.
+func (*DeadTargetsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *DeadTargetsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+type DeadTargetsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Targets       []*DeadTarget          `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeadTargetsResponse) Reset() {
+	*x = DeadTargetsResponse{}
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeadTargetsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeadTargetsResponse) ProtoMessage() {}
+
+func (x *DeadTargetsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeadTargetsResponse.ProtoReflect.Descriptor instead.
+func (*DeadTargetsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *DeadTargetsResponse) GetTargets() []*DeadTarget {
+	if x != nil {
+		return x.Targets
+	}
+	return nil
+}
+
+type ReviveRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Registry key, or a delivery address that resolves to it.
+	Target        string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviveRequest) Reset() {
+	*x = ReviveRequest{}
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviveRequest) ProtoMessage() {}
+
+func (x *ReviveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviveRequest.ProtoReflect.Descriptor instead.
+func (*ReviveRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ReviveRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ReviveRequest) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+type ReviveResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One-sentence action summary.
+	Done          string `protobuf:"bytes,1,opt,name=done,proto3" json:"done,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviveResponse) Reset() {
+	*x = ReviveResponse{}
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviveResponse) ProtoMessage() {}
+
+func (x *ReviveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviveResponse.ProtoReflect.Descriptor instead.
+func (*ReviveResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *ReviveResponse) GetDone() string {
+	if x != nil {
+		return x.Done
+	}
+	return ""
+}
+
 type Target struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -2335,7 +2651,7 @@ type Target struct {
 
 func (x *Target) Reset() {
 	*x = Target{}
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[29]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2347,7 +2663,7 @@ func (x *Target) String() string {
 func (*Target) ProtoMessage() {}
 
 func (x *Target) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[29]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2360,7 +2676,7 @@ func (x *Target) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Target.ProtoReflect.Descriptor instead.
 func (*Target) Descriptor() ([]byte, []int) {
-	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{29}
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Target) GetKind() string {
@@ -2401,7 +2717,7 @@ type TargetsRequest struct {
 
 func (x *TargetsRequest) Reset() {
 	*x = TargetsRequest{}
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[30]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2413,7 +2729,7 @@ func (x *TargetsRequest) String() string {
 func (*TargetsRequest) ProtoMessage() {}
 
 func (x *TargetsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[30]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2426,7 +2742,7 @@ func (x *TargetsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetsRequest.ProtoReflect.Descriptor instead.
 func (*TargetsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{30}
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *TargetsRequest) GetProfile() string {
@@ -2445,7 +2761,7 @@ type TargetsResponse struct {
 
 func (x *TargetsResponse) Reset() {
 	*x = TargetsResponse{}
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[31]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2457,7 +2773,7 @@ func (x *TargetsResponse) String() string {
 func (*TargetsResponse) ProtoMessage() {}
 
 func (x *TargetsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[31]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2470,7 +2786,7 @@ func (x *TargetsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TargetsResponse.ProtoReflect.Descriptor instead.
 func (*TargetsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{31}
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *TargetsResponse) GetTargets() []*Target {
@@ -2490,7 +2806,7 @@ type CheckRequest struct {
 
 func (x *CheckRequest) Reset() {
 	*x = CheckRequest{}
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[32]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2502,7 +2818,7 @@ func (x *CheckRequest) String() string {
 func (*CheckRequest) ProtoMessage() {}
 
 func (x *CheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[32]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2515,7 +2831,7 @@ func (x *CheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRequest.ProtoReflect.Descriptor instead.
 func (*CheckRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{32}
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CheckRequest) GetProfile() string {
@@ -2542,7 +2858,7 @@ type CheckResponse struct {
 
 func (x *CheckResponse) Reset() {
 	*x = CheckResponse{}
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[33]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2554,7 +2870,7 @@ func (x *CheckResponse) String() string {
 func (*CheckResponse) ProtoMessage() {}
 
 func (x *CheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_runner_v1_runner_proto_msgTypes[33]
+	mi := &file_icebath_runner_v1_runner_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2567,7 +2883,7 @@ func (x *CheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckResponse.ProtoReflect.Descriptor instead.
 func (*CheckResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{33}
+	return file_icebath_runner_v1_runner_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CheckResponse) GetProblem() string {
@@ -2761,11 +3077,32 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"j\n" +
 	"\fListResponse\x12*\n" +
 	"\x04live\x18\x01 \x03(\v2\x16.icebath.runner.v1.RunR\x04live\x12.\n" +
-	"\x06recent\x18\x02 \x03(\v2\x16.icebath.runner.v1.RunR\x06recent\"9\n" +
+	"\x06recent\x18\x02 \x03(\v2\x16.icebath.runner.v1.RunR\x06recent\"Q\n" +
 	"\rCancelRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"\x10\n" +
-	"\x0eCancelResponse\"\\\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"T\n" +
+	"\x0eCancelResponse\x12\x18\n" +
+	"\amessage\x18\x01 \x01(\tR\amessage\x12(\n" +
+	"\x03run\x18\x02 \x01(\v2\x16.icebath.runner.v1.RunR\x03run\"\xe2\x01\n" +
+	"\n" +
+	"DeadTarget\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04chat\x18\x03 \x01(\tR\x04chat\x12\x18\n" +
+	"\aaddress\x18\x04 \x01(\tR\aaddress\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x122\n" +
+	"\x06marked\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x06marked\x124\n" +
+	"\aexpires\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\".\n" +
+	"\x12DeadTargetsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"N\n" +
+	"\x13DeadTargetsResponse\x127\n" +
+	"\atargets\x18\x01 \x03(\v2\x1d.icebath.runner.v1.DeadTargetR\atargets\"A\n" +
+	"\rReviveRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\"$\n" +
+	"\x0eReviveResponse\x12\x12\n" +
+	"\x04done\x18\x01 \x01(\tR\x04done\"\\\n" +
 	"\x06Target\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -2779,7 +3116,7 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\taddresses\x18\x02 \x01(\tR\taddresses\")\n" +
 	"\rCheckResponse\x12\x18\n" +
-	"\aproblem\x18\x01 \x01(\tR\aproblem2\x92\b\n" +
+	"\aproblem\x18\x01 \x01(\tR\aproblem2\xbf\t\n" +
 	"\rRunnerService\x12G\n" +
 	"\x04List\x12\x1e.icebath.runner.v1.ListRequest\x1a\x1f.icebath.runner.v1.ListResponse\x12M\n" +
 	"\x06Cancel\x12 .icebath.runner.v1.CancelRequest\x1a!.icebath.runner.v1.CancelResponse\x12P\n" +
@@ -2794,7 +3131,9 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\n" +
 	"Deliveries\x12$.icebath.runner.v1.DeliveriesRequest\x1a%.icebath.runner.v1.DeliveriesResponse\x12M\n" +
 	"\x06Resend\x12 .icebath.runner.v1.ResendRequest\x1a!.icebath.runner.v1.ResendResponse\x12G\n" +
-	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponseB\xce\x01\n" +
+	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponse\x12\\\n" +
+	"\vDeadTargets\x12%.icebath.runner.v1.DeadTargetsRequest\x1a&.icebath.runner.v1.DeadTargetsResponse\x12M\n" +
+	"\x06Revive\x12 .icebath.runner.v1.ReviveRequest\x1a!.icebath.runner.v1.ReviveResponseB\xce\x01\n" +
 	"\x15com.icebath.runner.v1B\vRunnerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1;runnerv1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Runner.V1\xca\x02\x11Icebath\\Runner\\V1\xe2\x02\x1dIcebath\\Runner\\V1\\GPBMetadata\xea\x02\x13Icebath::Runner::V1b\x06proto3"
 
 var (
@@ -2809,7 +3148,7 @@ func file_icebath_runner_v1_runner_proto_rawDescGZIP() []byte {
 	return file_icebath_runner_v1_runner_proto_rawDescData
 }
 
-var file_icebath_runner_v1_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_icebath_runner_v1_runner_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_icebath_runner_v1_runner_proto_goTypes = []any{
 	(*Service)(nil),               // 0: icebath.runner.v1.Service
 	(*End)(nil),                   // 1: icebath.runner.v1.End
@@ -2840,79 +3179,92 @@ var file_icebath_runner_v1_runner_proto_goTypes = []any{
 	(*ListResponse)(nil),          // 26: icebath.runner.v1.ListResponse
 	(*CancelRequest)(nil),         // 27: icebath.runner.v1.CancelRequest
 	(*CancelResponse)(nil),        // 28: icebath.runner.v1.CancelResponse
-	(*Target)(nil),                // 29: icebath.runner.v1.Target
-	(*TargetsRequest)(nil),        // 30: icebath.runner.v1.TargetsRequest
-	(*TargetsResponse)(nil),       // 31: icebath.runner.v1.TargetsResponse
-	(*CheckRequest)(nil),          // 32: icebath.runner.v1.CheckRequest
-	(*CheckResponse)(nil),         // 33: icebath.runner.v1.CheckResponse
-	(*timestamppb.Timestamp)(nil), // 34: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 35: google.protobuf.Duration
-	(*v1.Session)(nil),            // 36: icebath.sessions.v1.Session
+	(*DeadTarget)(nil),            // 29: icebath.runner.v1.DeadTarget
+	(*DeadTargetsRequest)(nil),    // 30: icebath.runner.v1.DeadTargetsRequest
+	(*DeadTargetsResponse)(nil),   // 31: icebath.runner.v1.DeadTargetsResponse
+	(*ReviveRequest)(nil),         // 32: icebath.runner.v1.ReviveRequest
+	(*ReviveResponse)(nil),        // 33: icebath.runner.v1.ReviveResponse
+	(*Target)(nil),                // 34: icebath.runner.v1.Target
+	(*TargetsRequest)(nil),        // 35: icebath.runner.v1.TargetsRequest
+	(*TargetsResponse)(nil),       // 36: icebath.runner.v1.TargetsResponse
+	(*CheckRequest)(nil),          // 37: icebath.runner.v1.CheckRequest
+	(*CheckResponse)(nil),         // 38: icebath.runner.v1.CheckResponse
+	(*timestamppb.Timestamp)(nil), // 39: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 40: google.protobuf.Duration
+	(*v1.Session)(nil),            // 41: icebath.sessions.v1.Session
 }
 var file_icebath_runner_v1_runner_proto_depIdxs = []int32{
-	34, // 0: icebath.runner.v1.Service.since:type_name -> google.protobuf.Timestamp
-	34, // 1: icebath.runner.v1.Service.ready_since:type_name -> google.protobuf.Timestamp
+	39, // 0: icebath.runner.v1.Service.since:type_name -> google.protobuf.Timestamp
+	39, // 1: icebath.runner.v1.Service.ready_since:type_name -> google.protobuf.Timestamp
 	1,  // 2: icebath.runner.v1.Service.last:type_name -> icebath.runner.v1.End
-	34, // 3: icebath.runner.v1.Service.next:type_name -> google.protobuf.Timestamp
-	35, // 4: icebath.runner.v1.Service.limit:type_name -> google.protobuf.Duration
-	34, // 5: icebath.runner.v1.End.at:type_name -> google.protobuf.Timestamp
-	35, // 6: icebath.runner.v1.End.ran:type_name -> google.protobuf.Duration
+	39, // 3: icebath.runner.v1.Service.next:type_name -> google.protobuf.Timestamp
+	40, // 4: icebath.runner.v1.Service.limit:type_name -> google.protobuf.Duration
+	39, // 5: icebath.runner.v1.End.at:type_name -> google.protobuf.Timestamp
+	40, // 6: icebath.runner.v1.End.ran:type_name -> google.protobuf.Duration
 	0,  // 7: icebath.runner.v1.ServicesResponse.services:type_name -> icebath.runner.v1.Service
-	35, // 8: icebath.runner.v1.WaitRequest.limit:type_name -> google.protobuf.Duration
+	40, // 8: icebath.runner.v1.WaitRequest.limit:type_name -> google.protobuf.Duration
 	0,  // 9: icebath.runner.v1.WaitResponse.services:type_name -> icebath.runner.v1.Service
-	34, // 10: icebath.runner.v1.Run.started:type_name -> google.protobuf.Timestamp
-	34, // 11: icebath.runner.v1.Run.ended:type_name -> google.protobuf.Timestamp
+	39, // 10: icebath.runner.v1.Run.started:type_name -> google.protobuf.Timestamp
+	39, // 11: icebath.runner.v1.Run.ended:type_name -> google.protobuf.Timestamp
 	9,  // 12: icebath.runner.v1.Run.sent:type_name -> icebath.runner.v1.Sending
-	34, // 13: icebath.runner.v1.Sending.next:type_name -> google.protobuf.Timestamp
-	34, // 14: icebath.runner.v1.Attempt.scheduled:type_name -> google.protobuf.Timestamp
-	34, // 15: icebath.runner.v1.Attempt.claimed:type_name -> google.protobuf.Timestamp
-	34, // 16: icebath.runner.v1.Attempt.started:type_name -> google.protobuf.Timestamp
-	34, // 17: icebath.runner.v1.Attempt.finished:type_name -> google.protobuf.Timestamp
-	34, // 18: icebath.runner.v1.Attempt.progress:type_name -> google.protobuf.Timestamp
-	34, // 19: icebath.runner.v1.AttemptsRequest.before:type_name -> google.protobuf.Timestamp
+	39, // 13: icebath.runner.v1.Sending.next:type_name -> google.protobuf.Timestamp
+	39, // 14: icebath.runner.v1.Attempt.scheduled:type_name -> google.protobuf.Timestamp
+	39, // 15: icebath.runner.v1.Attempt.claimed:type_name -> google.protobuf.Timestamp
+	39, // 16: icebath.runner.v1.Attempt.started:type_name -> google.protobuf.Timestamp
+	39, // 17: icebath.runner.v1.Attempt.finished:type_name -> google.protobuf.Timestamp
+	39, // 18: icebath.runner.v1.Attempt.progress:type_name -> google.protobuf.Timestamp
+	39, // 19: icebath.runner.v1.AttemptsRequest.before:type_name -> google.protobuf.Timestamp
 	10, // 20: icebath.runner.v1.AttemptsResponse.attempts:type_name -> icebath.runner.v1.Attempt
 	10, // 21: icebath.runner.v1.RunOfResponse.attempt:type_name -> icebath.runner.v1.Attempt
 	10, // 22: icebath.runner.v1.RunSession.attempt:type_name -> icebath.runner.v1.Attempt
-	36, // 23: icebath.runner.v1.RunSession.session:type_name -> icebath.sessions.v1.Session
+	41, // 23: icebath.runner.v1.RunSession.session:type_name -> icebath.sessions.v1.Session
 	16, // 24: icebath.runner.v1.RunsResponse.runs:type_name -> icebath.runner.v1.RunSession
-	34, // 25: icebath.runner.v1.Queued.next:type_name -> google.protobuf.Timestamp
-	34, // 26: icebath.runner.v1.Queued.created:type_name -> google.protobuf.Timestamp
-	34, // 27: icebath.runner.v1.Queued.updated:type_name -> google.protobuf.Timestamp
+	39, // 25: icebath.runner.v1.Queued.next:type_name -> google.protobuf.Timestamp
+	39, // 26: icebath.runner.v1.Queued.created:type_name -> google.protobuf.Timestamp
+	39, // 27: icebath.runner.v1.Queued.updated:type_name -> google.protobuf.Timestamp
 	18, // 28: icebath.runner.v1.DeliveriesResponse.deliveries:type_name -> icebath.runner.v1.Queued
 	8,  // 29: icebath.runner.v1.ListResponse.live:type_name -> icebath.runner.v1.Run
 	8,  // 30: icebath.runner.v1.ListResponse.recent:type_name -> icebath.runner.v1.Run
-	29, // 31: icebath.runner.v1.TargetsResponse.targets:type_name -> icebath.runner.v1.Target
-	25, // 32: icebath.runner.v1.RunnerService.List:input_type -> icebath.runner.v1.ListRequest
-	27, // 33: icebath.runner.v1.RunnerService.Cancel:input_type -> icebath.runner.v1.CancelRequest
-	30, // 34: icebath.runner.v1.RunnerService.Targets:input_type -> icebath.runner.v1.TargetsRequest
-	32, // 35: icebath.runner.v1.RunnerService.Check:input_type -> icebath.runner.v1.CheckRequest
-	2,  // 36: icebath.runner.v1.RunnerService.Services:input_type -> icebath.runner.v1.ServicesRequest
-	4,  // 37: icebath.runner.v1.RunnerService.Control:input_type -> icebath.runner.v1.ControlRequest
-	6,  // 38: icebath.runner.v1.RunnerService.Wait:input_type -> icebath.runner.v1.WaitRequest
-	11, // 39: icebath.runner.v1.RunnerService.Attempts:input_type -> icebath.runner.v1.AttemptsRequest
-	13, // 40: icebath.runner.v1.RunnerService.RunOf:input_type -> icebath.runner.v1.RunOfRequest
-	15, // 41: icebath.runner.v1.RunnerService.Runs:input_type -> icebath.runner.v1.RunsRequest
-	19, // 42: icebath.runner.v1.RunnerService.Deliveries:input_type -> icebath.runner.v1.DeliveriesRequest
-	21, // 43: icebath.runner.v1.RunnerService.Resend:input_type -> icebath.runner.v1.ResendRequest
-	23, // 44: icebath.runner.v1.RunnerService.Drop:input_type -> icebath.runner.v1.DropRequest
-	26, // 45: icebath.runner.v1.RunnerService.List:output_type -> icebath.runner.v1.ListResponse
-	28, // 46: icebath.runner.v1.RunnerService.Cancel:output_type -> icebath.runner.v1.CancelResponse
-	31, // 47: icebath.runner.v1.RunnerService.Targets:output_type -> icebath.runner.v1.TargetsResponse
-	33, // 48: icebath.runner.v1.RunnerService.Check:output_type -> icebath.runner.v1.CheckResponse
-	3,  // 49: icebath.runner.v1.RunnerService.Services:output_type -> icebath.runner.v1.ServicesResponse
-	5,  // 50: icebath.runner.v1.RunnerService.Control:output_type -> icebath.runner.v1.ControlResponse
-	7,  // 51: icebath.runner.v1.RunnerService.Wait:output_type -> icebath.runner.v1.WaitResponse
-	12, // 52: icebath.runner.v1.RunnerService.Attempts:output_type -> icebath.runner.v1.AttemptsResponse
-	14, // 53: icebath.runner.v1.RunnerService.RunOf:output_type -> icebath.runner.v1.RunOfResponse
-	17, // 54: icebath.runner.v1.RunnerService.Runs:output_type -> icebath.runner.v1.RunsResponse
-	20, // 55: icebath.runner.v1.RunnerService.Deliveries:output_type -> icebath.runner.v1.DeliveriesResponse
-	22, // 56: icebath.runner.v1.RunnerService.Resend:output_type -> icebath.runner.v1.ResendResponse
-	24, // 57: icebath.runner.v1.RunnerService.Drop:output_type -> icebath.runner.v1.DropResponse
-	45, // [45:58] is the sub-list for method output_type
-	32, // [32:45] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	8,  // 31: icebath.runner.v1.CancelResponse.run:type_name -> icebath.runner.v1.Run
+	39, // 32: icebath.runner.v1.DeadTarget.marked:type_name -> google.protobuf.Timestamp
+	39, // 33: icebath.runner.v1.DeadTarget.expires:type_name -> google.protobuf.Timestamp
+	29, // 34: icebath.runner.v1.DeadTargetsResponse.targets:type_name -> icebath.runner.v1.DeadTarget
+	34, // 35: icebath.runner.v1.TargetsResponse.targets:type_name -> icebath.runner.v1.Target
+	25, // 36: icebath.runner.v1.RunnerService.List:input_type -> icebath.runner.v1.ListRequest
+	27, // 37: icebath.runner.v1.RunnerService.Cancel:input_type -> icebath.runner.v1.CancelRequest
+	35, // 38: icebath.runner.v1.RunnerService.Targets:input_type -> icebath.runner.v1.TargetsRequest
+	37, // 39: icebath.runner.v1.RunnerService.Check:input_type -> icebath.runner.v1.CheckRequest
+	2,  // 40: icebath.runner.v1.RunnerService.Services:input_type -> icebath.runner.v1.ServicesRequest
+	4,  // 41: icebath.runner.v1.RunnerService.Control:input_type -> icebath.runner.v1.ControlRequest
+	6,  // 42: icebath.runner.v1.RunnerService.Wait:input_type -> icebath.runner.v1.WaitRequest
+	11, // 43: icebath.runner.v1.RunnerService.Attempts:input_type -> icebath.runner.v1.AttemptsRequest
+	13, // 44: icebath.runner.v1.RunnerService.RunOf:input_type -> icebath.runner.v1.RunOfRequest
+	15, // 45: icebath.runner.v1.RunnerService.Runs:input_type -> icebath.runner.v1.RunsRequest
+	19, // 46: icebath.runner.v1.RunnerService.Deliveries:input_type -> icebath.runner.v1.DeliveriesRequest
+	21, // 47: icebath.runner.v1.RunnerService.Resend:input_type -> icebath.runner.v1.ResendRequest
+	23, // 48: icebath.runner.v1.RunnerService.Drop:input_type -> icebath.runner.v1.DropRequest
+	30, // 49: icebath.runner.v1.RunnerService.DeadTargets:input_type -> icebath.runner.v1.DeadTargetsRequest
+	32, // 50: icebath.runner.v1.RunnerService.Revive:input_type -> icebath.runner.v1.ReviveRequest
+	26, // 51: icebath.runner.v1.RunnerService.List:output_type -> icebath.runner.v1.ListResponse
+	28, // 52: icebath.runner.v1.RunnerService.Cancel:output_type -> icebath.runner.v1.CancelResponse
+	36, // 53: icebath.runner.v1.RunnerService.Targets:output_type -> icebath.runner.v1.TargetsResponse
+	38, // 54: icebath.runner.v1.RunnerService.Check:output_type -> icebath.runner.v1.CheckResponse
+	3,  // 55: icebath.runner.v1.RunnerService.Services:output_type -> icebath.runner.v1.ServicesResponse
+	5,  // 56: icebath.runner.v1.RunnerService.Control:output_type -> icebath.runner.v1.ControlResponse
+	7,  // 57: icebath.runner.v1.RunnerService.Wait:output_type -> icebath.runner.v1.WaitResponse
+	12, // 58: icebath.runner.v1.RunnerService.Attempts:output_type -> icebath.runner.v1.AttemptsResponse
+	14, // 59: icebath.runner.v1.RunnerService.RunOf:output_type -> icebath.runner.v1.RunOfResponse
+	17, // 60: icebath.runner.v1.RunnerService.Runs:output_type -> icebath.runner.v1.RunsResponse
+	20, // 61: icebath.runner.v1.RunnerService.Deliveries:output_type -> icebath.runner.v1.DeliveriesResponse
+	22, // 62: icebath.runner.v1.RunnerService.Resend:output_type -> icebath.runner.v1.ResendResponse
+	24, // 63: icebath.runner.v1.RunnerService.Drop:output_type -> icebath.runner.v1.DropResponse
+	31, // 64: icebath.runner.v1.RunnerService.DeadTargets:output_type -> icebath.runner.v1.DeadTargetsResponse
+	33, // 65: icebath.runner.v1.RunnerService.Revive:output_type -> icebath.runner.v1.ReviveResponse
+	51, // [51:66] is the sub-list for method output_type
+	36, // [36:51] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_icebath_runner_v1_runner_proto_init() }
@@ -2926,7 +3278,7 @@ func file_icebath_runner_v1_runner_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_runner_v1_runner_proto_rawDesc), len(file_icebath_runner_v1_runner_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   34,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

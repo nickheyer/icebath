@@ -526,7 +526,7 @@ func TestKittyBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := imageCells(uint32(id), 3, 1)[0]; rows[0] != want {
+	if want := pictures.KittyCells(uint32(id), 3, 1)[0]; rows[0] != want {
 		t.Fatalf("row = %q, want %q", rows[0], want)
 	}
 	cells := linesOf(rows, 0, 0, 6, 1)[0]
@@ -548,7 +548,7 @@ func TestKittyBytes(t *testing.T) {
 	}
 }
 
-// TestSixelBytes verifies Sixel framing, palette construction, band breaks, and tile splitting.
+// TestSixelBytes verifies Sixel surface framing, palette construction, band breaks, and release.
 func TestSixelBytes(t *testing.T) {
 	term, c := sixelTerm(0, 0, 0)
 	s := term.NewSurface(term.Protocol())
@@ -568,31 +568,9 @@ func TestSixelBytes(t *testing.T) {
 	if rel := s.Release(); rel != "\x1b7\x1b[0m\x1b[3;4H  \x1b8" {
 		t.Fatalf("release = %q", rel)
 	}
-	// Red over blue (4x6): two-color palette with one band each.
-	pixels := make([]byte, 4*6*4)
-	for i := 0; i < len(pixels); i += 4 {
-		if i < len(pixels)/2 {
-			pixels[i], pixels[i+3] = 255, 255
-		} else {
-			pixels[i+2], pixels[i+3] = 255, 255
-		}
-	}
-	tiles := sixelTiles(pixels, 4, 6, 4, 6, 0, 0, 0)
-	if want := "\x1bP0;1;q\"1;1;4;6#0;2;0;0;100#1;2;100;0;0#0!4w$#1!4F\x1b\\"; len(tiles) != 1 || string(tiles[0].data) != want {
-		t.Fatalf("two-color sixel = %v, want %q", tiles, want)
-	}
-	// 20px wide in 10px cells with max width 10 splits into two column tiles.
-	wide := make([]byte, 20*6*4)
-	for i := 3; i < len(wide); i += 4 {
-		wide[i] = 255
-	}
-	tiles = sixelTiles(wide, 20, 6, 10, 6, 0, 10, 0)
-	if len(tiles) != 2 || tiles[0].col != 0 || tiles[1].col != 1 || !strings.Contains(string(tiles[1].data), "\"1;1;10;6") {
-		t.Fatalf("unexpected tiles: %v", tiles)
-	}
 }
 
-// Verify iTerm2 single-file and MultipartFile framing within itermLimit.
+// Verify iTerm2 single-file surface framing.
 func TestITermBytes(t *testing.T) {
 	term, c := fake("TERM_PROGRAM", "iTerm.app")
 	s := term.NewSurface(term.Protocol())
@@ -613,27 +591,6 @@ func TestITermBytes(t *testing.T) {
 	}
 	if _, err := png.Decode(bytes.NewReader(raw)); err != nil {
 		t.Fatal(err)
-	}
-	large := bytes.Repeat([]byte{1, 2, 3, 4, 5, 6, 7}, 300_000)
-	seq := string(itermSeq(large, 10, 5))
-	opening := "\x1b]1337;MultipartFile=inline=1;size=" + strconv.Itoa(len(large)) + ";width=10;height=5;preserveAspectRatio=0;doNotMoveCursor=1\a"
-	if !strings.HasPrefix(seq, opening) || !strings.HasSuffix(seq, "\x1b]1337;FileEnd\a") {
-		t.Fatalf("multipart framing = %q ... %q", seq[:min(len(seq), 80)], seq[max(len(seq)-20, 0):])
-	}
-	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(seq, opening), "\x1b]1337;FileEnd\a"), "\a")
-	var joined strings.Builder
-	for _, part := range parts[:len(parts)-1] {
-		body, ok := strings.CutPrefix(part, "\x1b]1337;FilePart=")
-		if !ok || len(part)+1 > itermLimit {
-			t.Fatalf("invalid part len=%d: %q", len(part), part[:min(len(part), 30)])
-		}
-		joined.WriteString(body)
-	}
-	if len(parts) < 3 {
-		t.Fatalf("got %d parts for %d bytes, want >= 3", len(parts)-1, len(large))
-	}
-	if back, err := base64.StdEncoding.DecodeString(joined.String()); err != nil || !bytes.Equal(back, large) {
-		t.Fatalf("reassembled multipart len = %d, err = %v", len(back), err)
 	}
 }
 

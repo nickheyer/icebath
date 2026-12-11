@@ -27,6 +27,13 @@ service UpdateService {
   rpc Settle(SettleRequest) returns (SettleResponse);
   // Executes a /update slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
+  // Lists every live icebath process and whether it runs the build installed on disk.
+  rpc Fleet(FleetRequest) returns (FleetResponse);
+  // Restarts service-managed servers that still run an older build than the one installed on disk, and names the servers to restart by hand.
+  rpc Restart(RestartRequest) returns (RestartResponse);
+  // Restarts this server through the service manager that runs it once the work in progress finishes, restarts it now and stops that
+  // work, or cancels a restart that is still waiting.
+  rpc RestartServer(RestartServerRequest) returns (RestartServerResponse);
 }
 
 // Binary build metadata.
@@ -176,6 +183,8 @@ message StatusResponse {
   bool keyed = 15;
   // True if periodic update checks are enabled.
   bool looking = 16;
+  // Servers of this installation that still run an older build than the one installed on disk, one sentence each.
+  repeated string stale = 17;
 }
 
 message CheckRequest {}
@@ -201,6 +210,8 @@ message Options {
   bool keep_stash = 7;
   // Request origin (for example, "screen"); empty for direct RPC callers.
   string by = 8;
+  // Stop the processes the update closes or restarts at once, interrupting their active work, instead of waiting for it to finish.
+  bool force = 9;
 }
 
 message PlanRequest {
@@ -285,7 +296,8 @@ message WatchRequest {
 }
 
 message WatchResponse {
-  // Event type: "offered", "started", "step", "changed", "done", "failed", "heard", or "completed".
+  // Event type: "offered", "started", "step", "status" (transient progress such as a download), "changed", "done", "failed", "heard", or
+  // "completed".
   string kind = 1;
   string text = 2;
   string version = 3;
@@ -308,4 +320,60 @@ message CommandRequest {
 
 message CommandResponse {
   string said = 1;
+}
+
+// Live icebath process and the build it runs.
+message Member {
+  int32 pid = 1;
+  // Process role: "server" or "window".
+  string purpose = 2;
+  string profile = 3;
+  // Service manager supervising this process, if any.
+  string supervisor = 4;
+  Build build = 5;
+  google.protobuf.Timestamp since = 6;
+  // "current" (runs the build installed on disk), "stale" (runs an older build), or "external" (belongs to another installation).
+  string state = 7;
+  // Binary path the process runs.
+  string program = 8;
+  // True for the process answering this request.
+  bool self = 9;
+}
+
+message FleetRequest {}
+
+message FleetResponse {
+  // Build installed on disk for this installation, unset when it cannot be read.
+  Build installed = 1;
+  repeated Member members = 2;
+}
+
+message RestartRequest {}
+
+message RestartResponse {
+  // One line per server restarted, confirmed, skipped, or left for a manual restart.
+  repeated string said = 1;
+}
+
+// How a restart of this server is asked for.
+enum ServerRestart {
+  // Restart once the replies, runs and background work in progress finish, serving normally meanwhile.
+  SERVER_RESTART_WHEN_IDLE = 0;
+  // Restart now and stop the work in progress, or turn a waiting restart into one that does not wait.
+  SERVER_RESTART_NOW = 1;
+  // Cancel a restart that is still waiting for work in progress to finish.
+  SERVER_RESTART_CANCEL = 2;
+}
+
+message RestartServerRequest {
+  ServerRestart how = 1;
+}
+
+message RestartServerResponse {
+  // A sentence for the person who asked.
+  string said = 1;
+  // True while a restart of this server waits for work in progress to finish.
+  bool waiting = 2;
+  // What the waiting restart waits for, empty when it waits for nothing or none waits.
+  string waits_for = 3;
 }

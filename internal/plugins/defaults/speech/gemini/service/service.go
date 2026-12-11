@@ -28,6 +28,7 @@ import (
 	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/transform"
 
+	geminiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gemini/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/gemini/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech"
@@ -92,7 +93,7 @@ func key(job *speech.Job) string {
 
 // base returns the normalized Gemini API base URL.
 func base(job *speech.Job) string {
-	return provider.GeminiBase(job.Text(config.BaseURL, ""))
+	return geminiconfig.Base(job.Text(config.BaseURL, ""))
 }
 
 // address builds the API URL for model and method, prepending models/ if omitted.

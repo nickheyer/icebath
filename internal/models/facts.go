@@ -164,7 +164,7 @@ func Listed(item map[string]any) (provider.Facts, bool) {
 	}
 	facts := provider.Facts{ID: id, Title: firstText(item, "display_name", "displayName", "title"), Vendor: firstText(item, "owned_by", "publisher",
 		"organization", "provider_name", "providerName"), Canonical: firstText(item, "canonical_slug", "canonical_model_id"),
-		Repo: firstText(item, "hugging_face_id")}
+		Repo: firstText(item, "hugging_face_id"), About: firstText(item, "description", "summary")}
 	if name := text(item["name"]); facts.Title == "" && name != "" && strings.TrimPrefix(name, "models/") != id {
 		facts.Title = name
 	}
@@ -821,7 +821,7 @@ func (m *Models) CachedCatalog(cfg *config.Config, route provider.Route) (Catalo
 	kept, held := m.keptRow(cfg, route)
 	if !held {
 		m.revalidate(ctx, cfg, route, false)
-		catalog := m.catalogOf(ctx, cfg, route, m.Registered(cfg, route, false))
+		catalog := m.catalogOf(ctx, cfg, route, m.unrefused(cfg, route, curate(m.Registered(cfg, route, false), m.curatedFor(ctx, cfg, route, false, false), true)))
 		catalog.StandIn = len(catalog.Rows) > 0
 		return catalog, false
 	}
@@ -833,7 +833,7 @@ func (m *Models) CachedCatalog(cfg *config.Config, route provider.Route) (Catalo
 	if read.stale {
 		rows = confirmed(rows)
 	}
-	catalog := m.catalogOf(ctx, cfg, route, rows)
+	catalog := m.catalogOf(ctx, cfg, route, curate(rows, m.curatedFor(ctx, cfg, route, false, false), false))
 	catalog.Stale = read.stale
 	if len(catalog.Rows) == 0 {
 		catalog.Unlisted = read.unlisted
@@ -1035,6 +1035,8 @@ func Abilities(facts provider.Facts) string {
 type learnedModel struct {
 	Facts provider.Facts `json:"facts"`
 	Paces []Pace         `json:"paces,omitempty"`
+	// Gone records the provider's last refusal saying it does not serve the model, or nil.
+	Gone *Gone `json:"gone,omitempty"`
 }
 
 // learnedAll returns all learned model facts keyed by route and model ID.

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package icebath.extensions.v1;
 
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "icebath/extensions/protocol/v1/kinds.proto";
 
@@ -67,6 +68,26 @@ service ExtensionService {
   rpc ForgetProject(ProjectExtensionRequest) returns (ProjectExtensionResponse);
   // Updates a setting for a project extension alongside its stored approval state.
   rpc SetProjectSetting(SetProjectSettingRequest) returns (ProjectExtensionResponse);
+  // Plans updates for every installed extension with one available and, when asked, applies them one by one.
+  rpc UpdateAll(UpdateAllRequest) returns (UpdateAllResponse);
+  // Lists the idle tasks of the profile's extensions with their last run and next due time.
+  rpc IdleTasks(IdleTasksRequest) returns (IdleTasksResponse);
+  // Pauses or resumes one idle task.
+  rpc PauseIdleTask(PauseIdleTaskRequest) returns (IdleTaskState);
+  // Lists the OAuth clients installed extensions declare and the state of each sign-in.
+  rpc SignIns(SignInsRequest) returns (SignInsResponse);
+  // Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
+  rpc SignIn(SignInRequest) returns (stream SignInStep);
+  // Refreshes the stored grant of one declared OAuth client now.
+  rpc RefreshSignIn(SignInGrantRequest) returns (ExtensionSignIn);
+  // Removes the stored grant of one declared OAuth client.
+  rpc SignOut(SignInGrantRequest) returns (ExtensionSignIn);
+  // Streams the events extensions broadcast to connected clients.
+  rpc Events(EventsRequest) returns (stream ExtensionEvent);
+  // Reports whether the program each named catalog extension drives is on this computer, before it is installed.
+  rpc Presence(PresenceRequest) returns (PresenceResponse);
+  // Lists the catalog extensions picked for new users that this computer can run, each with its presence.
+  rpc Onboarding(OnboardingRequest) returns (PresenceResponse);
 }
 
 message ListRequest {
@@ -175,6 +196,12 @@ message Entry {
   bool default = 15;
   repeated string tags = 16;
   string license = 17;
+  // Supported operating systems (GOOS values); empty means all.
+  repeated string platforms = 18;
+  // True if the catalog picks this extension for new users.
+  bool onboarding = 19;
+  // Sentence that follows "Disclosure:" in the description, or empty when the description has none.
+  string disclosure = 20;
 }
 
 message Removed {
@@ -249,6 +276,38 @@ message InstallRequest {
 
 message InstallResponse {
   Extension extension = 1;
+  // What the extension does now that it is installed, and what waits for a later reply.
+  Activation activation = 2;
+}
+
+// What an extension that just loaded does now, and what waits for a later reply.
+message Activation {
+  string name = 1;
+  // Live as soon as the extension loads: slash commands, hooks, chat apps, and language packs.
+  repeated string commands = 2;
+  repeated string hooks = 3;
+  repeated string apps = 4;
+  repeated string locales = 5;
+  // Live in the open sessions of the profile now: skills, and MCP servers with their tool counts or why they did not connect.
+  repeated string skills = 6;
+  repeated ActivatedServer servers = 7;
+  // Tools and prompt sections the open sessions pick up starting with their next reply.
+  repeated string tools = 8;
+  repeated string prompts = 9;
+  // Why the extension did not load, when it failed.
+  string failed = 10;
+  // Note the open sessions of the profile receive on their next reply, or empty when nothing went live.
+  string notice = 11;
+}
+
+// MCP server an extension bundles, as it stands right after activation.
+message ActivatedServer {
+  string name = 1;
+  bool connected = 2;
+  // Number of tools the server offers, without its resource and prompt helpers.
+  int32 tools = 3;
+  // Why the server did not connect.
+  string error = 4;
 }
 
 message CancelRequest {
@@ -264,7 +323,10 @@ message TurnRequest {
   bool on = 3;
 }
 
-message TurnResponse {}
+message TurnResponse {
+  // What the extension does now that it is on; unset when it was turned off.
+  Activation activation = 1;
+}
 
 message RemoveRequest {
   string profile = 1;
@@ -680,3 +742,184 @@ message SetProjectSettingRequest {
 }
 
 message ProjectExtensionResponse {}
+
+message UpdateAllRequest {
+  string profile = 1;
+  // False only plans; true applies every update the plan can move.
+  bool apply = 2;
+}
+
+message UpdateAllResponse {
+  // Updates the plan moves, in order.
+  repeated PlannedUpdate movable = 1;
+  // Extensions with an update the plan does not move, each with the reason.
+  repeated SkippedUpdate skipped = 2;
+  // Number of installed extensions already up to date.
+  int32 current = 3;
+  // Outcome of each update when apply was set, in plan order.
+  repeated UpdateOutcome outcomes = 4;
+  // Catalog fetch error; extensions from other sources were still checked.
+  string error = 5;
+}
+
+message PlannedUpdate {
+  string name = 1;
+  // Current and available commit SHAs (or folder digests).
+  string from = 2;
+  string to = 3;
+  // How the update is applied: "catalog", "git", or "folder".
+  string source = 4;
+}
+
+message SkippedUpdate {
+  string name = 1;
+  string reason = 2;
+}
+
+message UpdateOutcome {
+  string name = 1;
+  // "updated", "current", "review", or "failed".
+  string status = 2;
+  // Version range for an update, what needs review, or why it failed.
+  string detail = 3;
+  // What the updated extension does now.
+  Activation activation = 4;
+}
+
+message IdleTasksRequest {
+  string profile = 1;
+  // Extension whose tasks to list; empty lists every extension's.
+  string extension = 2;
+}
+
+message IdleTasksResponse {
+  repeated IdleTaskState tasks = 1;
+}
+
+// State of one idle task, as recorded after its runs.
+message IdleTaskState {
+  string extension = 1;
+  string task = 2;
+  string about = 3;
+  // True while the extension that registered the task is running.
+  bool registered = 4;
+  bool paused = 5;
+  // Last run, run count, outcome ("ok", "error", or "seeded"), summary, error, and run duration in seconds.
+  google.protobuf.Timestamp last = 6;
+  int32 runs = 7;
+  string status = 8;
+  string summary = 9;
+  string error = 10;
+  double took = 11;
+  // When the next run is due, unset when unknown.
+  google.protobuf.Timestamp next = 12;
+}
+
+message PauseIdleTaskRequest {
+  string profile = 1;
+  string extension = 2;
+  string task = 3;
+  // True pauses the task; false resumes it.
+  bool paused = 4;
+}
+
+message SignInsRequest {
+  string profile = 1;
+  // Extension whose clients to list; empty lists every installed extension's.
+  string extension = 2;
+}
+
+message SignInsResponse {
+  repeated ExtensionSignIn sign_ins = 1;
+}
+
+// OAuth client an extension declares, and the state of its stored grant.
+message ExtensionSignIn {
+  string extension = 1;
+  // Client id within the extension; "<extension>:<id>" names the sign-in.
+  string id = 2;
+  // Host of the sign-in page, host the code and client secret go to, and the hosts the token is sent to.
+  string authorize_host = 3;
+  string token_host = 4;
+  repeated string hosts = 5;
+  repeated string scopes = 6;
+  // "signed_in", "signed_out", "revoked", or "changed" (the declaration changed since sign-in, so sign in again).
+  string state = 7;
+  // Why the grant cannot be used, when it cannot.
+  string detail = 8;
+  // When the access token expires, unset when unknown.
+  google.protobuf.Timestamp expires = 9;
+}
+
+message SignInRequest {
+  string profile = 1;
+  string extension = 2;
+  string id = 3;
+}
+
+message SignInGrantRequest {
+  string profile = 1;
+  string extension = 2;
+  string id = 3;
+}
+
+// Step of an extension OAuth sign-in.
+message SignInStep {
+  oneof step {
+    // Address to open in a browser on this computer, with what the sign-in sends where.
+    SignInOpen open = 1;
+    // Final state of the sign-in.
+    ExtensionSignIn done = 2;
+  }
+}
+
+message SignInOpen {
+  string url = 1;
+  string text = 2;
+}
+
+message EventsRequest {
+  string profile = 1;
+  // Event names to stream ("<extension>.<event>"), or prefixes ending in a dot; empty streams every event.
+  repeated string names = 2;
+}
+
+// Event an extension broadcast to connected clients.
+message ExtensionEvent {
+  // Full name "<extension>.<event>".
+  string name = 1;
+  string extension = 2;
+  string event = 3;
+  google.protobuf.Struct payload = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
+message PresenceRequest {
+  string profile = 1;
+  // Catalog names, answered in the order asked; unknown, removed, and other-system names are left out.
+  repeated string names = 2;
+}
+
+message OnboardingRequest {
+  string profile = 1;
+}
+
+message PresenceResponse {
+  repeated Presence entries = 1;
+}
+
+// Whether the program a catalog extension drives is on this computer.
+message Presence {
+  string name = 1;
+  string title = 2;
+  // First sentence of the catalog description.
+  string description = 3;
+  string tier = 4;
+  repeated string platforms = 5;
+  // "present", "missing_app", or "unknown" when the extension's pinned manifest cannot be read or names no program.
+  string state = 6;
+  // What is missing, empty when present or unknown.
+  string sentence = 7;
+  // Sentence that follows "Disclosure:" in the description.
+  string disclosure = 8;
+}

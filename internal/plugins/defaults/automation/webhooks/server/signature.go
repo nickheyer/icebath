@@ -38,6 +38,45 @@ func verify(profile string, hook *Hook, header http.Header, body []byte) (hooksi
 	return verdict, err
 }
 
+// refusals counts, per profile and webhook, the refusals journaled in the current minute.
+type refusals struct {
+	mu   sync.Mutex
+	seen map[string]refusalWindow
+}
+
+// refusalWindow is the start of a webhook's current minute and the refusals counted in it.
+type refusalWindow struct {
+	start time.Time
+	count int
+}
+
+// allow reports whether one more refusal for key may be journaled now, at most limit a minute. Windows of earlier minutes are dropped
+// once many keys have accumulated, so the counts stay bounded by the webhooks that saw traffic recently.
+func (r *refusals) allow(key string, limit int, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen == nil {
+		r.seen = map[string]refusalWindow{}
+	}
+	if len(r.seen) > refusalKeys {
+		for stale, window := range r.seen {
+			if now.Sub(window.start) >= time.Minute {
+				delete(r.seen, stale)
+			}
+		}
+	}
+	window := r.seen[key]
+	if now.Sub(window.start) >= time.Minute {
+		window = refusalWindow{start: now}
+	}
+	window.count++
+	r.seen[key] = window
+	return window.count <= max(limit, 1)
+}
+
+// refusalKeys is how many webhook refusal windows are kept before windows of earlier minutes are dropped.
+const refusalKeys = 256
+
 // deliveryID returns the sender's delivery ID header or generates a random ID.
 func deliveryID(header http.Header) string {
 	for _, name := range []string{"X-GitHub-Delivery", icebathDelivery, "svix-id", "webhook-id", "X-Request-ID"} {

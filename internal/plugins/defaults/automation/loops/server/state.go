@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -51,14 +53,28 @@ type Loop struct {
 	Created time.Time `json:"created_at"`
 	Last    time.Time `json:"last_fired_at,omitzero"`
 	Next    time.Time `json:"next_at"`
+	// Resumed is when the loop last resumed, which counts as setting it again when its session has ended.
+	Resumed time.Time `json:"resumed_at,omitzero"`
 	// True while a wakeup run is in progress and pending evaluation.
 	Awaiting bool `json:"awaiting,omitempty"`
+	// Claim names the wakeup in flight, and Prior is the last wakeup time before that claim, which a refund restores.
+	Claim string    `json:"claim,omitempty"`
+	Prior time.Time `json:"prior_fired_at,omitzero"`
+	// Started reports that the wakeup in flight passed its admission check and entered its turn, so it counts even when icebath stops
+	// before the turn ends. A claim that never started is refunded instead.
+	Started bool `json:"started,omitempty"`
 	// Hash of the last reply, used by self-paced loops to detect unchanged output.
 	Digest string `json:"digest,omitempty"`
 	// Reason the loop paused or ended.
 	Reason string `json:"reason,omitempty"`
+	// Quiet loops deliver only the final reply of each wakeup to a linked chat, as heartbeats do. A loop set with both --later and
+	// --forever is the fixed-schedule heartbeat form and is quiet.
+	Quiet bool `json:"quiet,omitempty"`
 	// Writable lists directories that wakeups may modify without confirmation, besides the session directory.
 	Writable []string `json:"writable,omitempty"`
+	// By is the chat app sender who set the loop, or zero when the local user or a client set it. Wakeups wait while that sender may
+	// no longer write in the session's chat.
+	By tools.Author `json:"by,omitzero"`
 }
 
 // Heartbeat represents an inactivity-triggered prompt configured with /heartbeat.
@@ -69,10 +85,98 @@ type Heartbeat struct {
 	Created  time.Time     `json:"created_at"`
 	Last     time.Time     `json:"last_fired_at,omitzero"`
 	Count    int           `json:"count,omitempty"`
+	// Resumed is when the heartbeat last resumed. Idle time counts from it, so resuming never fires a tick that was due while paused.
+	Resumed time.Time `json:"resumed_at,omitzero"`
 	// True while a heartbeat wakeup run is in progress.
 	Awaiting bool `json:"awaiting,omitempty"`
+	// Claim names the wakeup in flight, and Prior is the last wakeup time before that claim, which a refund restores.
+	Claim string    `json:"claim,omitempty"`
+	Prior time.Time `json:"prior_fired_at,omitzero"`
+	// Started reports that the wakeup in flight passed its admission check and entered its turn, so it counts even when icebath stops
+	// before the turn ends. A claim that never started is refunded instead.
+	Started bool `json:"started,omitempty"`
+	// Reason the heartbeat paused or ended.
+	Reason string `json:"reason,omitempty"`
 	// Writable lists directories that wakeups may modify without confirmation, besides the session directory.
 	Writable []string `json:"writable,omitempty"`
+	// By is the chat app sender who set the heartbeat, or zero when the local user or a client set it. Wakeups wait while that sender
+	// may no longer write in the session's chat.
+	By tools.Author `json:"by,omitzero"`
+}
+
+// claimed reports whether the loop's wakeup in flight is the one named claim. An empty claim matches any wakeup in flight.
+func (l *Loop) claimed(claim string) bool {
+	return l != nil && l.Awaiting && (claim == "" || l.Claim == claim)
+}
+
+// claimed reports whether the heartbeat's wakeup in flight is the one named claim. An empty claim matches any wakeup in flight.
+func (h *Heartbeat) claimed(claim string) bool {
+	return h != nil && h.Awaiting && (claim == "" || h.Claim == claim)
+}
+
+// settle ends the loop's wakeup in flight.
+func (l *Loop) settle() {
+	l.Awaiting, l.Claim, l.Prior, l.Started = false, "", time.Time{}, false
+}
+
+// settle ends the heartbeat's wakeup in flight.
+func (h *Heartbeat) settle() {
+	h.Awaiting, h.Claim, h.Prior, h.Started = false, "", time.Time{}, false
+}
+
+// unclaim ends the loop's wakeup in flight as if it had never been claimed: the run count and the last wakeup time go back to what
+// they were, so the tick stays due.
+func (l *Loop) unclaim() {
+	l.Fired, l.Last = max(l.Fired-1, 0), l.Prior
+	l.settle()
+}
+
+// unclaim ends the heartbeat's wakeup in flight as if it had never been claimed: the count and the last wakeup time go back to what
+// they were, so the tick stays due.
+func (h *Heartbeat) unclaim() {
+	h.Count, h.Last = max(h.Count-1, 0), h.Prior
+	h.settle()
+}
+
+// flight describes the wakeup in flight on one loop or heartbeat of a set.
+type flight struct {
+	// claimed reports that the entry of the wakeup's kind holds the wakeup's claim.
+	claimed bool
+	status  string
+	// since is when the entry was set or last resumed.
+	since time.Time
+	// started points at the entry's Started flag, or is nil when claimed is false.
+	started *bool
+	// by is the chat app sender who set the entry.
+	by tools.Author
+}
+
+// flightOf returns the wakeup in flight on the entry of kind in set, matched against claim.
+func flightOf(set *Set, kind, claim string) flight {
+	switch {
+	case set == nil:
+	case kind == KindLoop && set.Loop.claimed(claim):
+		return flight{claimed: true, status: set.Loop.Status, since: latest(set.Loop.Created, set.Loop.Resumed), started: &set.Loop.Started,
+			by: set.Loop.By}
+	case kind == KindHeartbeat && set.Heartbeat.claimed(claim):
+		return flight{claimed: true, status: set.Heartbeat.Status, since: latest(set.Heartbeat.Created, set.Heartbeat.Resumed),
+			started: &set.Heartbeat.Started, by: set.Heartbeat.By}
+	}
+	return flight{}
+}
+
+// unclaim refunds the wakeup in flight on the entry of kind in set when it holds claim, and reports whether it did.
+func unclaim(set *Set, kind, claim string) bool {
+	switch {
+	case set == nil:
+	case kind == KindLoop && set.Loop.claimed(claim):
+		set.Loop.unclaim()
+		return true
+	case kind == KindHeartbeat && set.Heartbeat.claimed(claim):
+		set.Heartbeat.unclaim()
+		return true
+	}
+	return false
 }
 
 // Set stores the loop and heartbeat configuration for a single session.
@@ -88,6 +192,8 @@ type Store struct {
 	files *shelf
 	// Signaled whenever a write updates loops.json.
 	woken chan struct{}
+	// changed is told about each session whose loop or heartbeat a write changed, or nil.
+	changed func(session string)
 }
 
 // lockWait is the maximum time Change waits to acquire the file lock.
@@ -95,7 +201,7 @@ const lockWait = 10 * time.Second
 
 // storeOf returns a Store for the active profile in cfg.
 func (l *Loops) storeOf(cfg *config.Config) *Store {
-	return &Store{dir: filepath.Join(cfg.ProfileDir(cfg.Profile()), "loops"), files: &l.files, woken: l.woken}
+	return &Store{dir: filepath.Join(cfg.ProfileDir(cfg.Profile()), "loops"), files: &l.files, woken: l.woken, changed: l.automated}
 }
 
 func (s *Store) path() string { return filepath.Join(s.dir, "loops.json") }
@@ -137,11 +243,23 @@ func (s *Store) decode(data []byte) (map[string]*Set, error) {
 }
 
 // Change applies a locked read-modify-write update to loops.json, pruning empty sets
-// and skipping writes when the serialized content is unchanged.
+// and skipping writes when the serialized content is unchanged. Once the lock is released, each session whose entries the write
+// changed is reported, so clients showing that session's controls stay current.
 func (s *Store) Change(ctx context.Context, change func(sets map[string]*Set) error) error {
+	changed, err := s.write(ctx, change)
+	if s.changed != nil {
+		for _, session := range changed {
+			s.changed(session)
+		}
+	}
+	return err
+}
+
+// write performs Change under the file lock and returns the sessions whose entries it changed.
+func (s *Store) write(ctx context.Context, change func(sets map[string]*Set) error) ([]string, error) {
 	release, err := fsx.Lock(ctx, filepath.Join(s.dir, ".loops.lock"), lockWait)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
 	path := s.path()
@@ -151,14 +269,15 @@ func (s *Store) Change(ctx context.Context, change func(sets map[string]*Set) er
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return err
+		return nil, err
 	default:
 		if sets, err = s.decode(held); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	before := copied(sets)
 	if err := change(sets); err != nil {
-		return err
+		return nil, err
 	}
 	for session, set := range sets {
 		if set == nil || (set.Loop == nil && set.Heartbeat == nil) {
@@ -167,24 +286,49 @@ func (s *Store) Change(ctx context.Context, change func(sets map[string]*Set) er
 	}
 	// Only create loops.json once a profile has entries.
 	if !existed && len(sets) == 0 {
-		return nil
+		return nil, nil
 	}
 	data, err := json.MarshalIndent(sets, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if data = append(data, '\n'); existed && bytes.Equal(data, held) {
-		return nil
+		return nil, nil
 	}
 	defer s.files.forget(path)
 	if err := fsx.Replace(path, data, 0o600); err != nil {
-		return err
+		return nil, err
 	}
 	select {
 	case s.woken <- struct{}{}:
 	default:
 	}
-	return nil
+	return differing(before, sets), nil
+}
+
+// differing returns the sessions whose entries differ between before and after, in sorted order.
+func differing(before, after map[string]*Set) []string {
+	seen := make(map[string]bool, len(after))
+	var out []string
+	look := func(session string) {
+		if seen[session] {
+			return
+		}
+		seen[session] = true
+		was, _ := json.Marshal(before[session])
+		now, _ := json.Marshal(after[session])
+		if !bytes.Equal(was, now) {
+			out = append(out, session)
+		}
+	}
+	for session := range before {
+		look(session)
+	}
+	for session := range after {
+		look(session)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // keptFiles is the maximum number of cached loops.json entries before resetting the cache.
@@ -292,8 +436,31 @@ func superseded(set *Set) {
 		loop.Status, loop.Reason = done, "Session continued in a new session after compression, which already has its own loop."
 	}
 	if beat := set.Heartbeat; beat != nil && beat.Status != done {
-		beat.Status = done
+		beat.Status, beat.Reason = done, "Session continued in a new session after compression, which already has its own heartbeat."
 	}
+}
+
+// concluded ends a loop or heartbeat set before its session ended at a conversation boundary (a new session, a reset, a switch, an
+// idle or daily reset, a suspension), so reopening the archived conversation never revives its old schedule. A loop or heartbeat
+// set after the session ended was asked for on the ended session itself and stays.
+func concluded(set *Set, ended time.Time) {
+	if loop := set.Loop; loop != nil && loop.Status != done && latest(loop.Created, loop.Resumed).Before(ended) {
+		loop.Status, loop.Reason = done, "The session ended, so the loop ended with it."
+	}
+	if beat := set.Heartbeat; beat != nil && beat.Status != done && latest(beat.Created, beat.Resumed).Before(ended) {
+		beat.Status, beat.Reason = done, "The session ended, so the heartbeat ended with it."
+	}
+}
+
+// latest returns the latest of times.
+func latest(times ...time.Time) time.Time {
+	var out time.Time
+	for _, at := range times {
+		if at.After(out) {
+			out = at
+		}
+	}
+	return out
 }
 
 // adopt migrates loops and heartbeats from earlier sessions in the lineage (nearest first),

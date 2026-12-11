@@ -184,10 +184,47 @@ func (s *service) Cancel(ctx context.Context, request *runnerv1.CancelRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.runner.Cancel(cfg.Profile(), request.GetId()); err != nil {
+	record, err := s.runner.StopRun(cfg.Profile(), request.GetId(), request.GetReason())
+	if err != nil {
 		return nil, err
 	}
-	return &runnerv1.CancelResponse{}, nil
+	titles := map[string]string{}
+	for _, source := range s.runner.Sources() {
+		titles[source.Name] = source.Title
+	}
+	message := "The run is stopping."
+	switch {
+	case record.State == runner.Left:
+		message = "Stop requested. The icebath process that ran it exited, so it is booked as stopped, with your reason, instead of resuming."
+	case record.PID != 0 && record.PID != os.Getpid():
+		message = "Stop requested. The icebath process running it stops it at its next check, within a few seconds."
+	}
+	return &runnerv1.CancelResponse{Message: message, Run: run(record, titles)}, nil
+}
+
+func (s *service) DeadTargets(ctx context.Context, request *runnerv1.DeadTargetsRequest) (*runnerv1.DeadTargetsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	response := &runnerv1.DeadTargetsResponse{}
+	for _, dead := range s.runner.DeadTargets(cfg) {
+		response.Targets = append(response.Targets, &runnerv1.DeadTarget{Key: dead.Key, Kind: dead.Kind, Chat: dead.Chat, Address: dead.Address,
+			Reason: dead.Why, Marked: stamped(dead.Marked), Expires: stamped(dead.Expires())})
+	}
+	return response, nil
+}
+
+func (s *service) Revive(ctx context.Context, request *runnerv1.ReviveRequest) (*runnerv1.ReviveResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.runner.Revive(cfg, request.GetTarget())
+	if err != nil {
+		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
+	}
+	return &runnerv1.ReviveResponse{Done: done}, nil
 }
 
 func (s *service) Targets(ctx context.Context, request *runnerv1.TargetsRequest) (*runnerv1.TargetsResponse, error) {

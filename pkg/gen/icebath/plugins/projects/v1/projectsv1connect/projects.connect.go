@@ -51,6 +51,18 @@ const (
 	ProjectServiceBindProcedure = "/icebath.plugins.projects.v1.ProjectService/Bind"
 	// ProjectServiceCommandProcedure is the procedure name of the ProjectService's Command RPC.
 	ProjectServiceCommandProcedure = "/icebath.plugins.projects.v1.ProjectService/Command"
+	// ProjectServiceTreeProcedure is the procedure name of the ProjectService's Tree RPC.
+	ProjectServiceTreeProcedure = "/icebath.plugins.projects.v1.ProjectService/Tree"
+	// ProjectServiceSessionsProcedure is the procedure name of the ProjectService's Sessions RPC.
+	ProjectServiceSessionsProcedure = "/icebath.plugins.projects.v1.ProjectService/Sessions"
+	// ProjectServiceLocateProcedure is the procedure name of the ProjectService's Locate RPC.
+	ProjectServiceLocateProcedure = "/icebath.plugins.projects.v1.ProjectService/Locate"
+	// ProjectServiceFactsProcedure is the procedure name of the ProjectService's Facts RPC.
+	ProjectServiceFactsProcedure = "/icebath.plugins.projects.v1.ProjectService/Facts"
+	// ProjectServiceReposProcedure is the procedure name of the ProjectService's Repos RPC.
+	ProjectServiceReposProcedure = "/icebath.plugins.projects.v1.ProjectService/Repos"
+	// ProjectServiceRecordProcedure is the procedure name of the ProjectService's Record RPC.
+	ProjectServiceRecordProcedure = "/icebath.plugins.projects.v1.ProjectService/Record"
 )
 
 var (
@@ -145,6 +157,48 @@ var (
 			Procedure:  ProjectServiceCommandProcedure,
 		}
 	})
+	projectServiceTreeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Tree"),
+			Procedure:  ProjectServiceTreeProcedure,
+		}
+	})
+	projectServiceSessionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Sessions"),
+			Procedure:  ProjectServiceSessionsProcedure,
+		}
+	})
+	projectServiceLocateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Locate"),
+			Procedure:  ProjectServiceLocateProcedure,
+		}
+	})
+	projectServiceFactsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Facts"),
+			Procedure:  ProjectServiceFactsProcedure,
+		}
+	})
+	projectServiceReposSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Repos"),
+			Procedure:  ProjectServiceReposProcedure,
+		}
+	})
+	projectServiceRecordSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_projects_v1_projects_proto.Services().ByName("ProjectService").Methods().ByName("Record"),
+			Procedure:  ProjectServiceRecordProcedure,
+		}
+	})
 )
 
 // ProjectServiceClient is a client for the icebath.plugins.projects.v1.ProjectService service.
@@ -175,6 +229,18 @@ type ProjectServiceClient interface {
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
 	// Executes a /projects slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Builds the project, repository, lane, and session tree for sidebars, optionally paging each project's sessions.
+	Tree(context.Context, *v1.TreeRequest) (*v1.TreeResponse, error)
+	// Returns one project's tree node with every lane filled, paged with a cursor when a page size or cursor is given.
+	Sessions(context.Context, *v1.SessionsRequest) (*v1.SessionsResponse, error)
+	// Reports the project owning a folder together with the folder and its git branch.
+	Locate(context.Context, *v1.LocateRequest) (*v1.LocateResponse, error)
+	// Reports the manifests, package managers, verify commands, and context files detected for a folder.
+	Facts(context.Context, *v1.FactsRequest) (*v1.FactsResponse, error)
+	// Lists repositories found on disk and in session history, optionally scanning the configured roots on the server.
+	Repos(context.Context, *v1.ReposRequest) (*v1.ReposResponse, error)
+	// Records repositories found by a client-side scan and returns the merged repository list.
+	Record(context.Context, *v1.RecordRequest) (*v1.RecordResponse, error)
 }
 
 // NewProjectServiceClient constructs a client for the icebath.plugins.projects.v1.ProjectService
@@ -212,6 +278,18 @@ type ProjectServiceHandler interface {
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
 	// Executes a /projects slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Builds the project, repository, lane, and session tree for sidebars, optionally paging each project's sessions.
+	Tree(context.Context, *v1.TreeRequest) (*v1.TreeResponse, error)
+	// Returns one project's tree node with every lane filled, paged with a cursor when a page size or cursor is given.
+	Sessions(context.Context, *v1.SessionsRequest) (*v1.SessionsResponse, error)
+	// Reports the project owning a folder together with the folder and its git branch.
+	Locate(context.Context, *v1.LocateRequest) (*v1.LocateResponse, error)
+	// Reports the manifests, package managers, verify commands, and context files detected for a folder.
+	Facts(context.Context, *v1.FactsRequest) (*v1.FactsResponse, error)
+	// Lists repositories found on disk and in session history, optionally scanning the configured roots on the server.
+	Repos(context.Context, *v1.ReposRequest) (*v1.ReposResponse, error)
+	// Records repositories found by a client-side scan and returns the merged repository list.
+	Record(context.Context, *v1.RecordRequest) (*v1.RecordResponse, error)
 }
 
 // RegisterProjectServiceHandler registers svc as the icebath.plugins.projects.v1.ProjectService
@@ -232,6 +310,12 @@ func RegisterProjectServiceHandler(server *connect.Server, svc ProjectServiceHan
 		connect.Method{Spec: projectServiceEnterSpec(), Handler: adapter.enter},
 		connect.Method{Spec: projectServiceBindSpec(), Handler: adapter.bind},
 		connect.Method{Spec: projectServiceCommandSpec(), Handler: adapter.command},
+		connect.Method{Spec: projectServiceTreeSpec(), Handler: adapter.tree},
+		connect.Method{Spec: projectServiceSessionsSpec(), Handler: adapter.sessions},
+		connect.Method{Spec: projectServiceLocateSpec(), Handler: adapter.locate},
+		connect.Method{Spec: projectServiceFactsSpec(), Handler: adapter.facts},
+		connect.Method{Spec: projectServiceReposSpec(), Handler: adapter.repos},
+		connect.Method{Spec: projectServiceRecordSpec(), Handler: adapter.record},
 	)
 }
 
@@ -288,6 +372,30 @@ func (UnimplementedProjectServiceHandler) Bind(context.Context, *v1.BindRequest)
 
 func (UnimplementedProjectServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Command is not implemented")
+}
+
+func (UnimplementedProjectServiceHandler) Tree(context.Context, *v1.TreeRequest) (*v1.TreeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Tree is not implemented")
+}
+
+func (UnimplementedProjectServiceHandler) Sessions(context.Context, *v1.SessionsRequest) (*v1.SessionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Sessions is not implemented")
+}
+
+func (UnimplementedProjectServiceHandler) Locate(context.Context, *v1.LocateRequest) (*v1.LocateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Locate is not implemented")
+}
+
+func (UnimplementedProjectServiceHandler) Facts(context.Context, *v1.FactsRequest) (*v1.FactsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Facts is not implemented")
+}
+
+func (UnimplementedProjectServiceHandler) Repos(context.Context, *v1.ReposRequest) (*v1.ReposResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Repos is not implemented")
+}
+
+func (UnimplementedProjectServiceHandler) Record(context.Context, *v1.RecordRequest) (*v1.RecordResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.projects.v1.ProjectService.Record is not implemented")
 }
 
 type projectServiceClient struct {
@@ -393,6 +501,54 @@ func (c *projectServiceClient) Bind(ctx context.Context, req *v1.BindRequest) (*
 func (c *projectServiceClient) Command(ctx context.Context, req *v1.CommandRequest) (*v1.CommandResponse, error) {
 	var res v1.CommandResponse
 	if err := c.client.CallUnary(ctx, projectServiceCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *projectServiceClient) Tree(ctx context.Context, req *v1.TreeRequest) (*v1.TreeResponse, error) {
+	var res v1.TreeResponse
+	if err := c.client.CallUnary(ctx, projectServiceTreeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *projectServiceClient) Sessions(ctx context.Context, req *v1.SessionsRequest) (*v1.SessionsResponse, error) {
+	var res v1.SessionsResponse
+	if err := c.client.CallUnary(ctx, projectServiceSessionsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *projectServiceClient) Locate(ctx context.Context, req *v1.LocateRequest) (*v1.LocateResponse, error) {
+	var res v1.LocateResponse
+	if err := c.client.CallUnary(ctx, projectServiceLocateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *projectServiceClient) Facts(ctx context.Context, req *v1.FactsRequest) (*v1.FactsResponse, error) {
+	var res v1.FactsResponse
+	if err := c.client.CallUnary(ctx, projectServiceFactsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *projectServiceClient) Repos(ctx context.Context, req *v1.ReposRequest) (*v1.ReposResponse, error) {
+	var res v1.ReposResponse
+	if err := c.client.CallUnary(ctx, projectServiceReposSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *projectServiceClient) Record(ctx context.Context, req *v1.RecordRequest) (*v1.RecordResponse, error) {
+	var res v1.RecordResponse
+	if err := c.client.CallUnary(ctx, projectServiceRecordSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -550,6 +706,78 @@ func (h projectServiceHandler) command(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Command(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h projectServiceHandler) tree(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TreeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Tree(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h projectServiceHandler) sessions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SessionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Sessions(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h projectServiceHandler) locate(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LocateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Locate(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h projectServiceHandler) facts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FactsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Facts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h projectServiceHandler) repos(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReposRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Repos(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h projectServiceHandler) record(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecordRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Record(ctx, &req)
 	if err != nil {
 		return err
 	}

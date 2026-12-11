@@ -111,8 +111,8 @@ func (l *Ledger) temps(cfg *config.Config, session string) []string {
 	return out
 }
 
-// event represents a recorded verification event in the ledger.
-type event struct {
+// Event is a recorded verification event in the ledger.
+type Event struct {
 	ID        int64
 	Created   string
 	Session   string
@@ -295,7 +295,7 @@ func (l *Ledger) transaction(ctx context.Context, cfg *config.Config, body func(
 }
 
 // insert records a verification event, clears changed paths for the session, and updates sibling sessions on full verify passes.
-func (l *Ledger) insert(ctx context.Context, cfg *config.Config, e event) (event, error) {
+func (l *Ledger) insert(ctx context.Context, cfg *config.Config, e Event) (Event, error) {
 	e.Created = now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -359,7 +359,7 @@ func workspaceOf(dir string) (string, bool) {
 }
 
 // recordRun logs a foreground check command or ad-hoc script if attributed, or caches it if its exit status was masked.
-func (l *Ledger) recordRun(ctx context.Context, cfg *config.Config, run tools.Run) (*event, error) {
+func (l *Ledger) recordRun(ctx context.Context, cfg *config.Config, run tools.Run) (*Event, error) {
 	if run.Command == "" {
 		return nil, nil
 	}
@@ -389,7 +389,7 @@ func (l *Ledger) recordRun(ctx context.Context, cfg *config.Config, run tools.Ru
 	if status == 0 {
 		result = "passed"
 	}
-	e, err := l.insert(ctx, cfg, event{Session: session, Cwd: fsx.Written(cmp.Or(run.Cwd, ".")), Root: project.Root, Command: run.Command,
+	e, err := l.insert(ctx, cfg, Event{Session: session, Cwd: fsx.Written(cmp.Or(run.Cwd, ".")), Root: project.Root, Command: run.Command,
 		Canonical: canonical, Kind: kind, Scope: scope, Status: result, Code: run.Code, Summary: summarize(run.Output)})
 	return &e, err
 }
@@ -436,7 +436,7 @@ func (l *Ledger) Verify(ctx context.Context, cfg *config.Config, dir, session st
 	if ok {
 		status, code = "passed", 0
 	}
-	_, err := l.insert(ctx, cfg, event{Session: sessionKey(session), Cwd: fsx.Written(dir), Root: root, Command: verifyCommand,
+	_, err := l.insert(ctx, cfg, Event{Session: sessionKey(session), Cwd: fsx.Written(dir), Root: root, Command: verifyCommand,
 		Canonical: verifyCommand, Kind: "verify", Scope: scope, Status: status, Code: code, Summary: summarize(output)})
 	return err
 }
@@ -485,19 +485,23 @@ func decodePaths(raw string) []string {
 	return paths
 }
 
-// status summarizes a session's current verification state, changed paths, and latest event.
-type status struct {
-	State   string
+// Status summarizes a session's current verification state, changed paths, and latest event.
+type Status struct {
+	// "disabled", "not_applicable", "unverified", "stale", or the latest event's own status.
+	State string
+	// Workspace root and session key, empty until a workspace was identified.
 	Root    string
 	Session string
+	// Paths changed since the last check, sorted.
 	Changed []string
-	Event   *event
+	// Latest event that counts for the workspace, nil when there is none.
+	Event *Event
 }
 
 const eventColumns = "id, created_at, session_id, cwd, root, command, canonical_command, kind, scope, status, exit_code, output_summary"
 
-func scanEvent(row *sql.Row) (*event, error) {
-	var e event
+func scanEvent(row *sql.Row) (*Event, error) {
+	var e Event
 	err := row.Scan(&e.ID, &e.Created, &e.Session, &e.Cwd, &e.Root, &e.Command, &e.Canonical, &e.Kind, &e.Scope, &e.Status, &e.Code, &e.Summary)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -509,7 +513,7 @@ func scanEvent(row *sql.Row) (*event, error) {
 }
 
 // newestVerify returns the most recent full passing verify event for root at or after since.
-func newestVerify(ctx context.Context, tx *sql.Tx, root, since string) (*event, error) {
+func newestVerify(ctx context.Context, tx *sql.Tx, root, since string) (*Event, error) {
 	query := "SELECT " + eventColumns + " FROM verification_events WHERE root = ? AND kind = 'verify' AND status = 'passed' AND scope = 'full'"
 	args := []any{root}
 	if since != "" {
@@ -519,10 +523,23 @@ func newestVerify(ctx context.Context, tx *sql.Tx, root, since string) (*event, 
 	return scanEvent(tx.QueryRowContext(ctx, query+" ORDER BY id DESC LIMIT 1", args...))
 }
 
+// Status reports the best known verification state of the workspace containing dir as session sees it, without running anything:
+// "disabled" when verification tracking is off for platform, "not_applicable" when dir is in no project, and otherwise what status
+// derives. It never upgrades targeted evidence into a workspace-wide pass.
+func (l *Ledger) Status(ctx context.Context, cfg *config.Config, platform, session, dir string) (Status, error) {
+	if !l.Enabled(cfg, platform) {
+		return Status{State: "disabled"}, nil
+	}
+	if _, ok := tools.ProjectOf(dir); dir == "" || !ok {
+		return Status{State: "not_applicable"}, nil
+	}
+	return l.status(ctx, cfg, session, dir)
+}
+
 // status returns the session's workspace verification state, falling back to any newer full verify pass.
-func (l *Ledger) status(ctx context.Context, cfg *config.Config, session, dir string) (status, error) {
+func (l *Ledger) status(ctx context.Context, cfg *config.Config, session, dir string) (Status, error) {
 	root, _ := workspaceOf(dir)
-	out := status{State: "unverified", Root: root, Session: sessionKey(session), Changed: []string{}}
+	out := Status{State: "unverified", Root: root, Session: sessionKey(session), Changed: []string{}}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	err := l.transaction(ctx, cfg, func(tx *sql.Tx) error {
@@ -537,7 +554,7 @@ func (l *Ledger) status(ctx context.Context, cfg *config.Config, session, dir st
 			return err
 		}
 		out.Changed = decodePaths(changed.String)
-		var e *event
+		var e *Event
 		if last.Valid {
 			if e, err = scanEvent(tx.QueryRowContext(ctx, "SELECT "+eventColumns+" FROM verification_events WHERE id = ?", last.Int64)); err != nil {
 				return err

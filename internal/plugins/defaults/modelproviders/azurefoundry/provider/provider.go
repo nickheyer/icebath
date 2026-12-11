@@ -21,16 +21,20 @@ var deployments = []config.Option{
 	{Value: azurefoundryconfig.Regional, Title: "Regional standard", About: "Billed at regional standard rates"},
 }
 
-type specs struct{}
-
-func Register(registry *provider.Registry) {
-	registry.Register(specs{})
+// specs holds the registry whose declared endpoints tell a Messages address apart.
+type specs struct {
+	registry *provider.Registry
 }
 
-func (specs) Specs() []provider.Spec {
+func Register(registry *provider.Registry) {
+	registry.Register(specs{registry: registry})
+}
+
+func (s specs) Specs() []provider.Spec {
 	base := azurefoundryconfig.BaseURL
 	return []provider.Spec{{
 		Name:               azurefoundryconfig.Name,
+		Wording:            wording,
 		DisplayName:        azurefoundryconfig.Title,
 		Description:        "Models in your Azure Foundry project, with an API key or Entra ID",
 		SignupURL:          "https://ai.azure.com/",
@@ -44,7 +48,7 @@ func (specs) Specs() []provider.Spec {
 		Aliases:            []string{"azure", "azure-ai-foundry", "azure-ai"},
 		VisionToolMessages: true,
 		ModelsDevID:        "azure",
-		Resolve:            resolve,
+		Resolve:            s.resolve,
 		// Bills at the tier named in response service_tier; Flex is 50% off Standard per Azure docs (Dec 1, 2026) and Retail Prices meters.
 		TierShares:  map[string]string{"flex": "0.5"},
 		PriceSource: Prices,
@@ -85,9 +89,9 @@ func (specs) Specs() []provider.Spec {
 	}}
 }
 
-// resolve selects the Anthropic Messages API when configured or when the URL uses an Anthropic path.
-func resolve(spec provider.Spec, _ config.View) provider.Spec {
-	if spec.Mode == provider.ModeAnthropicMessages || provider.ModeForURL(spec.BaseURL) == provider.ModeAnthropicMessages {
+// resolve selects the Anthropic Messages API when configured or when a provider kind declares the URL a Messages address.
+func (s specs) resolve(spec provider.Spec, _ config.View) provider.Spec {
+	if spec.Mode == provider.ModeAnthropicMessages || s.registry.Claim(spec.BaseURL).Mode == provider.ModeAnthropicMessages {
 		spec.Mode = provider.ModeAnthropicMessages
 	}
 	// Azure OpenAI chat completions expects the output token cap in max_completion_tokens.
@@ -96,3 +100,6 @@ func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	}
 	return spec
 }
+
+// wording declares the content filter refusal Azure's servers send.
+var wording = []provider.Wording{{Reason: provider.ReasonContentPolicy, Phrases: []string{"responsibleaipolicyviolation"}}}

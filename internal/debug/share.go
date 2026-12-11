@@ -40,6 +40,8 @@ type Link struct {
 type Shared struct {
 	Links    []Link
 	Failures []string
+	// Full is set when the full masked report was shared, and clear for the allowlisted public summary.
+	Full bool
 }
 
 // Share uploads the previously collected bundle identified by token and tracks deletable pastes.
@@ -54,7 +56,7 @@ func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Sh
 		return Shared{}, errors.New("No paste service is configured, so nothing was uploaded.")
 	}
 	keep := d.config.GetDuration(debugconfig.Retention)
-	var out Shared
+	out := Shared{Full: bundle.Full}
 	for i, part := range bundle.Parts {
 		address, service, failures := d.upload(ctx, cfg, services, part.Text, keep)
 		if address == "" {
@@ -80,7 +82,20 @@ func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Sh
 		}
 	}
 	if len(kept) > 0 {
-		if err := d.change(func(list []pending) []pending { return append(list, kept...) }); err != nil {
+		// A paste already scheduled keeps one entry with the later deadline.
+		err := d.change(func(list []pending) []pending {
+			for _, entry := range kept {
+				if i := slices.IndexFunc(list, func(p pending) bool { return p.Address == entry.Address }); i >= 0 {
+					if entry.Due.After(list[i].Due) {
+						list[i].Due = entry.Due
+					}
+					continue
+				}
+				list = append(list, entry)
+			}
+			return list
+		})
+		if err != nil {
 			out.Failures = append(out.Failures, "Failed to schedule pastes for automatic deletion; delete them manually when done: "+
 				err.Error())
 		}

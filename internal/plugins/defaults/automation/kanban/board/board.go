@@ -833,7 +833,8 @@ func (b *Boards) Profiles() []string {
 		log.Warn().Err(err).Msg("Failed to list local profiles for board")
 		return []string{profile.Default}
 	}
-	return names
+	// A profile a plugin runs elsewhere is served by another host, so this board neither lists nor assigns it.
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return profile.AwayAt(b.config.ProfileDir(name)) != nil })
 }
 
 // profileNames returns cached profile names, refreshing when the profile directory changes.

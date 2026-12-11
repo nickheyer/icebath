@@ -94,10 +94,22 @@ func (a *app) create(ctx context.Context, token *wire.Token, chat gateway.Chat, 
 		address += "?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
 	}
 	var posted struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		Thread struct {
+			Name string `json:"name"`
+		} `json:"thread"`
 	}
 	if err := a.as(ctx, token, http.MethodPost, address, body, &posted); err != nil {
+		// A space that refuses the app or no longer exists is lost for good (a missing thread falls back to a new one), so scheduled
+		// deliveries stop trying it until it is reached again.
+		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusNotFound) {
+			return "", gateway.RefuseGone(fmt.Errorf("Google Chat rejected the request: %s", strs.Sentence(refusal(failed))))
+		}
 		return "", settled(err)
+	}
+	// Count the thread the reply landed in, so a user replying in the bot's thread is read as a side thread, not the main flow.
+	if chat.Kind == gateway.Direct {
+		a.counted(chat.ID, posted.Thread.Name)
 	}
 	return posted.Name, nil
 }
@@ -522,3 +534,7 @@ func (a *app) revoke(ctx context.Context, email string) string {
 	}
 	return "Revoked file upload access for " + email + "."
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a DM space with one person), so /login may post a sign-in link and code
+// there.
+func (a *app) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

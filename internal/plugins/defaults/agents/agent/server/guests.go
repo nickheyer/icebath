@@ -97,6 +97,7 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	env.Worked = a.worked(r, env.Cwd)
 	if a.terminal != nil {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
+		env.Sandbox = a.terminal.Sandbox(settings, id, env.Cwd)
 	}
 	r.mu.Lock()
 	started, asker, viewer := r.started, r.asker, r.viewer
@@ -104,6 +105,10 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(), Launched: r.launched.Load(),
 		Started: started, Asker: asker, Viewer: viewer, Viewing: r.viewed, Fork: forkContext(ctx)}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
+		// Nobody answers a single query, so its question is never shown and the caller decides (finite.go).
+		if r.finite.Load() {
+			return finiteClarify(), nil
+		}
 		return a.questioned(ctx, r, questions, from, 0)
 	}
 	if !r.finite.Load() {

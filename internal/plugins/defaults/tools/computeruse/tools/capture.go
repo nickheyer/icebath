@@ -31,6 +31,7 @@ import (
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -287,7 +288,7 @@ func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture
 		fields["truncated_elements"] = truncated
 	}
 	mime, _ := format(c)
-	unchanged := withImage && tc.SessionID != "" && r.unchanged(tc.SessionID, digest(c), [2]string{c.App, c.Title})
+	unchanged := withImage && tc.SessionID != "" && r.unchanged(cfg, tc.SessionID, digest(c), [2]string{c.App, c.Title})
 	// Attach a display thumbnail for new captures.
 	if withImage && !unchanged {
 		if small, kind := tools.Thumbnail(raw); small != nil {
@@ -374,10 +375,17 @@ func visible(env *tools.Env, path string) string {
 	return path
 }
 
+// Folder under the profile that keeps shareable capture screenshots, and the file name prefix shared by every capture, which the
+// gateway mender (computeruse/gateway) recognizes too.
+const (
+	captureDir    = cuconfig.CaptureDir
+	capturePrefix = cuconfig.CapturePrefix
+)
+
 // persist saves a copy of the capture screenshot to the profile image cache and returns its visible path.
 func (r *registrant) persist(cfg *config.Config, env *tools.Env, c *cua.Capture) string {
 	_, ext := format(c)
-	path, err := cacheFile(cfg, "cache/images", "computer_use_"+strs.Random(16)+ext, "computer_use_*.*")
+	path, err := cacheFile(cfg, captureDir, capturePrefix+strs.Random(16)+ext, capturePrefix+"*.*")
 	if err == nil {
 		var raw []byte
 		if raw, err = base64.StdEncoding.DecodeString(c.Image); err == nil {

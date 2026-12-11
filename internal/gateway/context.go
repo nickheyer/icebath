@@ -55,7 +55,7 @@ type remark struct {
 
 // line formats the remark for agent context within remarkLimit.
 func (m remark) line() string {
-	who := strs.Filled(m.From, "Someone")
+	who := strs.Filled(tagSafe(m.From), "Someone")
 	switch {
 	case m.Own:
 		who = "You"
@@ -274,16 +274,46 @@ func (g *Gateway) overhear(ctx context.Context, link *Link, message Message) {
 	if !voice && !kept {
 		return
 	}
-	files, problems := g.take(ctx, link, message.Files)
+	// Reuse the files and transcripts the spoken mention check already fetched.
+	if message.taken == nil {
+		got, problems := g.take(ctx, link, message.Files)
+		message.taken, message.problems = append([]File{}, got...), problems
+	}
+	files, problems := message.taken, message.problems
 	// Record received files so later replies do not re-send them when mentioned by path.
 	g.remember(ctx, link, message.Chat, stamps(link.Config, files, true))
 	if voice {
-		g.park(link, message, files)
+		g.park(link, message)
 	}
 	if kept {
 		g.note(ctx, link, message.Chat, remark{IDs: ids(message.ID), From: strs.Filled(message.From.Name, message.From.ID), Bot: message.From.Bot,
-			Text: worth(message, files, problems, nil, g.shown(link.Config))})
+			Text: worth(message, files, problems, message.heard, g.shown(link.Config))})
 	}
+}
+
+// surround records the read-only messages a transport attached around message (Message.Context) as chat context, classified like
+// fetched history: untrusted bots are left out and unapproved senders are marked as strangers.
+func (g *Gateway) surround(ctx context.Context, link *Link, message Message) {
+	limit := remembered(link.Config)
+	if len(message.Context) == 0 || limit == 0 || !shared(message.Chat) {
+		return
+	}
+	conn, _ := link.connection()
+	around := g.weighed(link, conn, message.Chat, message.Context)
+	if len(around) == 0 {
+		return
+	}
+	p := g.place(ctx, link, message.Chat)
+	p.mu.Lock()
+	for _, said := range around {
+		// Messages without a time sort just before the one they surround, keeping their order.
+		if said.At.IsZero() {
+			said.At = message.Time
+		}
+		p.add(said, limit)
+	}
+	p.mu.Unlock()
+	g.keepPlace(ctx, link, p)
 }
 
 // lane returns the route key without its profile namespace prefix.

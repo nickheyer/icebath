@@ -31,8 +31,10 @@ type Scope struct {
 	Session string
 	// Enabled tool and toolset names on the current turn, or nil if unknown.
 	Tools, Toolsets map[string]bool
-	// Interactive prompt callback for missing skill environment variables, or nil if unavailable.
+	// Masked prompt callback for missing skill environment variables, or nil to never prompt.
 	Ask func(ctx context.Context, skill string, variable Variable) (string, error)
+	// True when missing skill secrets must not be asked for at all, as in delegated subagents.
+	Silent bool
 	// Remote execution backend name if commands do not run locally, or empty.
 	Remote string
 	// Read-only mode that inspects disabled skills without installing missing dependencies.

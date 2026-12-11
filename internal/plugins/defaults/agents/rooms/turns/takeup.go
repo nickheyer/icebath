@@ -6,10 +6,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/files"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // TakeUp decides whether an interrupted runner execution from a prior process should resume in its existing session or fail.
@@ -35,6 +39,14 @@ func (r *Runtime) TakeUp(ctx context.Context, _ *config.Config, cut runner.Cut) 
 	guard, allowed, err := r.allowed(ctx, found, member, nil, 0, guardResume)
 	if err != nil || !allowed {
 		return fail
+	}
+	// Stage the reply's files again from the room, so the paths its session already names hold the bytes the room keeps for them. A
+	// reply whose files cannot be staged is cut, and the room queues it to start over or puts it off.
+	if _, _, err := files.Hand(ctx, r.store, r.shells, r.host.Settings(member.Profile), task); err != nil {
+		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("task", task.Task).Err(err).
+			Msg("Failed to stage room reply files for an interrupted reply")
+		return runner.Taking{Way: runner.TakeFail, Why: "The room reply files could not be staged again after icebath restarted: " +
+			strs.Full(err.Error())}
 	}
 	request := cut.Resumed()
 	request.Principal = authority.Principal(guard.Owner)

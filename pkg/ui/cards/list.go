@@ -152,6 +152,8 @@ func NewList(env *Env, spec ListSpec) *List {
 	l := &List{lister: &lister{env: env, title: spec.Title, glyph: spec.Glyph, id: spec.Key, ctx: spec.Context, primary: spec.Primary, cols: spec.Columns, rows: spec.Rows, detail: spec.Detail, free: spec.Free, empty: spec.Empty, follow: spec.Follow, reveal: true},
 		pick: spec.Pick}
 	l.bar.pinned = spec.Pick
+	// Pick lists rank fuzzy matches best first as a person types, like the command palette.
+	l.ranked = spec.Pick
 	if spec.Facts != nil {
 		l.detail = func(i int) []string { return l.withFacts(spec.Detail, spec.Facts(i), i) }
 	}

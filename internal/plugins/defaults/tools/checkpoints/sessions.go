@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime/debug"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -13,10 +15,40 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// registerSessions prunes old checkpoints on server startup and forgets session state on release.
+// pruneEvery is how often a running server looks whether checkpoint cleanup is due. The cleanup's own interval decides whether a look
+// cleans anything.
+const pruneEvery = time.Hour
+
+// registerSessions keeps old checkpoints pruned while the server runs and forgets session state on release.
 func registerSessions(registry *sessions.Registry, cfg *config.Config, forget func(session string)) {
-	registry.OnStart(func(context.Context) { prune(cfg) })
+	registry.OnStart(func(ctx context.Context) { pruning(ctx, cfg) })
 	registry.OnRelease(func(_ context.Context, session string) { forget(session) })
+}
+
+// pruning runs the checkpoint cleanup when the server starts and looks again every hour until ctx ends, so a server that stays up for
+// weeks keeps its checkpoints within their limits.
+func pruning(ctx context.Context, cfg *config.Config) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		pruned(cfg)
+		timer.Reset(pruneEvery)
+	}
+}
+
+// pruned runs one cleanup pass. A panic in it is logged and ends that pass alone, so the next look still runs and the server stays up.
+func pruned(cfg *config.Config) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Error().Interface("panic", cause).Bytes("stack", debug.Stack()).Msg("Checkpoint cleanup panicked; it is tried again at the next look")
+		}
+	}()
+	prune(cfg)
 }
 
 // prune runs automatic checkpoint cleanup across all valid profiles.

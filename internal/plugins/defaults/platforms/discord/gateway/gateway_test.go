@@ -19,7 +19,7 @@ func offline(t *testing.T, values map[string]any) (*bot, *gatewaytest.Heard) {
 		settings[key] = value
 	}
 	cfg := gatewaytest.Config(t, discordconfig.Register, settings)
-	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, nil, nil, nil) })
 	if !platform.Ready(cfg) {
 		t.Fatal("profile with token should be ready")
 	}

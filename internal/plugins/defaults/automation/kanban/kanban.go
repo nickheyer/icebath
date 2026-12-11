@@ -24,13 +24,18 @@ func Register(registries *plugins.Registries) {
 	host := registries.Runner.Host()
 	boards := board.New(registries.Config, registries.Hooks.Host(), host, registries.Worktrees.Host(), registries.Projects.Host())
 	plans := triage.New(registries.Config, boards, host, registries.Provider)
-	dispatcher := dispatch.New(registries.Config, boards, host, plans, registries.Skills)
+	dispatcher := dispatch.New(registries.Config, boards, host, plans, registries.Skills, registries.Provider, registries.Models)
 	notifier := notify.New(registries.Config, boards, host, registries.Gateway.Host())
 	registerRunner(registries.Runner, dispatcher, notifier)
 	registerHooks(registries.Hooks)
 	tools.Register(registries.Tools, boards, host, dispatcher, plans)
 	prompt.Register(registries.Prompt)
-	verbs := server.Register(registries.Server, registries.Config, boards, host, dispatcher, plans)
+	helpers := server.Helpers{Tasks: registries.Auxiliary, Providers: registries.Provider, Transports: registries.Transport,
+		Credentials: registries.Credentials}
+	if gw := registries.Gateway.Host(); gw != nil {
+		helpers.Places = gw
+	}
+	verbs := server.Register(registries.Server, registries.Config, boards, host, dispatcher, plans, helpers)
 	registerSlash(registries.Slash, verbs)
 	api.Register(registries.API, verbs)
 	profile.Register(registries.Profile, boards, dispatcher)

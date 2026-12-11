@@ -66,7 +66,7 @@ func (p prefixes) prefix(e *extensions.Extension, item extensions.Item[*protocol
 	sign := cmp.Or(signs[strings.ToLower(strings.TrimSpace(spec.GetSign()))], references.SignOther)
 	needs := spec.GetNeeds()
 	out := references.Prefix{Name: name, About: cmp.Or(spec.GetAbout(), "Provided by extension "+title), Example: spec.GetExample(),
-		From: "extension " + title, Bare: spec.GetBare(), Lines: spec.GetLines() && !spec.GetBare()}
+		From: "extension " + e.Name, Bare: spec.GetBare(), Lines: spec.GetLines() && !spec.GetBare()}
 	out.Lacks = func(cfg *config.Config) string {
 		if variable := extensions.Unset(cfg, needs); variable != "" {
 			return fmt.Sprintf("%s must be set for extension %s. Configure it in /settings.", variable, title)

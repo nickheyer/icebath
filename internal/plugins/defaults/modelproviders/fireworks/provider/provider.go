@@ -15,6 +15,7 @@ func (specs) Specs() []provider.Spec {
 	base := fireworksconfig.BaseURL
 	return []provider.Spec{{
 		Name:               fireworksconfig.Name,
+		Wording:            wording,
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content"},
 		DisplayName:        fireworksconfig.Title,
@@ -32,3 +33,6 @@ func (specs) Specs() []provider.Spec {
 		Billing:            []provider.Billing{{Label: "Fireworks AI", URL: "https://fireworks.ai/account/billing", Hosts: []string{"fireworks.ai"}}},
 	}}
 }
+
+// wording declares the input length refusal Fireworks' servers send.
+var wording = []provider.Wording{{Reason: provider.ReasonContextOverflow, Phrases: []string{"maximum allowed input length"}}}

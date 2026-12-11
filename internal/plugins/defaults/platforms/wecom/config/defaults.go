@@ -16,6 +16,8 @@ var Shape = access.Shape{Env: "WECOM", Groups: true, ID: "a user ID from your or
 var CallbackShape = access.Shape{Env: "WECOM_CALLBACK", ID: "a user ID from your organization"}
 
 func Register(cfg *config.Config) {
+	// A bot made from a QR scan keeps its ID and secret in bot.json in the chat app's folder.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/" + Name + "/bot.json"}}})
 	bot := []config.Setting{
 		{Key: BotID, Title: "Bot ID", About: "WeCom bot ID.",
 			Help:    "To create a bot, leave the ID and secret empty, then scan the code with WeCom.",

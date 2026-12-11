@@ -9,8 +9,8 @@ import (
 func TestTerminalToolsDeclareTheirPreviews(t *testing.T) {
 	r, _ := sudoing(t)
 	defs := r.Tools()
-	if len(defs) != 2 || defs[0].Name != Terminal || defs[1].Name != Process {
-		t.Fatalf("got %d tools, want [%s %s]", len(defs), Terminal, Process)
+	if len(defs) != 3 || defs[0].Name != Terminal || defs[1].Name != Process || defs[2].Name != CloseView {
+		t.Fatalf("got %d tools, want [%s %s %s]", len(defs), Terminal, Process, CloseView)
 	}
 	if p := defs[0].Preview; p.Whole || !p.Long || !slices.Equal(p.Bodies, []string{"output", "stdout", "stderr"}) ||
 		!slices.Equal(p.Scalars, []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}) {

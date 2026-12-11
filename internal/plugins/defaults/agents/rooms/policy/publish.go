@@ -2,6 +2,7 @@ package policy
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -147,6 +148,21 @@ func Publish(found room.Room, task room.Task, events []room.Event, rosters [][]r
 		}
 	}
 	return append(handed, drafts...), nil
+}
+
+// Record returns the turn.tools draft listing the tool calls behind the reply that drafts post for task, or false when task posts no
+// reply or used no tools. It goes after the reply's outcome and outside the reserve, so a room near its limits leaves it out.
+func Record(found room.Room, task room.Task, drafts []room.Draft) (room.Draft, bool) {
+	if task.Result == nil || len(task.Result.Tools) == 0 || task.Work.Routing {
+		return room.Draft{}, false
+	}
+	reply := ReplyID(task)
+	if !slices.ContainsFunc(drafts, func(draft room.Draft) bool { return draft.ID == reply }) {
+		return room.Draft{}, false
+	}
+	kept := task.Result.Tools[:min(len(task.Result.Tools), room.MaxToolRecords)]
+	return room.Draft{Binding: found.Binding(), ID: toolsID(task.Task), Payload: room.Tools{Member: task.Work.Member, Reply: reply,
+		Tools: slices.Clone(kept), Omitted: max(task.Result.Omitted, 0) + len(task.Result.Tools) - len(kept)}}, true
 }
 
 // Started returns the non-reserve turn.started draft for the current attempt, preserving the reserve for terminal outcomes.

@@ -41,8 +41,93 @@ var nodePlatform = map[string]string{
 func runtimes() Registrant {
 	pins := Pins(runtimesLock)
 	return Declared{Tools: []Package{
-		python(pins[Python]), uv(pins[UV]), node(pins[Node]), npm(pins[NPM]), git(pins[Git]), gh(pins[GH]),
+		python(pins[Python]), uv(pins[UV]), node(pins[Node]), npm(pins[NPM]), git(pins[Git]), gh(pins[GH]), pnpm(pins[PNPM]), just(pins[Just]),
 	}}
+}
+
+// pnpm defines the pnpm package manager: its native executable (@pnpm/exe.<platform>) plus the launcher package's dist folder, which
+// holds the node-gyp the executable looks for beside itself to build dependencies that ship a binding.gyp. Its store, metadata cache,
+// and state stay inside icebath's program store rather than the user's XDG folders.
+func pnpm(pin Pin) Package {
+	return Package{
+		Name: PNPM, About: "Installs Node packages with pnpm for features set to use it", Feature: "Code", Optional: true, Pin: pin,
+		Ecosystem: "npm", Project: "pnpm", Deps: []string{Node}, Linked: []string{"pnpm"}, Nested: true,
+		Binary: map[string]string{"win32": "pnpm.exe", "posix": "pnpm"},
+		URLs: func(version, target string) ([]string, error) {
+			platform := strings.Replace(target, "linux-arm64-bionic", "android-arm64", 1)
+			return []string{fmt.Sprintf("https://registry.npmjs.org/@pnpm/exe.%s/-/exe.%s-%s.tgz", platform, platform, version),
+				fmt.Sprintf("https://registry.npmjs.org/pnpm/-/pnpm-%s.tgz", version)}, nil
+		},
+		Unpack: func(b *Build, archive string) error {
+			if err := Extract(archive, b.Dir); err != nil {
+				return err
+			}
+			inner := filepath.Join(b.Dir, "package")
+			if dist := filepath.Join(inner, "dist"); fsx.IsDir(dist) {
+				// The launcher package contributes only its dist folder.
+				if err := fsx.Retry(func() error { return os.Rename(dist, filepath.Join(b.Dir, "dist")) }); err != nil {
+					return err
+				}
+			} else {
+				items, err := os.ReadDir(inner)
+				if err != nil {
+					return err
+				}
+				for _, item := range items {
+					if err := fsx.Retry(func() error { return os.Rename(filepath.Join(inner, item.Name()), filepath.Join(b.Dir, item.Name())) }); err != nil {
+						return err
+					}
+				}
+			}
+			return removeTree(inner)
+		},
+		Env: func(entry, target string) Env {
+			cache := filepath.Join(filepath.Dir(entry), ".pnpm")
+			return Env{Path: []string{entry}, Vars: map[string]string{"pnpm_config_store_dir": filepath.Join(cache, "store"),
+				"pnpm_config_cache_dir": filepath.Join(cache, "cache"), "pnpm_config_state_dir": filepath.Join(cache, "state")}}
+		},
+		Latest: func(cfg *config.Config, target, locked string) ([]string, error) {
+			latest, err := NpmLatest(cfg, "pnpm")
+			if err != nil || latest == "" {
+				return nil, err
+			}
+			return []string{latest}, nil
+		},
+	}
+}
+
+// just defines the just command runner from its GitHub releases; the Linux builds are static musl executables, which Termux runs too.
+func just(pin Pin) Package {
+	return Package{
+		Name: Just, About: "Runs project tasks from a justfile", Feature: "Code", Optional: true, Pin: pin, Linked: []string{"just"},
+		Ecosystem: "crates.io", Project: "just",
+		Binary: map[string]string{"win32": "just.exe", "posix": "just"},
+		URLs: func(version, target string) ([]string, error) {
+			if target == Bionic {
+				target = "linux-arm64"
+			}
+			triple, ok := RustTriple[target]
+			if !ok {
+				return nil, fmt.Errorf("no download available for %s", target)
+			}
+			triple = strings.Replace(triple, "-unknown-linux-gnu", "-unknown-linux-musl", 1)
+			ext := "tar.gz"
+			if strings.HasPrefix(target, "win32") {
+				ext = "zip"
+			}
+			return []string{fmt.Sprintf("https://github.com/casey/just/releases/download/%s/just-%s-%s.%s", version, version, triple, ext)}, nil
+		},
+		Digest: func(cfg *config.Config, version, url string) (string, error) {
+			digests, err := GitHubDigests(cfg, "casey/just", version)
+			if err != nil {
+				return "", err
+			}
+			return digests[url[strings.LastIndex(url, "/")+1:]], nil
+		},
+		Latest: func(cfg *config.Config, target, locked string) ([]string, error) {
+			return GitHubTags(cfg, "casey/just", "")
+		},
+	}
 }
 
 // python defines the managed Python runtime (python-build-standalone, or Termux on Android).
@@ -192,7 +277,7 @@ func node(pin Pin) Package {
 }
 
 // npmEnv clears inherited Node and npm variables and sets npm_config_cache.
-func npmEnv(cache string, base map[string]string) map[string]string {
+func npmEnv(cache, home string, base map[string]string) map[string]string {
 	env := map[string]string{}
 	for k, v := range base {
 		upper := strings.ToUpper(k)
@@ -202,7 +287,24 @@ func npmEnv(cache string, base map[string]string) map[string]string {
 		env[k] = v
 	}
 	env["npm_config_cache"] = cache
+	// The user's npmrc (registry, auth) still applies; icebath's own npmrc replaces ~/.npmrc when it exists.
+	if npmrc := userNpmrc(func(name string) string { return getenvFold(base, name) }, home); npmrc != "" && fsx.IsFile(npmrc) {
+		env["npm_config_userconfig"] = npmrc
+	}
 	return env
+}
+
+// getenvFold returns base's value for name, matching names case-insensitively on Windows.
+func getenvFold(base map[string]string, name string) string {
+	if v, ok := base[name]; ok || runtime.GOOS != "windows" {
+		return v
+	}
+	for k, v := range base {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+	return ""
 }
 
 // npmCLI returns the path to npm-cli.js inside a global Node or npm prefix.
@@ -223,7 +325,7 @@ func (b *Build) npmGlobal(node, cli, archive string, flags ...string) (int, stri
 		return 0, "", err
 	}
 	defer os.RemoveAll(cache)
-	env := npmEnv(cache, b.env)
+	env := npmEnv(cache, b.host.dir(), b.env)
 	key := pathKey(env)
 	env[key] = strings.Trim(filepath.Dir(node)+string(os.PathListSeparator)+env[key], string(os.PathListSeparator))
 	argv := append([]string{node, cli, "install", "--global", "--prefix", b.Dir, "--no-audit", "--no-fund"}, flags...)

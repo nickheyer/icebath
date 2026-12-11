@@ -7,6 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // guards reports configured models that trigger model guard warnings or blocks.
@@ -46,4 +47,33 @@ func warnings(said []models.Warning) string {
 		titles[i] = w.Title
 	}
 	return strings.Join(titles, ", ")
+}
+
+// retired reports configured models their provider no longer serves or marks as deprecated, asking each provider for a fresh model list.
+func (c checks) retired(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	var out []doctor.Finding
+	for _, retired := range c.models.Retired(ctx, cfg, true) {
+		finding := doctor.Finding{Status: doctor.Note, Text: retired.Route.Model + " (" + retired.Where + ") is deprecated by " + retired.Label,
+			Detail: retired.Text, Key: "retired:" + retired.Key + ":" + retired.Route.Model,
+			Fix: "Choose another model for " + retired.Where + " in /settings."}
+		if retired.Gone {
+			finding.Status = doctor.Warn
+			finding.Text = retired.Route.Model + " (" + retired.Where + ") is no longer served by " + retired.Label
+		}
+		if len(retired.Suggestions) > 0 {
+			finding.Fix += " " + retired.Label + " lists " + strs.Or(retired.Suggestions) + "."
+		}
+		// A replacement the provider itself names in its refusal is applied on request, like a vendor's migration.
+		if retired.Gone && retired.Named && len(retired.Suggestions) == 1 {
+			picked, to := retired.Picked, retired.Suggestions[0]
+			finding.Repair = func(context.Context) (string, error) {
+				if err := c.models.Move(cfg, picked, to); err != nil {
+					return "", err
+				}
+				return "Changed " + picked.Where + " from " + picked.Route.Model + " to " + to + ", the model " + retired.Label + " names instead.", nil
+			}
+		}
+		out = append(out, finding)
+	}
+	return out, nil
 }

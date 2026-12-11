@@ -30,6 +30,9 @@ import (
 // Shutdown timeout waiting for app server processes to exit.
 const goneWait = 5 * time.Second
 
+// sweepRetry is how long the idle sweep waits before its next pass after a pass panicked.
+const sweepRetry = time.Minute
+
 // Returned when new Codex app work arrives after shutdown begins.
 var errClosing = errors.New("icebath is shutting down and cannot accept new Codex app work.")
 
@@ -163,7 +166,7 @@ func (c *Codex) Close() error {
 	}
 	// Terminate short-lived errand app servers (such as active login flows) alongside session servers.
 	for _, prog := range errands {
-		go prog.Close()
+		closeAside(prog)
 		running = append(running, prog)
 	}
 	gone := time.After(goneWait)
@@ -175,6 +178,14 @@ func (c *Codex) Close() error {
 		}
 	}
 	return nil
+}
+
+// closeAside stops prog on a goroutine of its own so the caller does not wait for the app server to exit.
+func closeAside(prog *appserver.Program) {
+	go func() {
+		defer transport.Recovered("stopping a Codex app server")
+		prog.Close()
+	}()
 }
 
 // thread returns or creates the thread state for profile and session.
@@ -209,6 +220,7 @@ func (c *Codex) threadsOf(profile string) []*thread {
 
 // sweep periodically terminates idle Codex app servers and reacts to profile idle-timeout changes.
 func (c *Codex) sweep() {
+	defer transport.Recovered("sweeping idle Codex app servers")
 	// Watch profile configs for idle timeout updates while servers are running.
 	follows := map[string]func(){}
 	defer func() {
@@ -217,24 +229,7 @@ func (c *Codex) sweep() {
 		}
 	}()
 	for {
-		next, running := c.retireIdle()
-		for profile, stop := range follows {
-			if !running[profile] {
-				stop()
-				delete(follows, profile)
-			}
-		}
-		followed := false
-		for profile := range running {
-			if follows[profile] == nil {
-				follows[profile] = c.config.In(profile).Follow(c.poke)
-				followed = true
-			}
-		}
-		// Re-check once after adding a watcher so updates between passes are not missed.
-		if followed {
-			c.poke()
-		}
+		next := c.pass(follows)
 		var timer *time.Timer
 		var due <-chan time.Time
 		if !next.IsZero() {
@@ -255,6 +250,36 @@ func (c *Codex) sweep() {
 			return
 		}
 	}
+}
+
+// pass retires idle app servers and keeps a settings watch on each profile that still runs one, returning when the next server falls
+// idle. A panic in the pass is written to the log and the next pass comes after sweepRetry, so the sweep keeps running.
+func (c *Codex) pass(follows map[string]func()) (next time.Time) {
+	defer func() {
+		if p := recover(); p != nil {
+			transport.Crashed("retiring idle Codex app servers", p)
+			next = time.Now().Add(sweepRetry)
+		}
+	}()
+	next, running := c.retireIdle()
+	for profile, stop := range follows {
+		if !running[profile] {
+			stop()
+			delete(follows, profile)
+		}
+	}
+	followed := false
+	for profile := range running {
+		if follows[profile] == nil {
+			follows[profile] = c.config.In(profile).Follow(c.poke)
+			followed = true
+		}
+	}
+	// Re-check once after adding a watcher so updates between passes are not missed.
+	if followed {
+		c.poke()
+	}
+	return next
 }
 
 // retireIdle ends the app servers past their idle limit, and returns the next due time.

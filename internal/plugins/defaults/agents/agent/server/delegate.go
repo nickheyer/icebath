@@ -72,6 +72,10 @@ func (d delegates) Tools() []tools.Def {
 		Subject: "goal",
 		Schema:  d.schema(nil),
 		Dynamic: d.schema,
+		Fit:     fitDelegate,
+		// The single-task shorthand at the top level, and a caller's max_iterations, which the handler reads and ignores in favor of
+		// delegation.max_iterations.
+		Accepts: []string{"goal", "context", "images", "max_iterations", "output_schema", "role"},
 		Handler: d.delegate,
 		// Subagents share the parent's filesystem and terminal side effects.
 		Effect: tools.Mutates,
@@ -192,7 +196,8 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 			"raw text is still returned as summary, never discarded. Keep it forgiving: require only fields you will read.", nil),
 		"images": param("array", "Optional images this child must SEE (max 8): local file paths or http(s) URLs (e.g. a screenshot the user sent, a "+
 			"design mock, a chart). Vision-capable children receive the pixels on their first turn, and non-vision children get path hints for "+
-			"vision_analyze. Text files do NOT belong here, so put paths in 'context' instead.", map[string]any{"items": map[string]any{"type": "string"}}),
+			"vision_analyze. Text files do NOT belong here, so put paths in 'context' instead.",
+			map[string]any{"items": map[string]any{"type": "string"}, "maxItems": maxTaskImages}),
 		"toolsets": param("array", "Optional toolsets this child may use, a subset of the parent toolsets (e.g. a read-only research "+
 			"child without the terminal). When omitted, the child may use all your toolsets. It can never receive a tool you do not have.",
 			map[string]any{"items": map[string]any{"type": "string"}}),
@@ -210,9 +215,14 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 		addendum = backend.Addendum(cfg)
 	}
 	properties := map[string]any{
-		"tasks": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "properties": item, "required": []string{"goal"}},
+		"tasks": map[string]any{"type": "array", "minItems": 1,
+			"items": map[string]any{"type": "object", "properties": item, "required": []string{"goal"}},
 			"description": fmt.Sprintf("The tasks, up to %d in parallel for this user (set via delegation.max_concurrent_children). Each entry spawns one "+
 				"subagent with isolated context and terminal session. A single task is a one-entry array. Required when spawning.", limit.children)},
+	}
+	// The schema states the user's own task limit, so a model that follows it never sends a call that is cut down.
+	if limit.children >= 1 {
+		properties["tasks"].(map[string]any)["maxItems"] = limit.children
 	}
 	joined := joins(env)
 	if !joined {
@@ -575,7 +585,7 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 		go func() {
 			defer func() {
 				if p := recover(); p != nil {
-					done <- finished{c, failedEntry(c.index, "error", fmt.Sprint(p), 0)}
+					done <- finished{c, failedEntry(c.index, "error", crashed("", "", "starting a subagent", p).Error(), 0)}
 				}
 			}()
 			// Wait on the prefix gate before acquiring a concurrency slot so idle waiters do not block active slots.
@@ -724,7 +734,8 @@ func (a *Agent) stopped(ctx context.Context, b *batch, results []*entry) {
 		}
 		a.hooks.Fire(ctx, b.cfg, hooks.SubagentStopped{Parent: hooks.Optional(b.parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,
 			ChildSession: session, ChildAgent: agent, Role: hooks.Optional(e.role), Goal: goal, Summary: summary, Status: e.Status, Steps: steps,
-			Duration: int64(e.Duration * 1000), DataUse: dataUse(hooks.TurnOf(ctx).DataUse, a.sessionsUse(strs.Deref(session)))})
+			Duration: int64(e.Duration * 1000), Index: e.TaskIndex, Count: len(b.tasks), Delegation: b.delegation, Failure: e.FailureReason,
+			DataUse: dataUse(hooks.TurnOf(ctx).DataUse, a.sessionsUse(strs.Deref(session)))})
 	}
 }
 

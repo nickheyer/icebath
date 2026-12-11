@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -16,9 +17,14 @@ type shownPrompt struct {
 	choices       []Choice
 	at            time.Time
 	seeded        []string
-	observed      bool
-	answering     bool
-	settled       string
+	// floor is the slash command the prompt confirms, which answering it runs (actors.go confirmedCommand), or empty.
+	floor string
+	// listOnly marks a prompt raised while only listed approvers may approve: a press or reaction it refuses is refused silently, since
+	// in a room of bots a visible refusal can become another bot's input.
+	listOnly  bool
+	observed  bool
+	answering bool
+	settled   string
 }
 
 // cardAgent is an optional Agent interface for enforcing card authority, toggling deny-only mode, and observing settlement.
@@ -28,29 +34,20 @@ type cardAgent interface {
 	ObserveCard(session, id string, observe func(reason string)) bool
 }
 
-// mayAnswer returns a predicate checking whether a chat member is authorized to submit choice for an approval prompt.
-func mayAnswer(from Person, choice string) func(approvals.Authority) bool {
-	actor := strings.TrimSpace(from.ID)
-	deny := approvals.Canonical(choice) == approvals.Deny
-	has := func(id string) bool {
-		return id != "" && (id == actor || slices.Contains(from.Aliases, id))
-	}
-	return func(auth approvals.Authority) bool {
-		if actor == "" {
-			return false
-		}
-		if auth.ApproversOnly {
-			if deny {
-				return true
-			}
-			return !slices.Contains(auth.Approvers, "*") && slices.ContainsFunc(auth.Approvers, has)
-		}
-		if slices.Contains(auth.Approvers, "*") {
-			return true
-		}
-		return has(auth.RequesterID) || slices.ContainsFunc(auth.Approvers, has)
-	}
+// answerAgent is an optional Agent interface that answers several approval prompts at once, as a typed /approve all or /deny all does:
+// it checks may against every prompt ids names before it resolves any, then resolves all of them with answer (its choice, the reason
+// of a deny, and who answered) or none, and returns the IDs it resolved. A refusal by may is reported as an error.
+type answerAgent interface {
+	AnswerCards(ctx context.Context, session string, ids []string, answer approvals.Answer, may func(id string, auth approvals.Authority) bool) (
+		[]string, error)
 }
+
+// denyReasonMost caps the reason a typed /deny relays to the agent.
+const denyReasonMost = 280
+
+// approveScopes maps the words /approve accepts to the approval scope each chooses; always wins over session.
+var approveScopes = map[string]string{"always": approvals.Always, "permanent": approvals.Always, "permanently": approvals.Always,
+	"session": approvals.Session, "ses": approvals.Session}
 
 // settledOutcome returns the closing status text for an approval prompt resolved outside this chat.
 func settledOutcome(reason string) string {
@@ -182,13 +179,26 @@ func (g *Gateway) unseed(ctx context.Context, link *Link, chat Chat, message str
 }
 
 // opened records an approval prompt posted in a chat so it can be edited when resolved.
-func (g *Gateway) opened(r *route, approval Approval, text, message string) {
+func (g *Gateway) opened(r *route, approval Approval, text, message, floor string, listOnly bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.prompts == nil {
 		r.prompts = map[string]*shownPrompt{}
 	}
-	r.prompts[approval.ID] = &shownPrompt{message: message, text: text, choices: approval.Choices, at: clock()}
+	r.prompts[approval.ID] = &shownPrompt{message: message, text: text, choices: approval.Choices, at: clock(), floor: floor,
+		listOnly: listOnly}
+}
+
+// silenced reports whether a refusal of from's press or reaction on prompt id stays unposted: from is another bot, or the prompt was
+// raised while only listed approvers may approve.
+func silenced(r *route, from Person, id string) bool {
+	if from.Bot {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	shown := r.prompts[id]
+	return shown != nil && shown.listOnly
 }
 
 // closed removes buttons and appends the outcome to an open prompt, or defers settlement while an answer is in flight.
@@ -224,15 +234,15 @@ func (g *Gateway) shut(ctx context.Context, link *Link, r *route, shown *shownPr
 	if !ok {
 		return
 	}
-	before, after := link.split(shown.text), link.split(shown.text+"\n\n"+outcome)
+	chat := r.chat()
+	before, after := link.split(chat, shown.text), link.split(chat, shown.text+"\n\n"+outcome)
 	if len(before) == 0 || len(after) == 0 {
 		return
 	}
 	r.posting.Lock()
 	defer r.posting.Unlock()
-	chat := r.chat()
 	// Append the outcome to the final message chunk if it fits without changing earlier chunks; otherwise post it as a follow-up message.
-	last, extra := before[len(before)-1], link.split(outcome)
+	last, extra := before[len(before)-1], link.split(chat, outcome)
 	if len(after) == len(before) && slices.Equal(after[:len(after)-1], before[:len(before)-1]) {
 		last, extra = after[len(after)-1], nil
 	}
@@ -247,14 +257,24 @@ func (g *Gateway) shut(ctx context.Context, link *Link, r *route, shown *shownPr
 	}
 }
 
-// decided forwards a button press on an approval prompt to the agent, updates the prompt message, and acknowledges the press.
+// decided forwards a button press on an approval prompt to the agent, updates the prompt message, and acknowledges the press. A
+// refusal is told to the person who pressed, unless it is refused silently (silenced).
 func (g *Gateway) decided(ctx context.Context, link *Link, r *route, agent Agent, session string, message Message, id, choice string) error {
-	g.acknowledge(ctx, link, *message.Press, g.settled(ctx, link, r, agent, session, message.From, id, choice))
+	quiet := silenced(r, message.From, id)
+	_, refusal := g.settleAll(ctx, link, r, agent, session, message.From, []string{id}, approvals.Answer{Choice: choice})
+	if quiet {
+		refusal = ""
+	}
+	g.acknowledge(ctx, link, *message.Press, refusal)
 	return nil
 }
 
-// spoken checks whether message is a single approval keyword for the oldest matching pending prompt in the chat.
+// spoken checks whether message answers pending approval prompts in the chat: a typed /approve or /deny, or a single approval keyword
+// for the oldest prompt that offers it.
 func (g *Gateway) spoken(ctx context.Context, link *Link, r *route, agent Agent, message Message) bool {
+	if g.typedAnswer(ctx, link, r, agent, message) {
+		return true
+	}
 	choice, ok := spokenAnswers[strings.ToLower(strings.TrimSpace(message.Text))]
 	if !ok || len(message.Files) > 0 {
 		return false
@@ -272,62 +292,117 @@ func (g *Gateway) spoken(ctx context.Context, link *Link, r *route, agent Agent,
 	if id == "" {
 		return false
 	}
-	if refusal := g.settled(ctx, link, r, agent, session, message.From, id, choice); refusal != "" {
+	// A refusal is never posted for another bot, since in a room of bots it would become the next bot's input.
+	if refusal := g.settled(ctx, link, r, agent, session, message.From, id, choice); refusal != "" && !message.From.Bot {
 		g.brief(ctx, link, r, refusal)
 	}
 	return true
 }
 
-// settled submits a chat answer for an approval prompt, updates the prompt message on success, and returns any rejection error text.
+// settled submits a chat answer for one approval prompt, updates the prompt message on success, and returns any rejection text.
 func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent, session string, from Person, id, choice string) string {
-	// Mark the prompt as in flight so concurrent settlement events defer closing it.
+	_, refusal := g.settleAll(ctx, link, r, agent, session, from, []string{id}, approvals.Answer{Choice: choice})
+	return refusal
+}
+
+// settleAll submits one chat answer from from for the approval prompts ids names on r, and returns how many it resolved and the text of
+// any rejection. The agent checks who may answer each prompt against the authority it recorded when the prompt was raised; an agent
+// that answers several at once (answerAgent) resolves all of them or none, so a member one of them does not answer to settles nothing.
+// Each resolved prompt's message is closed with the answer and who gave it.
+func (g *Gateway) settleAll(ctx context.Context, link *Link, r *route, agent Agent, session string, from Person, ids []string,
+	answer approvals.Answer) (int, string) {
+	// Mark the prompts as in flight so concurrent settlement events defer closing them.
 	r.mu.Lock()
-	waiting, shown := r.prompted[id], r.prompts[id]
-	if !waiting {
-		r.mu.Unlock()
-		return "That prompt is not waiting for an answer here. It was already answered, or someone else must answer it."
+	floors := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if !r.prompted[id] {
+			r.mu.Unlock()
+			return 0, "That prompt is not waiting for an answer here. It was already answered, or someone else must answer it."
+		}
 	}
-	if shown != nil {
-		shown.answering = true
+	for _, id := range ids {
+		if shown := r.prompts[id]; shown != nil {
+			floors[id] = shown.floor
+			shown.answering = true
+		}
 	}
 	r.mu.Unlock()
 	who := strings.TrimSpace(strs.Filled(from.Name, from.ID))
-	var err error
-	if cards, ok := agent.(cardAgent); ok {
-		err = cards.ApproveCard(ctx, session, id, choice, who, mayAnswer(from, choice))
-	} else {
-		err = agent.Approve(ctx, session, id, choice)
+	answer.By = who
+	if approvals.Canonical(answer.Choice) == approvals.Deny {
+		answer.Choice = approvals.Deny
 	}
-	if err != nil {
-		var outcome string
-		r.mu.Lock()
-		if shown != nil {
-			shown.answering = false
-			if shown.settled != "" && r.prompts[id] == shown {
-				outcome = shown.settled
-				delete(r.prompts, id)
-			} else if !r.prompted[id] && !shown.observed && r.prompts[id] == shown {
-				outcome = settledOutcome("")
+	answerer := g.answererOf(link, r, from)
+	why := ""
+	may := func(id string, auth approvals.Authority) bool {
+		return mayAnswer(answerer, answer.Choice, floors[id], &why)(auth)
+	}
+	var resolved []string
+	var err error
+	switch agent := agent.(type) {
+	case answerAgent:
+		resolved, err = agent.AnswerCards(ctx, session, ids, answer, may)
+	case cardAgent:
+		for _, id := range ids {
+			if err = agent.ApproveCard(ctx, session, id, answer.Choice, who, func(auth approvals.Authority) bool { return may(id, auth) }); err != nil {
+				break
+			}
+			resolved = append(resolved, id)
+		}
+	default:
+		for _, id := range ids {
+			if err = agent.Approve(ctx, session, id, answer.Choice); err != nil {
+				break
+			}
+			resolved = append(resolved, id)
+		}
+	}
+	// A refusal by a prompt's authority says who may answer instead of reporting that nothing waits.
+	if err != nil && why != "" {
+		err = errors.New(why)
+	}
+	type closing struct {
+		shown   *shownPrompt
+		outcome string
+	}
+	var closed []closing
+	r.mu.Lock()
+	for _, id := range ids {
+		shown := r.prompts[id]
+		if shown == nil {
+			continue
+		}
+		shown.answering = false
+		switch {
+		case slices.Contains(resolved, id):
+			if r.prompts[id] == shown {
 				delete(r.prompts, id)
 			}
+			closed = append(closed, closing{shown, answeredOutcome(shown, answer.Choice, who)})
+		case shown.settled != "" && r.prompts[id] == shown:
+			closed = append(closed, closing{shown, shown.settled})
+			delete(r.prompts, id)
+		case !r.prompted[id] && !shown.observed && r.prompts[id] == shown:
+			closed = append(closed, closing{shown, settledOutcome("")})
+			delete(r.prompts, id)
 		}
-		r.mu.Unlock()
-		if outcome != "" {
-			g.shut(ctx, link, r, shown, outcome)
-		}
-		return strs.Full(err.Error())
-	}
-	r.mu.Lock()
-	if r.prompts[id] == shown {
-		delete(r.prompts, id)
 	}
 	r.mu.Unlock()
+	for _, each := range closed {
+		g.shut(ctx, link, r, each.shown, each.outcome)
+	}
+	if err != nil {
+		return len(resolved), strs.Full(err.Error())
+	}
+	return len(resolved), ""
+}
+
+// answeredOutcome is the closing line of a prompt answered with choice by who, naming the choice as the prompt labeled it.
+func answeredOutcome(shown *shownPrompt, choice, who string) string {
 	label := choice
-	if shown != nil {
-		for _, known := range shown.choices {
-			if known.Value == choice {
-				label = known.Label
-			}
+	for _, known := range shown.choices {
+		if known.Value == choice {
+			label = known.Label
 		}
 	}
 	mark := "✅"
@@ -338,6 +413,101 @@ func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent
 	if who != "" {
 		outcome += ", answered by " + who
 	}
-	g.shut(ctx, link, r, shown, outcome+".")
-	return ""
+	return outcome + "."
+}
+
+// typedAnswer handles /approve [all] [session|always] and /deny [all] [reason] typed in a chat while the agent waits for approval there.
+// It answers the oldest waiting prompt, or every one with all, through the same authority check as a button press, and resolves exactly
+// the prompts it checked, all of them or none, so a member a prompt does not answer to cannot settle it by typing the command. A deny
+// reason (at most denyReasonMost characters) goes to the agent with the answer. Where the agent enforces prompt authority, the typed
+// command never reaches the agent's own /approve or /deny, which answer without asking who typed them.
+func (g *Gateway) typedAnswer(ctx context.Context, link *Link, r *route, agent Agent, message Message) bool {
+	word, rest := command(message.Text)
+	if word != "approve" && word != "deny" {
+		return false
+	}
+	answer := approvals.Answer{Choice: approvals.Once}
+	if word == "approve" {
+		for _, field := range strings.Fields(strings.ToLower(rest)) {
+			switch scope := approveScopes[field]; {
+			case field == "all":
+				answer.All = true
+			case scope == approvals.Always || scope == approvals.Session && answer.Choice != approvals.Always:
+				answer.Choice = scope
+			}
+		}
+	} else {
+		answer.Choice = approvals.Deny
+		reason := strings.TrimSpace(rest)
+		if first, after, _ := strings.Cut(reason, " "); strings.EqualFold(first, "all") {
+			answer.All, reason = true, strings.TrimSpace(after)
+		}
+		answer.Reason = strings.TrimSpace(strs.Head(reason, denyReasonMost))
+	}
+	r.mu.Lock()
+	session := r.Session
+	ids := slices.DeleteFunc(slices.Clone(r.waiting), func(id string) bool { return !r.prompted[id] })
+	r.mu.Unlock()
+	_, enforced := agent.(cardAgent)
+	if _, all := agent.(answerAgent); all {
+		enforced = true
+	}
+	if len(ids) == 0 {
+		if !enforced {
+			return false
+		}
+		nothing := "No command is waiting for your approval."
+		if answer.Choice == approvals.Deny {
+			nothing = "No command is waiting for your answer."
+		}
+		g.answerTyped(ctx, link, message, nothing)
+		return true
+	}
+	if !answer.All {
+		ids = ids[:1]
+	}
+	resolved, refusal := g.settleAll(ctx, link, r, agent, session, message.From, ids, answer)
+	switch {
+	case refusal != "":
+		g.answerTyped(ctx, link, message, refusal)
+	case resolved > 0:
+		g.answerTyped(ctx, link, message, typedConfirmation(answer, resolved))
+	}
+	return true
+}
+
+// answerTyped replies to a typed /approve or /deny for the person who typed it, never to another bot, since in a room of bots the reply
+// would become the next bot's input.
+func (g *Gateway) answerTyped(ctx context.Context, link *Link, message Message, text string) {
+	if message.From.Bot {
+		return
+	}
+	if err := g.reply(ctx, link, message, text, true); err != nil {
+		link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("Could not answer a typed approval command")
+	}
+}
+
+// typedConfirmation is the reply to a typed /approve or /deny that resolved count prompts.
+func typedConfirmation(answer approvals.Answer, count int) string {
+	if answer.Choice == approvals.Deny {
+		said := "✗ Command denied."
+		if count != 1 {
+			said = "✗ " + strs.Count(count, "command") + " denied."
+		}
+		if answer.Reason != "" {
+			said += " Reason given to the agent: “" + answer.Reason + "”."
+		}
+		return said
+	}
+	said := "✓ Command approved."
+	if count != 1 {
+		said = "✓ " + strs.Count(count, "command") + " approved."
+	}
+	switch answer.Choice {
+	case approvals.Session:
+		return said + " Matching commands will run without prompting for this session."
+	case approvals.Always:
+		return said + " Matching commands will run without prompting permanently."
+	}
+	return said + " The agent continues."
 }

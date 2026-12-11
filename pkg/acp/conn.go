@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 )
 
 // DefaultLineLimit caps incoming line length (leaving room for embedded images); closingGrace bounds shutdown after EOF.
@@ -76,6 +79,8 @@ type Conn struct {
 	notes  []note
 	wake   *sync.Cond
 	closed bool
+	// Error the calls made after the connection closed fail with: ErrClosed, or the *Panic that ended reading.
+	cause error
 	// Notification delivery counters for Settle.
 	arrived, handed int64
 	settled         *sync.Cond
@@ -113,7 +118,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	defer stop()
 	c.work.Go(c.deliver)
 	failed := make(chan error, 1)
-	go func() { failed <- c.read() }()
+	go func() { failed <- c.reading() }()
 	var err error
 	select {
 	case err = <-failed:
@@ -134,7 +139,11 @@ func (c *Conn) Serve(ctx context.Context) error {
 	case <-c.ctx.Done():
 		err = ctx.Err()
 	}
-	c.end()
+	cause := ErrClosed
+	if panicked, ok := errors.AsType[*Panic](err); ok {
+		cause = panicked
+	}
+	c.end(cause)
 	c.work.Wait()
 	close(c.done)
 	return err
@@ -142,17 +151,18 @@ func (c *Conn) Serve(ctx context.Context) error {
 
 // Close terminates the connection and fails pending requests; the caller owns the underlying stream.
 func (c *Conn) Close() error {
-	c.end()
+	c.end(ErrClosed)
 	return nil
 }
 
-func (c *Conn) end() {
+// end closes the connection once, failing every waiting call with cause.
+func (c *Conn) end(cause error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return
 	}
-	c.closed = true
+	c.closed, c.cause = true, cause
 	waiting := c.waiting
 	c.waiting = map[int64]chan answer{}
 	c.wake.Broadcast()
@@ -160,8 +170,26 @@ func (c *Conn) end() {
 	c.mu.Unlock()
 	c.cancel()
 	for _, reply := range waiting {
-		reply <- answer{err: ErrClosed}
+		reply <- answer{err: cause}
 	}
+}
+
+// reading runs read on Serve's reader goroutine. A panic while decoding a message ends reading with a *Panic, so the connection closes
+// and its waiting calls fail instead of the process ending.
+func (c *Conn) reading() (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = panicked("reading a message", p)
+		}
+	}()
+	return c.read()
+}
+
+// panicked writes a recovered panic and its stack to the error log and returns it as a *Panic.
+func panicked(doing string, p any) *Panic {
+	log.Error().Str("doing", doing).Str("panic", fmt.Sprint(p)).Bytes("stack", debug.Stack()).
+		Msg("Recovered a panic on an ACP connection")
+	return &Panic{Value: p}
 }
 
 // Regexes to extract the id and method from oversized request lines.
@@ -284,29 +312,48 @@ func (c *Conn) answer(got frame) {
 			c.mu.Unlock()
 			cancel()
 		}()
-		result, err := c.requested(ctx, *got.Method, got.Params)
-		if err != nil {
-			c.write(frame{ID: got.ID, Error: failure(err)})
+		c.respond(ctx, got)
+	})
+}
+
+// respond answers one inbound request. A panic while encoding the result or in its After step is written to the error log and, when no
+// reply went out yet, answered as an internal error, so the peer is never left waiting and the process keeps running.
+func (c *Conn) respond(ctx context.Context, got frame) {
+	replied := false
+	reply := func(message frame) {
+		replied = true
+		c.write(message)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			panicked("answering "+*got.Method, p)
+			if !replied {
+				c.write(frame{ID: got.ID, Error: InternalError(fmt.Sprintf("handler panicked on %s: %v", *got.Method, p))})
+			}
+		}
+	}()
+	result, err := c.requested(ctx, *got.Method, got.Params)
+	if err != nil {
+		reply(frame{ID: got.ID, Error: failure(err)})
+		return
+	}
+	if then, ok := result.(Then); ok {
+		result = then.Result
+		if then.After != nil {
+			defer then.After()
+		}
+	}
+	encoded := json.RawMessage("{}")
+	if result != nil {
+		if encoded, err = encode(result); err != nil {
+			reply(frame{ID: got.ID, Error: InternalError(err.Error())})
 			return
 		}
-		if then, ok := result.(Then); ok {
-			result = then.Result
-			if then.After != nil {
-				defer then.After()
-			}
+		if string(encoded) == "null" {
+			encoded = json.RawMessage("{}")
 		}
-		encoded := json.RawMessage("{}")
-		if result != nil {
-			if encoded, err = encode(result); err != nil {
-				c.write(frame{ID: got.ID, Error: InternalError(err.Error())})
-				return
-			}
-			if string(encoded) == "null" {
-				encoded = json.RawMessage("{}")
-			}
-		}
-		c.write(frame{ID: got.ID, Result: encoded})
-	})
+	}
+	reply(frame{ID: got.ID, Result: encoded})
 }
 
 // idKey stores the inbound request ID in the handler context.
@@ -322,15 +369,20 @@ func RequestID(ctx context.Context) json.RawMessage {
 func (c *Conn) requested(ctx context.Context, method string, params json.RawMessage) (result any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
+			panicked("answering "+method, p)
 			result, err = nil, InternalError(fmt.Sprintf("handler panicked on %s: %v", method, p))
 		}
 	}()
 	return c.handler.Request(ctx, method, params)
 }
 
-// notified invokes the notification handler and recovers from panics.
+// notified invokes the notification handler, writing a panic there to the error log so delivery goes on with the next notification.
 func (c *Conn) notified(method string, params json.RawMessage) {
-	defer func() { recover() }()
+	defer func() {
+		if p := recover(); p != nil {
+			panicked("handling "+method, p)
+		}
+	}()
 	c.handler.Notification(c.ctx, method, params)
 }
 
@@ -436,7 +488,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return ErrClosed
+		return c.cause
 	}
 	c.last++
 	id := c.last

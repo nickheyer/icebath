@@ -16,7 +16,7 @@ func Register(registries *plugins.Registries) {
 	pets := store.New(registries.Config)
 	hatches := hatchery.New(pets, services, mo)
 	config.Register(registries.Config, services)
-	server.Register(registries.Server, registries.Config, pets, hatches, mo)
+	server.Register(registries.Server, registries.Config, pets, hatches, mo, registries.Changes)
 	doctor.Register(registries.Doctor, pets, hatches)
 	status.Register(registries.Status, pets, hatches)
 	registerSecurity(registries.Security)

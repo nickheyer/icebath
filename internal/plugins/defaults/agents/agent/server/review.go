@@ -69,6 +69,8 @@ func (a *Agent) Review(ctx context.Context, id, instructions string) (string, er
 	settings := a.settings(r)
 	env := &tools.Env{Cwd: session.GetDirectory(), Config: settings, OneShot: r.oneshot, Client: r.shell(), Platform: platformOf(session),
 		Peer: session.GetPeer(), Notify: func(notice tools.Notice) error { return a.deliver(r, notice) }}
+	// The review starts with the same view of the user's own computer the session's turns have.
+	env.Device = a.tools.Device(env, r.sessionID())
 	_, route, _ := a.current(r)
 	env.Aux = a.helpers(r, settings, route)
 	task := auxiliary.Task{Name: reviewTask}

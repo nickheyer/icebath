@@ -249,6 +249,10 @@ func (s *Store) runGit(ctx context.Context, cfg *config.Config, dir string, limi
 	if host == nil {
 		return runner.Ran{Code: -1}, errors.New("Command execution is disabled in this instance; git did not run.")
 	}
+	// The macOS developer tools placeholder at /usr/bin/git opens an install dialog and fails, so it is refused before it is launched.
+	if !git.UsableCommand("git", nil, dir) {
+		return runner.Ran{Code: -1}, git.ErrStub
+	}
 	quiet := map[string]string{"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never", "GIT_PAGER": "cat", "PAGER": "cat",
 		"GIT_EDITOR": "true"}
 	maps.Copy(quiet, env)

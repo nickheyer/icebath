@@ -839,11 +839,11 @@ func (s *Scope) relocate(ctx context.Context, src, dest, name, action string) er
 	if err := s.setState(ctx, name, state, nil); err != nil {
 		return err
 	}
-	s.log(ctx, action, name, change{before: before, captured: true, after: dest})
+	s.log(ctx, action, name, change{before: before, captured: true, beforeRoot: src, after: dest})
 	return nil
 }
 
-// move renames src to dest, falling back to cross-filesystem copy and delete.
+// move renames src to dest, falling back across filesystems to a copy that keeps links as links, then deleting src.
 func move(src, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
@@ -851,10 +851,10 @@ func move(src, dest string) error {
 	if err := os.Rename(src, dest); err == nil {
 		return nil
 	}
-	if err := copyTree(os.DirFS(src), ".", dest, false, false); err != nil {
+	if err := mirror(src, dest); err != nil {
 		return err
 	}
-	return os.RemoveAll(src)
+	return fsx.RemoveTree(src)
 }
 
 // Purge permanently deletes an archived skill directory and records the removal in the ledger.
@@ -864,11 +864,11 @@ func (s *Scope) Purge(ctx context.Context, name string) error {
 		return fmt.Errorf("Skill '%s' is not in the archive.", name)
 	}
 	before := s.capture(dir, name)
-	if err := os.RemoveAll(dir); err != nil {
+	if err := fsx.RemoveTree(dir); err != nil {
 		return fmt.Errorf("Failed to delete archived skill: %s.", pathError(err))
 	}
 	s.registry.Forget()
-	s.log(ctx, "purge", name, change{before: before, captured: true})
+	s.log(ctx, "purge", name, change{before: before, captured: true, beforeRoot: dir})
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -31,9 +33,19 @@ func (s *Scheduler) runScript(ctx context.Context, cfg *config.Config, job *Job,
 	}
 	ran, err := s.host.Exec(ctx, cfg, runner.Process{Argv: argv, Name: "Script " + script, Dir: cmp.Or(job.Workdir, runner.Scripts(cfg)),
 		Limit: cfg.GetDuration(cronconfig.Script), Env: map[string]string{"ICEBATH_CRON_JOB_ID": job.ID}, Purpose: "cron script"})
-	output := strings.TrimSpace(strings.Join([]string{ran.Out, ran.Err}, "\n"))
+	// A script stopped at its limit, while the run itself carried on, ran out of time rather than failing.
+	if errors.Is(err, runner.ErrOverLimit) {
+		err = fmt.Errorf("%w %w", errScriptTimeout, err)
+	}
+	// Secrets in the script's output are masked before it reaches the prompt, the saved output or a failure notice.
+	command := strings.Join(argv, " ")
+	output := strings.TrimSpace(strings.Join([]string{terminal.Redact(cfg, ran.Out, command, false), terminal.Redact(cfg, ran.Err, command,
+		false)}, "\n"))
 	return output, err
 }
+
+// errScriptTimeout marks a pre-run script stopped at its time limit.
+var errScriptTimeout = errors.New("The job script timed out.")
 
 // asleep reports whether the script's final output line is JSON setting wakeAgent to false.
 func asleep(output string) bool {

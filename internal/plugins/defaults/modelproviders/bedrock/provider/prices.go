@@ -18,9 +18,9 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -75,7 +75,7 @@ var lists models.Reads[PriceList]
 
 // Region returns the route's AWS region, defaulting to us-east-1.
 func Region(route provider.Route) string {
-	return cmp.Or(route.Region, aws.EndpointRegion(route.BaseURL), "us-east-1")
+	return cmp.Or(route.Region, bedrockconfig.RegionOf(route.BaseURL), bedrockconfig.DefaultRegion)
 }
 
 // Prices returns the cached or freshly fetched PriceList for the route's region.

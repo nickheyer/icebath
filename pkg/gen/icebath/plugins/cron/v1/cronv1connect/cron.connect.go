@@ -64,6 +64,21 @@ const (
 	CronServiceAckProcedure = "/icebath.plugins.cron.v1.CronService/Ack"
 	// CronServiceLiftProcedure is the procedure name of the CronService's Lift RPC.
 	CronServiceLiftProcedure = "/icebath.plugins.cron.v1.CronService/Lift"
+	// CronServiceInboxProcedure is the procedure name of the CronService's Inbox RPC.
+	CronServiceInboxProcedure = "/icebath.plugins.cron.v1.CronService/Inbox"
+	// CronServiceMarkInboxProcedure is the procedure name of the CronService's MarkInbox RPC.
+	CronServiceMarkInboxProcedure = "/icebath.plugins.cron.v1.CronService/MarkInbox"
+	// CronServiceTickProcedure is the procedure name of the CronService's Tick RPC.
+	CronServiceTickProcedure = "/icebath.plugins.cron.v1.CronService/Tick"
+	// CronServiceStatusProcedure is the procedure name of the CronService's Status RPC.
+	CronServiceStatusProcedure = "/icebath.plugins.cron.v1.CronService/Status"
+	// CronServiceDoctorProcedure is the procedure name of the CronService's Doctor RPC.
+	CronServiceDoctorProcedure = "/icebath.plugins.cron.v1.CronService/Doctor"
+	// CronServiceCatalogProcedure is the procedure name of the CronService's Catalog RPC.
+	CronServiceCatalogProcedure = "/icebath.plugins.cron.v1.CronService/Catalog"
+	// CronServiceClearSuggestionsProcedure is the procedure name of the CronService's ClearSuggestions
+	// RPC.
+	CronServiceClearSuggestionsProcedure = "/icebath.plugins.cron.v1.CronService/ClearSuggestions"
 )
 
 var (
@@ -207,6 +222,55 @@ var (
 			Procedure:  CronServiceLiftProcedure,
 		}
 	})
+	cronServiceInboxSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Inbox"),
+			Procedure:  CronServiceInboxProcedure,
+		}
+	})
+	cronServiceMarkInboxSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("MarkInbox"),
+			Procedure:  CronServiceMarkInboxProcedure,
+		}
+	})
+	cronServiceTickSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Tick"),
+			Procedure:  CronServiceTickProcedure,
+		}
+	})
+	cronServiceStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Status"),
+			Procedure:  CronServiceStatusProcedure,
+		}
+	})
+	cronServiceDoctorSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Doctor"),
+			Procedure:  CronServiceDoctorProcedure,
+		}
+	})
+	cronServiceCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("Catalog"),
+			Procedure:  CronServiceCatalogProcedure,
+		}
+	})
+	cronServiceClearSuggestionsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_cron_v1_cron_proto.Services().ByName("CronService").Methods().ByName("ClearSuggestions"),
+			Procedure:  CronServiceClearSuggestionsProcedure,
+		}
+	})
 )
 
 // CronServiceClient is a client for the icebath.plugins.cron.v1.CronService service.
@@ -243,6 +307,20 @@ type CronServiceClient interface {
 	Ack(context.Context, *v1.AckRequest) (*v1.AckResponse, error)
 	// Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
 	Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error)
+	// Lists job runs filed into the profile inbox, newest first, with the unread count.
+	Inbox(context.Context, *v1.InboxRequest) (*v1.InboxResponse, error)
+	// Marks an inbox item read or unread.
+	MarkInbox(context.Context, *v1.MarkInboxRequest) (*v1.MarkInboxResponse, error)
+	// Checks the profile's jobs now and starts the runs that are due.
+	Tick(context.Context, *v1.TickRequest) (*v1.TickResponse, error)
+	// Reports whether the profile's jobs are being scheduled: the scheduler serving them, its heartbeat, the job store and the next run.
+	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
+	// Lists health problems of the profile's jobs, such as overdue runs, failing deliveries, or missing scripts.
+	Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error)
+	// Adds the catalog starter automations not yet offered or answered to the pending suggestions.
+	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
+	// Removes accepted suggestion records; dismissed ones are kept so they are not offered again.
+	ClearSuggestions(context.Context, *v1.ClearSuggestionsRequest) (*v1.ClearSuggestionsResponse, error)
 }
 
 // NewCronServiceClient constructs a client for the icebath.plugins.cron.v1.CronService service.
@@ -285,6 +363,20 @@ type CronServiceHandler interface {
 	Ack(context.Context, *v1.AckRequest) (*v1.AckResponse, error)
 	// Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
 	Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error)
+	// Lists job runs filed into the profile inbox, newest first, with the unread count.
+	Inbox(context.Context, *v1.InboxRequest) (*v1.InboxResponse, error)
+	// Marks an inbox item read or unread.
+	MarkInbox(context.Context, *v1.MarkInboxRequest) (*v1.MarkInboxResponse, error)
+	// Checks the profile's jobs now and starts the runs that are due.
+	Tick(context.Context, *v1.TickRequest) (*v1.TickResponse, error)
+	// Reports whether the profile's jobs are being scheduled: the scheduler serving them, its heartbeat, the job store and the next run.
+	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
+	// Lists health problems of the profile's jobs, such as overdue runs, failing deliveries, or missing scripts.
+	Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error)
+	// Adds the catalog starter automations not yet offered or answered to the pending suggestions.
+	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
+	// Removes accepted suggestion records; dismissed ones are kept so they are not offered again.
+	ClearSuggestions(context.Context, *v1.ClearSuggestionsRequest) (*v1.ClearSuggestionsResponse, error)
 }
 
 // RegisterCronServiceHandler registers svc as the icebath.plugins.cron.v1.CronService
@@ -312,6 +404,13 @@ func RegisterCronServiceHandler(server *connect.Server, svc CronServiceHandler) 
 		connect.Method{Spec: cronServiceIncidentsSpec(), Handler: adapter.incidents},
 		connect.Method{Spec: cronServiceAckSpec(), Handler: adapter.ack},
 		connect.Method{Spec: cronServiceLiftSpec(), Handler: adapter.lift},
+		connect.Method{Spec: cronServiceInboxSpec(), Handler: adapter.inbox},
+		connect.Method{Spec: cronServiceMarkInboxSpec(), Handler: adapter.markInbox},
+		connect.Method{Spec: cronServiceTickSpec(), Handler: adapter.tick},
+		connect.Method{Spec: cronServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: cronServiceDoctorSpec(), Handler: adapter.doctor},
+		connect.Method{Spec: cronServiceCatalogSpec(), Handler: adapter.catalog},
+		connect.Method{Spec: cronServiceClearSuggestionsSpec(), Handler: adapter.clearSuggestions},
 	)
 }
 
@@ -396,6 +495,34 @@ func (UnimplementedCronServiceHandler) Ack(context.Context, *v1.AckRequest) (*v1
 
 func (UnimplementedCronServiceHandler) Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Lift is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) Inbox(context.Context, *v1.InboxRequest) (*v1.InboxResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Inbox is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) MarkInbox(context.Context, *v1.MarkInboxRequest) (*v1.MarkInboxResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.MarkInbox is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) Tick(context.Context, *v1.TickRequest) (*v1.TickResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Tick is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Status is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) Doctor(context.Context, *v1.DoctorRequest) (*v1.DoctorResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Doctor is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.Catalog is not implemented")
+}
+
+func (UnimplementedCronServiceHandler) ClearSuggestions(context.Context, *v1.ClearSuggestionsRequest) (*v1.ClearSuggestionsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.cron.v1.CronService.ClearSuggestions is not implemented")
 }
 
 type cronServiceClient struct {
@@ -557,6 +684,62 @@ func (c *cronServiceClient) Ack(ctx context.Context, req *v1.AckRequest) (*v1.Ac
 func (c *cronServiceClient) Lift(ctx context.Context, req *v1.LiftRequest) (*v1.LiftResponse, error) {
 	var res v1.LiftResponse
 	if err := c.client.CallUnary(ctx, cronServiceLiftSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) Inbox(ctx context.Context, req *v1.InboxRequest) (*v1.InboxResponse, error) {
+	var res v1.InboxResponse
+	if err := c.client.CallUnary(ctx, cronServiceInboxSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) MarkInbox(ctx context.Context, req *v1.MarkInboxRequest) (*v1.MarkInboxResponse, error) {
+	var res v1.MarkInboxResponse
+	if err := c.client.CallUnary(ctx, cronServiceMarkInboxSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) Tick(ctx context.Context, req *v1.TickRequest) (*v1.TickResponse, error) {
+	var res v1.TickResponse
+	if err := c.client.CallUnary(ctx, cronServiceTickSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) Status(ctx context.Context, req *v1.StatusRequest) (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := c.client.CallUnary(ctx, cronServiceStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) Doctor(ctx context.Context, req *v1.DoctorRequest) (*v1.DoctorResponse, error) {
+	var res v1.DoctorResponse
+	if err := c.client.CallUnary(ctx, cronServiceDoctorSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) Catalog(ctx context.Context, req *v1.CatalogRequest) (*v1.CatalogResponse, error) {
+	var res v1.CatalogResponse
+	if err := c.client.CallUnary(ctx, cronServiceCatalogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *cronServiceClient) ClearSuggestions(ctx context.Context, req *v1.ClearSuggestionsRequest) (*v1.ClearSuggestionsResponse, error) {
+	var res v1.ClearSuggestionsResponse
+	if err := c.client.CallUnary(ctx, cronServiceClearSuggestionsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -798,6 +981,90 @@ func (h cronServiceHandler) lift(ctx context.Context, _ connect.Spec, stream con
 		return err
 	}
 	res, err := h.svc.Lift(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) inbox(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InboxRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Inbox(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) markInbox(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MarkInboxRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.MarkInbox(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) tick(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TickRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Tick(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Status(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) doctor(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DoctorRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Doctor(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) catalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Catalog(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h cronServiceHandler) clearSuggestions(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClearSuggestionsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClearSuggestions(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,10 @@ import (
 
 type specs struct{}
 
+// endpoints declares the API host, and any address whose path ends in /anthropic or /anthropic/v1, as Messages addresses.
+var endpoints = []provider.Endpoint{{Hosts: []string{httpx.BaseHost(anthropicconfig.BaseURL)}, Mode: provider.ModeAnthropicMessages},
+	{Paths: []string{"/anthropic", "/anthropic/v1"}, Mode: provider.ModeAnthropicMessages}}
+
 func Register(registry *provider.Registry) {
 	registry.Register(specs{})
 }
@@ -20,6 +24,7 @@ func (specs) Specs() []provider.Spec {
 	base := anthropicconfig.BaseURL
 	return []provider.Spec{{
 		Name:               anthropicconfig.Name,
+		Wording:            wording,
 		Rank:               1,
 		SignIn:             true,
 		SignInKey:          oauthToken,
@@ -29,6 +34,7 @@ func (specs) Specs() []provider.Spec {
 		BaseURLEnv:         anthropicconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base + "/v1"),
 		Mode:               provider.ModeAnthropicMessages,
+		Endpoints:          endpoints,
 		Auth:               provider.AuthAPIKey,
 		KeyHeader:          provider.KeyXAPIKey,
 		KeyEnv:             []string{anthropicconfig.APIKeyEnv, anthropicconfig.TokenEnv, anthropicconfig.OAuthTokenEnv},
@@ -64,3 +70,8 @@ func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	}
 	return spec
 }
+
+// wording declares the error text Anthropic's servers send: the spent extra-usage bucket, which also comes with content filter refusals,
+// and the image dimension cap.
+var wording = []provider.Wording{{Reason: provider.ReasonBilling, Phrases: []string{"out of extra usage"}, Unverified: true},
+	{Reason: provider.ReasonImageTooLarge, Phrases: []string{"max allowed size: 8000"}}}

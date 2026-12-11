@@ -3,7 +3,8 @@ package mail
 // SQLite application_id ('BOTS') identifying the bot message database.
 const application = 1112493139
 
-// SQLite schema for shared bot deliveries, loop guard pauses, exchange chains, and peer IDs (timestamps in Unix ms).
+// SQLite schema for shared bot deliveries, fan-out groups, relayed rosters, loop guard pauses, exchange chains, and peer IDs (timestamps in
+// Unix ms).
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
   name TEXT PRIMARY KEY,
@@ -43,12 +44,38 @@ CREATE TABLE IF NOT EXISTS deliveries (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   started_at INTEGER,
-  ended_at INTEGER
+  ended_at INTEGER,
+  fan TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  via TEXT NOT NULL DEFAULT '',
+  bearer TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS deliveries_lane ON deliveries (lane, status, created_at);
 CREATE INDEX IF NOT EXISTS deliveries_target ON deliveries (target, created_at);
 CREATE INDEX IF NOT EXISTS deliveries_author ON deliveries (author, created_at);
 CREATE INDEX IF NOT EXISTS deliveries_status ON deliveries (status, expires_at);
+CREATE INDEX IF NOT EXISTS deliveries_fan ON deliveries (fan, status);
+CREATE INDEX IF NOT EXISTS deliveries_link ON deliveries (link, status, created_at);
+CREATE INDEX IF NOT EXISTS deliveries_bearer ON deliveries (bearer, created_at);
+CREATE TABLE IF NOT EXISTS fans (
+  id TEXT PRIMARY KEY,
+  bot TEXT NOT NULL,
+  session TEXT NOT NULL DEFAULT '',
+  sealed INTEGER NOT NULL DEFAULT 0,
+  joined TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS links (
+  connection TEXT NOT NULL,
+  profile TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  online INTEGER NOT NULL DEFAULT -1,
+  PRIMARY KEY (connection, profile)
+);
 CREATE TABLE IF NOT EXISTS pauses (
   target TEXT PRIMARY KEY,
   until INTEGER NOT NULL,

@@ -264,6 +264,31 @@ func (s *service) Export(ctx context.Context, request *skillsv1.ExportRequest) (
 	return &skillsv1.ExportResponse{Snapshot: string(data) + "\n", Skills: int32(len(snapshot.Skills)), Taps: int32(len(snapshot.Taps))}, nil
 }
 
+func (s *service) Import(ctx context.Context, request *skillsv1.ImportRequest, stream skillsv1connect.SkillsServiceImportServerStream) error {
+	scope, err := s.scope(ctx, request.GetScope())
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(request.GetSnapshot()) == "" {
+		return connect.NewError(connect.CodeInvalidArgument, "Provide the snapshot text to import.")
+	}
+	var sent error
+	say := lines(stream, func(l *skillsv1.Line) *skillsv1.ImportResponse { return &skillsv1.ImportResponse{Line: l} }, &sent)
+	imported, err := s.hub.Import(ctx, scope, []byte(request.GetSnapshot()), request.GetForce(), request.GetYes(), say)
+	if err != nil {
+		return err
+	}
+	if sent != nil {
+		return sent
+	}
+	done := &skillsv1.ImportResponse{Done: true, Ok: len(imported.Failed) == 0, Failed: imported.Failed, Taps: int32(imported.Taps),
+		Installed: int32(imported.Installed)}
+	for _, p := range imported.Pending {
+		done.Pending = append(done.Pending, pending(p))
+	}
+	return stream.Send(done)
+}
+
 func (s *service) Taps(ctx context.Context, request *skillsv1.TapsRequest) (*skillsv1.TapsResponse, error) {
 	scope, err := s.scope(ctx, request.GetScope())
 	if err != nil {

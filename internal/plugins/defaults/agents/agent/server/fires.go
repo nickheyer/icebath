@@ -21,6 +21,7 @@ var Fires = []hooks.Site{
 	{Point: hooks.PreAuxiliaryCall, By: "the agent", When: "before each request that keeps a session's prompt cache warm is sent"},
 	{Point: hooks.PostAuxiliaryCall, By: "the agent", When: "after each request that keeps a session's prompt cache warm succeeds or fails"},
 	{Point: hooks.SessionStart, By: "the agent", When: "when the session prompt is first built"},
+	{Point: hooks.SessionOpen, By: "the agent", When: "when a window opens a local session it was not attached to"},
 	{Point: hooks.SessionFinalize, By: "the agent", When: "when a session permanently closes"},
 	{Point: hooks.SessionReset, By: "the agent", When: "when a window or chat app switches to a new session"},
 	{Point: hooks.PostCompaction, By: "the agent", When: "after a session summary is saved"},

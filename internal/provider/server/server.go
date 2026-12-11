@@ -399,11 +399,13 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	}
 	// Read model metadata from a consistent config snapshot.
 	cfg = cfg.Reading()
+	listed := len(catalog.IDs) > 0
+	catalog = catalog.Searched(request.GetQuery())
 	response := &providerv1.ModelsResponse{Models: catalog.IDs, Fallback: catalog.StandIn || !kept}
 	switch {
 	case catalog.Unlisted != nil:
 		response.Unlisted = catalog.Unlisted.Reason(instance.Label())
-	case len(catalog.IDs) == 0 && kept:
+	case !listed && kept:
 		response.Unlisted = instance.Label() + " has no readable model list."
 	}
 	for _, row := range catalog.Rows {
@@ -426,11 +428,18 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 func (s *service) detail(cfg *config.Config, route provider.Route, row models.CatalogRow) *providerv1.Model {
 	facts := row.Facts
 	detail := &providerv1.Model{Id: facts.ID, Note: row.Note, Context: int64(facts.Window), MaxOutput: int64(facts.MaxOutput),
-		Abilities: models.Abilities(facts)}
+		Abilities: models.Abilities(facts), Title: facts.Title, Canonical: facts.Canonical, Description: facts.About, Trains: facts.Trains,
+		Deprecated: facts.Deprecated}
 	if reasoning := facts.Reasoning; reasoning.Known {
 		detail.Reasoning = new(reasoning.Takes)
 		detail.Efforts = facts.EffortsFor(provider.ReasoningFieldsOf(route.Mode).Effort)
 		detail.MandatoryReasoning = !facts.TurnsOff(provider.ReasoningFieldsOf(route.Mode))
+	}
+	// Speeds come from the listing's modes alone (relayed routes carry none), so a picker never offers a tier the provider only might take.
+	for _, tier := range facts.Tiers() {
+		if !facts.TierRefused(route.Mode, tier) {
+			detail.Speeds = append(detail.Speeds, provider.TierWord(tier))
+		}
 	}
 	model := route
 	model.Model = facts.ID
@@ -718,8 +727,8 @@ func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimary
 	if instance.Disabled {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, off(instance).Error())
 	}
-	model := strings.TrimSpace(request.GetModel())
-	if err := s.checkModel(ctx, cfg, instance, model); err != nil {
+	model, err := s.listedModel(ctx, cfg, instance, strings.TrimSpace(request.GetModel()))
+	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	// Evaluate guards against the same route used during confirmation.

@@ -66,6 +66,9 @@ type Leftover struct {
 	Again bool
 	// Remove stops or removes the item (nil if deleting Paths is sufficient).
 	Remove func(ctx context.Context) error
+	// Ends marks an item whose removal stops this process, such as the service that runs this server, so it is removed after
+	// everything else, once the summary was sent.
+	Ends bool
 }
 
 // Registrant reports installation artifacts for one feature.
@@ -146,6 +149,29 @@ type Asker struct {
 	Window string
 	Pid    int
 	Start  int64
+	// Profile confines a caller with a profile-scoped ticket to that profile's data; empty reaches the whole installation.
+	Profile string
+}
+
+// refuses returns why a confined asker cannot run scope: removing the program or every profile's data reaches all profiles, and a
+// named profile must be the asker's own.
+func (a Asker) refuses(scope Scope) error {
+	if a.Profile == "" {
+		return nil
+	}
+	switch {
+	case scope.program():
+		return Refused("This connection's ticket is for profile " + a.Profile + ", so it cannot remove the icebath program, which every " +
+			"profile uses.")
+	case scope.All:
+		return Refused("This connection's ticket is for profile " + a.Profile + ", so it cannot remove the data of every profile.")
+	}
+	for _, name := range scope.Profiles {
+		if name != a.Profile {
+			return Refused("This connection's ticket is for profile " + a.Profile + ", not " + name + ".")
+		}
+	}
+	return nil
 }
 
 type askerKey struct{}
@@ -191,6 +217,8 @@ type Uninstall struct {
 	reviews map[string]review
 	// end terminates this process (set via Ending).
 	end func()
+	// hold runs work under the cross-process profile hold for names (handed over by the kernel), or nil.
+	hold func(names []string, window string, work func() error) (int, error)
 	// held keeps post-exit cleanup pipe write ends open until process exit.
 	held []*os.File
 }
@@ -208,6 +236,26 @@ func (u *Uninstall) Register(registrant Registrant) {
 		nested.host = u
 	}
 	u.Registry.Register(registrant)
+}
+
+// Holding hands over the profile hold that data wipes run under: it refuses through every profile holder (a running backup, live
+// work), stops the profiles' work in every process, runs work, and lets the processes go on.
+func (u *Uninstall) Holding(hold func(names []string, window string, work func() error) (int, error)) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.hold = hold
+}
+
+// holding runs work under the profile hold for names, or directly when no hold was handed over.
+func (u *Uninstall) holding(names []string, window string, work func() error) error {
+	u.mu.Lock()
+	hold := u.hold
+	u.mu.Unlock()
+	if hold == nil || len(names) == 0 {
+		return work()
+	}
+	_, err := hold(names, window, work)
+	return err
 }
 
 // Ending sets the shutdown callback invoked after sending an uninstall summary to a remote window when the program or all data was removed.

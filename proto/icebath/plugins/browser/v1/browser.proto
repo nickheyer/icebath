@@ -16,6 +16,10 @@ service BrowserService {
   rpc Services(ServicesRequest) returns (ServicesResponse);
   // Lists browsers installed on the server host and profiles available in the default browser.
   rpc Installed(InstalledRequest) returns (InstalledResponse);
+  // Offers this client as the private one-time code prompt for an agent session while the stream stays open, streaming each code request the session's browser vault makes and each request's end.
+  rpc Codes(CodesRequest) returns (stream CodeAsk);
+  // Delivers the one-time code for a pending request; the code goes straight to the waiting browser vault and is never stored or shown.
+  rpc Code(CodeRequest) returns (CodeReply);
 }
 
 // Empty request because installed browsers describe the server host rather than a specific profile.
@@ -130,6 +134,42 @@ message DisconnectResponse {
   string note = 1;
   // True if still attached because an environment variable overrides the setting.
   bool held = 2;
+}
+
+message CodesRequest {
+  // Agent session whose one-time code requests this client collects.
+  string session = 1;
+  // Profile the session belongs to; defaults to the active profile when empty.
+  string profile = 2;
+}
+
+// A request for a one-time code a site sent the user by text message, email or app.
+message CodeAsk {
+  // Request ID passed to Code.
+  string id = 1;
+  string session = 2;
+  // Host of the page that asks for the code.
+  string site = 3;
+  // Where the page says it sent the code; empty when it does not say.
+  string hint = 4;
+  // Unix time in seconds when the request stops waiting.
+  double deadline = 5;
+  // True when the request ended (answered, timed out or cancelled), so the client withdraws its prompt.
+  bool ended = 6;
+  // Profile the session belongs to.
+  string profile = 7;
+}
+
+message CodeRequest {
+  string id = 1;
+  string code = 2;
+  // Profile of the session whose request the code answers; defaults to the active profile when empty.
+  string profile = 3;
+}
+
+message CodeReply {
+  // False when the request already ended or the code was empty, in which case nothing was entered.
+  bool accepted = 1;
 }
 
 message CloseProfileRequest {

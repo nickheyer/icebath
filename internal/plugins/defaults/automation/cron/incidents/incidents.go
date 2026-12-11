@@ -217,11 +217,55 @@ func (b *Book) Told(id string, now time.Time) bool {
 	return true
 }
 
-// Recovered resolves all open incidents for job and returns the resolved slice.
+// Undelivered is the kind of an incident about a job's result that did not reach its delivery target while the run itself succeeded.
+// It is keyed by the delivery lane rather than the refusal text, which varies per send, and only a delivery that arrives resolves it.
+const Undelivered = "undelivered"
+
+// Refused records that a run's result did not reach lane, creating or reopening the lane's incident, and reports whether it is newly
+// opened.
+func (b *Book) Refused(job, lane, text string, now time.Time, mask func(string) string) (*Incident, bool) {
+	signature := Signature(job, "output delivery to "+lane+" failed")
+	id := ID(job, signature)
+	stored := text
+	if mask != nil {
+		stored = mask(text)
+	}
+	stored = head(stored, MaxError)
+	if i := b.Get(id); i != nil {
+		fresh := i.State == Resolved
+		if fresh {
+			i.State, i.Alerted, i.Closed, i.Since = Detected, time.Time{}, time.Time{}, 0
+		}
+		i.Last, i.Error = now, stored
+		i.Failures++
+		i.Since++
+		return i, fresh
+	}
+	i := &Incident{ID: id, Job: job, Signature: signature, State: Detected, Kind: Undelivered, First: now, Last: now, Error: stored, Failures: 1,
+		Since: 1}
+	b.Incidents = append(b.Incidents, i)
+	b.prune()
+	return i, true
+}
+
+// Delivered resolves the job's open Undelivered incidents, after a result reached its targets, and returns them.
+func (b *Book) Delivered(job string, now time.Time) []*Incident {
+	var out []*Incident
+	for _, i := range b.Incidents {
+		if i.Job == job && i.Kind == Undelivered && i.Open() {
+			i.State, i.Closed = Resolved, now
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// Recovered resolves the job's open run failure incidents and returns the resolved slice. Undelivered incidents stay open, because a run
+// that succeeds says nothing about whether its result is delivered.
 func (b *Book) Recovered(job string, now time.Time) []*Incident {
 	var out []*Incident
 	for _, i := range b.Incidents {
-		if i.Job == job && i.Open() {
+		if i.Job == job && i.Kind != Undelivered && i.Open() {
 			i.State, i.Closed = Resolved, now
 			out = append(out, i)
 		}

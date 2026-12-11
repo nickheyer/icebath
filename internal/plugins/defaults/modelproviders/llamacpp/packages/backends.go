@@ -1,12 +1,20 @@
 package packages
 
 import (
+	"cmp"
+	"context"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -37,7 +45,12 @@ type Backend struct {
 	Builds map[string]Build
 	// Required system library name checked via Library, or empty.
 	Needs string
+	// Oldest host glibc version (major, minor) able to run the build for each Linux target.
+	MinimumGlibc map[string][2]int
 }
+
+// ubuntuGlibc is the glibc floor of llama.cpp's Ubuntu 24.04 GPU builds.
+var ubuntuGlibc = map[string][2]int{"linux-x64": {2, 38}}
 
 // Backends lists all supported llama.cpp backends in package registration order.
 var Backends = []Backend{
@@ -46,7 +59,7 @@ var Backends = []Backend{
 		"linux-arm64-bionic": {Prefix: "android-arm64"}, "linux-x64": {Prefix: "ubuntu-x64"}, "win32-arm64": {Prefix: "win-cpu-arm64"},
 		"win32-x64": {Prefix: "win-cpu-x64"}}},
 	{Name: "cuda", Package: "llamacpp-cuda", Title: "CUDA 13", About: "Run local models on NVIDIA GPUs with a CUDA 13 driver", GPU: true,
-		Needs: "cuda", Builds: map[string]Build{
+		Needs: "cuda", MinimumGlibc: ubuntuGlibc, Builds: map[string]Build{
 			"linux-arm64": {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
 			"linux-x64":   {Prefix: "ubuntu-cuda-", Toolkit: "13.4", Suffix: "-x64", Runtime: true},
 			"win32-arm64": {Prefix: "win-cuda-", Toolkit: "13.4", Suffix: "-arm64", Runtime: true},
@@ -60,7 +73,7 @@ var Backends = []Backend{
 			"linux-arm64": {Prefix: "ubuntu-vulkan-arm64"}, "linux-x64": {Prefix: "ubuntu-vulkan-x64"},
 			"win32-arm64": {Prefix: "win-vulkan-arm64"}, "win32-x64": {Prefix: "win-vulkan-x64"}}},
 	{Name: "hip", Package: "llamacpp-hip", Title: "ROCm", About: "Run local models on AMD GPUs via ROCm", GPU: true, Needs: "rocm",
-		Builds: map[string]Build{
+		MinimumGlibc: ubuntuGlibc, Builds: map[string]Build{
 			"linux-x64": {Prefix: "ubuntu-rocm-", Toolkit: "10.0", Suffix: "-x64"},
 			"win32-x64": {Prefix: "win-rocm-", Toolkit: "10.0", Suffix: "-x64"}}},
 	{Name: "metal", Package: "llamacpp-metal", Title: "Metal", About: "Run local models on Apple GPUs via Metal", GPU: true, Builds: map[string]Build{
@@ -106,6 +119,8 @@ type Machine struct {
 	GPUs []proc.GPU
 	// Detected system libraries keyed by Backend.Needs name.
 	Libraries map[string]bool
+	// Compute capabilities (major, minor) of the NVIDIA GPUs, empty when none is known.
+	Compute [][2]int
 }
 
 // ThisMachine probes the current host target, GPUs, and system libraries.
@@ -113,6 +128,9 @@ func ThisMachine() Machine {
 	m := Machine{Target: packages.CurrentTarget(), GPUs: proc.ReadGPUs(), Libraries: map[string]bool{}}
 	for _, name := range []string{"cuda", "vulkan", "rocm", "levelzero", "opencl"} {
 		m.Libraries[name] = Library(name)
+	}
+	if slices.ContainsFunc(m.GPUs, func(gpu proc.GPU) bool { return gpu.Vendor == proc.NVIDIA }) {
+		m.Compute = computeCapabilities()
 	}
 	return m
 }
@@ -217,11 +235,169 @@ func (m Machine) step(b Backend, why string) Step {
 			}
 			if major := gpu.CUDAMajor(); major < want {
 				s.Out, s.Why = true, fmt.Sprintf("Installed NVIDIA driver supports CUDA %s, but this build requires CUDA %d. Update the driver to use it.", gpu.CUDA, want)
+			} else if b.Name == "cuda" {
+				if reason := driverReason(pinnedVersion(b, m.Target), gpu.CUDA, m.Compute); reason != "" {
+					s.Out, s.Why = true, reason
+				}
 			}
 			break
 		}
 	}
 	return s
+}
+
+// Compute capabilities llama.cpp's CUDA 13 builds carry device code for: ggml-cuda's default architecture list, with 10.3 from build
+// firstNative103 on.
+var nativeCompute = [][2]int{{8, 6}, {8, 9}, {12, 0}, {12, 1}}
+
+const (
+	firstNative103 = 12367
+	// firstCUDA135 is the first build whose CUDA 13 archives were made with toolkit 13.5.
+	firstCUDA135 = 12170
+)
+
+// oldestCompute is the oldest GPU architecture (Turing) a CUDA 13 toolkit compiles for.
+var oldestCompute = [2]int{7, 5}
+
+// pinnedVersion returns the build number b is pinned to for target in the lockfile, or 0 when no pin is known.
+func pinnedVersion(b Backend, target string) int {
+	pin := packages.Pins(lock)[b.Package]
+	if _, ok := b.Builds[target]; !ok || pin.Version == "" {
+		return 0
+	}
+	number, _, _ := strings.Cut(pin.Version, "+")
+	n, _ := strconv.Atoi(number)
+	return n
+}
+
+// cudaToolkit returns the CUDA toolkit (major, minor) llama.cpp built CUDA 13 build number with.
+func cudaToolkit(build int) [2]int {
+	if build >= firstCUDA135 {
+		return [2]int{13, 5}
+	}
+	return [2]int{13, 4}
+}
+
+// driverReason explains why llama.cpp build number's CUDA 13 archive cannot run on an NVIDIA driver supporting CUDA version driver with
+// GPUs of the given compute capabilities, or returns "" when it runs or the driver does not say. The build needs a driver of its toolkit's
+// major version. A GPU the build carries device code for then runs on any such driver. Any other GPU compiles the build's PTX at load, which
+// a driver older than the toolkit refuses, and a GPU older than the toolkit's oldest architecture has no code at all.
+func driverReason(build int, driver string, compute [][2]int) string {
+	toolkit := cudaToolkit(build)
+	have, ok := dotted(driver)
+	if !ok || !older(have, toolkit) {
+		return ""
+	}
+	shown := "This llama.cpp CUDA build"
+	if build > 0 {
+		shown = fmt.Sprintf("llama.cpp b%d's CUDA build", build)
+	}
+	if have[0] < toolkit[0] {
+		return fmt.Sprintf("%s needs an NVIDIA driver that supports CUDA %d, and this driver supports CUDA %s. Update the driver to use it.",
+			shown, toolkit[0], driver)
+	}
+	native := slices.Clone(nativeCompute)
+	if build >= firstNative103 {
+		native = append(native, [2]int{10, 3})
+	}
+	var unsupported, compiled [][2]int
+	for _, card := range compute {
+		switch {
+		case older(card, oldestCompute):
+			unsupported = append(unsupported, card)
+		case !slices.Contains(native, card):
+			compiled = append(compiled, card)
+		}
+	}
+	if len(unsupported) > 0 {
+		return fmt.Sprintf("%s has no code for a GPU of compute capability %s. Use the Vulkan build instead.", shown, capabilities(unsupported))
+	}
+	if len(compiled) > 0 {
+		return fmt.Sprintf("%s needs an NVIDIA driver that supports CUDA %d.%d for a GPU of compute capability %s, and this driver supports "+
+			"CUDA %s. Update the driver to use it.", shown, toolkit[0], toolkit[1], capabilities(compiled), driver)
+	}
+	return ""
+}
+
+// dotted parses a "major.minor" version string.
+func dotted(text string) ([2]int, bool) {
+	major, minor, _ := strings.Cut(strings.TrimSpace(text), ".")
+	a, err := strconv.Atoi(major)
+	if err != nil {
+		return [2]int{}, false
+	}
+	b, _ := strconv.Atoi(minor)
+	return [2]int{a, b}, true
+}
+
+// older reports whether version a sorts before version b.
+func older(a, b [2]int) bool {
+	return a[0] < b[0] || a[0] == b[0] && a[1] < b[1]
+}
+
+// capabilities formats sorted, deduplicated compute capabilities as "6.1, 7.0".
+func capabilities(cards [][2]int) string {
+	sorted := slices.Clone(cards)
+	slices.SortFunc(sorted, func(a, b [2]int) int {
+		if older(a, b) {
+			return -1
+		}
+		if older(b, a) {
+			return 1
+		}
+		return 0
+	})
+	sorted = slices.Compact(sorted)
+	shown := make([]string, len(sorted))
+	for i, card := range sorted {
+		shown[i] = fmt.Sprintf("%d.%d", card[0], card[1])
+	}
+	return strings.Join(shown, ", ")
+}
+
+// computeCapabilities asks nvidia-smi for the compute capability of every NVIDIA GPU, returning nil when it cannot answer.
+func computeCapabilities() [][2]int {
+	smi := nvidiaSMI()
+	if smi == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, smi, "--query-gpu=compute_cap", "--format=csv,noheader")
+	proc.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var found [][2]int
+	for line := range strings.Lines(string(out)) {
+		if card, ok := dotted(line); ok {
+			found = append(found, card)
+		}
+	}
+	return found
+}
+
+// nvidiaSMI locates the nvidia-smi executable on PATH or in the driver's standard install locations.
+func nvidiaSMI() string {
+	if found, err := exec.LookPath("nvidia-smi"); err == nil {
+		return found
+	}
+	var places []string
+	switch runtime.GOOS {
+	case "windows":
+		root := cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`)
+		programs := cmp.Or(os.Getenv("ProgramFiles"), `C:\Program Files`)
+		places = []string{filepath.Join(root, "System32", "nvidia-smi.exe"), filepath.Join(programs, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")}
+	case "linux":
+		places = []string{"/usr/lib/wsl/lib/nvidia-smi", "/usr/bin/nvidia-smi"}
+	}
+	for _, place := range places {
+		if fsx.IsFile(place) {
+			return place
+		}
+	}
+	return ""
 }
 
 // missing returns installation guidance for a missing system library.

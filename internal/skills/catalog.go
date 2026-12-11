@@ -76,8 +76,16 @@ type scanning struct {
 	entries []Entry
 }
 
-// Forget invalidates all cached catalogs and disk caches so subsequent reads scan disk.
+// Forget invalidates all cached catalogs and disk caches so subsequent reads scan disk. Every skill write calls it, so it also tells
+// clients that the skills moved.
 func (r *Registry) Forget() {
+	r.Refresh()
+	r.changed("")
+}
+
+// Refresh invalidates all cached catalogs and disk caches so subsequent reads scan disk, for a caller that changed nothing itself, such
+// as a session prompt refresh, so clients are not told the skills moved.
+func (r *Registry) Refresh() {
 	r.forgetCatalogs()
 	kept.forget()
 }
@@ -143,11 +151,15 @@ func fileVersions(dir string) (string, bool) {
 	settled := true
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			b.WriteString(p + "\x00!\x01")
+			b.WriteString(p)
+			b.WriteString("\x00!\x01")
 			return nil
 		}
 		version, still := fsx.Settled(p)
-		b.WriteString(p + "\x00" + version + "\x01")
+		b.WriteString(p)
+		b.WriteString("\x00")
+		b.WriteString(version)
+		b.WriteString("\x01")
 		settled = settled && still
 		return nil
 	})
@@ -403,14 +415,31 @@ func (s *Scope) catalog(withDisabled, withHidden bool) []Entry {
 	st.mu.Lock()
 	mine.entries = entries
 	// Skip caching if Forget was called while the scan was running.
-	if st.generation == generation {
+	current := st.generation == generation
+	if current {
 		if st.catalogs == nil {
 			st.catalogs = map[string]catalogCache{}
 		}
 		st.catalogs[key] = catalogCache{signature: sig, at: now, entries: entries}
 	}
 	st.mu.Unlock()
+	// A rescan that finds other skills than the cached catalog noticed a change made outside icebath, such as a skill dropped in by hand.
+	if current && ok && cached.signature != sig && !sameEntries(cached.entries, entries) {
+		profile := ""
+		if s.Config != nil {
+			profile = s.Config.Profile()
+		}
+		s.registry.changed(profile)
+	}
 	return slices.Clone(entries)
+}
+
+// sameEntries reports whether two catalogs list the same skills under the same load names, files, descriptions and standing.
+func sameEntries(a, b []Entry) bool {
+	return slices.EqualFunc(a, b, func(x, y Entry) bool {
+		return x.Load == y.Load && x.Name == y.Name && x.Path == y.Path && x.Description == y.Description && x.Visible == y.Visible &&
+			x.Status == y.Status
+	})
 }
 
 // scanned scans roots and filters resolved entries by visibility and disabled state.

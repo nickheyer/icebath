@@ -115,6 +115,8 @@ type Agent struct {
 	hooks *hooks.Hooks
 	// Connected chat gateways providing message attribution (nil until Hears sets it).
 	chats *gateway.Registry
+	// Live checks of fallback models running now, shared by callers asking for the same chain (fallbackcheck.go).
+	fallbackFlights fallbackFlights
 	// Records session trajectories at turn end when enabled.
 	trajectories *trajectories.Trajectories
 	// Token counters per model (nil until Counts sets it).
@@ -155,14 +157,26 @@ type Agent struct {
 	heals heals
 	// Extension session forks active in this process by ID (forks.go).
 	forks forkTable
+	// Set once icebath begins to stop, which ends the background wait of every turn an integration started (forks.go, drive.go Halting).
+	stopping atomic.Bool
 	// Active one-shot calls by profile (oneshot.go).
 	oneshots oneShots
+	// Pending ends of sessions their last client left, and timers ending sessions whose window vanished (closes.go).
+	closes viewerCloses
 	// Memory host notified at turn end (nil until Remembers sets it).
 	memory *memory.Registry
 	// Prompt cache state for active sessions (cache.go, nil if not created by Register).
 	cache *promptcache.Host
 	// Notified when a reply stops extending the previous prompt cache prefix (cache.go).
 	diverging atomic.Pointer[func(Diverged)]
+	// Recent events of live runs, replayed to clients that reconnect with a sequence cursor (replay.go).
+	sequencer sequencer
+	// Attachments staged for the next message of each session (attached.go).
+	staging staging
+	// Example messages each session started with (prefills.go).
+	examples heldPrefills
+	// Change signals and reload baselines served to clients (contract.go).
+	contract contract
 }
 
 // Remembers sets the memory host notified at the end of each turn.
@@ -177,6 +191,28 @@ type run struct {
 	mu memlock.Lock
 	// Maps watcher channels to backlogs (non-window watchers are nil and dropped if slow).
 	watchers map[chan *agentv1.WatchResponse]*backlog
+	// Host that numbers and retains this run's events (nil for read-only runs, which are private to one request), and the run's
+	// numbering, guarded by the host's lock (nil until the first event, replay.go).
+	sequencer *sequencer
+	sequence  *replayRing
+	// Terminal size the holding client reported, guarded by r.mu (0 until reported, resize.go).
+	columns, rows int
+	// Approval prompts whose settlement is already being observed, and the last control revision sent, guarded by r.mu.
+	observed  map[string]bool
+	controlAt string
+	// Serializes reading the control snapshot with publishing it, so an older snapshot never follows a newer one. Acquire before mu.
+	controlling sync.Mutex
+	// Idempotency keys of the last messages clients sent, oldest first, guarded by r.mu (server.go).
+	sentKeys []string
+	// What watchers are shown of the run's events: the task list and held-back reply text, guarded by r.mu (shown.go).
+	showing showing
+	// Serializes changes of the session's edit approval policy with the revision they are checked against, and remembers what the
+	// last keyed changes answered so a repeated request gets the same answer (editpolicy.go). Acquire before mu.
+	editing policyEdits
+	// Folder the session was in when the agent last looked, and whether the user moved it since, which stops the session following its
+	// shell into another worktree (workdir.go). Guarded by r.mu.
+	dirSeen   string
+	dirPinned bool
 	// Client holding the session, active surface, and last title sent, guarded by r.mu.
 	holder, surface, title string
 	// Active provider account seat, reused while account selection permits.
@@ -234,6 +270,15 @@ type run struct {
 	// Active clarify tool questions and settlement channel.
 	questions *agentv1.Questions
 	settled   chan string
+	// Closed when the active question set ends, which wakes a prompt waiting to be shown after it (clarify.go); nil until one waits.
+	freed chan struct{}
+	// Why the active question set ended undelivered, told to the model with its answers (stalled.go).
+	undelivered string
+	// Deliveries of on_session_open for clients that opened the session (sessionopen.go).
+	openings sessionOpenings
+	// Failed-delegation wakes run in a row while nobody watched the session, reset when someone watches or the user sends
+	// something (notes.go). Guarded by r.mu.
+	unwatchedWakes int
 	// Continuation callback for bare chat commands prompting for arguments (nil for clarify tool questions, picks.go).
 	picked func(ctx context.Context, answer string) (string, error)
 	// Active profile, provider, model, and reasoning effort.
@@ -271,6 +316,8 @@ type run struct {
 	life runLife
 	// Set when a command transfers session ownership to another process.
 	released atomic.Bool
+	// Session that replaced this one when it was ended for a new session (renew.go), guarded by r.mu.
+	renewed string
 	// True when released solely for idleness. Later inputs past unkeptSeq transfer to the next run, guarded by r.mu.
 	unkept    bool
 	unkeptSeq int
@@ -282,6 +329,8 @@ type run struct {
 	finite atomic.Bool
 	// True when the sender was launched by an icebath tool rather than a user.
 	launched atomic.Bool
+	// True while a single-query turn its client sent unattended runs, which approves its prompts (finite.go).
+	unattended atomic.Bool
 	// Client shell frozen from the first message (nil if omitted).
 	client *tools.Client
 	// Session-level setting overrides and loaded skills (nil if unset).
@@ -301,6 +350,8 @@ type run struct {
 	spent spent
 	// Active /background task count for this session (background.go).
 	background int
+	// Side questions of this session still being answered (sides.go).
+	asking int
 	// Model call count at the start of the active turn.
 	turnCalls int
 	// Output tokens generated at the start of the active turn.
@@ -361,12 +412,32 @@ type run struct {
 	turnID   string
 	turnRow  int64
 	turnExit string
+	// Chat message the active turn answers and whether nobody's message started it, as told at its start, so a chat that begins
+	// to follow the session in the middle of the turn learns them too (chats.go Follow).
+	turnAnswers string
+	turnUnasked bool
 	// Context-overflow state blocking new turns until session rollover and tracking goal retries, guarded by r.mu (outgrown.go).
 	outgrown outgrowth
 	// Count of user-initiated turns for prompt cache keep-alive budgeting.
 	userTurns int64
 	// Closed when idle and recreated on markBusy, guarded by r.mu.
 	idle chan struct{}
+	// Background summary of a session left idle, guarded by r.mu (idle.go).
+	idler idling
+	// Tool calls and session store fault of the turn that ended last, reported to the runner, guarded by r.mu (tally.go).
+	tallied turnTally
+	// Provider reason the reply that ended last failed with and when the provider said its limit lifts, zero after a reply that did not
+	// fail on a provider error, which a chat's failure notice carries, guarded by r.mu (chatinputs.go). A turn's start leaves it as it
+	// is, so a chat follower that reads a failure notice after the next turn began still finds the reason of the reply that failed.
+	failedWhy   provider.Reason
+	failedUntil time.Time
+	// Files finished tool calls made for the person, by call ID, until a chat follower takes them, guarded by r.mu (madefiles.go).
+	produced map[string]madeFiles
+	// True while the job running now, or the one a starting worker takes first, is a quiet wakeup whose linked chats see only its
+	// final reply, guarded by r.mu (chats.go).
+	quiet bool
+	// Extension cards that arrived while a reply ran, written when it ends, guarded by r.mu (extended.go).
+	cards []*sessionsv1.Message
 	// Recovery rung state for the active turn (settle.go).
 	recovery recoveryState
 	// Stream text buffer held back while checking for compaction handoff echo (stream.go).
@@ -387,6 +458,9 @@ type run struct {
 	forkTag string
 	// Active extension forks spawned from this session by ID (forks.go).
 	forks map[string]*fork
+	// Ends the background wait of a turn an integration started once a person's input reaches the session (forks.go awaitForks),
+	// nil while no turn waits.
+	unwait context.CancelFunc
 	// Latest prompt cache event and cache-break reason, guarded by r.mu (cache.go).
 	clock    *promptcache.Event
 	diverged string
@@ -571,7 +645,7 @@ func (a *Agent) Message(ctx context.Context, id, text string, voice, interrupted
 // message handles input from a surface client with optional local command suggestions.
 func (a *Agent) message(ctx context.Context, id, text string, voice, interrupted bool, known []string, surface string) error {
 	return a.wrote(ctx, id, writing{text: text, voice: voice, interrupted: interrupted, known: known, surface: surface,
-		byline: byline{author: authorOf(ctx)}})
+		byline: byline{author: tools.AuthorOf(ctx)}})
 }
 
 // writing describes an incoming user message and its delivery options.
@@ -595,6 +669,9 @@ type writing struct {
 	platform string
 	// Forces queuing behind an active reply regardless of mode.
 	waits bool
+	// Sent by an integration rather than typed by a person, so its turn lets the session's running background work finish instead of
+	// cancelling it (forks.go awaitForks).
+	injected bool
 	// Optional completion ticket notified when the turn finishes.
 	turn *ticket
 	// Source surface such as tui, chat app, or acp (empty for internal callers).
@@ -603,6 +680,12 @@ type writing struct {
 	chipped string
 	// Chat user who started the turn (zero for windows or other sources).
 	asker approvals.Asker
+	// What the chat sender may do to the session as a whole (zero for every other source).
+	stand standing
+	// Idempotency key of a client send (empty for input that is never retried).
+	request string
+	// Where a slash command's answer goes instead of the session's notices (nil posts it as a notice, dispatched.go).
+	outcome *commandOutcome
 	// Author attribution and original chat text metadata (zero if unset).
 	byline
 }
@@ -676,6 +759,10 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		}
 		switch verdict.Action {
 		case hooks.Block, hooks.Handled:
+			if message.outcome != nil {
+				message.outcome.blocked(command.Name, argument, verdict.Said(command.Name))
+				return nil
+			}
 			if note := verdict.Said(command.Name); note != "" {
 				a.tell(r, echo(line)+"\n\n"+note)
 			}
@@ -684,6 +771,10 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 			if command, argument, ok = a.slash.Command(settings, strings.TrimSpace("/"+verdict.Command+" "+verdict.Args)); !ok {
 				// Omit project commands from suggestions if the session directory cannot be read.
 				folder, _ := a.sessionDir(ctx, r)
+				if message.outcome != nil {
+					message.outcome.unknown(a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
+					return nil
+				}
 				a.tell(r, echo(line)+"\n\n"+a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
 				return nil
 			}
@@ -698,15 +789,30 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		}
 		// Bind session approvals in case a skill command installs missing dependencies.
 		consent := &tools.Env{Cwd: session.GetDirectory(), Config: settings, Platform: platformOf(session)}
-		a.approvals.Bind(consent, approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(),
-			Launched: r.launched.Load()})
+		// A client's command runs its prompts under the single-query flags it was sent with (finite.go).
+		finite, launched, approved := r.consenting(message.flags, settings)
+		a.approvals.Bind(consent, approvals.Context{Session: id, Config: approved, Source: surfaceOf(session), Finite: finite,
+			Launched: launched})
 		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
+		// A command run from inside another one, such as the target of a quick command, keeps the standing of the chat sender who
+		// started the outer one.
+		stand := message.stand
+		if outer, _ := ctx.Value(sentByKey{}).(sentBy); !stand.chat && outer.stand.chat {
+			stand = outer.stand
+		}
 		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, author: message.author, platform: message.platform,
-			window: !message.picks && message.surface != ""})
-		note, err := command.Run(ctx, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(), Platform: platformOf(session),
-			Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks})
+			window: !message.picks && message.surface != "", stand: stand})
+		// A chat sender rides with the command, so a loop or heartbeat it sets records who set it and stops when they lose access.
+		ctx = tools.WithAuthor(ctx, message.author)
+		note, err := a.commanded(ctx, r, command, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(),
+			Platform: platformOf(session), Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks})
 		if err != nil {
 			note = refused(ctx, err)
+		}
+		// A caller that asked for the answer takes it, and nothing is posted to the session.
+		if message.outcome != nil {
+			message.outcome.ran(command.Name, argument, note, err != nil)
+			note = ""
 		}
 		if note != "" {
 			a.tell(r, echo(line)+"\n\n"+note)
@@ -717,10 +823,14 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		}
 		return nil
 	}
-	if named.MatchString(word) {
+	if named.MatchString(word) && !a.editorText(ctx, r, settings, word, message) {
 		// Omit project commands from suggestions if the session directory cannot be read.
 		folder, _ := a.sessionDir(ctx, r)
 		unknown := a.unknownCommand(settings, folder, word, message.known)
+		if message.outcome != nil {
+			message.outcome.unknown(unknown)
+			return nil
+		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		// Preserve spoken-reply interruption flag across mistyped commands.
@@ -736,6 +846,14 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		// An error is returned if the configured provider is unready, signed out, or rate-limited.
 		if refusal := a.unready(ctx, r, settings); refusal != nil {
 			return refusal
+		}
+	}
+	// A chat message the session already holds under its platform ID was taken by its first delivery, such as one delivered again after
+	// a restart lost the acknowledgement: it runs nothing again, even when this copy reads differently because its voice note was
+	// transcribed again or its chat context was read again. Only another client's request ID compares its content (a mismatch refuses).
+	if message.picks && message.request != "" {
+		if principal := a.principalFor(message); principal != "" && a.retaken(ctx, r, principal, message.request) {
+			return errRetried
 		}
 	}
 	// Check for interrupted turns blocking the session before acquiring r.mu.
@@ -755,24 +873,29 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	// Route input according to session busy-input settings.
 	mode := agentconfig.BusyQueue
 	if r.busy {
-		busied := a.config.In(r.profile).With(r.overrides.Layer())
-		mode = busied.GetString(agentconfig.BusyInputMode)
-		// Chat messages use BusyChatMode unless /busy overrode BusyInputMode for the session.
-		own := false
-		if r.overrides != nil {
-			_, own = r.overrides.Values[agentconfig.BusyInputMode]
-		}
-		if message.picks && !own {
-			mode = busied.GetString(agentconfig.BusyChatMode)
-		}
+		mode = a.busyMode(r, message.picks)
 		// Queue messages marked waits or arriving within the interrupt grace period.
 		if message.waits || mode == agentconfig.BusyInterrupt && message.grace > 0 && time.Since(r.began) <= message.grace {
 			mode = agentconfig.BusyQueue
 		}
 	}
-	if mode == agentconfig.BusySteer && len(message.media) == 0 {
+	// Only a plain message joins a running reply: images, a hidden send and a live voice delegation each need a turn of their own.
+	plain := len(message.media) == 0 && !message.unshown && !message.live
+	// A joining message is admitted under its request without waiting, so a client's repeat the session already holds is found in the
+	// ledger first and joins nothing (the queue path learns it from its own admission below; a chat message was looked up above).
+	joining := message.byline
+	joining.request = message.request
+	if plain && message.request != "" && !message.picks && (mode == agentconfig.BusySteer || mode == agentconfig.BusyInterrupt) {
+		principal := a.principalOf(r)
 		r.mu.Unlock()
-		if a.steerAll(ctx, r, text, message.voice, message.platform, message.asker.ID, message.byline) {
+		if a.retaken(ctx, r, principal, message.request) {
+			return errRetried
+		}
+		r.mu.Lock()
+	}
+	if mode == agentconfig.BusySteer && plain {
+		r.mu.Unlock()
+		if a.steerAll(ctx, r, text, message.voice, message.platform, message.asker.ID, joining) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			a.notify(r, steeredNote(text))
@@ -782,9 +905,9 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		r.mu.Lock()
 	}
 	// BusyInterrupt redirects the active model step rather than dropping the reply unless no redirection is accepted.
-	if mode == agentconfig.BusyInterrupt && len(message.media) == 0 {
+	if mode == agentconfig.BusyInterrupt && plain {
 		r.mu.Unlock()
-		if a.redirect(ctx, r, text, message.voice, message.platform, message.asker.ID, message.byline) {
+		if a.redirect(ctx, r, text, message.voice, message.platform, message.asker.ID, joining) {
 			return nil
 		}
 		r.mu.Lock()
@@ -796,9 +919,11 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		return a.kick(r)
 	}
 	principal := a.principalOf(r)
+	// The barge-in mark and the voice mode belong to this message's turn and are committed with its admission (turnsurface.go).
+	r.takeCut(&message)
 	r.mu.Unlock()
 	// Admit outside r.mu so ledger refusals surface to the user, queuing anyway if the store is unreachable.
-	admission, err := a.admitNow(r, principal, "", text, nil, nil, message.byline)
+	admission, created, err := a.admitted(r, principal, message.request, text, nil, nil, message.byline)
 	var said string
 	switch {
 	case err != nil && refusedFor(err):
@@ -806,19 +931,31 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		r.ledger.forget(admission)
 	case err != nil:
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record session message")
+	case message.request != "" && !created:
+		// The ledger already holds this request from before a restart, so the first attempt was taken and this one queues nothing.
+		r.ledger.forget(admission)
+		r.mu.Lock()
+		r.giveCut(message)
+		r.mu.Unlock()
+		return errRetried
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if said != "" {
+		r.giveCut(message)
 		a.notify(r, echo(line)+"\n\n"+refusedMark+said)
 		return nil
 	}
-	q := r.said(text, message.voice)
+	q := queued{text: text, voice: message.voice, waiting: message.injected}
 	q.media, q.platform, q.ticket, q.chipped, q.asker = message.media, message.platform, message.turn, message.chipped, message.asker
 	// Apply turn author attribution and original chat display text.
 	q.byline = message.byline
+	q.hidden = q.hidden || message.unshown
+	q = q.bargedIn().voiced()
 	q.display = cmp.Or(message.written, q.display)
 	q.viewer = !message.picks && message.surface != "" && len(r.life.clients) > 0
+	// A window that only displays the session cannot answer a prompt (greeting.go).
+	q.viewer = q.viewer && a.answerable(r)
 	r.push(q.admitted(admission))
 	r.publishQueue()
 	if !r.busy {
@@ -835,16 +972,29 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 
 // Stop interrupts the active reply in this process, or returns an Elsewhere error if another live process owns it.
 func (a *Agent) Stop(id string) error {
+	_, err := a.StopTurn(id, "")
+	return err
+}
+
+// StopTurn stops the reply running in session id and returns the ID of the turn it stopped, empty when none was running. With turn
+// set it stops only that turn: a reply that already ended, or a later turn that started meanwhile, is refused, so a stop sent for one
+// reply never ends the next.
+func (a *Agent) StopTurn(id, turn string) (string, error) {
 	r := a.here(id)
 	if r == nil {
-		return a.elsewhere(id)
+		return "", a.elsewhere(id)
 	}
 	r.mu.Lock()
+	current := r.turnID
+	if turn != "" && turn != current {
+		r.mu.Unlock()
+		return "", connect.NewError(connect.CodeFailedPrecondition, "That reply already ended, so nothing was stopped.")
+	}
 	r.halts(hooks.StopAsked)
 	r.mu.Unlock()
 	// Propagate stop to active extension forks and subagents.
 	a.stopForks(r)
-	return nil
+	return current, nil
 }
 
 // here returns the active run for id in this process, or nil if absent.
@@ -885,11 +1035,12 @@ func (a *Agent) Watch(ctx context.Context, id, client string, deliver func(*agen
 	if err != nil {
 		return err
 	}
-	return a.watchSession(ctx, session, client, true, deliver)
+	return a.watchSession(ctx, session, client, true, replayCursor{}, deliver)
 }
 
 // watchSession streams active run events or stored state to a client, activating unowned terminal sessions when scoped.
-func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, scoped bool,
+// A cursor the run still covers continues the stream after it; any other cursor gets the full session again.
+func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, client string, scoped bool, from replayCursor,
 	deliver func(*agentv1.WatchResponse) error) error {
 	// Follow compaction chains to the tip session.
 	if session.GetEndReason() == sessions.EndCompression {
@@ -909,7 +1060,7 @@ func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, c
 		r, made = a.shown(session, client)
 	}
 	if r != nil {
-		err := a.watch(ctx, r, client, 0, 0, deliver)
+		err := a.watch(ctx, r, client, 0, 0, from, deliver)
 		switch {
 		case made && connect.CodeOf(err) == connect.CodeResourceExhausted:
 			// A newly created run is released immediately if client attachment hits the limit.
@@ -951,8 +1102,9 @@ func (a *Agent) shown(session *sessionsv1.Session, client string) (*run, bool) {
 // errUnwatched indicates the run was released before the watcher attached.
 var errUnwatched = errors.New("the session was released before the window could attach to it")
 
-// watch streams session state, messages past after, and live updates, buffering events in a backlog for slow clients.
-func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, noted int,
+// watch streams session state, messages past after, and live updates, buffering events in a backlog for slow clients. The stream
+// opens with a Cursor event. When the run still retains every event after from, the stream continues there and no snapshot is sent.
+func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, noted int, from replayCursor,
 	deliver func(*agentv1.WatchResponse) error) error {
 	// State includes whether the session uses the client's active profile and whether the client may write.
 	window := ""
@@ -967,7 +1119,7 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 			state.ProfileInUse = state.GetProfile() == window
 			r.mu.Lock()
 			state.Holder = r.holder
-			state.Mine = a.mayWrite(r, client, own)
+			state.Mine = a.mayWrite(r, client, own) || r.holder != "" && server.Attached(ctx, r.sessionID())
 			r.mu.Unlock()
 		}
 		return deliver(event)
@@ -982,36 +1134,59 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 	}
 	// Closed when the run releases, sending events through the watcher backlog.
 	events, behind := make(chan *agentv1.WatchResponse), newBacklog()
-	state := a.state(r)
 	var pending []*agentv1.WatchResponse
 	// Abort attachment if the run is released before watcher registration.
-	gone := false
-	err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
-		if gone = !a.holds(r); gone {
-			return
-		}
-		shown := messages[:0:0]
-		for _, message := range messages {
-			if message.GetId() > after {
-				shown = append(shown, message)
+	gone, resumed := false, false
+	// A cursor on the current numbering registers the watcher in the same hold of r.mu that reads the retained events, so the
+	// stream neither misses nor repeats one and the transcript is not read at all.
+	if from.epoch != "" && from.sequence > 0 {
+		r.mu.Lock()
+		if gone = !a.holds(r); !gone {
+			if page := a.sequencer.since(r, from); !page.truncated {
+				pending = append([]*agentv1.WatchResponse{cursorEvent(page.latest, page.epoch, true)}, page.events...)
+				r.watchers[events] = behind
+				resumed = true
 			}
 		}
-		pending = a.opening(r, state, shown, noted)
-		r.watchers[events] = behind
-	})
-	if err != nil {
-		return err
+		r.mu.Unlock()
+		if gone {
+			return errUnwatched
+		}
 	}
-	if gone {
-		return errUnwatched
+	if !resumed {
+		state := a.state(r)
+		err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
+			if gone = !a.holds(r); gone {
+				return
+			}
+			shown := messages[:0:0]
+			for _, message := range messages {
+				if message.GetId() > after {
+					shown = append(shown, message)
+				}
+			}
+			latest, epoch := a.sequencer.position(r)
+			pending = append([]*agentv1.WatchResponse{cursorEvent(latest, epoch, from.joining)}, a.opening(r, state, shown, noted)...)
+			r.watchers[events] = behind
+		})
+		if err != nil {
+			return err
+		}
+		if gone {
+			return errUnwatched
+		}
 	}
 	defer func() {
 		r.mu.Lock()
 		delete(r.watchers, events)
 		r.mu.Unlock()
 	}()
-	// Snapshot active subagents after registration so none starting concurrently are missed.
-	for _, event := range append(pending, a.atWork(r)...) {
+	// Snapshot active subagents after registration so none starting concurrently are missed. A resumed stream already holds their
+	// events in sequence.
+	if !resumed {
+		pending = append(pending, a.atWork(r)...)
+	}
+	for _, event := range pending {
 		if err := send(event); err != nil {
 			return err
 		}
@@ -1065,7 +1240,10 @@ func (b *backlog) add(event *agentv1.WatchResponse) {
 		last = b.events[n-1].GetDelta()
 	}
 	if last != nil && next != nil && !last.GetRestart() && !next.GetRestart() {
-		b.events[n-1] = deltaEvent(last.GetText()+next.GetText(), last.GetReasoning()+next.GetReasoning())
+		merged := deltaEvent(last.GetText()+next.GetText(), last.GetReasoning()+next.GetReasoning())
+		// A merged delta stands for every delta up to the newest one it holds.
+		merged.Sequence = event.GetSequence()
+		b.events[n-1] = merged
 	} else {
 		b.events = append(b.events, event)
 	}
@@ -1152,6 +1330,9 @@ func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessio
 	if r.questions != nil {
 		pending = append(pending, questionsEvent(r.questions))
 	}
+	if staged := a.staging.list(r.sessionID()); len(staged) > 0 {
+		pending = append(pending, attachedEvent(staged))
+	}
 	// Replay exhausted-account prompts to newly attached watchers.
 	if r.heldOn != "" && r.limit != nil {
 		pending = append(pending, &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Exhausted{Exhausted: r.limit}})
@@ -1159,6 +1340,8 @@ func (a *Agent) opening(r *run, state *agentv1.WatchResponse, messages []*sessio
 	if doing := r.activityNow(); doing != "" {
 		pending = append(pending, activityEvent(doing))
 	}
+	// Add the task list, and hide what a Bot Session's watchers are never shown (shown.go).
+	pending = r.opens(pending, messages)
 	return pending
 }
 
@@ -1227,6 +1410,10 @@ func (a *Agent) start(r *run) error {
 	}
 	r.markBusy(true)
 	r.began = time.Now()
+	// Linked chats read the quiet mark of the first job with the busy event (chats.go).
+	if at := slices.IndexFunc(r.queue, r.startable); at >= 0 {
+		r.quiet = r.queue[at].quiet
+	}
 	r.publish(busyEvent(true))
 	a.working.Add(1)
 	a.mu.Unlock()
@@ -1244,6 +1431,7 @@ func (a *Agent) aside(work func()) bool {
 	a.working.Add(1)
 	go func() {
 		defer a.working.Done()
+		defer spared("background work of a session")
 		work()
 	}()
 	return true
@@ -1266,6 +1454,7 @@ func (a *Agent) outside(work func()) bool {
 	a.closing.Add(1)
 	go func() {
 		defer a.closing.Done()
+		defer spared("saving a session while icebath stops")
 		work()
 	}()
 	return true
@@ -1307,10 +1496,15 @@ func (r *run) runnable() bool {
 
 func (a *Agent) work(r *run) {
 	defer a.working.Done()
+	// A panic in the loop's own bookkeeping is logged, lets go of what the pass held and leaves the run idle instead of ending the
+	// process (crash.go).
+	var held heldTurn
+	defer a.rescued(r, r.profileName(), &held)
 	var wait lingering
 	// Unread steering is cleared after a turn runs, while steering sent before the first turn stays for its first step.
 	ran := false
 	for {
+		held = heldTurn{}
 		r.mu.Lock()
 		// Clear any unadopted pre-landed background result from the previous turn.
 		r.landed = nil
@@ -1338,10 +1532,23 @@ func (a *Agent) work(r *run) {
 			}
 			r.markBusy(false)
 			r.wait = ""
-			r.started, r.asker, r.viewer = "", approvals.Asker{}, false
+			r.started, r.asker, r.viewer, r.quiet = "", approvals.Asker{}, false, false
+			// Nothing an unattended turn approved carries past it (finite.go).
+			r.unattended.Store(false)
 			r.publish(busyEvent(false))
+			// A session left idle by a job other than its own idle summary is summarized once its idle policy passes (idle.go).
+			rearm := !dropped && ran && !r.idler.ran
 			r.mu.Unlock()
 			a.unstarted(r, resumed)
+			if rearm {
+				a.aside(func() { a.idleArm(r) })
+			}
+			// Extension cards that waited for the reply land now that the session is idle (extended.go).
+			if !dropped {
+				a.aside(func() { a.postCards(r) })
+				// A session its last client left ends now that its work finished (closes.go).
+				a.settleRun(r)
+			}
 			return
 		}
 		text, admission := queued{}, ""
@@ -1352,7 +1559,9 @@ func (a *Agent) work(r *run) {
 				if c.wants != nil {
 					text.wants, text.auto = c.wants, true
 				}
-				text.author = c.author
+				text.author, text.flags, text.voice = c.author, c.flags, c.voiced
+				// The resumed reply still answers the chat message it began for, and asks that message's sender.
+				text.answers, text.asker = c.answers, c.asker
 			}
 		} else {
 			// The first startable message is selected, skipping held or blocked items.
@@ -1361,7 +1570,29 @@ func (a *Agent) work(r *run) {
 			r.queue = slices.Delete(r.queue, at, at+1)
 			admission = text.admission
 			r.publishQueue()
+			// A notice whose results the agent already read, such as a process completion it waited on, polled or read the log of,
+			// starts no turn and counts as no resume; its title was shown when it was delivered.
+			if unclaimed(text) && a.tools.Settled(text.key) {
+				r.mu.Unlock()
+				continue
+			}
+			// A background result for a session nobody watches is written into it as a note its next turn reads, with no model call,
+			// unless the session carries on from it (notes.go).
+			if text.notice {
+				r.mu.Unlock()
+				if a.noteUnviewed(r, text) {
+					continue
+				}
+				r.mu.Lock()
+			} else {
+				r.unwatchedWakes = 0
+			}
 		}
+		held.took, held.admission = true, admission
+		// Any job ends the idle stretch; only the idle summary itself keeps the stretch marked as handled (idle.go).
+		r.idler.stop()
+		r.idler.ran = text.compact != nil && text.compact.idle
+		r.quiet = text.quiet
 		principal := a.principalOf(r)
 		// Configure execution kind and hosted guard for the upcoming turn.
 		r.entering = turnEntry{kind: r.worker, hosted: text.hosted}
@@ -1369,20 +1600,27 @@ func (a *Agent) work(r *run) {
 			r.entering.kind = text.ticket.worker
 		}
 		ctx, stop := context.WithCancel(a.ctx)
+		held.stop = stop
 		if text.scope != nil {
 			ctx = text.scope(ctx)
 		}
 		// Reset per-turn metrics and state.
 		r.stop, r.usedUp, r.turnCalls, r.turnOutput = stop, false, r.spent.calls, r.spent.Output
-		r.halt, r.severed = "", hooks.Turn{}
+		r.halt, r.severed, r.tallied = "", hooks.Turn{}, turnTally{}
 		r.turnID, r.turnRow, r.turnExit = "", 0, ""
+		r.turnAnswers, r.turnUnasked = "", false
 		r.started, r.asker, r.viewer = text.started, text.asker, text.viewer
+		// A client's single-query flags bind the turn it sent and no other (finite.go).
+		r.bindFlags(text.flags)
 		// Snapshot last sent request to distinguish requests made by this turn.
 		before := r.sent
 		if text.ticket != nil {
 			text.ticket.began(stop)
+			held.ticket = text.ticket
 		}
 		r.mu.Unlock()
+		// Plugins see a client's open of the session before the model does (sessionopen.go).
+		a.openSettled(ctx, r)
 		// Drop queued goal continuations if the goal is no longer active.
 		if text.goal && !a.goalGoes(ctx, r) {
 			a.settleAdmission(r, admission)
@@ -1400,7 +1638,7 @@ func (a *Agent) work(r *run) {
 			if err != nil && !refusedFor(err) {
 				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record runner message for session")
 			}
-			admission = key
+			admission, held.admission = key, key
 		}
 		// Apply per-turn settings only for the duration of this turn.
 		if text.wants != nil {
@@ -1408,6 +1646,7 @@ func (a *Agent) work(r *run) {
 		}
 		began := time.Now()
 		finish, err := a.enter(ctx, r, admission)
+		held.finish, held.admission = finish, ""
 		if err != nil && waitsBehindCut(err) && text.ticket == nil {
 			// Re-queue behind the interrupted turn and await resolution.
 			a.unwant(r)
@@ -1433,11 +1672,14 @@ func (a *Agent) work(r *run) {
 		known := false
 		// Read stopped once so settlement and callers agree.
 		stopped := false
+		// A turn with a ledger claim is kept for /continue when icebath stops it by stopping itself (stopped.go).
+		claimed := false
 		if err == nil {
+			// A panic in the reply or summary fails this job alone and is recorded and told like any failure (crash.go).
 			if text.compact != nil {
-				err = a.compactNow(ctx, r, text.compact)
+				err = a.guarded(r, "summarizing the session", func() error { return a.compactNow(ctx, r, text.compact) })
 			} else {
-				err = a.turn(ctx, r, text)
+				err = a.guarded(r, "writing the reply", func() error { return a.turn(ctx, r, text) })
 			}
 			stopped = ctx.Err() != nil
 			r.mu.Lock()
@@ -1450,6 +1692,7 @@ func (a *Agent) work(r *run) {
 			report, known = a.reported(r, err, stopped, exit, before), true
 			r.mu.Lock()
 			told, signIn = a.toldOf(r, err, stopped, exit, report)
+			claimed = r.claimed != nil
 			if c := r.claimed; c != nil {
 				c.kept.reason, c.kept.retryable = report.reason, report.retryable
 				if told != nil {
@@ -1457,6 +1700,7 @@ func (a *Agent) work(r *run) {
 				}
 			}
 			r.mu.Unlock()
+			held.finish = nil
 			finish(outcomeAs(stopped, err))
 			// Evaluate standing goals on successful non-automated turns using the turn context.
 			if err == nil && ctx.Err() == nil && text.compact == nil && !text.auto {
@@ -1464,6 +1708,11 @@ func (a *Agent) work(r *run) {
 				reply := r.final
 				r.mu.Unlock()
 				a.afterTurn(ctx, r, reply, began)
+			}
+			// The goal judge writes after the reply and a heartbeat counts its next wakeup from the session's last use, so the
+			// controls are published once the turn's own work is done. controlled sends nothing when they did not change.
+			if r.subagent() == nil {
+				a.aside(func() { a.controlled(r) })
 			}
 		} else if text.owed != "" {
 			// Return unadopted background results to the queue if turn entry fails.
@@ -1493,9 +1742,11 @@ func (a *Agent) work(r *run) {
 		if !known {
 			told, signIn = a.toldOf(r, err, stopped, exit, report)
 		}
+		// Set before the failure notice is published, which a chat follower reads them with (chatinputs.go).
+		r.failedWhy, r.failedUntil = failedWith(err, stopped)
 		switch {
 		case stopped:
-			a.notify(r, agentlaunch.Stopped)
+			a.stoppedTold(r, cause, claimed)
 		case err != nil:
 			a.notify(r, told.Error())
 			failed = true
@@ -1524,7 +1775,7 @@ func (a *Agent) work(r *run) {
 		r.muted = false
 		if text.ticket != nil {
 			end := turnEnd{reply: r.final, err: cmp.Or(told, err), stopped: stopped, halted: cause, exhausted: r.usedUp,
-				answered: r.spent.calls - r.turnCalls, turn: turn, row: row, exit: exit, models: r.explainers()}
+				answered: r.spent.calls - r.turnCalls, turn: turn, row: row, exit: exit, models: r.explainers(), tally: r.tallied}
 			if r.usedUp {
 				end.budget = r.steps
 			}
@@ -1538,6 +1789,7 @@ func (a *Agent) work(r *run) {
 				}
 			}
 			text.ticket.end(end)
+			held.ticket = nil
 		}
 		// Requeue unread steering before checking account exhaustion so holds cover it.
 		ran = true
@@ -1759,6 +2011,8 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		Account:          account,
 		Owner:            session.GetOwner(),
 		Holder:           r.holder,
+		Columns:          int32(r.columns),
+		Rows:             int32(r.rows),
 		Relation:         session.GetRelation(),
 		ParentId:         session.GetParentId(),
 		ConversationId:   session.GetConversationId(),
@@ -1918,6 +2172,11 @@ func (a *Agent) ownEffort(r *run) string {
 func (a *Agent) append(store sessions.Store, r *run, message *sessionsv1.Message) error {
 	r.writing.Lock()
 	defer r.writing.Unlock()
+	return a.appendWriting(store, r, message)
+}
+
+// appendWriting is append for a caller that already holds r.writing, such as one that checks the run is idle and writes in one step.
+func (a *Agent) appendWriting(store sessions.Store, r *run, message *sessionsv1.Message) error {
 	r.mu.Lock()
 	r.charged(message)
 	landed, muted := r.landed, r.muted
@@ -1931,6 +2190,7 @@ func (a *Agent) append(store sessions.Store, r *run, message *sessionsv1.Message
 			return err
 		}
 	}
+	// A message a store outage holds comes back without error and is shown without a row ID, as a diverted one is (outage.go).
 	if err := a.persist(store, r, message); err != nil {
 		if err := a.divert(r, err, message); err != nil {
 			return err
@@ -1954,7 +2214,7 @@ func (a *Agent) land(ctx context.Context, r *run, q queued) bool {
 		a.holdBack(r, q)
 		return false
 	}
-	key, err := sessions.DeliveryKey(q.owed, "")
+	key, err := sessions.DeliveryKey(q.owed, q.deliveryNote())
 	if err != nil {
 		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Deferred background result missing delegation ID")
 		a.holdBack(r, q)
@@ -1962,6 +2222,10 @@ func (a *Agent) land(ctx context.Context, r *run, q queued) bool {
 	}
 	id := r.sessionID()
 	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: cmp.Or(q.display, q.text), DataUse: q.dataUse}
+	// The result is drawn as its card with its headline, never as a person's message, as the turn's own row would be (turn.go row).
+	if q.notice {
+		message.Display, message.Shown = noticeDisplay(q.kind, q.title), q.title
+	}
 	r.writing.Lock()
 	row, stored, err := store.AppendOnce(ctx, id, key, message)
 	if err == nil && stored {
@@ -1989,7 +2253,9 @@ func (a *Agent) land(ctx context.Context, r *run, q queued) bool {
 		return false
 	}
 	if found == nil {
-		a.async.told(q.owed)
+		for _, id := range q.delegations() {
+			a.async.told(id)
+		}
 		return false
 	}
 	r.mu.Lock()
@@ -2099,6 +2365,13 @@ func (r *run) publish(event *agentv1.WatchResponse) {
 	if r.muted && mutes(event) {
 		return
 	}
+	// Hold back or rewrite what watchers must not see as it was written (shown.go).
+	if event = r.presented(event); event == nil {
+		return
+	}
+	if r.sequencer != nil {
+		event = r.sequencer.stamp(r, event)
+	}
 	for events, behind := range r.watchers {
 		if behind != nil {
 			behind.add(event)
@@ -2120,24 +2393,34 @@ func (r *run) publish(event *agentv1.WatchResponse) {
 			r.stir()
 		}
 	}
+	// Send what the event brings with it, such as the task list a tool result wrote (shown.go).
+	for _, more := range r.entailed(event) {
+		r.publish(more)
+	}
 }
 
 // notify appends a notice after the last shown message, queues it for store persistence, and publishes it to watchers. Requires r.mu.
 func (a *Agent) notify(r *run, text string) {
+	a.noteAs(r, text, noticeEvent(text))
+}
+
+// noteAs keeps text among the session's notices like notify, and publishes event for it to watchers, so a notice that marks a state
+// reaches them typed (stopped.go). Requires r.mu.
+func (a *Agent) noteAs(r *run, text string, event *agentv1.WatchResponse) {
 	// Suppress notices during muted diagnostic turns.
-	if r.muted && mutes(noticeEvent(text)) {
+	if r.muted && mutes(event) {
 		return
 	}
 	after, id := r.shown, r.sessionID()
 	r.notices = append(r.notices, notice{after: after, text: text})
 	if !r.reading && id != "" {
-		a.writeIn(&r.noting, func(ctx context.Context, store sessions.Store) {
+		a.writeIn(r, &r.noting, func(ctx context.Context, store sessions.Store) {
 			if err := store.Note(ctx, id, after, text); err != nil {
 				log.Debug().Str("session", id).Err(err).Msg("Could not store session notice")
 			}
 		})
 	}
-	r.publish(noticeEvent(text))
+	r.publish(event)
 }
 
 // noticesOf loads stored notices for the session, returning nil if unreadable.
@@ -2168,10 +2451,12 @@ func (a *Agent) showMessage(cfg *config.Config, message *sessionsv1.Message) *se
 		return message
 	}
 	message = sessionsserver.Projection(cfg, a.sessions)(message)
+	// Cut arguments and results too large for a live event; the stored transcript keeps them whole (shown.go).
+	message = boundedMessage(message)
 	if a.tools == nil {
 		return message
 	}
-	return a.tools.Show(cfg, message)
+	return sessionsserver.Labelled(a.tools, a.tools.Show(cfg, message))
 }
 
 func messageEvent(message *sessionsv1.Message) *agentv1.WatchResponse {
@@ -2253,13 +2538,20 @@ func (a *Agent) noteClosed(r *run, notice tools.Notice) (bool, error) {
 	if notice.Diagnostic {
 		note.Category = diagnosticRow
 	}
+	// Hide diagnostic notice titles when quiet.
+	titled := notice.Title != "" && !(notice.Diagnostic && a.quiet(a.settings(r), session))
+	// A finished process or delegation result is drawn as its card with the producer's line, as the live notice turn's row is; any
+	// other machinery row stays hidden and keeps its title as a separate notice.
+	carded := titled && (notice.Kind == noticeCompletion || notice.Kind == noticeDelegation)
+	if carded {
+		note.Display, note.Shown = noticeDisplay(notice.Kind, notice.Title), notice.Title
+	}
 	row, _, err := store.AppendOnce(a.ctx, id, key, note)
 	if err != nil {
 		log.Debug().Str("session", id).Err(err).Msg("Could not persist notice for ended session, deferred to next run")
 		return false, nil
 	}
-	// Hide diagnostic notice titles when quiet.
-	if notice.Title != "" && !(notice.Diagnostic && a.quiet(a.settings(r), session)) {
+	if titled && !carded {
 		if err := store.Note(a.ctx, id, row, notice.Title); err != nil {
 			log.Debug().Str("session", id).Err(err).Msg("Could not store notice title for ended session")
 		}
@@ -2281,8 +2573,12 @@ func (a *Agent) deliverOwed(r *run, c claimed) error {
 	case c.announce:
 		a.notifyLive(r, c.title)
 	}
-	r.pushNotice(queued{text: c.message, notice: true, owed: c.id, title: c.title, late: c.late, started: approvals.StartedDelegation,
-		kind: noticeDelegation, resumes: c.resumes, wakes: c.wakes, dataUse: c.dataUse})
+	result := queued{text: c.message, notice: true, owed: c.id, title: c.title, late: c.late, started: approvals.StartedDelegation,
+		kind: noticeDelegation, resumes: c.resumes, wakes: c.wakes, dataUse: c.dataUse}
+	// Results that arrive together for the session start one turn (delegation.go).
+	if c.late || !r.batched(result) {
+		r.pushNotice(result)
+	}
 	if c.late {
 		r.publishQueue()
 		return nil
@@ -2298,7 +2594,7 @@ func (a *Agent) holdBack(r *run, q queued) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !a.holds(r) {
-		a.async.giveBack([]string{q.owed})
+		a.async.giveBack(q.delegations())
 		return
 	}
 	q.late = true

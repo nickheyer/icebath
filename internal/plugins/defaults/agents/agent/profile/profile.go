@@ -15,6 +15,7 @@ import (
 type Agent interface {
 	Move(old, renamed string) ([]string, error)
 	Holds(profile string) string
+	Pending(profile string) string
 	StopProfile(profile string) error
 	DeleteProfile(profile string) error
 	Pinnable(settings *config.Config, provider string) string
@@ -41,6 +42,12 @@ func (r registrant) Move(old, renamed string) ([]string, error) {
 
 func (r registrant) Holds(named string) string {
 	return r.agent.Holds(named)
+}
+
+// Pending names the agent work of the profile that starts a turn later, such as a background delegation, so a restart or a suspend
+// waits for it.
+func (r registrant) Pending(named string) string {
+	return r.agent.Pending(named)
 }
 
 // Stop halts active sessions for the profile before its directory is moved, deleted, or overwritten.

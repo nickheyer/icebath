@@ -36,7 +36,7 @@ func (s *service) Status(context.Context, *updatev1.StatusRequest) (*updatev1.St
 	st := s.updater.Standing()
 	response := &updatev1.StatusResponse{Build: build(st.Build), Install: installed(st), Channel: st.Channel, Chosen: st.Chosen,
 		From: st.From, Route: st.Route, Refusal: st.Refusal, Going: st.Going, Owed: st.Owed, Failures: st.Failures,
-		Interrupted: st.Interrupted, Checked: st.Checked, Keyed: install.Keyed(), Looking: st.Looking}
+		Interrupted: st.Interrupted, Checked: st.Checked, Keyed: install.Keyed(), Looking: st.Looking, Stale: st.Stale}
 	if st.Offered {
 		response.Offer = offer(st.Offer)
 	}
@@ -60,7 +60,19 @@ func (s *service) Plan(ctx context.Context, request *updatev1.PlanRequest) (*upd
 		Channel: p.Channel, Waits: p.Waits, Checked: p.Checked, Page: p.Target.Page, Ahead: int32(p.Ahead)}, nil
 }
 
+// confined refuses a request that changes the whole installation when the connection's ticket is confined to one profile.
+func confined(ctx context.Context) error {
+	if Confined(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "This connection may act for one profile only, and updates change the "+
+			"whole installation. Connect with a ticket for the whole computer to update.")
+	}
+	return nil
+}
+
 func (s *service) Apply(ctx context.Context, request *updatev1.ApplyRequest, stream updatev1connect.UpdateServiceApplyServerStream) error {
+	if err := confined(ctx); err != nil {
+		return err
+	}
 	tell := func(p update.Progress) {
 		if p.Line != "" {
 			stream.Send(&updatev1.ApplyResponse{Event: &updatev1.ApplyResponse_Line{Line: p.Line}})
@@ -84,7 +96,10 @@ func (s *service) Apply(ctx context.Context, request *updatev1.ApplyRequest, str
 	return nil
 }
 
-func (s *service) Channel(_ context.Context, request *updatev1.ChannelRequest) (*updatev1.ChannelResponse, error) {
+func (s *service) Channel(ctx context.Context, request *updatev1.ChannelRequest) (*updatev1.ChannelResponse, error) {
+	if err := confined(ctx); err != nil {
+		return nil, err
+	}
 	said, err := s.updater.SetChannel(request.GetName())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -142,6 +157,9 @@ func (s *service) Watch(ctx context.Context, request *updatev1.WatchRequest, str
 }
 
 func (s *service) Settle(ctx context.Context, _ *updatev1.SettleRequest) (*updatev1.SettleResponse, error) {
+	if err := confined(ctx); err != nil {
+		return nil, err
+	}
 	response := &updatev1.SettleResponse{}
 	said, err := s.updater.Recover()
 	if err != nil {
@@ -172,7 +190,62 @@ func options(ctx context.Context, o *updatev1.Options, by string) update.Options
 		by = o.GetBy()
 	}
 	return update.Options{Channel: o.GetChannel(), Branch: o.GetBranch(), Backup: o.GetBackup(), Yes: o.GetYes(), NoRestart: o.GetNoRestart(),
-		SwitchBranch: o.GetSwitchBranch(), KeepStash: o.GetKeepStash(), By: by, Profile: server.Window(ctx)}
+		SwitchBranch: o.GetSwitchBranch(), KeepStash: o.GetKeepStash(), Force: o.GetForce(), By: by, Profile: server.Window(ctx)}
+}
+
+func (s *service) Fleet(context.Context, *updatev1.FleetRequest) (*updatev1.FleetResponse, error) {
+	members, disk, known := s.updater.Fleet()
+	response := &updatev1.FleetResponse{}
+	if known {
+		response.Installed = build(disk)
+	}
+	for _, m := range members {
+		response.Members = append(response.Members, member(m))
+	}
+	return response, nil
+}
+
+func (s *service) Restart(ctx context.Context, _ *updatev1.RestartRequest) (*updatev1.RestartResponse, error) {
+	if err := confined(ctx); err != nil {
+		return nil, err
+	}
+	said, err := s.updater.Restart(ctx, nil)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &updatev1.RestartResponse{Said: said}, nil
+}
+
+func (s *service) RestartServer(ctx context.Context, request *updatev1.RestartServerRequest) (*updatev1.RestartServerResponse, error) {
+	if err := confined(ctx); err != nil {
+		return nil, err
+	}
+	var said string
+	var err error
+	switch request.GetHow() {
+	case updatev1.ServerRestart_SERVER_RESTART_CANCEL:
+		said, err = s.updater.CancelRestart()
+	default:
+		said, err = s.updater.RestartServer(ctx, update.ServerRestart{By: "a client",
+			Now: request.GetHow() == updatev1.ServerRestart_SERVER_RESTART_NOW})
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	response := &updatev1.RestartServerResponse{Said: said}
+	if waiting, ok := s.updater.Waiting(); ok {
+		response.Waiting, response.WaitsFor = true, waiting.For
+	}
+	return response, nil
+}
+
+func member(m update.Member) *updatev1.Member {
+	out := &updatev1.Member{Pid: int32(m.PID), Purpose: string(m.Purpose), Profile: m.Profile, Supervisor: m.Supervisor.Said(),
+		Build: build(m.Build), State: m.State, Program: m.Program, Self: m.Self}
+	if !m.Since.IsZero() {
+		out.Since = timestamppb.New(m.Since)
+	}
+	return out
 }
 
 func build(b install.Build) *updatev1.Build {

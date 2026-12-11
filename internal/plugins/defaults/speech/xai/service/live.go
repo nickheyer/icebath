@@ -74,7 +74,7 @@ func streamVoice(ctx context.Context, job *speech.Job) string {
 
 // pump sends text to the socket and queues decoded audio.delta chunks until audio.done, an error event, or sentenceCap.
 func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte, stop <-chan struct{}) error {
-	bearer, ok := job.XAI(true)
+	bearer, ok := credential(job, true)
 	if !ok || bearer.Key == "" {
 		return errors.New("No xAI credentials for streaming TTS")
 	}

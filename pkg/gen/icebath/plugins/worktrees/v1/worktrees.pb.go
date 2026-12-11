@@ -1098,7 +1098,9 @@ type RestoreRequest struct {
 	// Archive or worktree name to restore.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Destination directory override; defaults to the original worktree path when empty.
-	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// Profile whose worktree records the restored tree joins; defaults to the active profile when empty.
+	Profile       string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1150,6 +1152,13 @@ func (x *RestoreRequest) GetName() string {
 func (x *RestoreRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *RestoreRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
 	}
 	return ""
 }
@@ -1931,11 +1940,12 @@ const file_icebath_plugins_worktrees_v1_worktrees_proto_rawDesc = "" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12<\n" +
 	"\x05sweep\x18\x02 \x03(\v2&.icebath.plugins.worktrees.v1.DecisionR\x05sweep\x12\x18\n" +
 	"\aactions\x18\x03 \x03(\tR\aactions\x12F\n" +
-	"\tpreserved\x18\x04 \x03(\v2(.icebath.plugins.worktrees.v1.TreeRecordR\tpreserved\"V\n" +
+	"\tpreserved\x18\x04 \x03(\v2(.icebath.plugins.worktrees.v1.TreeRecordR\tpreserved\"p\n" +
 	"\x0eRestoreRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\"\xd6\x01\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x18\n" +
+	"\aprofile\x18\x04 \x01(\tR\aprofile\"\xd6\x01\n" +
 	"\x0fRestoreResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x1a\n" +

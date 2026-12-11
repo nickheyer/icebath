@@ -215,6 +215,15 @@ func (v *Verbs) replay(ctx context.Context, from From, found room.Room, op room.
 		// Approvals, retries, and discards targeted tasks on the previous host and do not apply to restarted tasks here.
 	case room.OpDisband:
 		_, _, err = v.Disband(ctx, from, found.ID)
+	case room.OpConfigure:
+		_, _, _, err = v.Configure(ctx, from, found.ID, change.Event, change.Purpose, change.Notes, change.Routing, change.Lead)
+	case room.OpMembers:
+		// Promotion and earlier replayed changes advanced the room revision, so the change applies to the roster as it stands now.
+		current, read := v.store.Room(ctx, found.ID, false)
+		if read != nil {
+			return read
+		}
+		_, _, err = v.EditMembers(ctx, from, found.ID, change.Event, current.Revision, change.Members)
 	}
 	return err
 }

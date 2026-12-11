@@ -14,9 +14,9 @@ func (g *Gateway) withdrawn(ctx context.Context, link *Link, message Message) {
 	if message.ID == "" {
 		return
 	}
-	// Emit the message_deleted gateway event hook if the sender is authorized.
+	// Emit the message_deleted gateway event hook if the sender is authorized, in the profile the chat is routed to.
 	if link.Lets(message.Chat, message.From) {
-		g.event(ctx, link, "message_deleted", map[string]any{"chat_id": message.Chat.ID, "thread_id": message.Chat.Thread,
+		g.event(ctx, g.routed(link, message), "message_deleted", map[string]any{"chat_id": message.Chat.ID, "thread_id": message.Chat.Thread,
 			"message_id": message.ID, "user_id": message.From.ID})
 	}
 	// Clear deduplication state so a re-sent message with the same ID is processed.

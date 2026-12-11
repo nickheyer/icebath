@@ -168,6 +168,15 @@ type Presence struct {
 	answered map[string]Ack
 	// Exit reason set when a coordination request ends this process.
 	ended string
+	// restarts marks the coming stop of this process as a planned restart, and restarted holds the requests it was called for.
+	restarts  func()
+	restarted map[string]bool
+	// restarter restarts this process through its own service manager once its active work finishes, or nil when it cannot.
+	restarter func(why string) error
+	// idle holds why this process ends at its first idle moment, or empty when no such end is pending. idled wakes the watcher when
+	// one is set.
+	idle  string
+	idled chan struct{}
 	stop  chan struct{}
 	done  chan struct{}
 }
@@ -175,8 +184,8 @@ type Presence struct {
 // Present registers this process and starts watching for coordination requests. Always returns a non-nil Presence.
 // If registration fails, it also returns an error describing why the process is unreachable.
 func Present(announce Announce, busy func() string, end func()) (*Presence, error) {
-	p := &Presence{busy: busy, end: end, change: make(chan struct{}), answered: map[string]Ack{}, stop: make(chan struct{}),
-		done: make(chan struct{})}
+	p := &Presence{busy: busy, end: end, change: make(chan struct{}), answered: map[string]Ack{}, idled: make(chan struct{}, 1),
+		stop: make(chan struct{}), done: make(chan struct{})}
 	p.self = Process{PID: os.Getpid(), Purpose: announce.Purpose, Install: ID(), Program: program(), Build: Running(),
 		Settings: announce.Settings, Profile: announce.Profile, Supervisor: Supervised(), Since: time.Now()}
 	if announce.Started != nil {
@@ -246,6 +255,51 @@ func (p *Presence) Heard() (Told, <-chan struct{}) {
 	return p.told, p.change
 }
 
+// Restarts sets the function that marks the coming stop of this process as a planned restart. It is called once for each request that
+// stops this process in order to start it again, before the stop begins, so chats with work under way hear that the server restarts.
+func (p *Presence) Restarts(mark func()) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.restarts = mark
+}
+
+// Restarter sets what restarts this process through its own service manager once its active work finishes, serving until then, which
+// a request that wants Restart has it do. why is what the request said. It returns an error when this process cannot restart itself.
+func (p *Presence) Restarter(restart func(why string) error) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.restarter = restart
+}
+
+// restartsItself has this process restart through its own service manager once its active work finishes, and reports whether it took
+// the restart.
+func (p *Presence) restartsItself(why string) bool {
+	p.mu.Lock()
+	restart := p.restarter
+	p.mu.Unlock()
+	return restart != nil && restart(why) == nil
+}
+
+// restart marks the stop the request id brings as a planned restart, once.
+func (p *Presence) restart(id string) {
+	p.mu.Lock()
+	mark, done := p.restarts, p.restarted[id]
+	if p.restarted == nil {
+		p.restarted = map[string]bool{}
+	}
+	p.restarted[id] = true
+	p.mu.Unlock()
+	if mark != nil && !done {
+		mark()
+	}
+}
+
 // End triggers process shutdown and prints why on Close.
 func (p *Presence) End(why string) {
 	p.mu.Lock()
@@ -255,6 +309,76 @@ func (p *Presence) End(why string) {
 	if first && p.end != nil {
 		p.end()
 	}
+}
+
+// EndIdle ends this process at its first idle moment, at once when it is idle now, and prints why on Close.
+func (p *Presence) EndIdle(why string) {
+	if p == nil {
+		return
+	}
+	if !p.working() {
+		p.End(why)
+		return
+	}
+	p.pend(why)
+}
+
+// Doing says what active work holds this process, empty when it is idle or nothing reports its work.
+func (p *Presence) Doing() string {
+	if p == nil || p.busy == nil {
+		return ""
+	}
+	return p.busy()
+}
+
+// working reports whether this process has active work under way.
+func (p *Presence) working() bool {
+	return p.busy != nil && p.busy() != ""
+}
+
+// pend keeps an end for the first idle moment and wakes the watcher, which looks for that moment.
+func (p *Presence) pend(why string) {
+	p.mu.Lock()
+	p.idle = why
+	p.mu.Unlock()
+	select {
+	case p.idled <- struct{}{}:
+	default:
+	}
+}
+
+// pending reports whether an end waits for the first idle moment.
+func (p *Presence) pending() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.idle != ""
+}
+
+// settle takes a pending end once this process is idle: the requests it heard Go for while busy get the Ending acknowledgment, when
+// they still exist, and the process ends.
+func (p *Presence) settle() {
+	p.mu.Lock()
+	why := p.idle
+	p.mu.Unlock()
+	if why == "" || p.working() {
+		return
+	}
+	p.mu.Lock()
+	p.idle = ""
+	p.mu.Unlock()
+	for id, ack := range p.answered {
+		if ack.State != Draining {
+			continue
+		}
+		if _, ok := readAsk(id); ok {
+			ack.State, ack.At = Ending, time.Now()
+			if data, err := json.Marshal(ack); err == nil {
+				fsx.Write(filepath.Join(answersDir(id), p.self.key+".json"), data, 0o600)
+			}
+		}
+		p.answered[id] = ack
+	}
+	p.End(why)
 }
 
 // Close unregisters this process and prints any request-driven exit reason to stderr.
@@ -301,9 +425,14 @@ func (p *Presence) watch() {
 			seen, trusted = stamp, settled
 			p.answer()
 		}
+		// Whether this process is busy has no change feed, so a pending end looks for the first idle moment on the timer.
+		waiting := p.pending()
+		if waiting {
+			p.settle()
+		}
 		var timer *time.Timer
 		var tick <-chan time.Time
-		if len(p.answered) > 0 || !watch.Trusted() {
+		if len(p.answered) > 0 || waiting || !watch.Trusted() {
 			timer = time.NewTimer(askPoll)
 			tick = timer.C
 		}
@@ -314,6 +443,7 @@ func (p *Presence) watch() {
 			stopped = true
 		case <-watch.Changed():
 			told = true
+		case <-p.idled:
 		case <-tick:
 		}
 		if timer != nil {

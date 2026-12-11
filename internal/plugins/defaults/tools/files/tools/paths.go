@@ -258,13 +258,29 @@ func (o *ops) expand(p string) string {
 	return o.sandboxPath(p)
 }
 
-// sandboxPath translates host-mounted paths into the sandbox view and expands ~ inside the sandbox.
+// shellPather is an Environment whose shell takes paths in its own form, such as Git Bash on a Windows computer that is not this one.
+type shellPather interface {
+	ShellPath(path string) string
+}
+
+// sandboxPath translates host-mounted paths into the sandbox view and expands ~ inside the sandbox. A path for a shell that takes its
+// own form, such as C:\Users\a for Git Bash on the user's Windows computer, is rewritten to that form first.
 func (o *ops) sandboxPath(p string) string {
+	if pather, ok := o.env.(shellPather); ok {
+		p = pather.ShellPath(p)
+	}
 	host, mount := o.env.Mount()
 	if translated := terminal.TranslateMounted(p, host, mount); translated != "" {
 		return translated
 	}
 	if !strings.HasPrefix(p, "~") {
+		return p
+	}
+	// A hosted agent's ~ is only the home its sandbox declared, never one learned by running a command or a ~user lookup.
+	if o.hosted() {
+		if home := o.env.SandboxHome(); home != "" && (p == "~" || strings.HasPrefix(p, "~/")) {
+			return home + p[1:]
+		}
 		return p
 	}
 	name := p[1:]
@@ -302,6 +318,47 @@ func (o *ops) sandboxHome() string {
 		return ""
 	})
 }
+
+// hosted reports whether the profile is hosted for a tenant, so every path names a file in the agent's own sandbox.
+func (o *ops) hosted() bool {
+	_, ok := terminal.Hosted(o.cfg)
+	return ok
+}
+
+// unresolvable returns why a hosted agent's path cannot be resolved in its sandbox, or "": a ~user path, a ~ path when the sandbox
+// declared no home, or a relative path when the sandbox's working directory is not an absolute path. Nothing about a hosted path is
+// learned from this computer, so such a path is refused before any file tool runs.
+func (o *ops) unresolvable(paths ...string) string {
+	if !o.hosted() {
+		return ""
+	}
+	for _, p := range paths {
+		switch {
+		case strings.HasPrefix(p, "/"):
+		case !strings.HasPrefix(p, "~"):
+			if !strings.HasPrefix(o.base, "/") {
+				return "Cannot resolve a relative path: the sandbox's working directory is not known. Pass an absolute path."
+			}
+		case p != "~" && !strings.HasPrefix(p, "~/"):
+			return "Cannot resolve " + pathQuote(p) + " in the sandbox: '~user' paths are not supported. Pass an absolute path."
+		case o.env.SandboxHome() == "":
+			return "Cannot resolve " + pathQuote(p) + ": the sandbox declared no home directory. Pass an absolute path."
+		}
+	}
+	return ""
+}
+
+// lexical returns raw cleaned without resolving it: ~ expanded on this computer when the files are its own, and only cleaned as a
+// POSIX path in a sandbox, whose accounts and links are never looked up here.
+func (o *ops) lexical(raw string) string {
+	if o.host {
+		return hostClean(o.hostTilde(raw))
+	}
+	return posixClean(raw)
+}
+
+// pathQuote quotes a path the way the refusal names it.
+func pathQuote(p string) string { return "'" + strings.ReplaceAll(p, "'", `\'`) + "'" }
 
 // escapesHome reports whether an unexpanded ~ path traverses above the home directory via "..".
 func escapesHome(resolved string) bool {

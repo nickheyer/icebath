@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,7 +198,9 @@ func (w *Worktrees) Record(cfg *config.Config, tree Tree) {
 	}
 }
 
-// recorded returns the recorded Tree containing cwd, or nil if invalid or absent.
+// recorded returns the tree that cwd is or lies in when icebath may recreate it, or nil: a tree this profile recorded, or one git still
+// registers (its folder deleted, as a tree another client made is). Either way it sits directly under its repository's .worktrees folder,
+// the repository still exists, and its branch is known. The nearest recorded or registered folder decides.
 func recorded(cfg *config.Config, cwd string) *Tree {
 	trees := readRecord(cfg)
 	for candidate := filepath.Clean(cwd); ; candidate = filepath.Dir(candidate) {
@@ -210,54 +213,190 @@ func recorded(cfg *config.Config, cwd string) *Tree {
 			}
 			return &tree
 		}
+		if repo := filepath.Dir(filepath.Dir(candidate)); filepath.Base(filepath.Dir(candidate)) == ".worktrees" &&
+			fsx.Lexists(filepath.Join(repo, ".git")) {
+			branch := registeredBranch(repo, candidate)
+			if branch == "" {
+				return nil
+			}
+			return &Tree{Path: candidate, Branch: branch, Repo: repo}
+		}
 		if filepath.Dir(candidate) == candidate {
 			return nil
 		}
 	}
 }
 
-// Recreate restores a missing recorded worktree for a resumed session and locks it.
-func (w *Worktrees) Recreate(cfg *config.Config, cwd, session string) string {
-	if cwd == "" || fsx.IsDir(cwd) {
+// registeredBranch returns the branch git still registers tree on (a worktree whose folder was deleted stays listed until pruned), or ""
+// when git does not list it on a branch.
+func registeredBranch(repo, tree string) string {
+	ctx := context.Background()
+	env := repoEnv(ctx, repo)
+	if env == nil {
 		return ""
+	}
+	result, err := run(ctx, repo, env, 15*time.Second, "worktree", "list", "--porcelain")
+	if err != nil || result.Code != 0 {
+		return ""
+	}
+	fields := strings.Split(result.Stdout, "\n")
+	key := recordKey(tree)
+	for at, field := range fields {
+		listed, ok := strings.CutPrefix(field, "worktree ")
+		if !ok || recordKey(listed) != key {
+			continue
+		}
+		for _, attribute := range fields[at+1 : min(at+4, len(fields))] {
+			if branch, ok := strings.CutPrefix(strings.TrimRight(attribute, "\r"), "branch refs/heads/"); ok {
+				return branch
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// rebuildWait bounds how long a rebuild waits for another rebuild of the same tree, by this process or another on this computer.
+const rebuildWait = 5 * time.Minute
+
+// rebuildLock is the lock file beside tree that one rebuild of it holds at a time.
+func rebuildLock(tree string) string {
+	return filepath.Join(filepath.Dir(tree), "."+filepath.Base(tree)+".recreate.lock")
+}
+
+// rebuildStaging is the prefix of the folders beside tree that a rebuild checks the tree out in before moving it into place.
+func rebuildStaging(tree string) string {
+	return "." + filepath.Base(tree) + ".recreate-"
+}
+
+// Recreate restores the missing recorded worktree that cwd is or lies in, at the same path, on its branch when that survived and else
+// on a new branch of the same name from the repository's current commit, and retains it for session (or the session that used it
+// last). One rebuild of a tree runs at a time on this computer: a rebuild that waited for another finds the tree back and returns it.
+// It returns the tree's path once it exists again, or "" when cwd exists, is not a tree icebath may recreate, or the rebuild failed.
+func (w *Worktrees) Recreate(cfg *config.Config, cwd, session string) string {
+	tree, _ := w.Rebuild(cfg, cwd, session, nil)
+	return tree
+}
+
+// Rebuild is Recreate that also reports whether this call checked the tree out (false when another rebuild did while this one
+// waited), and that first runs unmount with the tree's path, under the tree's rebuild lock while its folder is still missing, so
+// whatever still holds the deleted folder, such as a container's bind mount, lets go of it before the new tree takes its place.
+func (w *Worktrees) Rebuild(cfg *config.Config, cwd, session string, unmount func(tree string)) (string, bool) {
+	if cwd == "" || fsx.IsDir(cwd) {
+		return "", false
 	}
 	tree := recorded(cfg, cwd)
 	if tree == nil {
-		return ""
+		return "", false
 	}
 	if fsx.Lexists(tree.Path) {
-		return ""
+		// A file, or a folder that appeared since: it is never overwritten.
+		return "", false
 	}
 	ctx := context.Background()
 	env := repoEnv(ctx, tree.Repo)
 	if env == nil {
-		return ""
+		return "", false
 	}
-	quiet(tree.Repo, env, 15*time.Second, "", "worktree", "prune")
 	if err := os.MkdirAll(filepath.Dir(tree.Path), 0o777); err != nil {
 		log.Warn().Err(err).Msg("could not recreate worktree " + tree.Path)
-		return ""
+		return "", false
 	}
-	args := []string{"worktree", "add", tree.Path, "-b", tree.Branch, "HEAD"}
-	if result, err := run(ctx, tree.Repo, nil, 0, "rev-parse", "--verify", "--quiet", "refs/heads/"+tree.Branch); err == nil && result.Code == 0 {
-		args = []string{"worktree", "add", tree.Path, tree.Branch}
-	}
-	result, err := run(ctx, tree.Repo, env, 2*time.Minute, args...)
+	release, err := fsx.Lock(ctx, rebuildLock(tree.Path), rebuildWait)
 	if err != nil {
-		log.Warn().Err(err).Msg("could not recreate worktree " + tree.Path)
-		return ""
+		log.Warn().Str("tree", tree.Path).Err(err).Msg("Worktree rebuild not attempted because another rebuild of it is still running")
+		return "", false
 	}
-	if result.Code != 0 {
-		log.Warn().Str("error", strings.TrimSpace(result.Stderr)).Msg("could not recreate worktree " + tree.Path)
-		return ""
+	defer release()
+	rebuilt := !fsx.IsDir(tree.Path)
+	if rebuilt {
+		if fsx.Lexists(tree.Path) {
+			return "", false
+		}
+		if unmount != nil {
+			unmount(tree.Path)
+		}
+		branch := rebuild(ctx, *tree, env)
+		if branch == "" {
+			return "", false
+		}
+		// The branch the tree is on now, so a later rebuild restores this branch's commits.
+		w.Record(cfg, Tree{Path: tree.Path, Branch: branch, Repo: tree.Repo})
+		log.Info().Str("tree", tree.Path).Str("branch", branch).Msg("Recreated missing worktree for resumed session")
 	}
-	copyIncludes(tree.Repo, tree.Path)
 	if session == "" {
 		session = w.latest(tree.Path)
 	}
 	if session != "" {
 		w.Retain(tree.Repo, tree.Path, session)
 	}
-	log.Info().Str("tree", tree.Path).Msg("Recreated missing worktree for resumed session")
-	return tree.Path
+	return tree.Path, rebuilt
+}
+
+// rebuild clears what the deleted tree left in git and checks it out again, returning the branch it is on, or "" when it failed. The
+// caller holds the tree's rebuild lock.
+func rebuild(ctx context.Context, tree Tree, env map[string]string) string {
+	// A deleted tree keeps its admin entry, locked when it was retained for a session: unlock it so the prune drops it and the path can
+	// be added again.
+	quiet(tree.Repo, env, 15*time.Second, "", "worktree", "unlock", tree.Path)
+	// A staging checkout an interrupted rebuild left still holds the branch: it is dropped (the branch stays), or this rebuild would fall
+	// back to a fresh branch without the branch's commits.
+	if entries, err := os.ReadDir(filepath.Dir(tree.Path)); err == nil {
+		prefix := rebuildStaging(tree.Path)
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), prefix) {
+				quiet(tree.Repo, env, time.Minute, "", "worktree", "remove", "--force", filepath.Join(filepath.Dir(tree.Path), entry.Name()))
+			}
+		}
+	}
+	quiet(tree.Repo, env, 15*time.Second, "", "worktree", "prune")
+	return addTree(ctx, tree, env)
+}
+
+// addTree checks tree out on its branch, or on a fresh branch from the current commit when that branch is checked out in another tree,
+// and returns the branch used, or "" when it failed. The checkout is made beside the tree and moved into place, so another session in
+// the same folder never sees a half-written one.
+func addTree(ctx context.Context, tree Tree, env map[string]string) string {
+	staging := filepath.Join(filepath.Dir(tree.Path), rebuildStaging(tree.Path)+strs.Random(3))
+	first := []string{"-b", tree.Branch, "HEAD"}
+	if result, err := run(ctx, tree.Repo, env, 15*time.Second, "rev-parse", "--verify", "--quiet", "refs/heads/"+tree.Branch); err == nil &&
+		result.Code == 0 {
+		first = []string{tree.Branch}
+	}
+	fresh := tree.Branch + "-" + strs.Random(3)
+	attempts := []struct {
+		branch string
+		args   []string
+	}{{tree.Branch, first}, {fresh, []string{"-b", fresh, "HEAD"}}}
+	used, failure := "", ""
+	for _, attempt := range attempts {
+		result, err := run(ctx, tree.Repo, env, 2*time.Minute, append([]string{"worktree", "add", staging}, attempt.args...)...)
+		switch {
+		case err != nil:
+			failure = err.Error()
+		case result.Code != 0:
+			failure = strings.TrimSpace(result.Stderr)
+		default:
+			used = attempt.branch
+		}
+		if used != "" {
+			break
+		}
+	}
+	if used == "" {
+		log.Warn().Str("error", failure).Msg("could not recreate worktree " + tree.Path)
+		return ""
+	}
+	copyIncludes(tree.Repo, staging)
+	moved, err := run(ctx, tree.Repo, env, time.Minute, "worktree", "move", staging, tree.Path)
+	if err == nil && moved.Code != 0 {
+		err = errors.New(strings.TrimSpace(moved.Stderr))
+	}
+	if err != nil {
+		// The folder may have appeared meanwhile: it is left alone, and the staging checkout (not its branch) is dropped.
+		log.Warn().Err(err).Msg("could not move recreated worktree into " + tree.Path)
+		quiet(tree.Repo, env, time.Minute, "", "worktree", "remove", "--force", staging)
+		return ""
+	}
+	return used
 }

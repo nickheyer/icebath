@@ -44,6 +44,10 @@ const (
 	MemoryServiceEditNodeProcedure = "/icebath.memory.v1.MemoryService/EditNode"
 	// MemoryServiceDeleteNodeProcedure is the procedure name of the MemoryService's DeleteNode RPC.
 	MemoryServiceDeleteNodeProcedure = "/icebath.memory.v1.MemoryService/DeleteNode"
+	// MemoryServiceResetProcedure is the procedure name of the MemoryService's Reset RPC.
+	MemoryServiceResetProcedure = "/icebath.memory.v1.MemoryService/Reset"
+	// MemoryServiceSetupProcedure is the procedure name of the MemoryService's Setup RPC.
+	MemoryServiceSetupProcedure = "/icebath.memory.v1.MemoryService/Setup"
 )
 
 var (
@@ -117,6 +121,20 @@ var (
 			Procedure:  MemoryServiceDeleteNodeProcedure,
 		}
 	})
+	memoryServiceResetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Reset"),
+			Procedure:  MemoryServiceResetProcedure,
+		}
+	})
+	memoryServiceSetupSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_memory_v1_memory_proto.Services().ByName("MemoryService").Methods().ByName("Setup"),
+			Procedure:  MemoryServiceSetupProcedure,
+		}
+	})
 )
 
 // MemoryServiceClient is a client for the icebath.memory.v1.MemoryService service.
@@ -137,6 +155,10 @@ type MemoryServiceClient interface {
 	Node(context.Context, *v1.NodeRequest) (*v1.NodeResponse, error)
 	EditNode(context.Context, *v1.EditNodeRequest) (*v1.ChangeResponse, error)
 	DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error)
+	// Erases the agent's notes, the notes about the user, or both, or previews what that would erase.
+	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
+	// Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings.
+	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 
 // NewMemoryServiceClient constructs a client for the icebath.memory.v1.MemoryService service.
@@ -163,6 +185,10 @@ type MemoryServiceHandler interface {
 	Node(context.Context, *v1.NodeRequest) (*v1.NodeResponse, error)
 	EditNode(context.Context, *v1.EditNodeRequest) (*v1.ChangeResponse, error)
 	DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error)
+	// Erases the agent's notes, the notes about the user, or both, or previews what that would erase.
+	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
+	// Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings.
+	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
 }
 
 // RegisterMemoryServiceHandler registers svc as the icebath.memory.v1.MemoryService implementation
@@ -180,6 +206,8 @@ func RegisterMemoryServiceHandler(server *connect.Server, svc MemoryServiceHandl
 		connect.Method{Spec: memoryServiceNodeSpec(), Handler: adapter.node},
 		connect.Method{Spec: memoryServiceEditNodeSpec(), Handler: adapter.editNode},
 		connect.Method{Spec: memoryServiceDeleteNodeSpec(), Handler: adapter.deleteNode},
+		connect.Method{Spec: memoryServiceResetSpec(), Handler: adapter.reset},
+		connect.Method{Spec: memoryServiceSetupSpec(), Handler: adapter.setup},
 	)
 }
 
@@ -224,6 +252,14 @@ func (UnimplementedMemoryServiceHandler) EditNode(context.Context, *v1.EditNodeR
 
 func (UnimplementedMemoryServiceHandler) DeleteNode(context.Context, *v1.NodeRequest) (*v1.ChangeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.memory.v1.MemoryService.DeleteNode is not implemented")
+}
+
+func (UnimplementedMemoryServiceHandler) Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.memory.v1.MemoryService.Reset is not implemented")
+}
+
+func (UnimplementedMemoryServiceHandler) Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.memory.v1.MemoryService.Setup is not implemented")
 }
 
 type memoryServiceClient struct {
@@ -305,6 +341,22 @@ func (c *memoryServiceClient) EditNode(ctx context.Context, req *v1.EditNodeRequ
 func (c *memoryServiceClient) DeleteNode(ctx context.Context, req *v1.NodeRequest) (*v1.ChangeResponse, error) {
 	var res v1.ChangeResponse
 	if err := c.client.CallUnary(ctx, memoryServiceDeleteNodeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *memoryServiceClient) Reset(ctx context.Context, req *v1.ResetRequest) (*v1.ResetResponse, error) {
+	var res v1.ResetResponse
+	if err := c.client.CallUnary(ctx, memoryServiceResetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *memoryServiceClient) Setup(ctx context.Context, req *v1.SetupRequest) (*v1.SetupResponse, error) {
+	var res v1.SetupResponse
+	if err := c.client.CallUnary(ctx, memoryServiceSetupSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -426,6 +478,30 @@ func (h memoryServiceHandler) deleteNode(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.DeleteNode(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h memoryServiceHandler) reset(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ResetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Reset(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h memoryServiceHandler) setup(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetupRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Setup(ctx, &req)
 	if err != nil {
 		return err
 	}

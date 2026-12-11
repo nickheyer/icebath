@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/acp"
+	acpdoctor "github.com/nickheyer/icebath/v2/internal/acp/doctor"
 	acpserver "github.com/nickheyer/icebath/v2/internal/acp/server"
 	acpstatus "github.com/nickheyer/icebath/v2/internal/acp/status"
 	"github.com/nickheyer/icebath/v2/internal/api"
@@ -81,6 +82,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/diagnostics"
 	diagnosticsbackup "github.com/nickheyer/icebath/v2/internal/diagnostics/backup"
 	diagnosticsdoctor "github.com/nickheyer/icebath/v2/internal/diagnostics/doctor"
+	diagnosticsserver "github.com/nickheyer/icebath/v2/internal/diagnostics/server"
 	diagnosticsslash "github.com/nickheyer/icebath/v2/internal/diagnostics/slash"
 	diagnosticsstatus "github.com/nickheyer/icebath/v2/internal/diagnostics/status"
 	diagnosticsuninstall "github.com/nickheyer/icebath/v2/internal/diagnostics/uninstall"
@@ -110,9 +112,12 @@ import (
 	gatewayextensions "github.com/nickheyer/icebath/v2/internal/gateway/extensions"
 	gatewaymonitoring "github.com/nickheyer/icebath/v2/internal/gateway/monitoring"
 	gatewaypause "github.com/nickheyer/icebath/v2/internal/gateway/pause"
+	gatewayprompt "github.com/nickheyer/icebath/v2/internal/gateway/prompt"
 	gatewaysecurity "github.com/nickheyer/icebath/v2/internal/gateway/security"
 	gatewayserver "github.com/nickheyer/icebath/v2/internal/gateway/server"
 	gatewaysetup "github.com/nickheyer/icebath/v2/internal/gateway/setup"
+	gatewaysetupserver "github.com/nickheyer/icebath/v2/internal/gateway/setup/server"
+	gatewaysetupslash "github.com/nickheyer/icebath/v2/internal/gateway/setup/slash"
 	gatewayslash "github.com/nickheyer/icebath/v2/internal/gateway/slash"
 	gatewaystatus "github.com/nickheyer/icebath/v2/internal/gateway/status"
 	gatewayuninstall "github.com/nickheyer/icebath/v2/internal/gateway/uninstall"
@@ -123,7 +128,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	hooksbackup "github.com/nickheyer/icebath/v2/internal/hooks/backup"
 	hooksstatus "github.com/nickheyer/icebath/v2/internal/hooks/status"
+	"github.com/nickheyer/icebath/v2/internal/install"
 	installdoctor "github.com/nickheyer/icebath/v2/internal/install/doctor"
+	installserver "github.com/nickheyer/icebath/v2/internal/install/server"
+	installsetup "github.com/nickheyer/icebath/v2/internal/install/setup"
+	installslash "github.com/nickheyer/icebath/v2/internal/install/slash"
 	installstatus "github.com/nickheyer/icebath/v2/internal/install/status"
 	installuninstall "github.com/nickheyer/icebath/v2/internal/install/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/languages"
@@ -224,8 +233,10 @@ import (
 	powermonitoring "github.com/nickheyer/icebath/v2/internal/power/monitoring"
 	powerstatus "github.com/nickheyer/icebath/v2/internal/power/status"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	profileauxiliary "github.com/nickheyer/icebath/v2/internal/profile/auxiliary"
 	profilebackup "github.com/nickheyer/icebath/v2/internal/profile/backup"
 	profilecli "github.com/nickheyer/icebath/v2/internal/profile/cli"
+	profiledescribe "github.com/nickheyer/icebath/v2/internal/profile/describe"
 	profiledoctor "github.com/nickheyer/icebath/v2/internal/profile/doctor"
 	profilemonitoring "github.com/nickheyer/icebath/v2/internal/profile/monitoring"
 	profileserver "github.com/nickheyer/icebath/v2/internal/profile/server"
@@ -280,6 +291,7 @@ import (
 	securitystatus "github.com/nickheyer/icebath/v2/internal/security/status"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	serverdoctor "github.com/nickheyer/icebath/v2/internal/server/doctor"
+	servermachine "github.com/nickheyer/icebath/v2/internal/server/machine"
 	servermonitoring "github.com/nickheyer/icebath/v2/internal/server/monitoring"
 	serversecurity "github.com/nickheyer/icebath/v2/internal/server/security"
 	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
@@ -297,6 +309,7 @@ import (
 	setupbackup "github.com/nickheyer/icebath/v2/internal/setup/backup"
 	setupdoctor "github.com/nickheyer/icebath/v2/internal/setup/doctor"
 	setupserver "github.com/nickheyer/icebath/v2/internal/setup/server"
+	setupslash "github.com/nickheyer/icebath/v2/internal/setup/slash"
 	setupstatus "github.com/nickheyer/icebath/v2/internal/setup/status"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
 	shellpathbackup "github.com/nickheyer/icebath/v2/internal/shellpath/backup"
@@ -309,6 +322,7 @@ import (
 	skillsbackup "github.com/nickheyer/icebath/v2/internal/skills/backup"
 	skillsmonitoring "github.com/nickheyer/icebath/v2/internal/skills/monitoring"
 	skillssecurity "github.com/nickheyer/icebath/v2/internal/skills/security"
+	skillssetup "github.com/nickheyer/icebath/v2/internal/skills/setup"
 	skillsstatus "github.com/nickheyer/icebath/v2/internal/skills/status"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	slashserver "github.com/nickheyer/icebath/v2/internal/slash/server"
@@ -328,6 +342,8 @@ import (
 	statesecurity "github.com/nickheyer/icebath/v2/internal/state/security"
 	statestatus "github.com/nickheyer/icebath/v2/internal/state/status"
 	"github.com/nickheyer/icebath/v2/internal/status"
+	statusreport "github.com/nickheyer/icebath/v2/internal/status/report"
+	statusrunner "github.com/nickheyer/icebath/v2/internal/status/runner"
 	statusserver "github.com/nickheyer/icebath/v2/internal/status/server"
 	statusslash "github.com/nickheyer/icebath/v2/internal/status/slash"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -398,6 +414,7 @@ import (
 	webstatus "github.com/nickheyer/icebath/v2/internal/web/status"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesbackup "github.com/nickheyer/icebath/v2/internal/worktrees/backup"
+	worktreesrunner "github.com/nickheyer/icebath/v2/internal/worktrees/runner"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -413,6 +430,12 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 
 	regs := prog.buildRegistries()
 	prog.Registries = regs
+	// Changing hands the projects host the carrier it raises a projects change on when another process rewrote projects.json.
+	prog.pj.Changing(regs.Changes)
+	// Changing hands the skills host the carrier it raises skills changes on after every skill write and noticed rescan.
+	prog.sk.Changing(regs.Changes)
+	// Changing hands the gateway the carrier it raises chat app list changes on, and its pairing store pairing changes.
+	prog.gw.Changing(regs.Changes)
 	defaults.Register(regs)
 	for _, mod := range mods {
 		if mod != nil {
@@ -421,13 +444,18 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 			}
 		}
 	}
+	// Declaring hands the masker the token shapes plugins declare for the services they speak to, read once every plugin registered.
+	prog.rd.Declaring(cfg.CredentialShapes)
 	prog.rd.Refresh()
 
 	prog.wireFacets()
 	prog.stopFn = func() error {
+		// Closing the server ends the open sessions, whose close hooks queue memory commits and may keep running in the background.
+		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.Server.Close())
+		// Let those hooks finish or stop them, then drain the memory work they queued, before the stores they use close.
+		prog.hk.Settle()
 		return errors.Join(
-			prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.mh.Close(),
-			prog.Server.Close(), prog.pr.Close(), prog.tl.Close(), prog.tm.Close(),
+			closed, prog.mh.Close(), prog.pr.Close(), prog.tl.Close(), prog.tm.Close(),
 			prog.ex.Close(), prog.spills.Close(), prog.s.Close(), prog.va.Close(), prog.cr.Close(), prog.hk.Close(),
 			prog.Server.End(), prog.nw.Close(), prog.di.Close(), prog.Config.Close(),
 			prog.lg.Close(),
@@ -450,6 +478,13 @@ func (p *Program) initCoreHosts() {
 	p.pr = profile.New(cfg)
 	// Preserve file modes required by package managers or containers.
 	cfg.KeepModes(func() string { return profile.Settled(cfg).Kept })
+	// A profile a plugin runs elsewhere has none of its keys read and none of its commands started on this host.
+	cfg.UseAway(func(home string) config.Away {
+		if away := profile.AwayAt(home); away != nil {
+			return away
+		}
+		return nil
+	})
 	p.pr.Register(p.lg)
 	p.st = state.New(cfg)
 	p.pr.Register(p.st)
@@ -466,6 +501,13 @@ func (p *Program) initCoreHosts() {
 	p.t.Describe(&p.p.Registry)
 	p.cr = credentials.New()
 	p.cr.Keep(cfg)
+	// A key command a profile a plugin runs elsewhere names is never run on this host.
+	p.cr.Elsewhere(func(name string) string {
+		if away := cfg.In(name).Away(); away != nil {
+			return away.Error()
+		}
+		return ""
+	})
 	p.m = models.New(cfg, &p.p.Registry)
 	p.cr.Know(p.m)
 	// Share model metadata with transport for keep-alive replay limits.
@@ -532,6 +574,20 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.sc = secrets.New(cfg)
 	// Run background store fetches under the process context.
 	p.sc.Within(p.ctx)
+	// Hand the terminal the variables secret stores supply, for children meant to read them (stdio MCP servers).
+	p.tm.Sourcing(func(cfg *config.Config) map[string]string { return p.sc.Report(cfg).Values })
+	// Hand the terminal the session store's compression chains, so a continued conversation keeps its processes, results and folder.
+	p.tm.Lineage(func(ctx context.Context, cfg *config.Config, session string) []string {
+		store, err := p.s.Of(cfg)
+		if err != nil {
+			return nil
+		}
+		chain, err := store.Lineage(ctx, session)
+		if err != nil {
+			return nil
+		}
+		return chain
+	})
 	p.scc = secretscli.New()
 	p.ssc = sessionscli.New(p.launchSession)
 	p.va = vault.New(cfg)
@@ -562,8 +618,14 @@ func (p *Program) wireRuntimeAndExtensions() {
 
 	p.rn = runner.New(cfg, &p.tl.Registry, &p.s.Registry, p.tm)
 	p.rn.Notices(fsx.NewWatch(), fsx.NewNameWatch())
+	// The run drain of a stop a signal began fits inside launchd's live exit timeout, which kills the stop at its end.
+	p.rn.Budgeting(p.di.StopBudget)
+	// Scheduled jobs and API runs finish on their own at a stop only while the shutdown watchdog's leash leaves time for the teardown.
+	p.rn.Leashed(p.di.LeashLeft)
 	p.pr.Register(p.rn)
 	p.rn.Using(p.pr.Using)
+	// Profile listings show whether a live process runs each profile's schedules and chat apps.
+	p.pr.Serving(p.rn.Served)
 	p.pr.Working(func() []string {
 		if !p.storing.Load() {
 			return nil
@@ -604,14 +666,26 @@ func (p *Program) wireRuntimeAndExtensions() {
 	// Clear chat app routes when sessions move to another profile.
 	p.s.OnMoved(p.gw.Moved)
 	p.rn.Register(p.gw)
+	// Recurring prompts set from a chat stop firing while the person who set them may no longer write in that chat.
+	p.rn.Register(&gateway.Senders{Gateway: p.gw})
 	p.pr.Register(gateway.Profiles{Gateway: p.gw})
 	p.rn.Screening(p.gw.Unsendable)
 	p.ga.Listing(p.gw.Access)
 	p.ga.Telling(p.Server.Notices.Tell)
 	p.ga.Answering(p.gw.Tell)
+	// Let chat command permissions know commands by their aliases and a command's forms by their own names.
+	p.ga.Slashing(&p.sl.Registry)
+	// Offer chat apps' private code cards to the browser vault for one-time codes during each chat turn.
+	p.gw.Coding(p.br.Codes())
+	// Hand /login in chats the provider accounts it fills and the sign-in flows provider plugins offer.
+	p.gw.SigningIn(&p.p.Registry, p.si.SignIns)
+	// Keep the model catalogs a model list reads current while chat apps run, so a list opened from a chat is never an aged one.
+	p.gw.Refreshing(p.m)
 
 	p.ah = api.New(cfg, p.rn, &p.s.Registry, &p.p.Registry, p.tm, p.tl, &p.sk.Registry, p.gw)
 	p.rn.Register(p.ah)
+	// Forward subagent starts and ends into the event streams of the API runs that delegated them.
+	p.hk.Register(p.ah)
 	p.eh = acp.New(cfg, &p.s.Registry, &p.tl.Registry, &p.sl.Registry, p.tm)
 
 	p.ex = extensions.New(cfg, &p.tl.Registry, &p.sk.Registry, p.tm, p.pk, &p.s.Registry)
@@ -635,12 +709,58 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.su = status.New(cfg)
 	p.au = security.New(cfg)
 	p.bk = backup.New(cfg, backupProfileAdapter{p.pr}, backupScheduleAdapter{p.rn})
+	// A running backup refuses profile deletes and data wipes until it finishes copying.
+	p.pr.Register(backup.Profiles{Backup: p.bk})
 	backuprunner.Register(p.rn, p.bk)
 	packagesrunner.Register(p.rn, p.pk)
+	// Prune idle worktrees in the repositories each profile made worktrees in.
+	worktreesrunner.Register(p.rn, cfg, p.wt)
 
 	p.un = uninstall.New(cfg, uninstallProfileAdapter{p.pr})
+	// Data wipes run under the profile hold, so a running backup or live work refuses them instead of losing its folder.
+	p.un.Holding(func(names []string, window string, work func() error) (int, error) {
+		return p.pr.Hold(names, profile.Asking{Window: window, Others: true}, work)
+	})
 	p.up = update.New(cfg, p.pk, p.bk)
 	p.up.Sudoing(p.tm.Sudo)
+	// An update or /update restart that restarts this server marks the stop as a planned restart, so chats hear icebath is restarting.
+	p.up.Restarting(p.rn.Restarting)
+	// A server a forced update kills leaves no background processes behind.
+	p.up.Terminating(p.tm.Terminate)
+	// A restart of this server waits for the work in progress and for work that starts a turn later, such as a background delegation,
+	// and the chat apps that poll settle their input before it stops.
+	p.up.Working(func() string {
+		if why := p.pr.Busy(); why != "" {
+			return why
+		}
+		return p.pr.Awaited()
+	})
+	p.up.Settling(p.gw.Cutover)
+	// A system systemd unit or a container restarts this server when it ends with the status of its restart policy.
+	p.up.Exiting(p.exitWith)
+	// A restart the service manager refused clears the planned restart mark, so a later stop is announced as a shutdown.
+	p.up.Unrestarting(p.rn.Unrestarting)
+	// /update from a chat shows its progress there and has the chat told once icebath is back on the new version.
+	p.up.Asking(func(profile, session string) (update.Asker, bool) {
+		ask, ok := p.gw.Asker(profile, session)
+		return update.Asker(ask), ok
+	})
+	// /restart in a session restarts this server through its service manager once the work in progress finishes.
+	p.gw.Restarting(func(ctx context.Context, ask gateway.RestartAsk) (string, error) {
+		if ask.Cancel {
+			return p.up.CancelRestart()
+		}
+		return p.up.RestartServer(ctx, update.ServerRestart{By: ask.By, Now: ask.Now, Planned: ask.Planned, Unplanned: ask.Unplanned,
+			Ack: ask.Ack, Tell: ask.Tell})
+	})
+	// The idle watcher suspends this machine or ends a server started by hand once the server it serves arms it.
+	p.rn.Register(gateway.Sleeper{Gateway: p.gw})
+	// An idle server stays up for loops, heartbeats and board tasks that would start on their own.
+	p.gw.Dutying(p.rn.Upcoming)
+	// Session banners show how far behind the latest release this installation is.
+	p.pm.Register(update.Inventory{Updater: p.up})
+	// Session banners name the project that owns the session folder.
+	p.pm.Register(projects.Inventory{Projects: p.pj})
 	p.sh = shellpath.New(cfg, p.pk)
 	p.sh.Telling(p.Server.Notices.Tell)
 	p.mg = migrate.New(cfg, p.pr, p.bk)
@@ -673,6 +793,7 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.tj = trajectories.New(cfg, p.ax, &p.p.Registry, &p.t.Registry, &p.cr.Registry, p.tk)
 	trajectoriesrunner.Register(p.rn, p.tj)
 	trajectoriesauxiliary.Register(p.ax)
+	profileauxiliary.Register(p.ax)
 
 	p.rf = references.New(cfg)
 	p.ps = pause.New(cfg)
@@ -726,6 +847,7 @@ func (p *Program) wireFacets() {
 	pausesecurity.Register(au, ga)
 
 	setupserver.Register(srv, cfg, fr)
+	setupslash.Register(sl, fr)
 	setupdoctor.Register(dr, fr)
 	setupstatus.Register(su, fr)
 	setupbackup.Register(bk)
@@ -736,10 +858,12 @@ func (p *Program) wireFacets() {
 	terminalsetup.Register(fr, tm)
 	toolssetup.Register(fr, tl)
 	gatewaysetup.Register(fr, gw)
+	gatewaysetupslash.Register(sl, gatewaysetupserver.Register(srv, cfg, fr, gw, ga, ex, pk))
 	migratesetup.Register(fr, mg)
 	memorysetup.Register(fr)
 	contextssetup.Register(fr)
 	checkpointssetup.Register(fr)
+	skillssetup.Register(fr, &sk.Registry)
 
 	referencesserver.Register(srv, cfg, rf, s)
 	referencesdoctor.Register(dr, rf)
@@ -762,6 +886,7 @@ func (p *Program) wireFacets() {
 	languagessecurity.Register(au, lh)
 	languagesbackup.Register(bk)
 	languagesprompt.Register(pm, lh)
+	gatewayprompt.Register(pm, gw)
 
 	redactdoctor.Register(dr, rd)
 	redactstatus.Register(su, rd)
@@ -853,6 +978,13 @@ func (p *Program) wireFacets() {
 
 	statusserver.Register(srv, cfg, su)
 	statusslash.Register(sl, su)
+	// Report this process's status to the address the hosting deployment set, as a service stopped first at shutdown.
+	statusReporter := statusreport.Register(su, cfg, srv, gw, pr)
+	statusrunner.Register(rn, statusReporter)
+	// Send the last status report the moment this process begins to stop, before teardown reaches the report service.
+	context.AfterFunc(p.ctx, statusReporter.Stop)
+	// The idle watcher of a serving process tells the status reporter goodbye before it suspends this machine.
+	p.reporter = statusReporter
 
 	profilestatus.Register(su, pr)
 	serverstatus.Register(su, srv, cfg)
@@ -895,10 +1027,13 @@ func (p *Program) wireFacets() {
 	logssecurity.Register(au, lg)
 	logsbackup.Register(bk)
 
+	// Let the public debug summary name the chat apps and toolsets icebath ships and count the rest.
+	dg.Summarizing(gw, tl)
 	debugserver.Register(srv, cfg, dg)
 	debugslash.Register(sl, dg)
 	debugstatus.Register(su, dg)
 
+	diagnosticsserver.Register(srv, di)
 	diagnosticsslash.Register(sl, di)
 	diagnosticsstatus.Register(su, di)
 	diagnosticsdoctor.Register(dr, di)
@@ -932,6 +1067,28 @@ func (p *Program) wireFacets() {
 
 	installstatus.Register(su)
 	installdoctor.Register(dr)
+	p.daemon = install.NewDaemon(cfg.Dir())
+	daemon := p.daemon
+	// A restart of this server through its service marks the stop as a planned restart, so chats hear icebath is restarting.
+	daemon.Restarting(rn.Restarting)
+	// An update restarts this server under a scheduled task through the daemon, which leaves the restart mark the task's launcher reads.
+	up.Tasking(daemon.Restart)
+	// Every service definition the daemon writes lets the server stop as long as a stop of this server needs.
+	daemon.Needs(p.di.Needed)
+	// An update rewrites the service definitions of this settings folder through the daemon, with that stop budget.
+	up.Defining(daemon)
+	// /service stop and restart refuse while this server has the work a restart of it waits for, such as a background delegation.
+	daemon.Holding(func() string {
+		if why := p.pr.Busy(); why != "" {
+			return why
+		}
+		return p.pr.Awaited()
+	})
+	installserver.Register(srv, daemon, cfg)
+	installslash.Register(sl, daemon, cfg)
+	installsetup.Register(fr, daemon)
+	installstatus.RegisterDaemon(su, daemon)
+	installdoctor.RegisterDaemon(dr, daemon)
 
 	shellpathslash.Register(sl, sh)
 	shellpathserver.Register(srv, sh)
@@ -958,15 +1115,20 @@ func (p *Program) wireFacets() {
 
 	memoryserver.Register(srv, cfg, mh)
 	memoryslash.Register(sl, mh)
+	// Choosing a memory service installs its program, and memory status reports whether the memory tool is offered.
+	mh.Programs(pk)
+	mh.Tooling(&tl.Registry)
 	runnerserver.Register(srv, cfg, rn)
 	runnerslash.Register(sl, cfg, rn, srv, ga, &s.Registry)
 	serverserver.Register(srv)
+	servermachine.Register(srv)
 	accessserver.Register(srv, cfg, ga)
 	accessslash.Register(sl, cfg, ga, &s.Registry)
 	gatewayserver.Register(srv, cfg, gw)
 	gatewayslash.Register(sl, gw)
 	apiserver.Register(srv, ah)
 	acpserver.Register(srv, eh)
+	acpdoctor.Register(dr, eh)
 
 	peersslash.Register(sl, peersserver.Register(srv, cfg, pe))
 	peersdoctor.Register(dr, pe)
@@ -1001,10 +1163,12 @@ func (p *Program) wireFacets() {
 	backupsecurity.Register(au, bk)
 
 	statecli.Register(c, st)
-	profileserver.Register(srv, pr)
-	profileslash.Register(sl)
+	// Profile descriptions are generated by the profile describer helper task with the caller's helper settings.
+	profileserver.Register(srv, pr, profiledescribe.New(pr, &ax.Registry, &pt.Registry, &t.Registry, &cr.Registry))
+	profileslash.Register(sl, pr)
 	profilecli.Register(c)
-	appserver.Register(srv, cfg)
+	// The app service lists and edits the styles a profile can wear, including the ones extensions bundle.
+	appserver.Register(srv, cfg, ex)
 	// Register config check dependencies for tool paths and configured-but-disabled chat apps.
 	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw, tl)
 	configcli.Register(c)
@@ -1016,12 +1180,14 @@ func (p *Program) wireFacets() {
 	modelsdoctor.Register(dr, m)
 	modelsstatus.Register(su, m)
 	modelsmonitoring.Register(mo, m)
+	// Queue a startup notice for configured models their provider no longer serves, judged from cached model lists only.
+	m.Telling(p.ctx, cfg, srv.Notices.Tell)
 	providercli.Register(c, si)
 
 	// Provide transport registry so session imports drop obsolete provider compaction checkpoints.
-	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry)
+	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry, tm)
 	sessionscli.Register(c, p.ssc)
-	sessionsslash.Register(sl, cfg, s)
+	sessionsslash.Register(sl, cfg, s, &tl.Registry)
 	slashserver.Register(srv, cfg, sl)
 	toolsserver.Register(srv, cfg, tl)
 	toolsslash.Register(sl, tl)

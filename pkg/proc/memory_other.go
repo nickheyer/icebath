@@ -4,5 +4,5 @@ package proc
 
 // ReadMemory is unsupported on this platform.
 func ReadMemory() (Memory, bool) {
-	return Memory{}, false
+	return Memory{Swap: -1}, false
 }

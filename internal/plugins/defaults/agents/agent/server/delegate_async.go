@@ -773,6 +773,10 @@ func split(b *batch) []*batch {
 
 // laterResults reports whether the parent session can receive asynchronous completions after its turn ends.
 func (a *Agent) laterResults(b *batch) bool {
+	// The last client left the session, so nobody receives a result that arrives after its turn (closes.go).
+	if a.closePending(b.parent.sessionID()) {
+		return false
+	}
 	if b.quiet {
 		return true
 	}
@@ -997,6 +1001,8 @@ func (g *delegations) start(b *batch) error {
 			leases = append(leases, c.lease)
 		}
 	}
+	// The chat the delegation came from keeps following its session, so a child's later approval prompt reaches it (leased.go).
+	a.attendChat(b.parent)
 	go func() {
 		defer func() {
 			for _, l := range leases {
@@ -1005,6 +1011,7 @@ func (g *delegations) start(b *batch) error {
 		}()
 		defer a.working.Done()
 		defer cancel()
+		defer a.sparedFor(b.parent, b.parent.profileName(), "finishing a background delegation")
 		result, crash := a.runUnit(ctx, b)
 		// Keeps the unit registered until completion is recorded so the session is not closed prematurely.
 		u.ended.Do(func() {
@@ -1146,7 +1153,11 @@ func (g *delegations) watch() {
 				return
 			case <-ticker.C:
 			}
-			if !g.sweep(clock.look(time.Now())) {
+			// A panic in one sweep is logged and the watch keeps checking at the next tick (crash.go).
+			going, err := caught("", "", "checking background delegations for stalls", func() (bool, error) {
+				return g.sweep(clock.look(time.Now())), nil
+			})
+			if err == nil && !going {
 				return
 			}
 		}

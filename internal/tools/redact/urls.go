@@ -13,9 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Optional trailing dot and port between a webhook hostname and its path.
-const webhookHostEnd = `\.?(?::\d+)?/`
-
 // Digest algorithm prefixes in NAME=algo:digest pairs, excluded from basicPair user:pass matching.
 var hashAlgos = map[string]bool{"md5": true, "sha1": true, "sha224": true, "sha256": true, "sha384": true, "sha512": true, "sha3-224": true,
 	"sha3-256": true, "sha3-384": true, "sha3-512": true, "blake2b": true, "blake2s": true, "ripemd160": true, "crc32": true, "crc32c": true}
@@ -27,16 +24,6 @@ var (
 	// scheme://TOKEN@host with an uncolonized >=8-char token in userinfo.
 	urlBareToken = regexp2.MustCompile(pyCase(`((?:https?|wss?|git|ssh|ftp|ftps|sftp)://)([^:@/"`+strs.SpaceClass+`]{8,})(@`+notBlank+`+)`),
 		regexp2.IgnoreCase)
-	// Incoming webhook URLs (Slack, Discord, Office 365 connectors, Azure Logic Apps / Power Platform workflows).
-	// Quantifiers on workflow paths are capped to guarantee linear runtime.
-	webhookURL = regexp2.MustCompile(pyCase(`(https?://hooks\.slack(?:-gov)?\.com`+webhookHostEnd+`workflows/[A-Z0-9]+/[A-Z0-9]+/\d+/)([A-Za-z0-9]{8,})`+
-		`|(https?://hooks\.slack(?:-gov)?\.com`+webhookHostEnd+`(?:services|workflows|triggers)/[A-Z0-9]+/[A-Z0-9]+/)(?!\d+/)([A-Za-z0-9]{8,})`+
-		`|(https?://(?:canary\.|ptb\.|www\.)?discord(?:app)?\.com`+webhookHostEnd+`api/(?:v\d+/)?webhooks/\d+/)([`+pyWord+`-]{8,})`+
-		`|(https?://[A-Za-z0-9.-]*\.?(?:webhook\.office\.com`+webhookHostEnd+`webhookb2|outlook\.office\.com`+webhookHostEnd+`webhook)/)`+
-		`([`+pyWord+`@/%+=-]{8,})`+
-		`|(https?://[A-Za-z0-9.-]+\.(?:logic\.azure\.com|api\.powerplatform\.com)`+webhookHostEnd+
-		`(?:[^?#"'<>/`+strs.SpaceClass+`]{1,128}/){0,8}workflows/[^?#"'<>`+strs.SpaceClass+`]{1,512}?\?`+
-		`(?:[^#"'<>`+strs.SpaceClass+`]{0,1024}?&)?sig=)([A-Za-z0-9_%-]{8,})`), regexp2.IgnoreCase)
 	// URL authority userinfo (//user:pass@) stopping before path, query, fragment, or quote.
 	userinfoPair = regexp2.MustCompile(`(//)([^/?#@"`+strs.SpaceClass+`]+)@`, regexp2.None)
 	// URL parameter keeping separator and name; apostrophes followed by token chars stay inside the value.
@@ -64,10 +51,10 @@ var (
 		regexp2.None)
 )
 
-// urlCredentials masks database URL passwords, database query passwords, webhook secrets,
-// bare userinfo tokens, and user:pass URL credentials.
+// urlCredentials masks database URL passwords, database query passwords, the secrets of the URL forms plugins declare as
+// credentials, bare userinfo tokens, and user:pass URL credentials.
 // Preserves {name} templates in code mode and placeholder passwords in password-only URLs; uses nonreusable markers when read is true.
-func urlCredentials(text string, code, read bool) string {
+func urlCredentials(declared *prefixes, text string, code, read bool) string {
 	text = sub(dbConnection, text, func(m *regexp2.Match) string {
 		head, password := nth(m, 1), nth(m, 2)
 		if code && strings.HasPrefix(password, "{") && strings.HasSuffix(password, "}") {
@@ -83,14 +70,7 @@ func urlCredentials(text string, code, read bool) string {
 	if read {
 		with = nonreusable
 	}
-	text = sub(webhookURL, text, func(m *regexp2.Match) string {
-		for i := 1; i < 10; i += 2 {
-			if prefix := nth(m, i); prefix != "" {
-				return prefix + with(nth(m, i+1))
-			}
-		}
-		return m.String()
-	})
+	text = declared.addressed(text, with)
 	text = sub(urlBareToken, text, func(m *regexp2.Match) string { return nth(m, 1) + Ends(nth(m, 2)) + nth(m, 3) })
 	return userinfoPasswords(text)
 }

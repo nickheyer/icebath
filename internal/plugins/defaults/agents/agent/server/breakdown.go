@@ -89,6 +89,8 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 	if c != nil {
 		toolEnv.Platform, toolEnv.Delegated = c.platform, c.delegated()
 	}
+	// The breakdown shows the device parameter the turn sends for a session whose client offered the user's own computer.
+	toolEnv.Device = a.tools.Device(toolEnv, r.sessionID())
 	focus, coding := agentprompt.Focusing(settings, surface, toolEnv.Cwd)
 	// Assemble tools and definitions matching the session's active turns.
 	assembly := a.assemble(ctx, r, toolEnv, settings, route, a.offered(toolEnv, focus, c))

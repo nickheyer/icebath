@@ -157,6 +157,14 @@ type API struct {
 	flights map[string]chan struct{}
 	// Tracked async runs keyed by run ID.
 	live map[string]*tracked
+	// Daily request counters and latencies per profile.
+	meters map[string]*meter
+	// Profile and provider pairs whose account usage is being refreshed in the background.
+	usaging map[string]bool
+	// Delegated child sessions that followed runs reach, keyed by child session ID, so nested subagents reach the run's stream.
+	kids map[string]kid
+	// Identifies this API instance on idempotency reservations, so a reservation another process left behind is told apart.
+	instance string
 	// Lazily initialized document text extractor.
 	documents *document.Reader
 }
@@ -165,7 +173,8 @@ func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, pro
 	toolset *tools.Tools, skillset *skills.Registry, apps *gateway.Gateway) *API {
 	apiconfig.Register(cfg)
 	a := &API{config: cfg, runner: host, sessions: stores, providers: providers, terminal: sandboxes, tools: toolset, skills: skillset,
-		started: time.Now(), answering: map[string]int{}, flights: map[string]chan struct{}{}, live: map[string]*tracked{}}
+		started: time.Now(), answering: map[string]int{}, flights: map[string]chan struct{}{}, live: map[string]*tracked{},
+		meters: map[string]*meter{}, usaging: map[string]bool{}, kids: map[string]kid{}, instance: strs.Random(16)}
 	// Avoid storing a typed nil interface when apps is nil.
 	if apps != nil {
 		a.apps = apps
@@ -187,9 +196,9 @@ func (a *API) Listing(providers Providers) {
 	a.listing = providers
 }
 
-// Sources registers the API run source.
+// Sources registers the API run source, whose runs finish on their own for a while when icebath stops, because a caller waits for them.
 func (a *API) Sources() []runner.Source {
-	return []runner.Source{{Name: Source, Title: "API"}}
+	return []runner.Source{{Name: Source, Title: "API", Finishes: true}}
 }
 
 // routes returns built-in and registrant routes deduplicated by method and path, keeping the first match.

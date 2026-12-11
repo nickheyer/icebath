@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -60,6 +61,15 @@ type Job struct {
 	Config  *config.Config
 	Cwd     string
 	Pid     int
+	// Conversation the owning session belonged to when the job started (the parent session of a subagent), whose sessions may act on
+	// the job too.
+	root string
+	// Hosted sandbox the job runs in, or "" for a profile that runs on this computer; only that sandbox's profile sees the job.
+	sandbox string
+	// File the job writes its output to, so it survives icebath exiting and a later process can adopt it, or "" for a pipe or PTY.
+	outputLog string
+	// Where the job started instead of its requested working folder, which was gone, or nil.
+	fallback *Fallback
 	// Execution handle: host process, PTY, or sandbox environment.
 	proc *HostProc
 	pty  *ptyProc
@@ -87,6 +97,8 @@ type Job struct {
 	// Transient systemd scope unit and whether stopping it failed and needs a retry.
 	unit         string
 	scopePending bool
+	// bus is the XDG_RUNTIME_DIR the environment of a scoped spawn named before the user bus was derived, to tell a lost bus later
+	bus string
 	// Serializes stdin validation and writes; typed tracks recent stdin history.
 	typing sync.Mutex
 	typed  string
@@ -110,6 +122,11 @@ type Job struct {
 	shown      string
 	shownTotal int
 	shownLen   int
+	// Closed at the job's next change (output, exit, hide request) so Follow streams wait on a channel; nil until a stream waits.
+	wake chan struct{}
+	// Follow streams showing the job, and the count of requests to stop showing it.
+	viewers int
+	hidden  int
 
 	notify          bool
 	completionChars int
@@ -177,11 +194,31 @@ func (j *Job) appendLocked(text string, final bool) {
 	if final {
 		text += j.scrub.flush()
 	}
+	if text == "" {
+		return
+	}
 	j.output += text
 	j.total += utf8.RuneCountInString(text)
 	if utf8.RuneCountInString(j.output) > maxOutput {
 		j.output = strs.Tail(j.output, maxOutput)
 	}
+	j.stirLocked()
+}
+
+// stirLocked wakes every Follow stream waiting on j. Called under j.mu; it allocates nothing while no stream waits.
+func (j *Job) stirLocked() {
+	if j.wake != nil {
+		close(j.wake)
+		j.wake = nil
+	}
+}
+
+// wokenLocked returns a channel closed at j's next change. Called under j.mu.
+func (j *Job) wokenLocked() <-chan struct{} {
+	if j.wake == nil {
+		j.wake = make(chan struct{})
+	}
+	return j.wake
 }
 
 func (j *Job) add(text string) {
@@ -201,16 +238,19 @@ func (j *Job) addIfRunning(text string) bool {
 	return true
 }
 
-// markExited flushes the scrubber and records exit metadata without overwriting a prior kill.
-func (j *Job) markExited(code *int, reason, source string) {
-	j.appendLocked("", true)
-	j.exited = true
-	if j.reason != "killed" {
-		j.code, j.reason = code, reason
-		if source != "" {
-			j.source = source
-		}
+// markExited flushes the scrubber and records an exit unless one is already recorded, so the first observer's result (a raced kill,
+// an environment-close settlement, a reconcile) stands. It reports whether it recorded. Called under j.mu.
+func (j *Job) markExited(code *int, reason, source string) bool {
+	if j.exited {
+		return false
 	}
+	j.appendLocked("", true)
+	j.exited, j.code, j.reason = true, code, reason
+	if source != "" {
+		j.source = source
+	}
+	j.stirLocked()
+	return true
 }
 
 func (j *Job) Exited() bool {
@@ -274,9 +314,11 @@ type Jobs struct {
 	running  map[string]*Job
 	finished map[string]*Job
 	seq      int64
-	// Job IDs with completion output already read via wait or log.
+	// Job IDs whose completion output was already read (wait, log, kill, acknowledged poll), and job IDs a poll saw exit without
+	// acknowledging, which is no read of the result.
 	marks    sync.Mutex
 	consumed map[string]bool
+	observed map[string]bool
 	// Allows background jobs to survive server shutdown for recovery on restart.
 	outlive bool
 	// Set during shutdown to suppress exit notifications.
@@ -299,6 +341,7 @@ func newJobs(t *Terminal) *Jobs {
 		running:    map[string]*Job{},
 		finished:   map[string]*Job{},
 		consumed:   map[string]bool{},
+		observed:   map[string]bool{},
 		notes:      notices{pending: map[string]*batch{}, deliverers: map[string]Deliver{}, lanes: map[string]*lane{}},
 		policy:     waitPolicy{state: map[string]waitEntry{}},
 		scopes:     newScopes(),
@@ -310,6 +353,20 @@ func (r *Jobs) consume(id string) {
 	r.marks.Lock()
 	r.consumed[id] = true
 	r.marks.Unlock()
+}
+
+// observe records that a poll saw job id exit. The poll is read-only, so the completion notice still goes out.
+func (r *Jobs) observe(id string) {
+	r.marks.Lock()
+	r.observed[id] = true
+	r.marks.Unlock()
+}
+
+// read reports whether job id's result was read or its exit seen by a poll.
+func (r *Jobs) read(id string) bool {
+	r.marks.Lock()
+	defer r.marks.Unlock()
+	return r.consumed[id] || r.observed[id]
 }
 
 // Consumed reports whether a job's completion was already observed via wait or log.
@@ -366,6 +423,9 @@ type Launch struct {
 	DataUse []string
 	// Subagent attribution line (e.g., `Started by subagent sa-0-1a2b3c4d. Task: "..."`), or empty.
 	Attribution string
+	// CwdFallback starts the job in the nearest usable ancestor when Cwd is gone, which Job.Fallback then reports. Only a launch in the
+	// session folder sets it: a working folder the model named is refused instead of swapped for a parent.
+	CwdFallback bool
 }
 
 func (r *Jobs) newJob(s Launch, command string) *Job {
@@ -375,6 +435,10 @@ func (r *Jobs) newJob(s Launch, command string) *Job {
 	}
 	j := newJob("proc_"+strs.Random(6), command, profile)
 	j.Session, j.Config, j.Cwd, j.Persist = s.Session, s.Config, s.Cwd, s.Persist
+	j.sandbox = sandboxOf(s.Config)
+	if s.Config != nil && s.Session != "" {
+		j.root = r.t.aliasOf(s.Config, s.Session)
+	}
 	j.Task, j.Call, j.Attribution, j.DataUse = s.Task, s.Call, strings.TrimSpace(s.Attribution), slices.Clone(s.DataUse)
 	j.wsl = wslLauncher(command)
 	j.StartedAt = time.Now()
@@ -404,19 +468,35 @@ func (r *Jobs) Spawn(ctx context.Context, s Launch) (*Job, error) {
 	j.hostPid = true
 	j.marker = startPrefix + j.ID + "__"
 	script := backgroundScript(j.ID, RewriteCompoundBackground(s.Command))
-	command, err := spawner.Command(ctx, script, s.Cwd)
+	// An empty value unsets its variable, as do the names a registrant unsets for the session.
+	vars := r.t.sessionVars(ctx, s.Config, s.Session, s.Vars)
+	build := func(script string) (Command, error) {
+		command, err := spawner.Command(ctx, script, s.Cwd)
+		if err != nil {
+			return Command{}, err
+		}
+		command.Env = append(slices.DeleteFunc(command.Env, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			_, own := vars[name]
+			return name == SpawnEnv || own
+		}), SpawnEnv+"="+SpawnTag(backgroundPurpose))
+		for _, name := range slices.Sorted(maps.Keys(vars)) {
+			if value := vars[name]; value != "" {
+				command.Env = append(command.Env, name+"="+value)
+			}
+		}
+		return command, nil
+	}
+	command, err := build(script)
 	if err != nil {
 		return nil, err
 	}
 	j.Cwd = command.Dir
-	command.Env = append(slices.DeleteFunc(command.Env, func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		_, own := s.Vars[name]
-		return name == SpawnEnv || own
-	}), SpawnEnv+"="+SpawnTag(backgroundPurpose))
-	for _, name := range slices.Sorted(maps.Keys(s.Vars)) {
-		if value := s.Vars[name]; value != "" {
-			command.Env = append(command.Env, name+"="+value)
+	if checker, ok := s.Env.(interface {
+		Enterable(cwd string) (string, bool, bool)
+	}); ok && s.CwdFallback {
+		if _, moved, checked := checker.Enterable(s.Cwd); checked && moved {
+			j.fallback = &Fallback{Requested: s.Cwd, Used: command.Dir}
 		}
 	}
 	suffix := j.ID
@@ -437,10 +517,30 @@ func (r *Jobs) Spawn(ctx context.Context, s Launch) (*Job, error) {
 			return j, nil
 		}
 	}
+	logPath := r.logFor(s.Config, j.ID, s.Persist)
+	var out *os.File
+	if logPath != "" {
+		if out, err = openLog(logPath); err != nil {
+			log.Warn().Err(err).Msg("Could not open the background process output log, so the process writes to a pipe")
+			logPath = ""
+		} else if command, err = build(recordExit(logPath, script)); err != nil {
+			out.Close()
+			return nil, err
+		}
+	}
 	cmd := r.scope(s.Config, j, command, suffix, "Local").exec()
 	NewSession(cmd)
-	p, err := Start(cmd, nil)
+	var p *HostProc
+	if out != nil {
+		p, err = StartTo(cmd, out)
+		out.Close()
+	} else {
+		p, err = Start(cmd, nil)
+	}
 	if err != nil {
+		if logPath != "" {
+			os.Remove(logPath)
+		}
 		return nil, err
 	}
 	if r.owns(s.Persist) {
@@ -449,8 +549,19 @@ func (r *Jobs) Spawn(ctx context.Context, s Launch) (*Job, error) {
 	}
 	j.proc, j.Pid = p, p.Pid()
 	j.start, _ = StartTime(j.Pid)
+	if logPath != "" {
+		// The log reader owns the output, so a reconcile asks it to finish rather than settling the job itself.
+		j.outputLog, j.selectable = logPath, true
+		r.track(j, func() { r.tailLog(j) })
+		return j, nil
+	}
 	r.track(j, func() { r.readPipe(j) })
 	return j, nil
+}
+
+// Fallback returns where j started instead of its requested working folder, which was gone, or nil.
+func (j *Job) Fallback() *Fallback {
+	return j.fallback
 }
 
 func (c Command) exec() *exec.Cmd {
@@ -511,11 +622,16 @@ func (r *Jobs) spawnInEnv(ctx context.Context, s Launch) (*Job, error) {
 		temp = "/tmp"
 	}
 	logfile, pid, exit := fmt.Sprintf("%s/icebath_bg_%s.log", temp, j.ID), fmt.Sprintf("%s/icebath_bg_%s.pid", temp, j.ID), fmt.Sprintf("%s/icebath_bg_%s.exit", temp, j.ID)
-	launch := fmt.Sprintf("mkdir -p %s && ( nohup bash -lc %s > %s 2>&1; rc=$?; printf '%%s\\n' \"$rc\" > %s ) & echo $! > %s && cat %s",
+	// set -m gives the job its own process group for a group kill, and the redirects keep it from holding the exec's pipes open.
+	launch := fmt.Sprintf("mkdir -p %s && { set -m; ( nohup bash -lc %s > %s 2>&1; rc=$?; printf '%%s\\n' \"$rc\" > %s ) </dev/null >/dev/null 2>&1 & "+
+		"echo $! > %s && cat %s; }",
 		strs.Quote(temp), strs.Quote(backgroundScript(j.ID, s.Command)), strs.Quote(logfile), strs.Quote(exit), strs.Quote(pid), strs.Quote(pid))
-	result, err := s.Env.Execute(ctx, launch, Exec{Cwd: s.Cwd, Raw: true, Env: s.Vars, Session: s.Session})
+	result, err := s.Env.Execute(ctx, launch, Exec{Cwd: s.Cwd, Raw: true, Env: s.Vars, Session: s.Session, CwdFallback: s.CwdFallback})
 	if err != nil {
 		return nil, err
+	}
+	if result.Fallback != nil {
+		j.Cwd, j.fallback = result.Fallback.Used, result.Fallback
 	}
 	output := strings.TrimSpace(result.Output)
 	for _, line := range strings.Split(output, "\n") {
@@ -530,7 +646,7 @@ func (r *Jobs) spawnInEnv(ctx context.Context, s Launch) (*Job, error) {
 		}
 		return nil, fmt.Errorf("launch wrapper exited %d without a PID: %s", result.Code, output)
 	}
-	r.track(j, func() { r.poll(j, logfile, pid, exit) })
+	r.track(j, func() { r.pollEnv(j, logfile, pid, exit) })
 	return j, nil
 }
 
@@ -695,9 +811,11 @@ func (r *Jobs) readPty(j *Job) {
 	r.finishReader(j, dec, start, add, func() error { j.pty.Wait(); return nil }, j.pty.ExitStatus)
 }
 
-// finishReader flushes the decoder and startup buffer, waits for exit, and marks the job finished.
+// finishReader flushes the decoder and startup buffer, waits for exit, and marks the job finished. A scoped job that failed before its
+// startup marker appeared never ran its command: systemd-run itself failed, so the user bus is checked (scopes.lostBus).
 func (r *Jobs) finishReader(j *Job, dec *decoder, start *startup, add func(string), wait func() error, code func() *int) {
 	add(dec.finish())
+	started := start.passing
 	add(start.flush())
 	if err := wait(); err != nil {
 		if code() == nil {
@@ -706,118 +824,20 @@ func (r *Jobs) finishReader(j *Job, dec *decoder, start *startup, add func(strin
 		}
 		log.Warn().Msgf("Wait for %s failed; recording known exit status: %v", j.ID, err)
 	}
-	r.finish(j, code(), "exited", "", true)
+	exit := code()
+	if !started && j.unit != "" && exit != nil && *exit != 0 {
+		r.scopes.lostBus(j.bus)
+	}
+	r.finish(j, exit, "exited", "", true)
 }
 
-// poll periodically fetches new log bytes and exit status for a sandbox job.
-func (r *Jobs) poll(j *Job, logfile, pid, exit string) {
-	ctx := context.Background()
-	start := newStartup(j.marker)
-	offset := 0
-	add := func(delta string) bool {
-		if delta == "" {
-			return true
-		}
-		if !j.addIfRunning(delta) {
-			return false
-		}
-		r.matchPatterns(j, delta)
-		return true
-	}
-	end := func(code *int, reason, source string) {
-		add(start.flush())
-		r.finish(j, code, reason, source, true)
-	}
-	lost := func() {
-		code := -1
-		end(&code, "lost", "backend_lost")
-	}
-	for !j.Exited() {
-		time.Sleep(2 * time.Second)
-		result, err := j.env.Execute(ctx, logDelta(strs.Quote(logfile), offset), Exec{Timeout: 10 * time.Second, Raw: true})
-		if err != nil {
-			lost()
-			return
-		}
-		header, delta, _ := strings.Cut(result.Output, "\n")
-		size, used := -1, -1
-		if parts := strings.Fields(header); len(parts) == 2 {
-			a, errA := strconv.Atoi(parts[0])
-			b, errB := strconv.Atoi(parts[1])
-			if errA == nil && errB == nil {
-				size, used = a, b
-			}
-		}
-		if size < 0 {
-			delta = ""
-		} else {
-			if used < offset {
-				// Reset buffered output and scrubber state if the log was truncated or rotated.
-				j.mu.Lock()
-				gone := j.exited
-				if !gone {
-					j.output = ""
-					j.scrub.flush()
-				}
-				j.mu.Unlock()
-				if gone {
-					return
-				}
-			}
-			offset = size
-		}
-		if !add(start.feed(delta)) {
-			return
-		}
-		check, err := j.env.Execute(ctx, fmt.Sprintf("kill -0 \"$(cat %s 2>/dev/null)\" 2>/dev/null; echo $?", strs.Quote(pid)), Exec{Timeout: 5 * time.Second, Raw: true})
-		if err != nil {
-			lost()
-			return
-		}
-		lines := strings.Split(strings.TrimSpace(check.Output), "\n")
-		if strings.TrimSpace(check.Output) == "" || strings.TrimSpace(lines[len(lines)-1]) == "0" {
-			continue
-		}
-		status, err := j.env.Execute(ctx, "cat "+strs.Quote(exit)+" 2>/dev/null", Exec{Timeout: 5 * time.Second, Raw: true})
-		if err != nil {
-			lost()
-			return
-		}
-		code := -1
-		if text := strings.TrimSpace(status.Output); text != "" {
-			last := strings.Split(text, "\n")
-			if n, err := strconv.Atoi(strings.TrimSpace(last[len(last)-1])); err == nil {
-				code = n
-			}
-		}
-		end(&code, "exited", "")
-		return
-	}
-}
-
-// logDelta builds a shell command that reads log bytes since offset on a UTF-8 boundary.
-func logDelta(path string, offset int) string {
-	return fmt.Sprintf("O=%d; ", offset) +
-		fmt.Sprintf("S=$({ wc -c < %s; } 2>/dev/null | tr -dc '0-9'); ", path) +
-		"S=${S:-0}; " +
-		`if [ "$S" -lt "$O" ]; then O=0; fi; ` +
-		`N=0; P=$S; while [ "$P" -gt "$O" ] && [ "$N" -lt 3 ]; do ` +
-		fmt.Sprintf("B=$(tail -c +$P %s 2>/dev/null | head -c 1 | od -An -to1 | tr -dc '0-9'); ", path) +
-		`case "$B" in 2[0-7][0-7]) P=$((P-1)); N=$((N+1));; *) break;; esac; done; ` +
-		`if [ "$N" -gt 0 ] || [ "$P" -eq "$S" ]; then ` +
-		fmt.Sprintf("B=$(tail -c +$P %s 2>/dev/null | head -c 1 | od -An -to1 | tr -dc '0-9'); ", path) +
-		`case "$B" in 3[0-3][0-7]) L=2;; 3[4-5][0-7]) L=3;; 3[6-7][0-7]) L=4;; *) L=1;; esac; ` +
-		`if [ "$L" -gt $((N+1)) ]; then S=$((P-1)); fi; fi; ` +
-		`echo "$S $O"; ` +
-		fmt.Sprintf(`if [ "$S" -gt "$O" ]; then tail -c +$((O+1)) %s 2>/dev/null | head -c $((S-O)); fi`, path)
-}
-
-// finish marks j exited and moves it to finished.
-func (r *Jobs) finish(j *Job, code *int, reason, source string, fromReader bool) {
+// finish marks j exited and moves it to finished, reporting whether this call recorded the exit.
+func (r *Jobs) finish(j *Job, code *int, reason, source string, fromReader bool) bool {
 	j.mu.Lock()
-	j.markExited(code, reason, source)
+	recorded := j.markExited(code, reason, source)
 	j.mu.Unlock()
 	r.moveToFinished(j, fromReader)
+	return recorded
 }
 
 // moveToFinished transitions j from running to finished and schedules completion notification.
@@ -899,9 +919,11 @@ func (r *Jobs) pruneLocked() {
 		delete(r.finished, id)
 	}
 	r.marks.Lock()
-	for id := range r.consumed {
-		if r.running[id] == nil && r.finished[id] == nil {
-			delete(r.consumed, id)
+	for _, marks := range []map[string]bool{r.consumed, r.observed} {
+		for id := range marks {
+			if r.running[id] == nil && r.finished[id] == nil {
+				delete(marks, id)
+			}
 		}
 	}
 	r.marks.Unlock()
@@ -945,6 +967,44 @@ func (r *Jobs) Running(sessions ...string) bool {
 	return false
 }
 
+// runningIn reports whether any active job runs inside env, whichever session started it.
+func (r *Jobs) runningIn(env Environment) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, j := range r.running {
+		if j.env == env && !j.Exited() {
+			return true
+		}
+	}
+	return false
+}
+
+// settleClosed marks every running job polled through env as lost, because a closed environment can no longer report on it and its
+// poller would keep polling a sandbox that is gone. It returns how many jobs it settled.
+func (r *Jobs) settleClosed(env Environment) int {
+	if env == nil {
+		// A nil environment would match every job that runs on this computer.
+		return 0
+	}
+	r.mu.Lock()
+	var polled []*Job
+	for _, j := range r.running {
+		if j.env == env {
+			polled = append(polled, j)
+		}
+	}
+	r.mu.Unlock()
+	settled := 0
+	for _, j := range polled {
+		// A job that exits between the snapshot and its settlement keeps its own result.
+		code := -1
+		if r.finish(j, &code, "lost", "env_closed", false) {
+			settled++
+		}
+	}
+	return settled
+}
+
 // Transfer reassigns a running job from one session to another (e.g., subagent handoff),
 // updating notification delivery and the handoff note.
 func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver, note string) *Job {
@@ -953,7 +1013,7 @@ func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver
 		return nil
 	}
 	r.mu.Lock()
-	j.Session = to
+	j.Session, j.root = to, r.t.aliasOf(cfg, to)
 	r.mu.Unlock()
 	j.mu.Lock()
 	j.deliver, j.handoff = deliver, note
@@ -963,7 +1023,9 @@ func (r *Jobs) Transfer(cfg *config.Config, from, id, to string, deliver Deliver
 	return j
 }
 
-// Get finds a job by exact ID or unique prefix across active jobs, finished jobs, and saved receipts for cfg's profile.
+// Get finds a job by exact ID or unique prefix across active jobs, finished jobs, and saved receipts for cfg's profile, as session may
+// act on it. A job of another conversation, or of another hosted sandbox, is returned as nil exactly like a missing one, so its ID
+// cannot be probed; an empty session is the daemon's own plumbing and sees every job of the profile.
 func (r *Jobs) Get(cfg *config.Config, session, id string) *Job {
 	if id == "" {
 		return nil
@@ -974,7 +1036,7 @@ func (r *Jobs) Get(cfg *config.Config, session, id string) *Job {
 		j = r.finished[id]
 	}
 	r.mu.Unlock()
-	if j != nil && !ofProfile(cfg, j) {
+	if j != nil && !j.visible(cfg) {
 		j = nil
 	}
 	if j == nil && cfg != nil {
@@ -982,6 +1044,9 @@ func (r *Jobs) Get(cfg *config.Config, session, id string) *Job {
 	}
 	if j == nil {
 		j = r.prefix(cfg, session, id)
+	}
+	if j != nil && !r.allowed(cfg, session, j) {
+		return nil
 	}
 	return r.refresh(j)
 }
@@ -1000,9 +1065,10 @@ func (r *Jobs) prefix(cfg *config.Config, session, query string) *Job {
 		matches = r.receipts(cfg, session, query)
 	}
 	r.mu.Lock()
+	// Another sandbox's job neither matches nor makes a prefix ambiguous.
 	for _, table := range []map[string]*Job{r.running, r.finished} {
 		for id, j := range table {
-			if strings.HasPrefix(id, query) && ofProfile(cfg, j) {
+			if strings.HasPrefix(id, query) && j.visible(cfg) {
 				matches[id] = j
 			}
 		}
@@ -1022,9 +1088,10 @@ func ofProfile(cfg *config.Config, j *Job) bool {
 	return cfg == nil || j.Config != nil && j.Config.Profile() == cfg.Profile()
 }
 
-// refresh checks a detached job's host PID and transitions exited or recycled jobs (retaining systemd-scoped exited jobs for cleanup).
+// refresh checks a detached job's host PID and transitions exited or recycled jobs (retaining systemd-scoped exited jobs for cleanup). A
+// job adopted with its output log is left to its log reader, which collects the recorded exit itself.
 func (r *Jobs) refresh(j *Job) *Job {
-	if j == nil || j.Exited() || !j.Detached || !j.hostPid {
+	if j == nil || j.Exited() || !j.Detached || !j.hostPid || j.outputLog != "" {
 		return j
 	}
 	switch fate(j.Pid, j.start) {
@@ -1038,6 +1105,7 @@ func (r *Jobs) refresh(j *Job) *Job {
 			j.appendLocked("", true)
 		}
 		j.exited = true
+		j.stirLocked()
 		j.mu.Unlock()
 		if first {
 			r.mu.Lock()
@@ -1068,6 +1136,7 @@ func (r *Jobs) closeReused(j *Job) {
 	}
 	j.appendLocked("", true)
 	j.exited, j.exitedAt = true, time.Now()
+	j.stirLocked()
 	j.mu.Unlock()
 	r.mu.Lock()
 	delete(r.running, j.ID)

@@ -36,6 +36,8 @@ const (
 	Started = "started"
 	// Update step completed.
 	Stepped = "step"
+	// Transient progress of the running update, such as a download, replacing the previous one.
+	Progressed = "status"
 	// New binary placed on disk.
 	Changed = "changed"
 	// Update finished.
@@ -66,6 +68,20 @@ type Updater struct {
 	followers map[chan Event]struct{}
 	// sudo runs privileged commands (such as restarting system services), prompting when required.
 	sudo func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)
+	// restarting marks the coming process stop as a planned restart (handed over by the kernel), or nil.
+	restarting func()
+	// terminate stops a recorded background process and its children (handed over by the kernel), or nil.
+	terminate func(cfg *config.Config, pid int, start int64, leaderFirst bool)
+	// task restarts this server through the Windows scheduled task that runs it (handed over by the kernel), or nil.
+	task func(ctx context.Context) (install.Unit, []string, error)
+	// daemon rewrites the service definitions of this server's settings folder with its stop budget (handed over by the kernel), or nil.
+	daemon *install.Daemon
+	// signin asks the gh command for its sign-in token at most once per process; signedIn holds the answer.
+	signin   sync.Once
+	signedIn string
+	// restarts holds the hand-overs a restart of this server needs and the restart waiting for work in progress, guarded by mu
+	// (restart.go).
+	restarts restarts
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -84,17 +100,40 @@ func (u *Updater) Sudoing(sudo func(ctx context.Context, cfg *config.Config, arg
 	u.sudo = sudo
 }
 
+// Terminating hands over what stops a recorded background process and its children, so a server a forced update had to kill does not
+// leave running the processes its own shutdown would have stopped.
+func (u *Updater) Terminating(stop func(cfg *config.Config, pid int, start int64, leaderFirst bool)) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.terminate = stop
+}
+
+// Tasking hands over the restart of this server through the Windows scheduled task that runs it. A task has no restart of its own: the
+// server leaves the restart mark its launcher reads and ends, and the launcher starts it again on the new version.
+func (u *Updater) Tasking(restart func(ctx context.Context) (install.Unit, []string, error)) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.task = restart
+}
+
 // Attend registers process presence and starts background recovery, post-update tasks, update checks, and event relaying.
 func (u *Updater) Attend(here *install.Presence) {
 	u.mu.Lock()
 	u.here = here
 	u.mu.Unlock()
+	// An update run by another icebath process of this installation asks this server, when a service manager supervises it, to restart
+	// itself onto the new build once its active work finishes.
+	here.Restarter(func(string) error {
+		_, err := u.RestartServer(u.ctx, ServerRestart{By: "update"})
+		return err
+	})
 	u.group.Add(2)
 	go func() {
 		defer u.group.Done()
 		u.recover(u.ctx)
 		u.notice(u.ctx)
 		u.complete(u.ctx)
+		u.ownDefinition(u.ctx)
 		u.looking(u.ctx)
 	}()
 	go func() {
@@ -190,7 +229,7 @@ func (u *Updater) due() time.Time {
 	}
 	// Only the updated binary runs its pending post-update tasks.
 	if o, ok := u.owing(install.ID()); ok && o.Tries < triesMost {
-		if b := install.Running(); b.Version == o.To.Version && b.Commit == o.To.Commit {
+		if serves(install.Running(), o.To, install.Current().Checkout) {
 			at := now
 			if o.Tries >= triesAtOnce {
 				at = o.Last.Add(retryWait)

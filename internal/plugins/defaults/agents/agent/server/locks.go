@@ -163,6 +163,7 @@ func lockRenewal(ttl time.Duration) (time.Duration, int) {
 // keep periodically refreshes the compression lock until cancelled, store errors occur, or consecutive misses reach most.
 func (l *summaryLock) keep(every time.Duration, most int) {
 	defer close(l.done)
+	defer spared("renewing a summary lock")
 	for missed, wait := 0, time.Duration(0); ; wait = every {
 		due, stop := l.clock.NewTimer(wait)
 		select {

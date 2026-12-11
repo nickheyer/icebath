@@ -43,6 +43,24 @@ type Window struct {
 	waiting atomic.Pointer[waiting]
 	// Liveness pinger for idle streams (bound.go).
 	pinger atomic.Pointer[Pinger]
+	// What tells the person that a session open waits for the server to come back from a restart (restart.go).
+	restarting atomic.Pointer[func()]
+}
+
+// Restarting sets what tells the person, once per wait, that a session open waits for the server of the settings folder to come back
+// from a restart.
+func (w *Window) Restarting(say func()) {
+	w.restarting.Store(&say)
+}
+
+// restartingSaid tells the person that a session open waits for a restarting server, when Restarting set what says it.
+func (w *Window) restartingSaid() {
+	if w == nil {
+		return
+	}
+	if say := w.restarting.Load(); say != nil && *say != nil {
+		(*say)()
+	}
 }
 
 // Speak sets the response language header for subsequent requests.
@@ -153,12 +171,12 @@ func Remote(address string, window *Window, env httpx.Env) *connect.Client {
 	transport := lively(httpx.Transport(env), address, window.waited())
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.User == nil {
-		return connected(connecthttp.NewTransport(&http.Client{Transport: transport, CheckRedirect: unfollowed}, address), window)
+		return connected(connecthttp.NewTransport(&http.Client{Transport: transport, CheckRedirect: unfollowed}, address), window, nil)
 	}
 	user := parsed.User
 	parsed.User = nil
 	return connected(connecthttp.NewTransport(&http.Client{Transport: authorized{user: user, next: transport}, CheckRedirect: unfollowed},
-		parsed.String()), window)
+		parsed.String()), window, nil)
 }
 
 // unfollowed rejects HTTP redirects so Connect RPC calls fail rather than forwarding credentials.
@@ -168,7 +186,7 @@ func unfollowed(*http.Request, []*http.Request) error {
 
 // InProcess creates a client connected to an in-process Connect server resolved lazily on first call.
 func InProcess(services func() *connect.Server, window *Window) *connect.Client {
-	return connected(&inProcess{services: services}, window)
+	return connected(&inProcess{services: services}, window, nil)
 }
 
 // inProcess lazily initializes the in-process Connect transport on first use.

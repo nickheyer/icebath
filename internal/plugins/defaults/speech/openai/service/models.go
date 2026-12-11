@@ -57,12 +57,12 @@ const (
 var verdicts = listing.Learned[map[string]string]{File: "speech_model_kinds.json"}
 
 func (c Catalog) address() string {
-	return strings.TrimRight(cmp.Or(strings.TrimSpace(c.Base), speech.OpenAIBase), "/") + "/models" + c.Query
+	return c.root() + "/models" + c.Query
 }
 
 // Site returns the cache key identifying this service and base URL.
 func (c Catalog) Site() string {
-	return c.Service + " " + strings.TrimRight(cmp.Or(strings.TrimSpace(c.Base), speech.OpenAIBase), "/")
+	return c.Service + " " + c.root()
 }
 
 func (c Catalog) verdictKey() string { return listing.Key(c.Service, "kinds", c.address()) }
@@ -137,8 +137,11 @@ func (c Catalog) fits(row speech.Row, kind string) bool {
 		return row.Kind == kind || kind == speech.KindRealtime && row.Kind == speech.KindTranscription
 	}
 	if len(row.Inputs) > 0 || len(row.Outputs) > 0 {
-		if kind == speech.KindSpeech {
+		switch kind {
+		case speech.KindSpeech:
 			return slices.Contains(row.Outputs, "audio")
+		case speech.KindLive:
+			return slices.Contains(row.Inputs, "audio") && slices.Contains(row.Outputs, "audio")
 		}
 		return slices.Contains(row.Inputs, "audio") && (len(row.Outputs) == 0 || slices.Contains(row.Outputs, "text"))
 	}

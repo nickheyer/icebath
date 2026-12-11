@@ -18,7 +18,7 @@ func identity(call *provider.Call) map[string]string {
 	if call.Route.Auth != provider.AuthOAuth && !httpx.BaseHostMatches(call.Route.BaseURL, "chatgpt.com") {
 		return nil
 	}
-	return openaimodels.Headers(call.Route.APIKey, call.Route.BaseURL)
+	return openaiconfig.CodexHeaders(call.Route.APIKey, call.Route.BaseURL)
 }
 
 const daybreakProgram = "daybreak_blue"
@@ -34,7 +34,7 @@ func finish(call *provider.Call, body map[string]any) {
 		}
 	}
 	token := strings.TrimSpace(call.Route.APIKey)
-	if !provider.OfficialCodex(call.Route.BaseURL) || token == "" || len(credentials.Claims(token)) == 0 {
+	if !openaiconfig.IsCodexBackend(call.Route.BaseURL) || token == "" || len(credentials.Claims(token)) == 0 {
 		return
 	}
 	if requested, _ := body["service_tier"].(string); requested == "ultrafast" || requested == "priority" {

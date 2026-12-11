@@ -31,7 +31,7 @@ import (
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Waking: []speech.Engine{{
 		Name: config.Name, Title: "Porcupine", About: "Detects fixed keywords, requires a free Picovoice key",
-		Rank: 3, Key: true, Extra: config.Extra,
+		Rank: 3, KeyEnv: config.KeyEnv, KeyLink: config.KeyLink, Extra: config.Extra,
 		Supported: func(sp *speech.Speech) bool {
 			reason, known := sp.Packages().ExtraUnsupported(config.Extra)
 			return known && reason == ""
@@ -283,8 +283,10 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if err != nil {
 		return nil, err
 	}
-	if wake.AccessKey == "" {
-		return nil, errors.New("Porcupine requires a Picovoice access key. Create a free key at https://console.picovoice.ai and set PORCUPINE_ACCESS_KEY in your keys file.")
+	access := strings.TrimSpace(wake.Getenv(config.KeyEnv))
+	if access == "" {
+		return nil, errors.New("Porcupine requires a Picovoice access key. Create a free key at " + config.KeyLink + " and set " + config.KeyEnv +
+			" in your keys file.")
 	}
 	keyword := wake.Setting(config.Keyword)
 	if keyword == "" {
@@ -319,7 +321,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	// Retry remaining acoustic models when Porcupine rejects a language mismatch with invalidArgument.
 	var refused error
 	for _, model := range candidates {
-		e, err := create(wake.AccessKey, lib, model, path, float32(1-wake.Sensitivity))
+		e, err := create(access, lib, model, path, float32(1-wake.Sensitivity))
 		if err == nil {
 			return e, nil
 		}

@@ -51,10 +51,6 @@ var (
 		leave: []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}}
 )
 
-// ownSettings maps a service name to extra settings shown on its page.
-var ownSettings = map[string][]string{"local_command": {speechconfig.LocalCommand, speechconfig.STT + ".whispercpp." + speechconfig.ModelKey,
-	speechconfig.STT + ".whispercpp.vad_model"}}
-
 // everyProgram lists settings shown on every custom text-to-speech program page.
 var everyProgram = []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}
 
@@ -366,7 +362,7 @@ func (p *page) serviceSteps(k kind, name string) []step {
 		if section := s.GetSection(); section != "" {
 			everyday, advanced = p.options.Own(section, leave...)
 		}
-		own := slices.DeleteFunc(p.settingsOf(ownSettings[name]...), func(setting *configv1.Setting) bool { return picked[setting.GetKey()] })
+		own := slices.DeleteFunc(p.settingsOf(s.GetSettings()...), func(setting *configv1.Setting) bool { return picked[setting.GetKey()] })
 		return append(everyday, own...), advanced
 	}
 	everyday, advanced := options()

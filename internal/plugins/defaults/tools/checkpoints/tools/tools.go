@@ -66,7 +66,8 @@ func changes(command string) bool {
 // store returns the checkpoint store when enabled and supported by the terminal backend.
 func (r *registrant) store(call *tools.Call) *checkpoints.Store {
 	store := checkpoints.Open(call.Env.Config)
-	if !store.Enabled() {
+	// A hosted profile's files live in its sandbox, so no snapshot of this machine's files is taken before its edits.
+	if !store.Enabled() || checkpoints.Hosted(call.Env.Config) != "" {
 		return nil
 	}
 	backend, err := r.terminal.Configured(call.Env.Config)

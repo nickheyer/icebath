@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -200,22 +201,6 @@ func databaseName(name string) bool {
 // journals lists SQLite sidecar suffixes omitted from backups because databases are copied via online backup.
 var journals = []string{"-wal", "-shm", "-journal"}
 
-// credentialNames lists well-known credential files and directories treated as Secret at any depth.
-var credentialNames = [][]string{{"auth.json"}, {".env"}, {".envrc"}, {".ssh"}, {".aws"}, {".gnupg"}, {".kube"}, {".docker"}, {".azure"},
-	{".config", "gh"}, {".config", "gcloud"}}
-
-// credential reports whether names matches a known credential store subpath at any depth.
-func credential(names []string) bool {
-	for _, store := range credentialNames {
-		for at := 0; at+len(store) <= len(names); at++ {
-			if slices.Equal(names[at:at+len(store)], store) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // member describes a planned file or symlink to copy into a backup.
 type member struct {
 	// name is the slash-separated entry path inside the backup.
@@ -240,6 +225,8 @@ type plan struct {
 	profiles []string
 	shared   bool
 	secrets  bool
+	// Credential locations core and the plugins know; an entry naming one is a Secret at any depth.
+	credentials config.Secrets
 	// Excluded titles, size-skipped file paths, and whether any database was skipped for size.
 	left      []string
 	skipped   []string
@@ -391,6 +378,7 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 	}
 	skip := b.config.GetStringSlice(backupconfig.Skip)
 	p.secrets = why != archive || b.config.GetBool(backupconfig.Secrets)
+	p.credentials = b.config.Secrets()
 	limit := int64(0)
 	if why == quick {
 		limit = int64(b.config.GetInt(backupconfig.Largest))
@@ -462,7 +450,7 @@ func (p *plan) take(x *part, names []string, at string, info fs.FileInfo, why pu
 		}
 	}
 	kind := decided.kind
-	if kind != Secret && credential(names) {
+	if kind != Secret && p.credentials.Marked(strings.Join(names, "/")) {
 		kind = Secret
 	}
 	switch {

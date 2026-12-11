@@ -83,13 +83,13 @@ type Choice struct {
 
 // Service describes an AWS service's host prefixes and supported endpoint variants per region.
 type Service struct {
-	// Environment suffix and AWS config services key (e.g., bedrock_runtime), or empty if unconfigurable.
+	// Environment suffix and AWS config services key (e.g., sso_oidc), or empty if unconfigurable.
 	ID string
 	// Human-readable service name for error messages.
 	Title string
 	// Subdomain prefixes for standard and FIPS endpoints.
 	Prefix, FIPSPrefix string
-	// True when standard endpoints already use the dual-stack domain (e.g., Bedrock Mantle).
+	// True when standard endpoints already use the dual-stack domain.
 	Stacked bool
 	// Regions supporting FIPS, dual-stack, or combined FIPS+dual-stack endpoints.
 	FIPS, DualStack, Both []string
@@ -143,7 +143,7 @@ func (s Service) host(region string, v Variant) string {
 // Owns parses region and endpoint variant if address matches a published AWS host for s.
 // Explicit host overrides are checked first so exceptions like GovCloud STS resolve as FIPS.
 func (s Service) Owns(address string) (string, Variant, bool) {
-	host := strings.ToLower(hostOf(address))
+	host := strings.ToLower(HostOf(address))
 	for region, hosts := range s.Hosts {
 		for v, named := range hosts {
 			if named == host {
@@ -168,8 +168,9 @@ func (s Service) Owns(address string) (string, Variant, bool) {
 	return "", Variant{}, false
 }
 
-// hostOf extracts the lowercase-ready hostname without scheme or port from address.
-func hostOf(address string) string {
+// HostOf returns the host name in address without scheme, port or trailing dot, in its original case, or empty when address does not
+// parse.
+func HostOf(address string) string {
 	text := strings.TrimSpace(address)
 	if !strings.Contains(text, "://") {
 		text = "https://" + text
@@ -190,13 +191,18 @@ type Endpoint struct {
 	URL string
 	// Published AWS host variant, or zero for custom configured endpoints.
 	Variant Variant
-	// Source of a custom configured endpoint (e.g., AWS_ENDPOINT_URL_BEDROCK_RUNTIME), or "" for published hosts.
+	// Source of a custom configured endpoint (e.g., AWS_ENDPOINT_URL_STS), or "" for published hosts.
 	Configured string
 }
 
 // Host returns the hostname part of e.URL.
 func (e Endpoint) Host() string {
-	return hostOf(e.URL)
+	return HostOf(e.URL)
+}
+
+// Published returns the standard published address of service in region, which has no host when region is not an AWS region name.
+func Published(service Service, region string) string {
+	return "https://" + service.host(region, Variant{})
 }
 
 // EndpointError indicates that the requested endpoint variant is not published in the target region.

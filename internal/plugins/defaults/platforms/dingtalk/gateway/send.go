@@ -96,7 +96,8 @@ func (r *robot) say(ctx context.Context, chat gateway.Chat, kind string, param m
 	err = r.call(ctx, http.MethodPost, "/v1.0/robot/oToMessages/batchSend", map[string]any{"robotCode": r.code, "userIds": []string{staff},
 		"msgKey": kind, "msgParam": string(encoded)}, &sent)
 	if err == nil && len(sent.Invalid) > 0 {
-		return "", gateway.Refuse(fmt.Errorf("Unknown DingTalk staff ID %s.", staff))
+		// A staff ID DingTalk does not know is lost for good, so scheduled deliveries stop trying it until it is reached again.
+		return "", gateway.RefuseGone(fmt.Errorf("Unknown DingTalk staff ID %s.", staff))
 	}
 	return toPerson + sent.Key, settled(err)
 }
@@ -372,3 +373,7 @@ func (c cardRobot) Edit(ctx context.Context, _ gateway.Chat, target string, out 
 	}
 	return c.write(ctx, id, out.Text)
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a single chat with one person), so /login may post a sign-in link and code
+// there.
+func (r *robot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

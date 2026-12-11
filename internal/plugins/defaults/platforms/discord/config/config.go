@@ -28,6 +28,12 @@ const (
 	SlashCommands = Key + ".slash_commands"
 	HideCommands  = Key + ".hide_slash_commands"
 	CommandSync   = Key + ".command_sync_policy"
+	// Limit approval prompt buttons to the Discord command admins.
+	ApprovalAdmins = Key + ".require_admin_for_exec_approval"
+	// Require another bot to type the bot's @mention inline; a reply ping alone does not address it.
+	BotsInline = Key + ".bots_require_inline_mention"
+	// Mention the allowed users listed by ID on approval prompts.
+	ApprovalMentions = Key + ".approval_mentions"
 )
 
 // Slash command synchronization modes.

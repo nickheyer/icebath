@@ -113,7 +113,7 @@ func (s *Store) Attach(ctx context.Context, task, name, contentType string, data
 		err = closed
 	}
 	if err == nil && size > AttachmentLimit {
-		err = fmt.Errorf("File exceeds the %s attachment limit.", strs.Size(AttachmentLimit))
+		err = ErrTooLarge
 	}
 	if err != nil {
 		os.Remove(path)
@@ -163,6 +163,24 @@ func (s *Store) Attachment(ctx context.Context, id int64) (Attachment, error) {
 		return Attachment{}, noAttachment(id)
 	}
 	return kept, err
+}
+
+// ErrTooLarge refuses an attachment over AttachmentLimit.
+var ErrTooLarge = errors.New("The file exceeds the " + strs.Size(AttachmentLimit) + " attachment limit. Attach a smaller file.")
+
+// Stored returns the file behind attachment a for reading. A record whose file, once links are resolved, is not a regular file inside
+// the board's attachments folder is refused: only a tampered record could point elsewhere.
+func (s *Store) Stored(a Attachment) (string, error) {
+	unavailable := fmt.Errorf("The file of attachment %d is unavailable.", a.ID)
+	root, err := filepath.EvalSymlinks(s.attachments())
+	if err != nil {
+		return "", unavailable
+	}
+	path, err := filepath.EvalSymlinks(a.Path)
+	if err != nil || !fsx.Below(path, root) || !fsx.IsFile(path) {
+		return "", unavailable
+	}
+	return path, nil
 }
 
 // noAttachment formats a not-found error for an attachment ID.

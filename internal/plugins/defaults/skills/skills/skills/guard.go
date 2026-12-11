@@ -226,7 +226,8 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 		switch {
 		case r == ']' || r == '[' || r == '^':
 			// Escape brackets and carets so regexp2 treats them literally.
-			body.WriteString(`\` + string(r))
+			body.WriteByte('\\')
+			body.WriteRune(r)
 		case r == '-' && j+1 < len(runes) && (runes[j+1] == ']' || runes[j+1] == '['):
 			// Escape trailing dashes before brackets to avoid unintended ranges or subtraction.
 			body.WriteString(`\-`)
@@ -271,12 +272,18 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 	var b strings.Builder
 	b.WriteString("(?:")
 	if inside != "" {
-		b.WriteString("(?![" + inside + "])")
+		b.WriteString("(?![")
+		b.WriteString(inside)
+		b.WriteString("])")
 	}
 	for _, out := range left[1:] {
-		b.WriteString("(?=[" + out + "])")
+		b.WriteString("(?=[")
+		b.WriteString(out)
+		b.WriteString("])")
 	}
-	b.WriteString("[" + left[0] + "])")
+	b.WriteString("[")
+	b.WriteString(left[0])
+	b.WriteString("])")
 	return b.String(), j
 }
 

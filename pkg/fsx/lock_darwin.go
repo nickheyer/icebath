@@ -8,8 +8,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// lifeOf checks whether pid has exited and returns its kernel start time in microseconds since the Unix epoch.
-// Zombie processes report as running because x/sys does not define a zombie status constant for kinfo_proc.
+// zombie is the kinfo_proc status of a process that exited and waits for its parent to reap it (SZOMB in sys/proc.h).
+const zombie = 5
+
+// lifeOf checks whether pid has exited (including zombies) and returns its kernel start time in microseconds since the Unix epoch.
 func lifeOf(pid int) (ended bool, start int64, known bool) {
 	if processGone(pid) {
 		return true, 0, false
@@ -17,6 +19,9 @@ func lifeOf(pid int) (ended bool, start int64, known bool) {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || int(info.Proc.P_pid) != pid {
 		return false, 0, false
+	}
+	if info.Proc.P_stat == zombie {
+		return true, 0, false
 	}
 	started := info.Proc.P_starttime
 	return false, started.Sec*1_000_000 + int64(started.Usec), true

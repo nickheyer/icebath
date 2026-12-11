@@ -205,7 +205,7 @@ func scrubLocal(ctx context.Context, q sqlitex.Querier, now time.Time) error {
 			`json_valid(payload)`, []any{EventRehomed}},
 		{`UPDATE task_runs SET outcome = CASE WHEN outcome = '' THEN ? ELSE outcome END, ended_at = ? WHERE ended_at IS NULL`,
 			[]any{OutcomeReclaimed, now.Unix()}},
-		{`UPDATE task_runs SET claim = '', session = '', heartbeat_at = NULL`, nil},
+		{`UPDATE task_runs SET claim = '', session = '', heartbeat_at = NULL, expires = NULL`, nil},
 	} {
 		if _, err := q.ExecContext(ctx, step.statement, step.args...); err != nil {
 			return err

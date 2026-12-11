@@ -28,6 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/install"
 	installuninstall "github.com/nickheyer/icebath/v2/internal/install/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/languages"
 	"github.com/nickheyer/icebath/v2/internal/launch"
@@ -108,6 +109,8 @@ type Program struct {
 
 	// front is the attached frontend, or nil when running headless.
 	front Frontend
+	// computer offers this machine to the agent of a server on another machine when the user allows it.
+	computer *computer
 	// router routes warnings to server notices, the frontend, or stderr.
 	router *WarningRouter
 	// window tracks client requests for a terminal or CLI run.
@@ -119,14 +122,27 @@ type Program struct {
 	runMu  sync.Mutex
 	ending context.CancelCauseFunc
 
-	storing     atomic.Bool
-	others      installuninstall.Others
+	storing atomic.Bool
+	// attached is set while the terminal uses the server of this settings folder on this machine rather than its built-in server
+	attached atomic.Bool
+	// share is the window's place among the terminals of its settings folder: the host it publishes or follows (host.go).
+	share  sharing
+	others installuninstall.Others
+	// daemon is the background service of this settings folder, which also stops and replaces the folder's server on request.
+	daemon      *install.Daemon
 	launchGiven launch.Given
 	joinFn      func(ctx context.Context, profile string, again bool) (*connect.Client, string, error)
 	joinedMsg   string
 
 	// spills garbage-collects tool output files left by deleted sessions.
 	spills tools.Collector
+
+	// exitCode is the status a serving process ends with once it stops, zero for an ordinary stop (exitWith).
+	exitCode atomic.Int32
+	// ordered settles once what a termination signal means under the service manager (stopOrdered), before the chat apps are told
+	ordered sync.Once
+	// reporter is the status reporter told goodbye before the idle watcher suspends this machine.
+	reporter gateway.Goodbyer
 
 	nw  *network.Network
 	lg  *logs.Logs

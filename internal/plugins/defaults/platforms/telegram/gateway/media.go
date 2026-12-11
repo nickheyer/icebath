@@ -144,38 +144,95 @@ func (b *bot) measured(ctx context.Context, path string) shape {
 	}
 	found := shape{width: read.Streams[0].Width, height: read.Streams[0].Height}
 	found.seconds, _ = strconv.ParseFloat(strings.TrimSpace(read.Format.Duration), 64)
-	ffmpeg := job.FFmpeg(ctx)
-	if ffmpeg == "" {
-		return found
-	}
-	made, err := os.CreateTemp(job.Scratch(), "telegram-*.jpg")
-	if err != nil {
-		return found
-	}
-	made.Close()
-	// Telegram caps video thumbnail dimensions at 320px per side.
-	at := strconv.FormatFloat(max(found.seconds, 0)/4, 'f', 2, 64)
-	argv = []string{ffmpeg, "-v", "error", "-y", "-ss", at, "-i", path, "-frames:v", "1", "-vf",
-		"scale=320:320:force_original_aspect_ratio=decrease", "-q:v", "6", made.Name()}
-	if captured, err := speech.Run(ctx, argv, coverLimit, job.Environ(nil)); err != nil {
-		os.Remove(made.Name())
-		b.link.Log().Debug().Str("file", path).Str("error", strs.Head(speech.Detail(captured, err), 300)).
-			Msg("ffmpeg failed to extract video thumbnail")
-		return found
-	}
-	if info, err := os.Stat(made.Name()); err != nil || info.Size() == 0 {
-		os.Remove(made.Name())
-		return found
-	}
-	found.cover = made.Name()
+	found.cover = b.thumbnail(ctx, job, path, max(found.seconds, 0)/4)
 	return found
 }
 
-// lasts returns the duration in seconds of an audio file using ffprobe, or 0 if unavailable.
-func (b *bot) lasts(ctx context.Context, path string) float64 {
-	if b.speech == nil {
-		return 0
+// thumbnail extracts one frame of path at seek seconds (the first frame when seek is negative) as a temporary JPEG fitted inside
+// 320x320, Telegram's thumbnail limit on both sides, or returns empty. The caller deletes the file.
+func (b *bot) thumbnail(ctx context.Context, job *speech.Job, path string, seek float64) string {
+	ffmpeg := job.FFmpeg(ctx)
+	if ffmpeg == "" {
+		return ""
 	}
-	seconds, _ := b.speech.Job(b.link.Config).Duration(ctx, path)
-	return seconds
+	made, err := os.CreateTemp(job.Scratch(), "telegram-*.jpg")
+	if err != nil {
+		return ""
+	}
+	made.Close()
+	argv := []string{ffmpeg, "-v", "error", "-y"}
+	if seek >= 0 {
+		argv = append(argv, "-ss", strconv.FormatFloat(seek, 'f', 2, 64))
+	}
+	argv = append(argv, "-i", path, "-an", "-frames:v", "1", "-vf", "scale=320:320:force_original_aspect_ratio=decrease", "-q:v", "6",
+		made.Name())
+	if captured, err := speech.Run(ctx, argv, coverLimit, job.Environ(nil)); err != nil {
+		os.Remove(made.Name())
+		b.link.Log().Debug().Str("file", path).Str("error", strs.Head(speech.Detail(captured, err), 300)).
+			Msg("ffmpeg failed to extract a thumbnail")
+		return ""
+	}
+	if info, err := os.Stat(made.Name()); err != nil || info.Size() == 0 {
+		os.Remove(made.Name())
+		return ""
+	}
+	return made.Name()
+}
+
+// tagMost caps the performer and title Telegram shows in its music player.
+const tagMost = 256
+
+// tagged reads an audio file's artist and title tags for Telegram's music player, and extracts its embedded cover art as a temporary
+// JPEG thumbnail the caller deletes.
+func (b *bot) tagged(ctx context.Context, path string) (performer, title, cover string) {
+	if b.speech == nil {
+		return "", "", ""
+	}
+	job := b.speech.Job(b.link.Config)
+	ffprobe := job.FFprobe(ctx)
+	if ffprobe == "" {
+		return "", "", ""
+	}
+	argv := []string{ffprobe, "-v", "error", "-show_entries", "format_tags=artist,title:stream=codec_type", "-of", "json", path}
+	captured, err := speech.Run(ctx, argv, probeLimit, job.Environ(nil))
+	if err != nil {
+		b.link.Log().Debug().Str("file", path).Str("error", strs.Head(speech.Detail(captured, err), 300)).Msg("ffprobe failed to read audio tags")
+		return "", "", ""
+	}
+	var read struct {
+		Streams []struct {
+			Kind string `json:"codec_type"`
+		} `json:"streams"`
+		Format struct {
+			Tags map[string]string `json:"tags"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal([]byte(captured.Stdout), &read); err != nil {
+		return "", "", ""
+	}
+	for name, value := range read.Format.Tags {
+		switch value = strs.Head(strings.TrimSpace(value), tagMost); strings.ToLower(name) {
+		case "artist":
+			performer = value
+		case "title":
+			title = value
+		}
+	}
+	for _, stream := range read.Streams {
+		if stream.Kind == "video" {
+			cover = b.thumbnail(ctx, job, path, -1)
+			break
+		}
+	}
+	return performer, title, cover
+}
+
+// lasts returns the duration in seconds of an audio file using ffprobe, falling back to the file's own headers.
+func (b *bot) lasts(ctx context.Context, path string) float64 {
+	if b.speech != nil {
+		if seconds, _ := b.speech.Job(b.link.Config).Duration(ctx, path); seconds > 0 {
+			return seconds
+		}
+	}
+	return fileLength(path)
 }

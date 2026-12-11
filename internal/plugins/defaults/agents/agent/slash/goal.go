@@ -14,7 +14,7 @@ import (
 var (
 	goalResumeWords = []string{"resume", "continue", "unpause"}
 	goalClearWords  = []string{"clear", "stop", "done"}
-	goalControl     = []string{"status", "show", "pause", "resume", "continue", "unpause", "unwait"}
+	goalControl     = []string{"status", "show", "pause", "resume", "continue", "unpause", "unwait", "subgoals"}
 )
 
 // Handles /goal: sets a standing goal or runs a goal control subcommand (requiring -- before control keywords used as goal text).
@@ -28,17 +28,35 @@ func (c commands) goal(ctx context.Context, call *slash.Call) (string, error) {
 	case verb == "wait":
 		return c.waitGoal(ctx, call.SessionID, rest)
 	case verb == "gate":
-		return c.gate(ctx, call.SessionID, rest)
+		return c.gate(ctx, call, rest)
+	case verb == "add":
+		if rest == "" {
+			return "", errors.New("Usage: /goal add <criterion>. Use /goal -- <text> for a goal that starts with “add”.")
+		}
+		note, _, err := c.agent.AddSubgoal(ctx, call.SessionID, rest)
+		return note, err
+	case verb == "remove":
+		var note string
+		var err error
+		switch {
+		case strings.EqualFold(rest, "all"):
+			note, _, err = c.agent.ClearSubgoals(ctx, call.SessionID)
+		case numbered(rest):
+			note, _, err = c.agent.RemoveSubgoal(ctx, call.SessionID, place(rest))
+		default:
+			return "", errors.New("Usage: /goal remove <N|all>, where N is the number /goal subgoals shows. Use /goal -- <text> for a goal " +
+				"that starts with “remove”.")
+		}
+		return note, err
 	case verb == "draft":
 		if rest == "" {
 			return "", errors.New("Usage: /goal draft <what the agent should achieve, in plain language>")
 		}
 		return c.setGoal(ctx, call.SessionID, rest, true)
 	case slices.Contains(goalClearWords, verb) && rest == "":
+		// A clear word ends the goal only alone: with words after it, it starts the text of a new goal (such as /goal stop the nightly
+		// job), since guessing it meant clear would end a goal the user meant to keep.
 		return c.agent.ClearGoal(ctx, call.SessionID)
-	case slices.Contains(goalClearWords, verb):
-		// Clear subcommands only run without trailing arguments.
-		return "No change. /goal " + verb + " clears the goal only when passed without arguments. Prefix with /goal -- to set a goal starting with that word.", nil
 	case verb == "" || slices.Contains(goalControl, verb):
 		note, err := c.control(ctx, call.SessionID, verb)
 		if err != nil || rest == "" {
@@ -58,6 +76,8 @@ func (c commands) control(ctx context.Context, id, verb string) (string, error) 
 		return c.agent.GoalStatus(ctx, id)
 	case verb == "show":
 		return c.agent.ShowGoal(ctx, id)
+	case verb == "subgoals":
+		return c.agent.Subgoals(ctx, id)
 	case verb == "pause":
 		note, _, err = c.agent.PauseGoal(ctx, id)
 	case slices.Contains(goalResumeWords, verb):
@@ -86,8 +106,10 @@ func (c commands) waitGoal(ctx context.Context, id, argument string) (string, er
 	return c.agent.WaitGoal(ctx, id, pid, strings.TrimSpace(reason))
 }
 
-// Handles /goal gate: manages verification commands required before the goal completes.
-func (c commands) gate(ctx context.Context, id, argument string) (string, error) {
+// Handles /goal gate: manages verification commands required before the goal completes. A gate runs a shell command, so a chat
+// sender whose commands are limited cannot add one: only a command admin, or the person at a local session, can.
+func (c commands) gate(ctx context.Context, call *slash.Call, argument string) (string, error) {
+	id := call.SessionID
 	head, rest, _ := strings.Cut(argument, " ")
 	verb, rest := strings.ToLower(head), strings.TrimSpace(rest)
 	var note string
@@ -95,8 +117,14 @@ func (c commands) gate(ctx context.Context, id, argument string) (string, error)
 	switch {
 	case verb == "" || verb == "list":
 		return c.agent.Gates(ctx, id)
+	case verb == "add" && rest != "" && call.Commands != nil:
+		return "", errors.New("Only command admins can add a goal gate here, because a gate runs a shell command.")
 	case verb == "add" && rest != "":
-		note, _, err = c.agent.AddGate(ctx, id, rest)
+		command, freeze, freezeErr := FrozenPaths(rest)
+		if freezeErr != nil {
+			return "", freezeErr
+		}
+		note, _, err = c.agent.AddGate(ctx, id, command, freeze)
 	case (verb == "rm" || verb == "remove") && rest != "":
 		n, convErr := strconv.Atoi(rest)
 		if convErr != nil {

@@ -39,22 +39,27 @@ func (c commands) Commands(*config.Config) []slash.Command {
 // Usage error returned for invalid /processes arguments.
 var errUsage = errors.New("/processes accepts a process ID to view output, or 'kill <id>' (e.g., /processes kill proc_ab12cd).")
 
-// reach scopes /processes visibility to the active profile, and to the current session for non-local surfaces.
+// reach scopes /processes visibility to the active profile, and to the current session's processes for non-local surfaces.
 type reach struct {
-	cfg     *config.Config
-	session string
+	cfg *config.Config
+	// IDs of the session's processes, including those started before a compression and those of its subagents, or nil for the whole
+	// profile.
+	family map[string]bool
 }
 
 // sees reports whether view is within the caller's scope.
 func (r reach) sees(view terminal.View) bool {
-	return view.Profile == r.cfg.Profile() && (r.session == "" || view.Session == r.session)
+	return view.Of(r.cfg) && (r.family == nil || r.family[view.ID])
 }
 
 // processes lists, inspects, or kills background processes within the caller's profile or session scope.
 func (c commands) processes(ctx context.Context, call *slash.Call) (string, error) {
 	r := reach{cfg: call.Config}
 	if !c.own(ctx, r.cfg, call.SessionID) {
-		r.session = call.SessionID
+		r.family = map[string]bool{}
+		for _, view := range c.host.Jobs.Family(r.cfg, call.SessionID) {
+			r.family[view.ID] = true
+		}
 	}
 	switch words := strings.Fields(call.Argument); {
 	case len(words) == 0:
@@ -88,7 +93,7 @@ func (c commands) find(id string, r reach) (terminal.View, bool) {
 		query = "proc_" + query
 	}
 	var started []terminal.View
-	for _, view := range c.host.Jobs.Views(r.session) {
+	for _, view := range c.host.Jobs.Views("") {
 		switch {
 		case !r.sees(view):
 		case view.ID == id:
@@ -104,7 +109,7 @@ func (c commands) find(id string, r reach) (terminal.View, bool) {
 }
 
 func (c commands) list(ctx context.Context, session string, r reach) string {
-	views := order(slices.DeleteFunc(c.host.Jobs.Views(r.session), func(view terminal.View) bool { return !r.sees(view) }))
+	views := order(slices.DeleteFunc(c.host.Jobs.Views(""), func(view terminal.View) bool { return !r.sees(view) }))
 	if len(views) == 0 {
 		return "No background processes."
 	}
@@ -240,7 +245,8 @@ func (c commands) kill(ctx context.Context, id string, r reach) (string, error) 
 
 // stop kills all running background processes and cancels active tool tasks (such as subagents) for the session.
 func (c commands) stop(ctx context.Context, call *slash.Call) (string, error) {
-	killed := c.host.Jobs.KillAll(ctx, call.SessionID, "process.stop", false)
+	// The session's processes include those started before a compression and those of its subagents.
+	killed := c.host.Jobs.KillFamily(ctx, call.Config, call.SessionID, "process.stop", false)
 	ended := c.tools.Stop(call.SessionID)
 	var notes []string
 	if killed > 0 {

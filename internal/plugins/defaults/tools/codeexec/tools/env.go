@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -127,20 +128,26 @@ func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[str
 	return r.packages.Python(ctx, cfg, env, "execute_code runs Python scripts")
 }
 
-// folder returns the script working directory, using staging in strict mode and the session directory chain in project mode.
-func (r *registrant) folder(call *tools.Call, staging string) string {
+// folder returns the script working directory, using staging in strict mode and the session directory chain in project mode, and the
+// first directory of that chain that no longer exists when the script cannot run where the session expects ("" when it can).
+func (r *registrant) folder(call *tools.Call, staging string) (string, string) {
 	cfg := call.Env.Config
 	if mode(cfg) != codeconfig.Project {
-		return staging
+		return staging, ""
 	}
 	candidates := []string{r.host.Folder(cfg, call.SessionID), call.Env.Cwd}
 	if configured := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd)); configured != "" {
 		candidates = append(candidates, fsx.ExpandHome(configured))
 	}
+	missing := ""
 	for _, candidate := range candidates {
-		if candidate != "" && fsx.IsDir(candidate) {
-			return candidate
+		if candidate == "" {
+			continue
 		}
+		if fsx.IsDir(candidate) {
+			return candidate, missing
+		}
+		missing = cmp.Or(missing, candidate)
 	}
-	return staging
+	return staging, missing
 }

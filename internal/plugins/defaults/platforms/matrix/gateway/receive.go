@@ -168,6 +168,10 @@ func (a *account) reacted(ctx context.Context, evt *event.Event) {
 		bridged(evt.Sender) {
 		return
 	}
+	// Reactions on an open picker choose from it instead of reaching the chat.
+	if a.picked(ctx, evt.Sender, target, emoji) {
+		return
+	}
 	// Deduplicate reactions re-delivered by sync.
 	a.mu.Lock()
 	_, seen := a.reactions.get(evt.ID)

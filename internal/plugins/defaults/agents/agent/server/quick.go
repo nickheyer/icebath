@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -100,6 +101,10 @@ func (a *Agent) quickTarget(settings *config.Config, word, command string) (stri
 
 // runQuick executes a quick shell command in the session environment and redacts secrets.
 func (a *Agent) runQuick(r *run, command string) string {
+	// A process that started before the profile was marked still answers its slash commands, so the marker is read here.
+	if refused := profile.RunsElsewhere(a.config.In(r.profileName())); refused != "" {
+		return refusedMark + refused
+	}
 	ran, err := a.sessionCommand(a.ctx, r, command, quickTimeout)
 	switch {
 	case err != nil:

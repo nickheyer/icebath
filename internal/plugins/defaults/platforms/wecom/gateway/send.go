@@ -99,9 +99,13 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	var sent gateway.Sent
 	if out.Text != "" {
 		id := ""
-		// Reserve the single per-request stream for the main reply rather than progress updates.
-		if out.Growing && out.Role != gateway.Progress {
+		// Reserve the single per-request stream for the main reply rather than progress updates. A whole reply sent at once fills the
+		// bubble Typing opened, so no empty bubble is left beside it.
+		switch {
+		case out.Growing && out.Role != gateway.Progress:
 			id = b.open(ctx, chat, out.Text, out.Reply)
+		case out.Role == gateway.Answer:
+			id = b.fill(ctx, chat, out.Text, out.Reply)
 		}
 		if id == "" {
 			var err error
@@ -127,10 +131,85 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// open starts a streaming reply for the chat's pending request ID, returning empty if unavailable or already used.
+// Typing opens the reply stream of the chat's pending request with an empty frame, the bubble WeCom shows while a reply is written,
+// so the person sees it before the first word. The request's first growing send adopts the open stream instead of opening another. A
+// failed seed leaves the request to ordinary sends.
+func (b *bot) Typing(ctx context.Context, chat gateway.Chat) error {
+	request := b.answering(chat, "")
+	b.mu.Lock()
+	if request == "" || b.used[request] || b.seeded[request] != "" {
+		b.mu.Unlock()
+		return nil
+	}
+	one := &stream{request: request, id: strs.Random(24), began: time.Now()}
+	id := growing + request + "|" + one.id
+	b.streams[id], b.seeded[request] = one, id
+	b.mu.Unlock()
+	if err := b.grow(ctx, id, "", false); err != nil {
+		b.mu.Lock()
+		delete(b.streams, id)
+		delete(b.seeded, request)
+		b.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// Finished closes a stream Typing opened for the chat's pending request when the reply ended without using it (it said nothing, or
+// chose silence), so the bubble does not stay open until its idle timer.
+func (b *bot) Finished(ctx context.Context, chat gateway.Chat) {
+	request := b.answering(chat, "")
+	b.mu.Lock()
+	id := b.seeded[request]
+	delete(b.seeded, request)
+	b.mu.Unlock()
+	if id == "" {
+		return
+	}
+	if err := b.grow(ctx, id, "", true); err != nil {
+		b.link.Log().Debug().Err(err).Msg("Could not close an unused WeCom reply bubble")
+	}
+}
+
+// fill finishes the stream Typing opened for the request reply answers with text, returning its ID, or empty when no unused stream is
+// open for the request or WeCom refused it.
+func (b *bot) fill(ctx context.Context, chat gateway.Chat, text, reply string) string {
+	request := b.answering(chat, reply)
+	b.mu.Lock()
+	id := b.seeded[request]
+	if id == "" || b.used[request] {
+		b.mu.Unlock()
+		return ""
+	}
+	delete(b.seeded, request)
+	b.used[request] = true
+	b.mu.Unlock()
+	// The text goes out as an update first, which reports a refusal; the closing frame after it is best effort, as Settle's is.
+	if err := b.grow(ctx, id, text, false); err != nil {
+		b.forget(id)
+		return ""
+	}
+	if err := b.grow(ctx, id, text, true); err != nil {
+		b.link.Log().Debug().Err(err).Msg("Could not close a WeCom reply bubble")
+	}
+	return id
+}
+
+// open starts a streaming reply for the chat's pending request ID, returning empty if unavailable or already used. A stream Typing
+// opened for the request is adopted.
 func (b *bot) open(ctx context.Context, chat gateway.Chat, text, reply string) string {
 	request := b.answering(chat, reply)
 	b.mu.Lock()
+	if id := b.seeded[request]; id != "" && !b.used[request] {
+		delete(b.seeded, request)
+		b.used[request] = true
+		b.mu.Unlock()
+		if err := b.grow(ctx, id, text, false); err == nil {
+			return id
+		}
+		b.forget(id)
+		return ""
+	}
 	taken := request == "" || b.used[request]
 	if !taken {
 		b.used[request] = true
@@ -301,3 +380,7 @@ func (b *bot) send(ctx context.Context, chat gateway.Chat, file gateway.File) (s
 	}
 	return "m|" + id, note, nil
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a single chat with one person), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

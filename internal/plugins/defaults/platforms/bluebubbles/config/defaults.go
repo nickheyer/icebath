@@ -5,6 +5,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
@@ -34,12 +35,18 @@ func Register(cfg *config.Config) {
 			Help:    "Requires the BlueBubbles Private API. Senders can see when their messages are read.",
 			Default: true, Env: []string{"BLUEBUBBLES_SEND_READ_RECEIPTS"}, Advanced: true},
 	)
+	rules := access.Settings(Key, Shape)
+	for i := range rules {
+		if rules[i].Key == accessconfig.Of(Key, accessconfig.MentionWords) {
+			rules[i].Default = wakeWords()
+		}
+	}
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "iMessage",
 		About:    "Messages through a BlueBubbles server on your Mac",
 		Order:    70,
-		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
+		Settings: gatewayconfig.Private(slices.Concat(settings, rules)),
 	}})
 }

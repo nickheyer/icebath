@@ -73,9 +73,6 @@ for line in sys.stdin:
 var cudaMarks = []string{"libcublas", "libcudnn", "libcudart", "cannot be loaded", "cannot open shared object", "no kernel image is available",
 	"CUBLAS_STATUS_NOT_SUPPORTED", "no CUDA-capable device", "CUDA driver version is insufficient"}
 
-// watchInterval is how often the idle watcher checks the model
-const watchInterval = 30 * time.Second
-
 // missing is the error message returned when faster-whisper is not installed.
 const missing = "faster-whisper is not installed. Install it in Settings › Voice › Speech to text › faster-whisper."
 
@@ -96,6 +93,7 @@ func Register(registry *speech.Registry) {
 		Language:   func(job *speech.Job) string { return job.Text(config.Language, "") },
 		Prompt:     func(job *speech.Job) string { return job.Text(config.InitialPrompt, "") },
 		Transcribe: e.transcribe,
+		Warm:       e.warm,
 		Setup:      speech.Setup{Extra: config.Extra, Badge: "recommended · free"},
 		Choices: []speech.Choices{speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 			return job.Rows(ctx, models(job), false)
@@ -127,14 +125,16 @@ func (h *handle) release() {
 	}
 }
 
-// engine manages the active faster-whisper model handle and idle-unload watcher.
+// engine manages the active faster-whisper model handle and its idle-unload timer.
 type engine struct {
-	mu       sync.Mutex
-	model    *handle
-	name     string
-	last     time.Time
-	watching bool
-	owner    *speech.Job
+	mu    sync.Mutex
+	model *handle
+	name  string
+	last  time.Time
+	// Fires when the owner's idle window runs out, nil until a model is first watched.
+	idle *time.Timer
+	// Latest user of the shared model, whose idle setting applies.
+	owner *speech.Job
 	// Logs installation instructions once on the first transcription attempt.
 	told sync.Once
 }
@@ -274,46 +274,46 @@ func (e *engine) onCPU(job *speech.Job, name string) (*handle, error) {
 	return h, nil
 }
 
-// watch starts a background goroutine to unload the model after the configured idle timeout.
+// watch makes job the owner of the shared model, whose idle setting decides when it unloads, and arms the idle timer.
 func (e *engine) watch(job *speech.Job) {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.owner = job
-	if e.watching {
-		e.mu.Unlock()
+	e.schedule()
+}
+
+// schedule arms the idle timer to fire when the owner's idle window, counted from the last use, runs out. Caller holds e.mu.
+func (e *engine) schedule() {
+	idle := idleAfter(e.owner)
+	if e.model == nil || idle <= 0 {
+		if e.idle != nil {
+			e.idle.Stop()
+		}
 		return
 	}
-	e.watching = true
-	e.mu.Unlock()
-	go func() {
-		defer func() {
-			e.mu.Lock()
-			e.watching = false
-			e.mu.Unlock()
-		}()
-		for {
-			time.Sleep(watchInterval)
-			e.mu.Lock()
-			loaded, owner, last := e.model != nil, e.owner, e.last
-			e.mu.Unlock()
-			if !loaded {
-				return
-			}
-			idle := idleAfter(owner)
-			if idle <= 0 {
-				return
-			}
-			if time.Since(last) >= idle {
-				e.mu.Lock()
-				if e.model != nil {
-					log.Info().Str("model", e.name).Msg("Unloaded idle faster-whisper model")
-					e.model.release()
-					e.model, e.name = nil, ""
-				}
-				e.mu.Unlock()
-				return
-			}
-		}
-	}()
+	wait := max(0, idle-time.Since(e.last))
+	if e.idle == nil {
+		e.idle = time.AfterFunc(wait, e.expire)
+		return
+	}
+	e.idle.Reset(wait)
+}
+
+// expire unloads the model once the owner's idle window has passed, re-reading the window so a changed setting or a newer owner applies.
+func (e *engine) expire() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	idle := idleAfter(e.owner)
+	if e.model == nil || idle <= 0 {
+		return
+	}
+	if left := idle - time.Since(e.last); left > 0 {
+		e.idle.Reset(left)
+		return
+	}
+	log.Info().Str("model", e.name).Msg("Unloaded idle faster-whisper model")
+	e.model.release()
+	e.model, e.name = nil, ""
 }
 
 // idleAfter returns the configured idle unload timeout, or 0 to keep the model loaded.
@@ -353,6 +353,35 @@ func ask(h *handle, path string, kwargs map[string]any) (heard, error) {
 		return reply, &f
 	}
 	return reply, nil
+}
+
+// warm loads the model transcribe would use into the shared slot and arms the idle timer, so a model loaded only by a warm-up still
+// unloads after the configured idle time.
+func (e *engine) warm(ctx context.Context, job *speech.Job, hints speech.Hints) (speech.Warmth, error) {
+	if !job.Provisioned(config.Extra) {
+		return speech.WarmFailed, errors.New(missing)
+	}
+	model := hints.Model
+	if model == "" {
+		chosen, err := job.Choose(ctx, config.Model, models(job), fits(job, hints.Language), "faster-whisper model")
+		if err != nil {
+			return speech.WarmFailed, err
+		}
+		model = chosen
+	}
+	e.mu.Lock()
+	cached := e.model != nil && e.name == model
+	e.mu.Unlock()
+	h, err := e.acquire(job, model)
+	if err != nil {
+		return speech.WarmFailed, err
+	}
+	h.release()
+	e.touch()
+	if idleAfter(job) > 0 {
+		e.watch(job)
+	}
+	return speech.Cached(cached), nil
 }
 
 func (e *engine) transcribe(ctx context.Context, job *speech.Job, path string, hints speech.Hints) speech.Transcript {

@@ -52,3 +52,21 @@ func (t *tally) export() map[string]any {
 	return map[string]any{"tool_calls_attempted": t.attempted, "tool_calls_refused": t.refused,
 		"tool_calls_refused_names": append([]string{}, t.names...)}
 }
+
+// counts returns the attempted and refused tool call counts and the refused tool names, oldest first.
+func (t *tally) counts() (attempted, refused int, names []string) {
+	if t == nil {
+		return 0, 0, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.attempted, t.refused, slices.Clone(t.names)
+}
+
+// turnTally is what the end of a turn tells the runner about its tool calls and a session store fault.
+type turnTally struct {
+	attempted, refused int
+	names              []string
+	// Session store fault cause when the turn failed persisting the session, or empty.
+	stored string
+}

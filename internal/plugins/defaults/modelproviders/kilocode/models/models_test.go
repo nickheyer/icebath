@@ -48,12 +48,12 @@ func TestReadKiloListing(t *testing.T) {
 	if !slices.Equal(a.Reasoning.Efforts, []string{"low", "medium", "high"}) || !a.Reasoning.Toggle || !a.Reasoning.Takes {
 		t.Fatalf("model-a reasoning = %+v", a.Reasoning)
 	}
-	if a.Extra[ExtraTrains] != false || a.Extra[ExtraModerated] != true || a.Extra[ExtraTokenizer] != "Other" ||
+	if a.Trains || a.Extra[ExtraModerated] != true || a.Extra[ExtraTokenizer] != "Other" ||
 		a.Extra[ExtraSearchPrice] != 0.01 || a.Extra[ExtraReasoningPrice] != "15" {
 		t.Fatalf("model-a extra = %v", a.Extra)
 	}
 	latest := rows[1]
-	if latest.Canonical != "vendor/model-a" || !latest.Deprecated || latest.Extra[ExtraRetires] != "2027-01-31" || latest.Extra[ExtraTrains] != true {
+	if latest.Canonical != "vendor/model-a" || !latest.Deprecated || latest.Extra[ExtraRetires] != "2027-01-31" || !latest.Trains {
 		t.Fatalf("model-latest = %+v", latest)
 	}
 	if auto := rows[2]; auto.Price != nil || !slices.Equal(auto.Extra[ExtraRoutes].([]string), []string{"vendor/model-a"}) {

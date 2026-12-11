@@ -61,6 +61,8 @@ func (d Dump) Main() string {
 
 // Dump writes memory facts and, when manual or DumpProfiles is enabled, a post-GC heap profile, then prunes old dumps past DumpSpace.
 func (d *Diagnostics) Dump(trigger Trigger) (Dump, error) {
+	d.dumping.Lock()
+	defer d.dumping.Unlock()
 	gathered := d.facts(trigger)
 	folder := d.Folder()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -223,6 +225,9 @@ type memoryFacts struct {
 		SystemCPUTime int64 `json:"systemCPUTime,omitempty"`
 	} `json:"resourceUsage"`
 	SmapsRollup string `json:"smapsRollup,omitempty"`
+	// Linux pressure stall percentages for memory and disk input and output at the time of the dump.
+	MemoryStall *Stall `json:"memoryStall,omitempty"`
+	IOStall     *Stall `json:"ioStall,omitempty"`
 	Collector   struct {
 		Cycles        uint32  `json:"cycles"`
 		PauseTotalNs  uint64  `json:"pauseTotalNs"`
@@ -255,6 +260,7 @@ func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 	f := memoryFacts{Timestamp: now.UTC().Format("2006-01-02T15:04:05.000Z"), Trigger: trigger, Version: cmp.Or(install.Running().Shown(), "dev"),
 		Platform: runtime.GOOS + "/" + runtime.GOARCH, GoVersion: runtime.Version(), PID: os.Getpid(),
 		UptimeSeconds: now.Sub(d.started).Seconds(), Goroutines: runtime.NumGoroutine(), SmapsRollup: smapsRollup(), at: now}
+	f.MemoryStall, f.IOStall = stall("memory"), stall("io")
 	u := &f.MemoryUsage
 	u.RSS, u.HeapLive, u.HeapUsed, u.HeapTotal = s.resident, s.heap, stats.HeapAlloc, stats.HeapSys-stats.HeapReleased
 	u.HeapObjects, u.Stacks, u.Runtime, u.Released = stats.HeapObjects, stats.StackSys, stats.Sys, stats.HeapReleased

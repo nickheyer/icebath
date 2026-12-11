@@ -6,14 +6,21 @@ import (
 	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
 )
 
-type services struct{}
+// Services is the FAL image and video generation registrant.
+type Services struct{}
 
-func Register(registry *generation.Registry) {
-	falconfig.Upscalers = upscalerNames
-	registry.Register(services{})
+// Register adds the FAL services to registry and returns them so the plugin can list upscalers in its settings.
+func Register(registry *generation.Registry) Services {
+	registry.Register(Services{})
+	return Services{}
 }
 
-func (services) Services(*config.Config) []generation.Service {
+// Upscalers lists the FAL upscale models for kind ("image" or "video") as setting options.
+func (Services) Upscalers(values *config.Config, kind string) []config.Option {
+	return upscalerNames(values, kind)
+}
+
+func (Services) Services(*config.Config) []generation.Service {
 	return []generation.Service{{
 		Name:  falconfig.Name,
 		Title: "FAL",

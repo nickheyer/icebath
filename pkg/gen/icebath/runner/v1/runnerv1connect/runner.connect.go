@@ -50,6 +50,10 @@ const (
 	RunnerServiceResendProcedure = "/icebath.runner.v1.RunnerService/Resend"
 	// RunnerServiceDropProcedure is the procedure name of the RunnerService's Drop RPC.
 	RunnerServiceDropProcedure = "/icebath.runner.v1.RunnerService/Drop"
+	// RunnerServiceDeadTargetsProcedure is the procedure name of the RunnerService's DeadTargets RPC.
+	RunnerServiceDeadTargetsProcedure = "/icebath.runner.v1.RunnerService/DeadTargets"
+	// RunnerServiceReviveProcedure is the procedure name of the RunnerService's Revive RPC.
+	RunnerServiceReviveProcedure = "/icebath.runner.v1.RunnerService/Revive"
 )
 
 var (
@@ -144,6 +148,20 @@ var (
 			Procedure:  RunnerServiceDropProcedure,
 		}
 	})
+	runnerServiceDeadTargetsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("DeadTargets"),
+			Procedure:  RunnerServiceDeadTargetsProcedure,
+		}
+	})
+	runnerServiceReviveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Revive"),
+			Procedure:  RunnerServiceReviveProcedure,
+		}
+	})
 )
 
 // RunnerServiceClient is a client for the icebath.runner.v1.RunnerService service.
@@ -174,6 +192,10 @@ type RunnerServiceClient interface {
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
 	// Discards a pending delivery so it will not be sent.
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
+	// Lists delivery destinations proven gone for good, which deliveries skip until they are revived or reached again.
+	DeadTargets(context.Context, *v1.DeadTargetsRequest) (*v1.DeadTargetsResponse, error)
+	// Clears the gone mark of a delivery destination so the next delivery tries it again.
+	Revive(context.Context, *v1.ReviveRequest) (*v1.ReviveResponse, error)
 }
 
 // NewRunnerServiceClient constructs a client for the icebath.runner.v1.RunnerService service.
@@ -210,6 +232,10 @@ type RunnerServiceHandler interface {
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
 	// Discards a pending delivery so it will not be sent.
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
+	// Lists delivery destinations proven gone for good, which deliveries skip until they are revived or reached again.
+	DeadTargets(context.Context, *v1.DeadTargetsRequest) (*v1.DeadTargetsResponse, error)
+	// Clears the gone mark of a delivery destination so the next delivery tries it again.
+	Revive(context.Context, *v1.ReviveRequest) (*v1.ReviveResponse, error)
 }
 
 // RegisterRunnerServiceHandler registers svc as the icebath.runner.v1.RunnerService implementation
@@ -230,6 +256,8 @@ func RegisterRunnerServiceHandler(server *connect.Server, svc RunnerServiceHandl
 		connect.Method{Spec: runnerServiceDeliveriesSpec(), Handler: adapter.deliveries},
 		connect.Method{Spec: runnerServiceResendSpec(), Handler: adapter.resend},
 		connect.Method{Spec: runnerServiceDropSpec(), Handler: adapter.drop},
+		connect.Method{Spec: runnerServiceDeadTargetsSpec(), Handler: adapter.deadTargets},
+		connect.Method{Spec: runnerServiceReviveSpec(), Handler: adapter.revive},
 	)
 }
 
@@ -286,6 +314,14 @@ func (UnimplementedRunnerServiceHandler) Resend(context.Context, *v1.ResendReque
 
 func (UnimplementedRunnerServiceHandler) Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.Drop is not implemented")
+}
+
+func (UnimplementedRunnerServiceHandler) DeadTargets(context.Context, *v1.DeadTargetsRequest) (*v1.DeadTargetsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.DeadTargets is not implemented")
+}
+
+func (UnimplementedRunnerServiceHandler) Revive(context.Context, *v1.ReviveRequest) (*v1.ReviveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.Revive is not implemented")
 }
 
 type runnerServiceClient struct {
@@ -391,6 +427,22 @@ func (c *runnerServiceClient) Resend(ctx context.Context, req *v1.ResendRequest)
 func (c *runnerServiceClient) Drop(ctx context.Context, req *v1.DropRequest) (*v1.DropResponse, error) {
 	var res v1.DropResponse
 	if err := c.client.CallUnary(ctx, runnerServiceDropSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *runnerServiceClient) DeadTargets(ctx context.Context, req *v1.DeadTargetsRequest) (*v1.DeadTargetsResponse, error) {
+	var res v1.DeadTargetsResponse
+	if err := c.client.CallUnary(ctx, runnerServiceDeadTargetsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *runnerServiceClient) Revive(ctx context.Context, req *v1.ReviveRequest) (*v1.ReviveResponse, error) {
+	var res v1.ReviveResponse
+	if err := c.client.CallUnary(ctx, runnerServiceReviveSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -548,6 +600,30 @@ func (h runnerServiceHandler) drop(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Drop(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h runnerServiceHandler) deadTargets(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeadTargetsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeadTargets(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h runnerServiceHandler) revive(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ReviveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Revive(ctx, &req)
 	if err != nil {
 		return err
 	}

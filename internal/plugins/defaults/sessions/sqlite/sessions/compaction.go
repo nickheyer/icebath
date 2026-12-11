@@ -709,7 +709,8 @@ func (s *store) continueTx(ctx context.Context, tx *sql.Tx, p publication) (stri
 	if err := recount(ctx, tx, childID); err != nil {
 		return "", err
 	}
-	closed, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, end_reason = ?, owner = '', owner_since = NULL WHERE id = ? AND ended_at IS NULL`,
+	closed, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, end_reason = ?, owner = '', owner_since = NULL, abandoned_by = ''
+		WHERE id = ? AND ended_at IS NULL`,
 		at, sessions.EndCompression, id)
 	if err != nil {
 		return "", err

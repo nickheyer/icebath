@@ -56,6 +56,7 @@ func Register(registry *speech.Registry, host *packages.Packages) {
 		Language:   func(job *speech.Job) string { return job.Text(localconfig.Language, "") },
 		Transcribe: w.transcribe,
 		Setup:      speech.Setup{Needs: "a whisper program"},
+		Settings:   []string{speechconfig.LocalCommand, config.Model, config.VAD},
 		Choices: []speech.Choices{
 			speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 				return job.Rows(ctx, weights(job), false)

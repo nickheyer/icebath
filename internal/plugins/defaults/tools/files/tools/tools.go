@@ -155,17 +155,59 @@ func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", Schema: r.readSchema(nil), Dynamic: r.readSchema,
 			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: -1, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
-			Preview: readPreview, Summary: readSummary},
+			Preview: readPreview, Summary: readSummary, Sandboxed: true, Device: &tools.DeviceUse{Describe: describeRead}},
 		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create or overwrite a file", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: writeSchema,
 			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
-			Preview: changePreview, Worked: r.worked, Summary: writeSummary},
+			Preview: changePreview, Worked: r.worked, Summary: writeSummary,
+			// The handler explains a dropped path or content itself, and cross_profile is the guard bypass it reads.
+			Accepts: []string{"cross_profile"}, Guides: []string{"path", "content"}, Sandboxed: true, Lands: wroteBytes,
+			Device: &tools.DeviceUse{Describe: describeWrite}},
 		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Edit parts of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk, shellStartupRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
-			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary},
+			Search: tools.Listed, Preview: changePreview, Worked: r.worked, Summary: patchSummary, Accepts: []string{"cross_profile"}, Sandboxed: true,
+			// A call without mode edits in replace mode, and the handler names whatever that mode or patch mode still lacks.
+			Guides: []string{"mode"}, Lands: patchLanded, Device: &tools.DeviceUse{Describe: describePatch}},
 		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search file contents or find files by name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
 			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview,
-			Summary: searchSummary},
+			// A files listing takes no pattern, and the handler refuses a content search without one.
+			Summary: searchSummary, Guides: []string{"pattern"}, Sandboxed: true, Device: &tools.DeviceUse{Describe: describeSearch}},
 	}
+}
+
+// describeRead is the consent card for reading a file on the user's computer.
+func describeRead(args map[string]any) (string, string) {
+	path := text(args, "path", "")
+	return "Read " + path, path
+}
+
+// describeWrite is the consent card for writing a file on the user's computer: the path, and the whole content in the detail.
+func describeWrite(args map[string]any) (string, string) {
+	return "Write " + text(args, "path", ""), text(args, "content", "")
+}
+
+// describePatch is the consent card for editing files on the user's computer, read the way the patch tool applies the call: a patch-mode
+// call shows its patch, a replace shows both strings.
+func describePatch(args map[string]any) (string, string) {
+	if text(args, "mode", "replace") == "patch" {
+		return "Apply a patch", text(args, "patch", "")
+	}
+	return "Edit " + text(args, "path", ""), "--- replace ---\n" + text(args, "old_string", "") + "\n--- with ---\n" + text(args, "new_string", "")
+}
+
+// describeSearch is the consent card for searching files on the user's computer, with every argument in the detail.
+func describeSearch(args map[string]any) (string, string) {
+	return "Search " + text(args, "path", ".") + " for " + text(args, "pattern", ""), tools.JSON(args)
+}
+
+// wroteBytes reports that a write_file result proves the file landed: it names the bytes written.
+func wroteBytes(result map[string]any) bool {
+	_, ok := result["bytes_written"]
+	return ok
+}
+
+// patchLanded reports that a patch result proves the edit landed: it reports success.
+func patchLanded(result map[string]any) bool {
+	return result["success"] == true
 }
 
 // readSummary formats a one-line summary for pruned read_file results.
@@ -415,6 +457,10 @@ func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *op
 	}
 	o := &ops{r: r, ctx: ctx, call: call, cfg: cfg, lease: lease, env: lease.Env, host: host, base: base, cache: r.cacheFor(lease),
 		native: host && !windows && cfg.GetBool(filesconfig.NativeRead)}
+	// A hosted agent's ~ working directory means the home its sandbox declared, or anchors nothing when it declared none.
+	if !host && o.hosted() && strings.HasPrefix(o.base, "~") {
+		o.base = o.sandboxPath(o.base)
+	}
 	r.memory.mu.Lock()
 	o.track = r.memory.track(cfg, call.SessionID)
 	r.memory.mu.Unlock()
@@ -468,7 +514,12 @@ func (r *registrant) read(ctx context.Context, call *tools.Call) string {
 	if refusal := ntRefusal(path, "Read"); refusal != "" {
 		return failure(refusal)
 	}
-	return r.with(ctx, call, func(o *ops) string { return o.read(path, offset, limit) })
+	return r.with(ctx, call, func(o *ops) string {
+		if why := o.unresolvable(path); why != "" {
+			return failure(why)
+		}
+		return o.read(path, offset, limit)
+	})
 }
 
 func (r *registrant) write(ctx context.Context, call *tools.Call) string {
@@ -488,6 +539,9 @@ func (r *registrant) write(ctx context.Context, call *tools.Call) string {
 	crossProfile := truthy(call.Args["cross_profile"])
 	var dirs []string
 	out := r.with(ctx, call, func(o *ops) string {
+		if why := o.unresolvable(path); why != "" {
+			return failure(why)
+		}
 		out := o.write(path, content, crossProfile)
 		dirs = o.landedIn(out)
 		return out
@@ -519,6 +573,13 @@ func (r *registrant) patch(ctx context.Context, call *tools.Call) string {
 	}
 	var dirs []string
 	out := r.with(ctx, call, func(o *ops) string {
+		named := []string{c.path}
+		if c.mode == "patch" {
+			named, _, _, _ = headerPaths(c.patch)
+		}
+		if why := o.unresolvable(named...); why != "" {
+			return failure(why)
+		}
 		out := o.patch(c)
 		dirs = o.landedIn(out)
 		return out
@@ -583,13 +644,24 @@ func (r *registrant) search(ctx context.Context, call *tools.Call) string {
 		}
 	}
 	pattern, isText := call.Args["pattern"].(string)
-	if !isText {
-		return failure("the search pattern is " + kind(call.Args["pattern"]) + ", expected text")
+	if raw := call.Args["pattern"]; raw != nil && !isText {
+		return failure("the search pattern is " + kind(raw) + ", expected text")
+	}
+	// Every line matches an empty pattern, so a content search needs one, while a files listing takes none. Whitespace is a real
+	// search (a tab, trailing spaces), so only emptiness is refused.
+	if target != "files" && pattern == "" {
+		return failure("search_files is missing required argument(s): pattern. The tool was NOT invoked. A content search needs text or a " +
+			"regex to look for; to list files use target='files'.")
 	}
 	c := searchCall{pattern: pattern, target: target, path: path, glob: text(call.Args, "file_glob", ""),
 		limit: max(1, paging(call.Args["limit"], searchLimit)), offset: max(0, paging(call.Args["offset"], 0)),
 		mode: text(call.Args, "output_mode", "content"), context: max(0, paging(call.Args["context"], 0)), order: text(call.Args, "order", "discovery")}
-	return r.with(ctx, call, func(o *ops) string { return o.searchTool(c) })
+	return r.with(ctx, call, func(o *ops) string {
+		if why := o.unresolvable(path); why != "" {
+			return failure(why)
+		}
+		return o.searchTool(c)
+	})
 }
 
 // serverHandles reports whether a language server accepts files with the extension.

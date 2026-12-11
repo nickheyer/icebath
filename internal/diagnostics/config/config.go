@@ -18,6 +18,16 @@ const (
 	DumpPause = Key + ".dump_pause"
 	// DumpAtStart writes a memory dump at startup.
 	DumpAtStart = Key + ".dump_at_start"
+	// ShutdownGrace is the time a stop may take beyond the run drain before the shutdown watchdog dumps goroutines and forces the exit
+	// (zero turns the watchdog off).
+	ShutdownGrace = Key + ".shutdown_grace"
+	// Liveness turns on the watchdog that ends a server which stops answering its own liveness probe, so its service manager restarts it.
+	Liveness = Key + ".liveness_watchdog"
+	// LivenessEvery is the time between liveness checks, LivenessTimeout the longest wait for one answer, and LivenessStrikes the number
+	// of missed answers in a row that ends the server.
+	LivenessEvery   = Key + ".liveness_interval"
+	LivenessTimeout = Key + ".liveness_timeout"
+	LivenessStrikes = Key + ".liveness_strikes"
 )
 
 // Environment variable overrides for diagnostics settings.

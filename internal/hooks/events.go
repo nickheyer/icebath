@@ -25,6 +25,10 @@ type Turn struct {
 	Helper string
 	// Data use restrictions applied to content sent to the model so far, such as zero_retention.
 	DataUse []string
+	// Detached side agent running the turn (such as a background fork or a side question), or empty for a session's own turn.
+	Fork string
+	// Unattended run the turn acts for, such as a scheduled job's run, or nil outside any run. Tool hook payloads carry it as Call.Run.
+	Run *Run
 }
 
 type turnKey struct{}
@@ -40,6 +44,43 @@ func WithTurn(ctx context.Context, turn Turn) context.Context {
 func TurnOf(ctx context.Context) Turn {
 	turn, _ := ctx.Value(turnKey{}).(Turn)
 	return turn
+}
+
+// backgroundWaitKey carries the background wait of a turn no person asked for (WithBackgroundWait).
+type backgroundWaitKey struct{}
+
+// WithBackgroundWait marks ctx as the context of a turn no person asked for, such as one a message an integration injected started.
+// Before such a turn supersedes the session's background work (an extension's fork, a memory review of the session), the work already
+// running may finish until ends is closed: a person's input reached the session, the turn's bounded wait ran out, the turn was
+// stopped, or icebath stops.
+func WithBackgroundWait(ctx context.Context, ends <-chan struct{}) context.Context {
+	return context.WithValue(ctx, backgroundWaitKey{}, ends)
+}
+
+// BackgroundWait returns the channel that ends the background wait of the turn ctx belongs to, and false for a turn that supersedes
+// the session's background work at once, such as a person's.
+func BackgroundWait(ctx context.Context) (<-chan struct{}, bool) {
+	ends, ok := ctx.Value(backgroundWaitKey{}).(<-chan struct{})
+	return ends, ok
+}
+
+// backgroundWaitingKey carries how a turn shows that it waits for the session's background work (WithBackgroundWaiting).
+type backgroundWaitingKey struct{}
+
+// WithBackgroundWaiting attaches to the context of a turn with a background wait (WithBackgroundWait) the function a hook calls while it
+// waits for the session's background work. The function shows the session what the turn waits for and counts the wait as the turn's
+// work, so neither the liveness watchdog nor a chat waiting behind the reply takes it for a stall, until the function it returns runs.
+func WithBackgroundWaiting(ctx context.Context, waiting func(what string) (done func())) context.Context {
+	return context.WithValue(ctx, backgroundWaitingKey{}, waiting)
+}
+
+// BackgroundWaiting returns the function a hook calls while it waits for the session's background work (WithBackgroundWaiting). A turn
+// that carries none gets a function that shows nothing.
+func BackgroundWaiting(ctx context.Context) func(what string) (done func()) {
+	if waiting, ok := ctx.Value(backgroundWaitingKey{}).(func(string) func()); ok && waiting != nil {
+		return waiting
+	}
+	return func(string) func() { return func() {} }
 }
 
 // WithCall attaches the active tool call ID to ctx.
@@ -66,6 +107,19 @@ func BoardTaskOf(ctx context.Context) string {
 	return task
 }
 
+type messageKey struct{}
+
+// WithMessage attaches the user message that started the active turn to ctx, so tools can see what it already carries.
+func WithMessage(ctx context.Context, message *sessionsv1.Message) context.Context {
+	return context.WithValue(ctx, messageKey{}, message)
+}
+
+// MessageOf returns the user message that started the active turn, or nil outside a user turn.
+func MessageOf(ctx context.Context) *sessionsv1.Message {
+	message, _ := ctx.Value(messageKey{}).(*sessionsv1.Message)
+	return message
+}
+
 // Call identifies a tool invocation for tool hook payloads.
 type Call struct {
 	Tool    string         `json:"tool_name"`
@@ -77,6 +131,23 @@ type Call struct {
 	Request string         `json:"api_request_id"`
 	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
+	// Unattended run the call acts for, such as a scheduled job's run, or nil outside any run.
+	Run *Run `json:"run,omitempty"`
+}
+
+// Run identifies the unattended run a tool call acts for, such as a scheduled job's run, with the delivery targets frozen when it fired.
+type Run struct {
+	ID     string `json:"execution_id"`
+	Source string `json:"source"`
+	Origin string `json:"origin"`
+	Title  string `json:"title"`
+	// Profile the run belongs to
+	Profile string `json:"profile"`
+	// Scheduled instant and start time in RFC 3339 UTC, empty when unknown
+	Occurrence string `json:"scheduled_instant,omitempty"`
+	Started    string `json:"started_at,omitempty"`
+	// Chat apps the run delivers to as they stood when it began, lowercased and once each; local delivery reaches none
+	Kinds []string `json:"delivery_platforms"`
 }
 
 func (c Call) call() string { return cmp.Or(c.ID, c.Turn) }
@@ -581,6 +652,18 @@ type SessionStarted struct {
 
 func (SessionStarted) Point() string { return SessionStart }
 
+// SessionOpened is emitted when a client attaches to a local session it was not attached to: once per open, never for a reconnect
+// or for another stream of a client already attached. The session's next turn waits for it, within a bound, so plugins see the open
+// before the model does. on_session_start stays the first-turn hook.
+type SessionOpened struct {
+	Session  string `json:"session_id"`
+	Platform string `json:"platform"`
+	// "create" while the session has no messages, else "resume".
+	Reason string `json:"reason"`
+}
+
+func (SessionOpened) Point() string { return SessionOpen }
+
 // TurnEnded is emitted when a session turn finishes, fails, or is interrupted.
 type TurnEnded struct {
 	Session     string `json:"session_id"`
@@ -674,6 +757,10 @@ type SubagentStarted struct {
 	ChildAgent   string  `json:"child_subagent_id"`
 	Role         string  `json:"child_role"`
 	Goal         string  `json:"child_goal"`
+	// Zero-based position of the subagent's task in its delegation batch, the batch size, and the batch's delegation ID.
+	Index      int    `json:"task_index"`
+	Count      int    `json:"task_count"`
+	Delegation string `json:"delegation_id,omitempty"`
 	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
@@ -719,6 +806,12 @@ type SubagentStopped struct {
 	Status   string  `json:"child_status"`
 	Steps    []Step  `json:"tool_call_history"`
 	Duration int64   `json:"duration_ms"`
+	// Zero-based position of the subagent's task in its delegation batch, the batch size, and the batch's delegation ID.
+	Index      int    `json:"task_index"`
+	Count      int    `json:"task_count"`
+	Delegation string `json:"delegation_id,omitempty"`
+	// Classified reason a failed subagent ended, such as rate_limited, or empty when it did not fail.
+	Failure string `json:"failure_reason,omitempty"`
 	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
@@ -764,7 +857,7 @@ func (Approved) Point() string { return PostApprovalResponse }
 
 // HumanInput is emitted when the agent prompts the user for approval, clarification, or credentials.
 type HumanInput struct {
-	// Prompt kind: "approval", "clarify", "sudo", or "extension".
+	// Prompt kind: "approval", "clarify", "sudo", "secret", or "extension".
 	Kind       string `json:"kind"`
 	ID         string `json:"request_id"`
 	Session    string `json:"session_id"`
@@ -1127,4 +1220,70 @@ func ResponseView(cfg *config.Config, model string, response *provider.Response)
 	}
 	return Sanitize(cfg, map[string]any{"model": model, "upstream_provider": nil, "finish_reason": Optional(response.FinishReason),
 		"assistant_message": map[string]any{"role": "assistant", "content": message.GetText(), "tool_calls": calls}, "usage": UsageOf(response.Usage)})
+}
+
+// Topics of change signals. A feature raises its topic when the list a client fetches from it moved.
+const (
+	ChangedCron      = "cron"
+	ChangedProjects  = "projects"
+	ChangedSkills    = "skills"
+	ChangedPlatforms = "platforms"
+	ChangedPairing   = "pairing"
+	ChangedPet       = "pet"
+)
+
+// Change says that something a client lists moved, so the client fetches it again instead of polling for it.
+type Change struct {
+	// Topic names what moved, such as ChangedCron.
+	Topic string
+	// Profile the change belongs to, or "" when it is not tied to one profile.
+	Profile string
+	// IDs of the items that moved when the feature knows them. Empty means the whole list.
+	IDs []string
+}
+
+// Changes carries change signals from the features that own a list to the listeners that tell clients. Raise never blocks on a
+// listener: each listener decides how to queue what it hears.
+type Changes struct {
+	mu        sync.Mutex
+	next      int
+	listeners map[int]func(Change)
+}
+
+// NewChanges returns an empty signal carrier.
+func NewChanges() *Changes {
+	return &Changes{listeners: map[int]func(Change){}}
+}
+
+// Raise tells every listener that change happened. A nil carrier and a change without a topic raise nothing.
+func (c *Changes) Raise(change Change) {
+	if c == nil || change.Topic == "" {
+		return
+	}
+	c.mu.Lock()
+	heard := make([]func(Change), 0, len(c.listeners))
+	for _, listener := range c.listeners {
+		heard = append(heard, listener)
+	}
+	c.mu.Unlock()
+	for _, listener := range heard {
+		listener(change)
+	}
+}
+
+// Listen calls fn for every change raised until the returned function runs. fn must return quickly and must not call Raise.
+func (c *Changes) Listen(fn func(Change)) (stop func()) {
+	if c == nil || fn == nil {
+		return func() {}
+	}
+	c.mu.Lock()
+	id := c.next
+	c.next++
+	c.listeners[id] = fn
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		delete(c.listeners, id)
+		c.mu.Unlock()
+	}
 }

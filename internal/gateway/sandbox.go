@@ -29,9 +29,18 @@ func quoted(path string) string {
 // fetched resolves MEDIA: paths in markdown from a sandboxed session to host paths
 // (profile cache, shared workspace folder, or copied out of the sandbox).
 func (g *Gateway) fetched(ctx context.Context, cfg *config.Config, session, markdown string) string {
+	text, unsent := g.fetchedApart(ctx, cfg, session, markdown)
+	return withUnsent(text, unsent)
+}
+
+// fetchedApart is fetched returning the files the sandbox could not hand over apart from the text, as sentences naming each and saying
+// why, so a post from outside the chat reports them to its caller.
+func (g *Gateway) fetchedApart(ctx context.Context, cfg *config.Config, session, markdown string) (string, []string) {
 	if g.terminal == nil || !strings.Contains(markdown, "MEDIA:") || !g.terminal.Sandboxed(cfg) {
-		return markdown
+		return markdown, nil
 	}
+	// Mangled paths of files a registrant made on the host are mended first, so they are not looked for in the sandbox.
+	markdown = g.mend(cfg, markdown)
 	sandbox, release := g.leased(ctx, cfg, session)
 	defer release()
 	var problems []string
@@ -57,11 +66,7 @@ func (g *Gateway) fetched(ctx context.Context, cfg *config.Config, session, mark
 		problems = append(problems, fmt.Sprintf("%s was not sent: %s", named, problem))
 		return ""
 	})
-	text = strings.TrimSpace(blank.ReplaceAllString(text, "\n\n"))
-	if len(problems) > 0 {
-		text = strings.TrimSpace(text + "\n\n" + strings.Join(problems, "\n"))
-	}
-	return text
+	return strings.TrimSpace(blank.ReplaceAllString(text, "\n\n")), problems
 }
 
 // leased returns the session's current command sandbox. held leases the sandbox on its first call and returns it on later calls, or nil

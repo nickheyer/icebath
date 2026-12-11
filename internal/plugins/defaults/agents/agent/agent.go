@@ -47,6 +47,8 @@ func Register(registries *plugins.Registries) {
 	)
 	agent.Hears(registries.Gateway)
 	agent.Attended(registries.Windows)
+	// Tell clients that follow change signals when a feature says a list they show moved.
+	agent.Signals(registries.Changes)
 	// Prompt only the originating window when a session command requests a sudo password.
 	registries.Terminal.Host().Holding(agent.HeldBy)
 	// Prevent starting sessions while the profile directory is being moved or deleted.

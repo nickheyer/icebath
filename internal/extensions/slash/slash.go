@@ -23,5 +23,5 @@ func (c commands) Commands(*config.Config) []slash.Command {
 
 // extensions dispatches /extensions commands against the session profile and working directory.
 func (c commands) extensions(ctx context.Context, call *slash.Call) (string, error) {
-	return slash.Answered(c.verbs.Run(ctx, call.Config, call.Cwd, call.Argument))
+	return slash.Answered(c.verbs.Run(extensionsserver.FromSurface(ctx, call.Platform), call.Config, call.Cwd, call.Argument))
 }

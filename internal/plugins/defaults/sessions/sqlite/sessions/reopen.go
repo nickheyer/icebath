@@ -41,6 +41,8 @@ func (s *store) LetGo() error {
 	if path, err := s.file(); err == nil {
 		unlatch(path)
 	}
+	// A restored file starts without the open failures of the one it replaced.
+	s.opening.clear()
 	return s.unload()
 }
 

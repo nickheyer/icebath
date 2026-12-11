@@ -68,8 +68,14 @@ func (r *Registry) Live(profile string) []Backend {
 	return backends
 }
 
-// Returns fixed backends plus dynamic backends for cfg's profile, skipping duplicate names.
+// Of returns the backends the terminal.backend setting can choose for cfg's profile: fixed backends plus dynamic ones, skipping duplicate
+// names and bound backends.
 func (r *Registry) Of(cfg *config.Config) []Backend {
+	return slices.DeleteFunc(r.all(cfg), func(b Backend) bool { return b.Bound })
+}
+
+// all returns every backend for cfg's profile, bound ones included: fixed backends plus dynamic ones, skipping duplicate names.
+func (r *Registry) all(cfg *config.Config) []Backend {
 	backends := r.Backends()
 	for _, backend := range r.Live(cfg.Profile()) {
 		if !slices.ContainsFunc(backends, func(b Backend) bool { return b.Name == backend.Name }) {
@@ -156,6 +162,134 @@ func (r *Registry) Supplies(cfg *config.Config) map[string]string {
 	return out
 }
 
+// Entitler is optionally implemented by Registrants owning credentials their own chat platform's sessions need in commands on this
+// computer, such as a messaging service whose agents operate its command-line client. The carve-out applies only to sessions of that
+// platform (or when the Registrant decides the whole process acts for it), only on this computer, and never to sandboxes.
+type Entitler interface {
+	// Entitles returns every variable name the Registrant may hand, kept out of the shared shell snapshot whether or not it applies.
+	Entitles(cfg *config.Config) []string
+	// Entitled returns the variables a command of a session on platform receives despite credential filtering.
+	Entitled(cfg *config.Config, platform string) map[string]string
+}
+
+// Entitles collects the variable names all Entitler registrants may hand.
+func (r *Registry) Entitles(cfg *config.Config) []string {
+	var out []string
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			out = append(out, nested.Entitles(cfg)...)
+			continue
+		}
+		if entitler, ok := registrant.(Entitler); ok {
+			out = append(out, entitler.Entitles(cfg)...)
+		}
+	}
+	return out
+}
+
+// Entitled collects the variables a session on platform receives from all Entitler registrants.
+func (r *Registry) Entitled(cfg *config.Config, platform string) map[string]string {
+	out := map[string]string{}
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			maps.Copy(out, nested.Entitled(cfg, platform))
+			continue
+		}
+		if entitler, ok := registrant.(Entitler); ok {
+			maps.Copy(out, entitler.Entitled(cfg, platform))
+		}
+	}
+	return out
+}
+
+// SessionSupplier is optionally implemented by Registrants that give the commands of one session variables resolved as each command
+// starts, such as an extension's per-session environment.
+type SessionSupplier interface {
+	// SessionNames returns every variable name the Registrant may supply, kept out of the shared shell snapshot.
+	SessionNames(cfg *config.Config) []string
+	// SessionSupplies returns the variables to set and the names to unset for the commands of session.
+	SessionSupplies(ctx context.Context, cfg *config.Config, session string) (set map[string]string, unset []string)
+}
+
+// SessionNames collects the variable names all SessionSupplier registrants may supply.
+func (r *Registry) SessionNames(cfg *config.Config) []string {
+	var out []string
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			out = append(out, nested.SessionNames(cfg)...)
+			continue
+		}
+		if supplier, ok := registrant.(SessionSupplier); ok {
+			out = append(out, supplier.SessionNames(cfg)...)
+		}
+	}
+	return out
+}
+
+// SessionSupplies collects the variables all SessionSupplier registrants set and unset for the commands of session.
+func (r *Registry) SessionSupplies(ctx context.Context, cfg *config.Config, session string) (map[string]string, []string) {
+	set := map[string]string{}
+	var unset []string
+	for _, registrant := range r.registrants {
+		var s map[string]string
+		var u []string
+		switch held := registrant.(type) {
+		case *Registry:
+			s, u = held.SessionSupplies(ctx, cfg, session)
+		case SessionSupplier:
+			s, u = held.SessionSupplies(ctx, cfg, session)
+		default:
+			continue
+		}
+		maps.Copy(set, s)
+		unset = append(unset, u...)
+	}
+	return set, unset
+}
+
+// sessionVars returns vars with the variables SessionSupplier registrants resolve for session merged in: a name vars already carries
+// keeps the caller's value, and an unset name becomes an empty value, which unsets it in the command.
+func (t *Terminal) sessionVars(ctx context.Context, cfg *config.Config, session string, vars map[string]string) map[string]string {
+	if session == "" || cfg == nil {
+		return vars
+	}
+	set, unset := t.SessionSupplies(ctx, cfg, session)
+	if len(set) == 0 && len(unset) == 0 {
+		return vars
+	}
+	out := make(map[string]string, len(vars)+len(set)+len(unset))
+	for _, name := range unset {
+		out[name] = ""
+	}
+	maps.Copy(out, set)
+	maps.Copy(out, vars)
+	return out
+}
+
+// Binder is optionally implemented by Registrants that pin a call to one of their bound backends, such as a call meant for the user's
+// own computer. Every environment the call acquires under ctx is then that bound backend's environment for the returned key.
+type Binder interface {
+	Bind(ctx context.Context, cfg *config.Config, session string) (backend, key string, ok bool)
+}
+
+// Binding returns the bound backend and key a call of session made under ctx is pinned to, or false.
+func (r *Registry) Binding(ctx context.Context, cfg *config.Config, session string) (string, string, bool) {
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			if backend, key, ok := nested.Binding(ctx, cfg, session); ok {
+				return backend, key, true
+			}
+			continue
+		}
+		if binder, ok := registrant.(Binder); ok {
+			if backend, key, ok := binder.Bind(ctx, cfg, session); ok {
+				return backend, key, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // Withholder is optionally implemented by Registrants that block specific environment variables from commands.
 type Withholder interface {
 	Withholds(cfg *config.Config) []string
@@ -224,6 +358,10 @@ type Terminal struct {
 	logTool atomic.Value
 	// Callback returning managed secret/endpoint variable names excluded from command environments.
 	managing func(cfg *config.Config) []string
+	// Callback returning the variables external secret stores supply to a profile, by name.
+	sourcing func(cfg *config.Config) map[string]string
+	// Callback returning the compression chain containing a session, oldest first (see Lineage).
+	chains func(ctx context.Context, cfg *config.Config, session string) []string
 	// Cancelled on shutdown to stop background probes.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -231,13 +369,19 @@ type Terminal struct {
 	mu       sync.Mutex
 	kept     map[string]*kept
 	creating map[string]*sync.Mutex
-	// Last working directory per profile and session.
+	// Last working directory per profile and session, and the sessions whose saved folder was already looked up since icebath started.
 	folders map[string]string
+	seeded  map[string]bool
+	// Backend each recorded working folder was recorded under, keyed as folders, so a session whose commands moved to another
+	// backend never starts in a folder of the old one (see Switched).
+	placed map[string]string
 	// Cached sudo password per profile and session (see sudoask.go).
 	sudo map[string]string
 	asks *sudoAsks
 	// Frozen client shell metadata per profile and session.
 	clients map[string]*tools.Client
+	// Chat platform each session is on, for credentials a platform entitles its own sessions to.
+	seats map[string]string
 	// Maps subagent sessions to their shared parent session.
 	aliases  map[string]string
 	probes   map[string]string
@@ -247,6 +391,12 @@ type Terminal struct {
 	live     foreground
 	ports    forwards
 	teardown sync.WaitGroup
+	// Backends already warned that a sudo password reaches programs running in them.
+	sudoNoted sync.Map
+	// Transient systemd scopes foreground commands run in.
+	fg foregroundScopes
+	// Symlink-free copies of skill folders bind-mounted into sandboxes, by source folder.
+	safeSkills safeCopies
 }
 
 // kept tracks an active environment and its idle-reaping state.
@@ -268,10 +418,13 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 		kept:       map[string]*kept{},
 		creating:   map[string]*sync.Mutex{},
 		folders:    map[string]string{},
+		seeded:     map[string]bool{},
+		placed:     map[string]string{},
 		aliases:    map[string]string{},
 		sudo:       map[string]string{},
 		asks:       newSudoAsks(),
 		clients:    map[string]*tools.Client{},
+		seats:      map[string]string{},
 		probes:     map[string]string{},
 	}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
@@ -279,6 +432,8 @@ func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 	t.live.cond = sync.NewCond(&t.live.mu)
 	t.live.procs = map[Proc]Runner{}
 	t.Jobs = newJobs(t)
+	// Stop foreground scopes a crashed icebath process left running.
+	go t.sweepForegroundScopes(t.ctx)
 	terminalconfig.Register(cfg, t.Options)
 	// Validate and apply backend changes whenever terminal.backend is written.
 	cfg.Guard(terminalconfig.Backend, config.Guard{Write: func(cfg *config.Config, _ string, value any) (bool, error) {
@@ -357,6 +512,9 @@ func (t *Terminal) Configured(cfg *config.Config) (Backend, error) {
 	if err := unusable(cfg, backend); err != nil {
 		return Backend{}, err
 	}
+	if scope, ok := Hosted(cfg); ok && !backend.ServesHosted {
+		return Backend{}, &HostedRequiredError{Tenant: scope.Tenant, Backend: cmp.Or(backend.Title, backend.Name)}
+	}
 	return backend, nil
 }
 
@@ -426,8 +584,12 @@ func sessionKey(cfg *config.Config, session string) string {
 	return cfg.Profile() + "/" + cmp.Or(session, "default")
 }
 
-// key returns the environment lookup key and whether the environment is shared.
+// key returns the environment lookup key and whether the environment is shared. A hosted profile's sandbox belongs to the agent, so
+// every session of the profile shares the one keyed by its scope, whatever session or folder asks.
 func (t *Terminal) key(cfg *config.Config, backend Backend, session, dir string) (string, bool) {
+	if scope, ok := Hosted(cfg); ok {
+		return scope.Key(), true
+	}
 	if backend.Shared != nil {
 		if shared := backend.Shared(cfg, dir); shared != "" {
 			return cfg.Profile() + "/" + backend.Name + "/" + shared, true
@@ -486,6 +648,8 @@ type Lease struct {
 	cfg     *config.Config
 	// Session associated with this lease.
 	session string
+	// What a stopped sandbox keeps on this computer, set only on the environment-less lease Leased hands out for one.
+	stopped *stoppedSandbox
 	once    sync.Once
 }
 
@@ -503,6 +667,10 @@ func (l *Lease) Release() {
 
 // Acquire returns the active environment for the session, creating one if needed.
 func (t *Terminal) Acquire(ctx context.Context, cfg *config.Config, session, dir string) (*Lease, error) {
+	// A call pinned to a bound backend runs there and never falls back to the configured backend.
+	if name, key, ok := t.Binding(ctx, cfg, session); ok {
+		return t.Bound(ctx, cfg, name, key)
+	}
 	backend, err := t.Configured(cfg)
 	if err != nil {
 		return nil, err
@@ -531,10 +699,60 @@ func (t *Terminal) Acquire(ctx context.Context, cfg *config.Config, session, dir
 	if !shared {
 		spec.Session = t.aliasOf(cfg, session)
 	}
+	if _, hosted := Hosted(cfg); hosted {
+		// Project-local skills live in a folder on this computer, which a hosted sandbox never reads.
+		spec.Folder = ""
+	}
+	return t.open(ctx, cfg, backend, spec, session, shared)
+}
+
+// Bound returns a lease on the environment of the bound backend name for key, creating it if needed. A call bound to a backend never
+// falls back to the configured one, which would run a command meant for that place on this computer: a backend that is missing, or
+// not marked Bound, is refused. Every call with the same key shares one environment for the profile.
+func (t *Terminal) Bound(ctx context.Context, cfg *config.Config, name, key string) (*Lease, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	backends := t.all(cfg)
+	i := slices.IndexFunc(backends, func(b Backend) bool { return b.Bound && b.Name == name })
+	if i < 0 {
+		return nil, fmt.Errorf("The %s command environment is not available, so this call cannot run there. Connect it and try again.", name)
+	}
+	backend := backends[i]
+	if scope, ok := Hosted(cfg); ok && !backend.ServesHosted {
+		return nil, &HostedRequiredError{Tenant: scope.Tenant, Backend: cmp.Or(backend.Title, backend.Name)}
+	}
+	full := cfg.Profile() + "/" + backend.Name + "/" + key
+	if lease := t.hold(full, cfg, backend, key); lease != nil {
+		return lease, nil
+	}
+	lock := t.creation(full)
+	lock.Lock()
+	defer lock.Unlock()
+	if lease := t.hold(full, cfg, backend, key); lease != nil {
+		return lease, nil
+	}
+	// A bound backend is a place a call is pinned to away from this computer's own backend, so nothing this machine supplies travels there.
+	spec := &Spec{Terminal: t, Config: cfg, Dir: cfg.ProfileDir(cfg.Profile()), Key: full, Cwd: backend.Cwd,
+		Timeout: cfg.GetDuration(terminalconfig.Timeout), Foreign: true}
+	return t.open(ctx, cfg, backend, spec, key, true)
+}
+
+// open creates the environment spec describes under spec.Key, refusing a hosted environment that lacks the hosted operation interface,
+// and returns a lease on it for session. Caller holds the key's creation lock.
+func (t *Terminal) open(ctx context.Context, cfg *config.Config, backend Backend, spec *Spec, session string, shared bool) (*Lease, error) {
+	key, cwd := spec.Key, spec.Cwd
 	log.Info().Msgf("Creating new %s environment for %s...", backend.Name, key)
 	env, err := backend.Create(ctx, spec)
 	if err != nil {
 		return nil, err
+	}
+	if scope, ok := Hosted(cfg); ok {
+		// A hosted sandbox that would drop an operation is refused before any tool can use it.
+		if err := hostedReady(scope, backend, env); err != nil {
+			if cleanup := env.Cleanup(false); cleanup != nil {
+				log.Debug().Err(cleanup).Msg("Cleanup of a refused hosted environment failed")
+			}
+			return nil, err
+		}
 	}
 	stampHome(env, backend, cwd)
 	t.mu.Lock()
@@ -628,17 +846,26 @@ func inPlace(cwd string, backend Backend) string {
 
 // plan resolves the initial working directory and host mount path for a new environment.
 func (t *Terminal) plan(cfg *config.Config, backend Backend, session, dir string) (string, string) {
+	_, hosted := Hosted(cfg)
 	fallback := defaultCwd(backend, dir)
+	if hosted {
+		// A hosted sandbox never sees this computer's folders, so the session folder is neither its start nor a mount.
+		fallback = cmp.Or(backend.Cwd, "/root")
+	}
 	cwd := strings.TrimSpace(cfg.GetString(terminalconfig.Cwd))
 	// Preserve the raw written path for log messages.
 	shown := ""
-	if cwd == "" {
+	switch {
+	case cwd == "":
 		cwd = fallback
-	} else {
+	case hosted && strings.HasPrefix(cwd, "~"):
+		// A hosted profile's ~ names the home inside its sandbox, never this computer's home.
+		shown = Written(cfg, terminalconfig.Cwd)
+	default:
 		cwd, shown = inPlace(cwd, backend), Written(cfg, terminalconfig.Cwd)
 	}
 	host := ""
-	if backend.Mount != nil {
+	if backend.Mount != nil && !hosted {
 		var sandbox string
 		if host, sandbox = backend.Mount(cfg, cmp.Or(dir, cwd)); host != "" {
 			cwd, shown = sandbox, ""
@@ -707,21 +934,40 @@ func (l *Lease) Folder(workdir string) string {
 	return l.t.remap(l.cfg, backend, recorded)
 }
 
-// Record saves the last working directory for the lease's session.
+// Record saves the last working directory for the lease's session, so its next command starts there, also after icebath restarts.
 func (l *Lease) Record(cwd string) {
 	if strings.TrimSpace(cwd) == "" {
 		return
 	}
-	l.t.mu.Lock()
-	l.t.folders[sessionKey(l.cfg, l.session)] = cwd
-	l.t.mu.Unlock()
+	l.t.recordFolder(l.cfg, l.session, l.Backend.Name, cwd)
 }
 
-// Folder returns the last recorded working directory for session, or "" if none.
+// Folder returns the last recorded working directory for session, or "" if none. The first lookup of a session since icebath started
+// restores the folder it saved earlier (see restoreFolder).
 func (t *Terminal) Folder(cfg *config.Config, session string) string {
+	key := sessionKey(cfg, session)
+	t.mu.Lock()
+	dir, seeded := t.folders[key], t.seeded[key]
+	if dir == "" && !seeded {
+		t.seeded[key] = true
+	}
+	t.mu.Unlock()
+	if dir != "" || seeded {
+		return dir
+	}
+	restored := t.restoreFolder(cfg, session)
+	if restored == "" {
+		return ""
+	}
+	// Only the backend on this computer keeps folders across restarts, so a restored folder is one of the configured backend.
+	backend, _ := t.Configured(cfg)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.folders[sessionKey(cfg, session)]
+	if current := t.folders[key]; current != "" {
+		return current
+	}
+	t.folders[key], t.placed[key] = restored, backend.Name
+	return restored
 }
 
 // Moved describes the result of moving a session's working directory.
@@ -767,9 +1013,7 @@ func (t *Terminal) Follow(cfg *config.Config, session, dir string) Moved {
 		}
 	}
 	if moved.Followed {
-		t.mu.Lock()
-		t.folders[sessionKey(cfg, session)] = dir
-		t.mu.Unlock()
+		t.recordFolder(cfg, session, backend.Name, dir)
 	}
 	switch {
 	case err != nil:
@@ -826,11 +1070,75 @@ func (t *Terminal) Bind(cfg *config.Config, session string, client *tools.Client
 	t.clients[sessionKey(cfg, session)] = client
 }
 
+// Seat records the chat platform session is on, or clears it when platform is empty.
+func (t *Terminal) Seat(cfg *config.Config, session, platform string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if platform == "" {
+		delete(t.seats, sessionKey(cfg, session))
+		return
+	}
+	t.seats[sessionKey(cfg, session)] = platform
+}
+
+// seat returns the chat platform recorded for session, or "".
+func (t *Terminal) seat(cfg *config.Config, session string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.seats[sessionKey(cfg, session)]
+}
+
 // Client returns the frozen client shell metadata for session, or nil.
 func (t *Terminal) Client(cfg *config.Config, session string) *tools.Client {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.clients[sessionKey(cfg, session)]
+}
+
+// Remount closes every kept environment whose workspace mount of a host folder lies in dir, once dir was deleted and before it is made
+// again on this computer, and has the configured backend remove the sandboxes it keeps for dir, so the next command starts a fresh
+// environment bound to the new folder. A bind mount keeps pointing at the deleted folder, so every session sharing such an environment
+// is affected alike, and the background jobs of a closed environment are settled as lost, as any closed environment's are. session
+// names the session whose reply asked, for the log.
+func (t *Terminal) Remount(ctx context.Context, cfg *config.Config, session, dir string) {
+	if dir == "" {
+		return
+	}
+	t.mu.Lock()
+	candidates := maps.Clone(t.kept)
+	t.mu.Unlock()
+	// Mounts are read without the lock, since an environment may take its own lock to answer.
+	var stale []string
+	for key, k := range candidates {
+		if host, _ := k.env.Mount(); host != "" && fsx.Inside(host, dir) {
+			stale = append(stale, key)
+		}
+	}
+	var gone []*kept
+	var keys []string
+	t.mu.Lock()
+	for _, key := range stale {
+		if k := t.kept[key]; k != nil && k == candidates[key] {
+			delete(t.kept, key)
+			delete(t.creating, key)
+			gone = append(gone, k)
+			keys = append(keys, key)
+		}
+	}
+	t.mu.Unlock()
+	for i, k := range gone {
+		log.Info().Str("key", keys[i]).Str("session", session).Str("folder", dir).Msg("Closing a sandbox that mounted a deleted folder")
+		t.tearDown(k, keys[i], true, false)
+	}
+	// The closed sandboxes are gone before the backend looks for the ones it keeps, so none is removed twice.
+	for _, k := range gone {
+		if waiter, ok := k.env.(CleanupWaiter); ok {
+			waiter.WaitCleanup(teardownWait)
+		}
+	}
+	if backend, err := t.Configured(cfg); err == nil && backend.Unmount != nil {
+		backend.Unmount(ctx, cfg, dir)
+	}
 }
 
 // Release stops non-persistent background jobs for session and cleans up its unshared environments and state.
@@ -851,7 +1159,7 @@ func (t *Terminal) Release(ctx context.Context, session string) {
 		delete(t.kept, key)
 		delete(t.creating, key)
 	}
-	for _, table := range []map[string]string{t.folders, t.sudo, t.aliases} {
+	for _, table := range []map[string]string{t.folders, t.placed, t.sudo, t.aliases, t.seats} {
 		for key := range table {
 			if strings.HasSuffix(key, "/"+session) {
 				delete(table, key)
@@ -863,10 +1171,82 @@ func (t *Terminal) Release(ctx context.Context, session string) {
 			delete(t.clients, key)
 		}
 	}
+	// The session's saved folder stays on disk, so a session resumed later starts where it left off.
+	for key := range t.seeded {
+		if strings.HasSuffix(key, "/"+session) {
+			delete(t.seeded, key)
+		}
+	}
 	t.mu.Unlock()
 	for i, k := range gone {
 		t.tearDown(k, keys[i], false, false)
 	}
+}
+
+// Switched leaves behind what session kept on a backend other than the one cfg runs its commands on now, after its profile moved them
+// to another backend: it closes the session's own environments there (shared and profile-wide ones stay, and one a command still uses
+// waits for the next call), stops the session's background jobs that ran in them except those kept past the session, and forgets the
+// working folder recorded for the session under the old backend, saved copy included, so the next command starts in the session's
+// folder on the new backend instead of a folder of the old one. A session bound to another place is left alone: the profile moved
+// nothing for it. It reports whether anything was left behind.
+func (t *Terminal) Switched(ctx context.Context, cfg *config.Config, session string) bool {
+	if session == "" {
+		return false
+	}
+	if _, _, bound := t.Binding(ctx, cfg, session); bound {
+		return false
+	}
+	backend, err := t.Configured(cfg)
+	if err != nil {
+		return false
+	}
+	key := sessionKey(cfg, session)
+	var gone []*kept
+	var keys []string
+	t.mu.Lock()
+	for at, k := range t.kept {
+		if !k.shared && k.calls == 0 && k.backend.Name != backend.Name && k.config.Profile() == cfg.Profile() &&
+			strings.HasSuffix(at, "/session:"+session) {
+			gone = append(gone, k)
+			keys = append(keys, at)
+		}
+	}
+	for _, at := range keys {
+		delete(t.kept, at)
+		delete(t.creating, at)
+	}
+	// A folder recorded under another backend goes, and so does one whose backend is unknown once the session left an environment
+	// behind.
+	placed, recorded := t.placed[key]
+	stale := t.folders[key] != "" && (recorded && placed != "" && placed != backend.Name || len(gone) > 0 && placed == "")
+	if stale {
+		delete(t.folders, key)
+		delete(t.placed, key)
+		// Seeded stays set, so the folder saved on disk is not restored in its place.
+		t.seeded[key] = true
+	}
+	t.mu.Unlock()
+	if stale {
+		forgetFolder(cfg, session)
+	}
+	if len(gone) == 0 {
+		return stale
+	}
+	envs := make([]Environment, len(gone))
+	for i, k := range gone {
+		envs[i] = k.env
+	}
+	if stopped := t.Jobs.killWhere(ctx, func(j *Job) bool {
+		return j.Session == session && !j.Persist && slices.Contains(envs, j.env)
+	}, "backend_moved", true); stopped > 0 {
+		log.Info().Str("session", session).Int("count", stopped).Msg("Stopped background processes left on the backend the session moved off")
+	}
+	for i, k := range gone {
+		log.Info().Str("key", keys[i]).Str("session", session).Str("backend", backend.Name).
+			Msg("Closing an environment the session left when its commands moved to another backend")
+		t.tearDown(k, keys[i], false, false)
+	}
+	return true
 }
 
 // Stop tears down background jobs and environments for profile while preserving persistent sandbox storage.
@@ -891,7 +1271,7 @@ func (t *Terminal) drop(profile string, force bool) error {
 			delete(t.creating, key)
 		}
 	}
-	for _, table := range []map[string]string{t.folders, t.sudo} {
+	for _, table := range []map[string]string{t.folders, t.placed, t.sudo, t.seats} {
 		for key := range table {
 			if strings.HasPrefix(key, profile+"/") {
 				delete(table, key)
@@ -903,6 +1283,11 @@ func (t *Terminal) drop(profile string, force bool) error {
 			delete(t.clients, key)
 		}
 	}
+	for key := range t.seeded {
+		if strings.HasPrefix(key, profile+"/") {
+			delete(t.seeded, key)
+		}
+	}
 	t.mu.Unlock()
 	for key, k := range gone {
 		t.tearDown(k, key, force, false)
@@ -910,11 +1295,13 @@ func (t *Terminal) drop(profile string, force bool) error {
 	return nil
 }
 
-// tearDown stops an idle persistent sandbox or cleans up a non-persistent environment.
+// tearDown stops an idle persistent sandbox or cleans up a non-persistent environment. A hosted agent's sandbox is always suspended when
+// idle, never destroyed in its place. Once the environment is gone, background jobs polled through it are settled as lost so their
+// pollers stop.
 func (t *Terminal) tearDown(k *kept, key string, force, idle bool) {
 	t.closeForwards(k.env)
 	var err error
-	if stopper, ok := k.env.(Stopper); ok && idle && k.shared {
+	if stopper, ok := k.env.(Stopper); ok && idle && (k.shared || isSandboxKey(key)) {
 		err = stopper.StopIdle()
 	} else {
 		err = k.env.Cleanup(force)
@@ -926,7 +1313,20 @@ func (t *Terminal) tearDown(k *kept, key string, force, idle bool) {
 		log.Info().Str("key", key).Msg("Environment already cleaned up")
 	default:
 		log.Warn().Str("key", key).Err(err).Msg("Error cleaning up environment")
+		return
 	}
+	if outliver, ok := k.env.(Outliver); ok && outliver.ProcessesOutlive() {
+		return
+	}
+	if settled := t.Jobs.settleClosed(k.env); settled > 0 {
+		log.Info().Int("count", settled).Str("key", key).Msg("Marked background processes lost because their environment was closed")
+	}
+}
+
+// Outliver is an Environment whose background processes outlive Cleanup and stay reachable through the same environment (an SSH host
+// the connection reopens to), so its jobs keep being polled after teardown.
+type Outliver interface {
+	ProcessesOutlive() bool
 }
 
 // startReaper starts the background idle-environment reaper if not already running.
@@ -970,7 +1370,7 @@ func (t *Terminal) reap() {
 		for session := range k.sessions {
 			sessions = append(sessions, session)
 		}
-		if t.Jobs.Running(sessions...) {
+		if t.Jobs.Running(sessions...) || t.Jobs.runningIn(k.env) {
 			k.last = now
 			continue
 		}
@@ -1005,6 +1405,8 @@ func (t *Terminal) Close() error {
 		}
 	}
 	t.KillForeground(true)
+	// A command that already exited may have left a daemonized descendant in its scope.
+	t.stopForegroundScopes()
 	t.Jobs.Close()
 	t.mu.Lock()
 	remaining := t.kept
@@ -1031,6 +1433,7 @@ func (t *Terminal) Close() error {
 	case <-time.After(teardownWait):
 	}
 	t.sweep()
+	t.safeSkills.removeAll()
 	return nil
 }
 
@@ -1121,7 +1524,11 @@ func (t *Terminal) KillForeground(now bool) int {
 const probeCommand = "printf 'os=%s\\nkernel=%s\\n' \"$(uname -s 2>/dev/null || echo unknown)\" \"$(uname -r 2>/dev/null || echo unknown)\""
 
 // Probe inspects the OS and kernel of a remote backend once per profile, backend, and cwd.
+// A hosted profile builds no probe environment: its only sandbox is the agent's own.
 func (t *Terminal) Probe(ctx context.Context, cfg *config.Config, backend Backend) string {
+	if _, ok := Hosted(cfg); ok {
+		return ""
+	}
 	key := cfg.Profile() + "/" + backend.Name + "/" + cfg.GetString(terminalconfig.Cwd)
 	t.mu.Lock()
 	probed, ok := t.probes[key]

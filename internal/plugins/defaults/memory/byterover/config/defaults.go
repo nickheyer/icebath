@@ -6,6 +6,10 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// What a ByteRover key looks like.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `brv_[A-Za-z0-9]{10,}`},
+	}})
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Parent: memoryconfig.Key,

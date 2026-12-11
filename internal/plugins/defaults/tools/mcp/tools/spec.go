@@ -332,6 +332,8 @@ func envOf(v any) map[string]string {
 		for name, value := range x {
 			env[name] = fmt.Sprint(value)
 		}
+	case map[string]string:
+		maps.Copy(env, x)
 	}
 	return env
 }
@@ -678,7 +680,9 @@ func glob(pattern string) *regexp.Regexp {
 			if strings.HasPrefix(set, "!") {
 				set = "^" + set[1:]
 			}
-			b.WriteString("[" + strings.ReplaceAll(set, `\`, `\\`) + "]")
+			b.WriteByte('[')
+			b.WriteString(strings.ReplaceAll(set, `\`, `\\`))
+			b.WriteByte(']')
 			i += end + 1
 		default:
 			b.WriteString(regexp.QuoteMeta(string(c)))

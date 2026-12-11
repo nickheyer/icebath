@@ -13,7 +13,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
-	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -59,9 +58,9 @@ func token(auth map[string]any, name string) string {
 // accountHeaders returns Codex CLI account headers from the access token claims,
 // overriding the account ID with the value from auth.json if present.
 func accountHeaders(auth map[string]any, access string) map[string]string {
-	headers := openaimodels.AccountHeaders(access)
+	headers := openaiconfig.AccountHeaders(access)
 	if id := token(auth, "account_id"); id != "" {
-		headers[openaimodels.AccountHeader] = id
+		headers[openaiconfig.AccountHeader] = id
 	}
 	return headers
 }

@@ -112,6 +112,16 @@ func (p *pulse) lateRun(profile string, caught bool) {
 	bump(&p.late, profile)
 }
 
+// caughtUp sets the profile's caught-up late run count to total, the count kept with its job store across restarts.
+func (p *pulse) caughtUp(profile string, total int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.caught == nil {
+		p.caught = map[string]int{}
+	}
+	p.caught[profile] = max(total, p.caught[profile])
+}
+
 // failed records a tick read error for profile and updates file-descriptor exhaustion status.
 func (p *pulse) failed(profile string, err error) {
 	p.mu.Lock()

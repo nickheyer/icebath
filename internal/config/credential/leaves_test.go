@@ -11,19 +11,20 @@ import (
 
 // Secret and EnvKey classify credential paths and .env variable names, excluding address/user/id suffixes and index segments.
 func TestSecretNames(t *testing.T) {
+	declared := []string{"SAMPLE_KEY", "SAMPLE_SSH_HOST", "SAMPLE_SSH_USER", "SAMPLE_SSH_PORT", "SAMPLE_API_URL", "SAMPLE_PROJECT_ID"}
 	for key, want := range map[string]bool{"api_key": true, "providers.x.accounts.a.api_key": true, "mcp.servers.s.headers.X-API-Key": true,
-		"Authorization": true, "client_secret": true, "x.private_key": true, "AWS_SECRET_ACCESS_KEY": true, "OPENAI_API_KEY": true,
-		"openai_api_key": true, "FAL_KEY": true, "SUDO_PASSWORD": true, "TERMINAL_SSH_KEY": true, "TERMINAL_SSH_PORT": true, "x.token.0": true,
-		"token_count": false, "secret_santa": false, "auth": false, "x.tokens.0": false, "TERMINAL_SSH_HOST": false, "TERMINAL_SSH_USER": false,
-		"FIRECRAWL_API_URL": false, "BROWSERBASE_PROJECT_ID": false, "display.personality": false, "x.base_url": false, "0": false, "": false,
+		"Authorization": true, "client_secret": true, "x.private_key": true, "SAMPLE_SECRET_ACCESS_KEY": true, "SAMPLE_API_KEY": true,
+		"sample_api_key": true, "SAMPLE_KEY": true, "SUDO_PASSWORD": true, "SAMPLE_SSH_KEY": true, "SAMPLE_SSH_PORT": true, "x.token.0": true,
+		"token_count": false, "secret_santa": false, "auth": false, "x.tokens.0": false, "SAMPLE_SSH_HOST": false, "SAMPLE_SSH_USER": false,
+		"SAMPLE_API_URL": false, "SAMPLE_PROJECT_ID": false, "display.personality": false, "x.base_url": false, "0": false, "": false,
 		"x.token_url": false} {
-		if got := Secret(key); got != want {
+		if got := Secret(key, declared...); got != want {
 			t.Errorf("Secret(%q) gave %t, not %t", key, got, want)
 		}
 	}
-	for key, want := range map[string]bool{"OPENAI_API_KEY": true, "openai_api_key": true, "FAL_KEY": true, "TERMINAL_SSH_PORT": true,
-		"GITHUB_TOKEN": true, "CLIENT_SECRET": true, "a.b_token": false, "ICEBATH_TIMEZONE": false, "TELEGRAM_ALLOWED_USERS": false} {
-		if got := EnvKey(key); got != want {
+	for key, want := range map[string]bool{"SAMPLE_API_KEY": true, "sample_api_key": true, "SAMPLE_KEY": true, "sample_ssh_port": true,
+		"SAMPLE_TOKEN": true, "CLIENT_SECRET": true, "a.b_token": false, "ICEBATH_TIMEZONE": false, "SAMPLE_ALLOWED_USERS": false} {
+		if got := EnvKey(key, declared...); got != want {
 			t.Errorf("EnvKey(%q) gave %t, not %t", key, got, want)
 		}
 	}

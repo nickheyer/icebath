@@ -14,7 +14,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
-	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -74,7 +73,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 		return credentials.Credential{}, false
 	}
 	return credentials.Credential{APIKey: token, BaseURL: Inference(account), Auth: provider.AuthOAuth, Origin: credentials.Saved,
-		Headers: openaimodels.AccountHeaders(token), Expires: credentials.JWTExpiry(token), Identity: Identity(token)}, true
+		Headers: openaiconfig.AccountHeaders(token), Expires: credentials.JWTExpiry(token), Identity: Identity(token)}, true
 }
 
 // Identity identifies a ChatGPT token by email, otherwise by ChatGPT account ID.
@@ -165,7 +164,7 @@ func quotaBack(ctx context.Context, env httpx.Env, token, base string) bool {
 	}
 	header := map[string]string{"Accept": "application/json", "User-Agent": "codex-cli"}
 	maps.Copy(header, provider.Route{Auth: provider.AuthOAuth}.ModelsKeyForm().Headers(token))
-	for name, value := range openaimodels.AccountHeaders(token) {
+	for name, value := range openaiconfig.AccountHeaders(token) {
 		header[name] = value
 	}
 	reply, err := credentials.Get(ctx, credentials.Client(env, 10*time.Second), address, header)

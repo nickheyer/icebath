@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -104,18 +105,19 @@ type bash struct {
 
 // find locates and caches the Bash executable for the configured PATH.
 func (b *bash) find(cfg *config.Config, path string) (string, error) {
-	override := strings.TrimSpace(cfg.Getenv("ICEBATH_GIT_BASH_PATH"))
+	override := strings.TrimSpace(cfg.Getenv(packages.GitBashEnv))
 	key := override + "\x00" + path
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if found := b.paths[key]; found != "" && fsx.IsFile(found) {
 		return found, nil
 	}
-	found, err := findBash(b.packages.GitBash(), override, path)
-	if err == nil {
-		b.paths[key] = found
+	found := b.packages.Bash(override, path)
+	if found == "" {
+		return "", errMissingBash()
 	}
-	return found, err
+	b.paths[key] = found
+	return found, nil
 }
 
 // environment runs commands directly on the host using a fresh bash process per command.
@@ -137,6 +139,8 @@ func create(ctx context.Context, spec *terminal.Spec, bash *bash, skillset *skil
 		Persist:   spec.Config.GetBool(localconfig.Persistent),
 		SudoProbe: true,
 		HostFiles: true,
+		// Platform-entitled credentials reach each command from its own session, never through the shared snapshot.
+		Forwarded: func() []string { return spec.Terminal.Entitles(spec.Config) },
 	})
 	r.shell.Init(ctx)
 	return &environment{Shell: r.shell, runner: r}, nil
@@ -153,6 +157,23 @@ func (e *environment) Command(_ context.Context, script, dir string) (terminal.C
 	key, _ := terminal.PathKey(env)
 	return terminal.Command{Argv: []string{shell, "-lic", restorePath(script, env[key])}, Dir: safeCwd(dir, e.runner.told(dir)),
 		Env: proc.Environ(env)}, nil
+}
+
+// Launch returns the host command for a long-lived process: argv with the same environment commands get plus vars, found through that
+// environment's PATH, started in the session folder.
+func (e *environment) Launch(argv []string, vars map[string]string) (terminal.Command, error) {
+	env, _, _ := e.runner.env()
+	for name, value := range vars {
+		env[name] = value
+	}
+	program := argv[0]
+	if !strings.ContainsAny(program, `/\`) {
+		key, _ := terminal.PathKey(env)
+		if found := packages.Which(program, env[key]); found != "" {
+			program = found
+		}
+	}
+	return terminal.Command{Argv: append([]string{program}, argv[1:]...), Dir: e.runner.spawnCwd(), Env: proc.Environ(env)}, nil
 }
 
 type runner struct {
@@ -180,7 +201,13 @@ func (r *runner) env() (map[string]string, string, error) {
 }
 
 // Run starts bash in its own process group supervised by icebath.
-func (r *runner) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
+func (r *runner) Run(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
+	return r.RunFiles(ctx, script, login, timeout, stdin, nil)
+}
+
+// RunFiles starts bash in its own process group supervised by icebath, handing it files as descriptors 3 and up. On a systemd-managed
+// server the command runs in its own transient scope, so a memory-heavy one cannot take the server's cgroup down with it.
+func (r *runner) RunFiles(_ context.Context, script string, login bool, _ time.Duration, stdin *string, files []*os.File) (terminal.Proc, error) {
 	env, bash, err := r.env()
 	if err != nil {
 		return nil, err
@@ -191,16 +218,92 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 		script = prependInit(restorePath(script, env[key]), r.initFiles())
 		args = []string{"-l", "-c"}
 	}
-	r.recoverCwd()
+	staged := ""
+	if windows && utf8.RuneCountInString(script) > stagedLimit {
+		if staged, script, err = stage(script, r.TempDir()); err != nil {
+			return nil, err
+		}
+	}
 	cmd := exec.Command(bash, append(args, script)...)
-	cmd.Env, cmd.Dir = proc.Environ(env), r.shell.Cwd()
+	// The spawn directory is never stored: the wrapper's cd decides where the command runs.
+	cmd.Env, cmd.Dir, cmd.ExtraFiles = proc.Environ(env), r.spawnCwd(), files
 	terminal.NewSession(cmd)
+	unit := r.spec.Terminal.ForegroundScope(cmd)
 	p, err := terminal.Start(cmd, stdin)
 	if err != nil {
+		if staged != "" {
+			os.Remove(staged)
+		}
 		return nil, err
 	}
+	p.Scoped(unit)
 	p.Own(r.spec.Terminal.Supervisor)
+	if staged != "" {
+		// A shell that failed to start may never have evaluated the staged file's own unlink.
+		go func() {
+			<-p.Done()
+			os.Remove(staged)
+		}()
+	}
 	return p, nil
+}
+
+// Git Bash can silently truncate a -c script at 8,186 code points, so a longer one runs from a staged file.
+const stagedLimit = 8000
+
+// stagedVar holds a staged script's text while the wrapper evaluates it.
+const stagedVar = "__icebath_staged_command"
+
+// stage writes script to a file in temp and returns its path and a short wrapper that runs it with stdin, positional parameters and
+// status intact. The file unlinks itself before the script runs, and a file bash cannot read fails the command with 126 and says so.
+func stage(script, temp string) (string, string, error) {
+	f, err := os.CreateTemp(temp, "icebath-command-*.sh")
+	if err != nil {
+		return "", "", err
+	}
+	quoted := strs.Quote(strings.ReplaceAll(windowsToMsys(f.Name()), `\`, "/"))
+	if _, err := f.WriteString("unset " + stagedVar + "; command rm -f -- " + quoted + "\n" + script); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", "", err
+	}
+	unreadable := strs.Quote("icebath: staged command " + f.Name() + " is missing or unreadable")
+	return f.Name(), "if " + stagedVar + `="$(< ` + quoted + `)"; then eval "$` + stagedVar + `"; ` +
+		"else printf '%s\\n' " + unreadable + " >&2; (exit 126); fi", nil
+}
+
+// Usable returns the directory a terminal command may start in: cwd when enterable, else the nearest usable ancestor, reporting the
+// fallback because relative paths now resolve somewhere the model did not ask for. A relative or ~ cwd is checked where bash's cd
+// resolves it and kept as written when usable.
+func (r *runner) Usable(cwd string) (string, bool) {
+	resolved := fsx.ExpandHome(cwd)
+	if resolved != "" && !filepath.IsAbs(msysToWindows(resolved)) {
+		resolved = filepath.Join(r.shell.Cwd(), resolved)
+	}
+	safe := safeCwd(resolved, r.told(resolved))
+	if safe == resolved || safe == msysToWindows(resolved) {
+		if resolved != cwd {
+			return cwd, false
+		}
+		return safe, false
+	}
+	return safe, true
+}
+
+// spawnCwd returns a directory bash can be spawned in: the shell's cwd, or a usable ancestor if it vanished, so starting the process
+// never fails before bash runs.
+func (r *runner) spawnCwd() string {
+	current := r.shell.Cwd()
+	safe := safeCwd(current, r.told(current))
+	if safe != current && safe != msysToWindows(current) {
+		log.Warn().Msgf("LocalEnvironment cwd %q is missing on disk, so the shell starts in %q and the command reports where it ran.",
+			r.told(current), safe)
+	}
+	return safe
 }
 
 // Cleanup removes the snapshot file, cwd file, and stale temporary snapshot files.
@@ -282,19 +385,6 @@ func (r *runner) told(cwd string) string {
 		return terminal.Written(cfg, terminalconfig.Cwd)
 	}
 	return cwd
-}
-
-// recoverCwd falls back to an accessible ancestor directory if the current cwd no longer exists.
-func (r *runner) recoverCwd() {
-	current := r.shell.Cwd()
-	safe := safeCwd(current, r.told(current))
-	if safe == current {
-		return
-	}
-	if safe != msysToWindows(current) {
-		log.Warn().Msgf("LocalEnvironment cwd %q is missing on disk, so commands start in %q to keep working.", r.told(current), safe)
-	}
-	r.shell.SetCwd(safe)
 }
 
 // initFiles returns existing shell startup files configured via InitFiles or default dotfiles.
@@ -460,65 +550,12 @@ func msysToWindows(path string) string {
 	return strings.ToUpper(m[1]) + ":" + tail
 }
 
-// findBash locates Bash on PATH or standard install directories, preferring managed Git Bash on Windows.
-func findBash(managed, override, path string) (string, error) {
-	onPath := packages.Which("bash", path)
+// errMissingBash explains that no usable Bash was found and how to install one.
+func errMissingBash() error {
 	if windows {
-		if managed != "" {
-			return managed, nil
-		}
-		for _, candidate := range windowsBash(override, onPath) {
-			if fsx.Executable(candidate) && starts(candidate) {
-				return candidate, nil
-			}
-		}
-	} else {
-		if onPath != "" {
-			return onPath, nil
-		}
-		for _, candidate := range []string{"/usr/bin/bash", "/bin/bash", os.Getenv("SHELL"), proc.Shell()} {
-			if candidate != "" && fsx.Executable(candidate) {
-				return candidate, nil
-			}
-		}
+		return errors.New("Bash is missing, which icebath requires to run commands. Install Git in /programs or install Git for Windows.")
 	}
-	if windows {
-		return "", errors.New("Bash is missing, which icebath requires to run commands. Install Git in /programs or install Git for Windows.")
-	}
-	return "", errors.New("Bash is missing, which icebath requires to run commands. Install Bash so it is on your PATH.")
-}
-
-// windowsBash lists candidate Git Bash executable paths on Windows, excluding WSL and Store shims.
-func windowsBash(override, onPath string) []string {
-	var candidates []string
-	if override != "" {
-		candidates = append(candidates, override)
-	}
-	programFiles := os.Getenv("ProgramFiles")
-	if programFiles == "" {
-		programFiles = `C:\Program Files`
-	}
-	roots := []string{filepath.Join(programFiles, "Git")}
-	if x86 := os.Getenv("ProgramFiles(x86)"); x86 != "" {
-		roots = append(roots, filepath.Join(x86, "Git"))
-	}
-	if local := os.Getenv("LOCALAPPDATA"); local != "" {
-		roots = append(roots, filepath.Join(local, "icebath", "git"), filepath.Join(local, "Programs", "Git"))
-	}
-	for _, root := range roots {
-		candidates = append(candidates, filepath.Join(root, "bin", "bash.exe"), filepath.Join(root, "usr", "bin", "bash.exe"))
-	}
-	if lower := strings.ToLower(onPath); onPath != "" && !strings.Contains(lower, "system32") && !strings.Contains(lower, "windowsapps") {
-		candidates = append(candidates, onPath)
-	}
-	return strs.Unique(candidates)
-}
-
-// starts verifies that the bash binary executes exit 0.
-func starts(bash string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return proc.Helper(ctx, nil, bash, "-c", "exit 0").Run() == nil
+	return errors.New("Bash is missing, which icebath requires to run commands. Install Bash so it is on your PATH.")
 }
 
 // Shells compatible with background job invocation.

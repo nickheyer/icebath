@@ -296,6 +296,8 @@ CREATE TABLE IF NOT EXISTS guest_runs (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
+  tools TEXT NOT NULL DEFAULT '[]',
+  omitted INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (scope, task_id, generation)
 );
 CREATE TABLE IF NOT EXISTS guest_files (

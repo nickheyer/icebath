@@ -62,6 +62,10 @@ const (
 // final lists Graph API error codes that retrying cannot resolve (invalid number, expired 24-hour window, blocked, unsupported type).
 var final = map[int]bool{131026: true, 131047: true, 131049: true, 131051: true, 131021: true, 131030: true, 130472: true}
 
+// lost lists Graph API error codes proving a recipient cannot be reached at all: the number takes no WhatsApp messages from the business,
+// is not on the test number's allowed list, or is the sender itself.
+var lost = map[int]bool{131026: true, 131030: true, 131021: true}
+
 // Transient Graph API error codes for rate limits and server errors.
 var busy = map[int]bool{4: true, 80007: true, 130429: true, 131056: true, 2: true, 131016: true, 133004: true}
 
@@ -89,6 +93,7 @@ func hint(template bool) string {
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:         cloudconfig.Name,
+		IDFree:       true,
 		Title:        "WhatsApp Business",
 		About:        "WhatsApp Business number on Meta Cloud API",
 		VoiceFormat:  "ogg",
@@ -127,6 +132,8 @@ type number struct {
 	previews bool
 	// Webhook listener address, webhook path, and health check path.
 	address, path, health string
+	// External URL prefix on the shared webhook listener when the webhook is served there instead of on a listener of its own.
+	shared string
 
 	mu sync.Mutex
 	// Digits-only display phone number and verified business name.
@@ -204,9 +211,28 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	n.display, n.name = digits(found.Display), strings.TrimSpace(found.Name)
 	// Restore any messages queued for re-engagement across restarts.
 	n.load()
-	if n.address, err = link.Serve(cfg.GetString(cloudconfig.WebhookListen), link.Written(cloudconfig.WebhookListen),
-		http.HandlerFunc(n.serve)); err != nil {
-		return nil, err
+	// Without a listener of its own, or when another profile already holds its address, the webhook is served on the shared webhook
+	// listener under /p/<profile>/.
+	moved := ""
+	switch n.address, err = link.Serve(cfg.GetString(cloudconfig.WebhookListen), link.Written(cloudconfig.WebhookListen),
+		http.HandlerFunc(n.serve)); {
+	case err != nil:
+		if n.shared = link.Publish(http.HandlerFunc(n.serve)); n.shared == "" {
+			return nil, err
+		}
+		moved = fmt.Sprintf("%v. WhatsApp Business webhooks are served on the shared webhook listener instead. Set the address /platforms "+
+			"shows as the callback URL in your Meta app.", strings.TrimRight(err.Error(), "."))
+	case n.address == "":
+		if n.shared = link.Publish(http.HandlerFunc(n.serve)); n.shared != "" {
+			link.Log().Info().
+				Msg("WhatsApp Business webhooks are served on the shared webhook listener; set the address /platforms shows as the callback " +
+					"URL in Meta")
+		}
+	}
+	if n.shared != "" {
+		link.Served(n.shared + n.path)
+	} else {
+		link.ServedOwn(n.address, n.path)
 	}
 	// Warn until both App secret and Verify token are configured so webhook signatures can be verified.
 	switch {
@@ -220,7 +246,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	case n.verify == "":
 		link.Tell("Meta cannot verify the WhatsApp Business webhook until Verify token is set in /settings whatsapp business.")
 	default:
-		link.Tell("")
+		link.Tell(moved)
 	}
 	return n, nil
 }
@@ -431,7 +457,10 @@ func refused(err error) error {
 	json.Unmarshal([]byte(failed.Body), &said)
 	out := &refusal{Status: failed.Status, Code: said.Error.Code, Message: strs.Filled(said.Error.Data.Details, said.Error.Message)}
 	out.Wait, _ = failed.Wait()
-	if final[out.Code] {
+	switch {
+	case lost[out.Code]:
+		return gateway.RefuseGone(out)
+	case final[out.Code]:
 		return gateway.Refuse(out)
 	}
 	return out

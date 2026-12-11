@@ -13,8 +13,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	deepinfraprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"

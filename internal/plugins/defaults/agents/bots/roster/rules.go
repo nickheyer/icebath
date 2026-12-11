@@ -29,7 +29,7 @@ func line(bot Bot) string {
 }
 
 // Rules formats the teammate instructions and deterministic roster list for a Bot Session system prompt.
-func Rules(me Bot, mates, abroad []Bot, unreached []Unreached) string {
+func Rules(me Bot, mates, abroad []Bot, unreached []Unreached, linked []Bot) string {
 	var b strings.Builder
 	b.WriteString(Heading + "\n")
 	b.WriteString("This icebath runs bots: each bot is a profile with one Bot Session, and you have the `" + Tool + "` tool to message any of " +
@@ -54,16 +54,22 @@ func Rules(me Bot, mates, abroad []Bot, unreached []Unreached) string {
 		}
 		b.WriteString(line(mate))
 	}
-	if len(abroad) == 0 && len(unreached) == 0 {
-		return b.String()
+	if len(abroad) > 0 || len(unreached) > 0 {
+		b.WriteString("\n\nTeammates on OTHER icebaths (configured peers): message them the same way using the target listed " +
+			"here. A bare peer name addresses that peer's default bot.")
+		for _, bot := range abroad {
+			b.WriteString("\n" + line(bot))
+		}
+		for _, peer := range unreached {
+			b.WriteString("\n- `@" + peer.Peer + "/<handle>` — peer " + peer.Peer + " (bots unavailable right now)")
+		}
 	}
-	b.WriteString("\n\nTeammates on OTHER icebaths (configured peers): message them the same way using the target listed " +
-		"here. A bare peer name addresses that peer's default bot.")
-	for _, bot := range abroad {
-		b.WriteString("\n" + line(bot))
-	}
-	for _, peer := range unreached {
-		b.WriteString("\n- `@" + peer.Peer + "/<handle>` — peer " + peer.Peer + " (bots unavailable right now)")
+	if len(linked) > 0 {
+		b.WriteString("\n\nTeammates on other machines your relaying client connects: message them the same way using the target " +
+			"listed here. Use <handle>@<connection> when a handle exists on several machines.")
+		for _, bot := range linked {
+			b.WriteString("\n" + line(bot) + " (on " + bot.LinkLabel + ")")
+		}
 	}
 	return b.String()
 }
@@ -80,7 +86,11 @@ func (r *Roster) Rules(ctx context.Context, cfg *config.Config) string {
 	}
 	mates := slices.DeleteFunc(local, func(bot Bot) bool { return bot.Profile == me.Profile })
 	abroad, unreached := r.Abroad(ctx, cfg)
-	return Rules(me, mates, abroad, unreached)
+	linked, err := r.Linked(ctx, cfg)
+	if err != nil {
+		linked = nil
+	}
+	return Rules(me, mates, abroad, unreached, linked)
 }
 
 // Said formats an incoming message from another bot.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -29,10 +30,16 @@ type store struct {
 	home     string
 	root     string
 	partials string
+	// Content-addressed artifact mirrors tried in order after an artifact's own source fails.
+	mirrors []string
 }
 
 func (h *Packages) store() *store {
-	return &store{home: h.dir(), root: h.storeRoot(), partials: h.partials()}
+	root := h.storeRoot()
+	if fsx.IsDir(root) {
+		h.claimed.Do(func() { owner(root) })
+	}
+	return &store{home: h.dir(), root: root, partials: h.partials(), mirrors: h.config.GetStringSlice(packagesconfig.Mirrors)}
 }
 
 // makeHomeDir makes dir, giving any new immediate subfolder of home the same mode as home so folders created after startup match the
@@ -144,7 +151,7 @@ func (s *store) fetch(ctx context.Context, env httpx.Env, artifacts Archives, sc
 				continue
 			}
 		}
-		source, err := pinnedSource(env, a.URL, dest, a.SHA256)
+		source, err := pinnedSource(env, s.home, a.URL, dest, a.SHA256, s.mirrors)
 		if err != nil {
 			return nil, err
 		}

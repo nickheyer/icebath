@@ -3,6 +3,9 @@ package server
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/api"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -54,8 +57,60 @@ func (n Answers) Main(cfg *config.Config) (string, string) {
 	return named, writtenText(cfg, agentconfig.Model)
 }
 
+// Mixtures returns the enabled mixture presets by name and the preset every reply uses, or "" when replies use the session model.
+// Only presets written in the settings count.
+func (n Answers) Mixtures(cfg *config.Config) ([]string, string) {
+	var enabled []string
+	for _, name := range agentconfig.MixtureNames(cfg) {
+		if m, ok := mixtureNamed(cfg, name); ok && m.enabled {
+			enabled = append(enabled, m.name)
+		}
+	}
+	active := mixtureSet(cfg)
+	if !slices.Contains(enabled, active) {
+		active = ""
+	}
+	return enabled, active
+}
+
+// mixturePick returns the enabled mixture preset named name, or an error that names the presets that can be picked.
+func mixturePick(settings *config.Config, name string) (string, error) {
+	if m, ok := mixtureNamed(settings, strings.TrimSpace(name)); ok && m.enabled {
+		return m.name, nil
+	}
+	var enabled []string
+	for _, each := range agentconfig.MixtureNames(settings) {
+		if m, ok := mixtureNamed(settings, each); ok && m.enabled {
+			enabled = append(enabled, m.name)
+		}
+	}
+	if len(enabled) == 0 {
+		return "", fmt.Errorf("There is no mixture named %s, and no mixture is turned on. Add one in /settings mixtures.", name)
+	}
+	return "", fmt.Errorf("There is no enabled mixture named %s. Pick one of: %s.", name, strings.Join(enabled, ", "))
+}
+
 // Hold updates a session's provider, model, effort, and speed overrides, clearing all overrides when provider and model are empty.
+// The mixture provider locks the session to the named mixture preset instead of a model.
 func (n Answers) Hold(ctx context.Context, session string, to api.Hold) error {
+	if to.Provider == api.MixtureProvider {
+		r, err := n.Agent.run(session)
+		if err != nil {
+			return err
+		}
+		preset, err := mixturePick(n.Agent.settings(r), to.Model)
+		if err != nil {
+			return err
+		}
+		_, err = n.Agent.SetMixture(ctx, session, preset, false)
+		return err
+	}
+	// A model lock, and clearing the lock, both release a mixture the session was locked to.
+	if own := n.heldMixture(ctx, session); own != "" {
+		if _, err := n.Agent.SetMixture(ctx, session, "", true); err != nil {
+			return err
+		}
+	}
 	if to.Provider == "" && to.Model == "" {
 		to = api.Hold{}
 	}
@@ -80,7 +135,26 @@ func (n Answers) Hold(ctx context.Context, session string, to api.Hold) error {
 	return err
 }
 
-// Held returns the session's current model, effort, and speed overrides.
+// heldMixture returns the mixture preset session id is locked to, or "" when it is locked to none.
+func (n Answers) heldMixture(ctx context.Context, id string) string {
+	store, err := n.Agent.store()
+	if err != nil {
+		return ""
+	}
+	session, err := store.Get(ctx, id)
+	if err != nil {
+		return ""
+	}
+	own := sessions.OverridesOf(session)
+	if own == nil {
+		return ""
+	}
+	preset, _ := own.Values[agentconfig.MixtureActive].(string)
+	return preset
+}
+
+// Held returns the session's current model, effort, and speed overrides. A session locked to a mixture preset reports the mixture
+// provider with the preset as its model.
 func (n Answers) Held(session *sessionsv1.Session) api.Hold {
 	own := sessions.OverridesOf(session)
 	if own == nil {
@@ -89,6 +163,9 @@ func (n Answers) Held(session *sessionsv1.Session) api.Hold {
 	text := func(key string) string {
 		value, _ := own.Values[key].(string)
 		return value
+	}
+	if preset := text(agentconfig.MixtureActive); preset != "" {
+		return api.Hold{Provider: api.MixtureProvider, Model: preset}
 	}
 	return api.Hold{Provider: text(agentconfig.Provider), Model: text(agentconfig.Model), Effort: text(agentconfig.ReasoningEffort),
 		Speed: text(agentconfig.ServiceTier)}

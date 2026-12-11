@@ -18,6 +18,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/packages"
@@ -349,11 +350,59 @@ func (r *registrant) reapLightpanda(cfg *config.Config) int {
 
 // lightpandaOn reports whether Lightpanda is the active local engine for cfg.
 func (r *registrant) lightpandaOn(cfg *config.Config) bool {
-	if !lightpanda(cfg) || r.overrideRaw(cfg) != "" || realProfile(cfg) {
+	if !lightpanda(cfg) {
 		return false
+	}
+	shadow, _ := r.lightpandaShadow(cfg)
+	return shadow == ""
+}
+
+// lightpandaShadow returns what takes precedence over the Lightpanda engine in the order browser sessions are created, phrased to follow
+// "but", and the change in /browser that lets Lightpanda run. Both are empty when nothing does. It reads settings only.
+func (r *registrant) lightpandaShadow(cfg *config.Config) (string, string) {
+	local := "Set Location to " + browserconfig.LocalTitle + " in /browser to use Lightpanda, or set Engine to Chromium there."
+	switch {
+	case r.overrideRaw(cfg) != "":
+		return "the attached browser", "Disconnect the attached browser in /browser to use Lightpanda, or set Engine to Chromium there."
+	case realProfile(cfg):
+		return "the Profile setting", "Lightpanda cannot load the Chromium profile that Profile copies. Turn Profile off in /browser to use " +
+			"Lightpanda, or set Engine to Chromium there."
 	}
 	if cloud, err := r.browser.Cloud(cfg); err == nil && cloud != nil {
-		return false
+		return "the cloud browser " + cloud.Title, local
 	}
-	return !r.browserUseByKey(cfg)
+	if r.browserUseByKey(cfg) {
+		return "the Browser Use cloud browser chosen by its saved key", local
+	}
+	return "", ""
+}
+
+// Engine reports the standing of the Lightpanda engine for a profile.
+type Engine struct {
+	// Whether the Engine setting selects Lightpanda
+	Selected bool
+	// What takes precedence over Lightpanda, phrased to follow "but", and the change that lets Lightpanda run; empty when it runs
+	Shadow, Unshadow string
+	// Lightpanda binary found on this computer, empty when none is or another setting takes precedence
+	Binary string
+}
+
+// Lightpanda reports whether the Lightpanda engine is selected, what takes precedence over it, and where its binary is.
+func (b *Browser) Lightpanda(cfg *config.Config) Engine {
+	if !lightpanda(cfg) {
+		return Engine{}
+	}
+	out := Engine{Selected: true}
+	if out.Shadow, out.Unshadow = b.r.lightpandaShadow(cfg); out.Shadow == "" {
+		out.Binary = b.r.findLightpanda(cfg)
+	}
+	return out
+}
+
+// LightpandaMissing explains how to make the Lightpanda binary available on this computer.
+func LightpandaMissing() string {
+	if runtime.GOOS == "windows" {
+		return "Lightpanda has no Windows build. Set Engine to Chromium in /browser, or run icebath under WSL2."
+	}
+	return lightpandaHint + " (or ~/.lightpanda, ~/.local/bin), or set Engine to Chromium in /browser."
 }

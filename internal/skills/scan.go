@@ -65,6 +65,13 @@ func (r *Registry) Scan(ctx context.Context, cfg *config.Config, dir, source str
 	return r.scanRequest(ctx, cfg, ScanRequest{Dir: dir, Source: source})
 }
 
+// ScanExcept scans dir like Scan, leaving the baseline findings, counted per key, out of the verdict, so findings catalog maintainers
+// reviewed never decide how severe the scan is. It returns false if no Scanner is registered.
+func (r *Registry) ScanExcept(ctx context.Context, cfg *config.Config, dir, source string, baseline map[FindingKey]int) (Verdict, bool,
+	error) {
+	return r.scanRequest(ctx, cfg, ScanRequest{Dir: dir, Source: source, Baseline: baseline})
+}
+
 // ScanSkill scans a skill directory with skill-specific rules and optional trust override, failing if no Scanner is registered.
 func (r *Registry) ScanSkill(ctx context.Context, cfg *config.Config, dir, source, trust string) (Verdict, error) {
 	return r.mustScan(ctx, cfg, ScanRequest{Dir: dir, Source: source, Trust: trust, Skill: true})

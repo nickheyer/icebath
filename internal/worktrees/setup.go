@@ -246,6 +246,7 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 	} else {
 		log.Debug().Str("tree", path).Int("pid", request.Owner).Msg("Worktree locked")
 	}
+	w.Remember(cfg, repo)
 	w.Hooks().Recorded(ctx, repo)
 	tree := &Tree{Path: path, Branch: branch, Repo: repo, Base: ref}
 	if request.Launch {

@@ -478,6 +478,190 @@ func (x *StopResponse) GetKilled() int32 {
 	return 0
 }
 
+type FollowRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile. Defaults to the terminal profile or active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Process ID or unique prefix within the profile, as List returns it.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Character offset into everything the process has written, as a previous FollowResponse returned it; 0 starts with the oldest
+	// output still retained.
+	Offset        int64 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FollowRequest) Reset() {
+	*x = FollowRequest{}
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FollowRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FollowRequest) ProtoMessage() {}
+
+func (x *FollowRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FollowRequest.ProtoReflect.Descriptor instead.
+func (*FollowRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *FollowRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FollowRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *FollowRequest) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type FollowResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*FollowResponse_Output
+	//	*FollowResponse_Closed
+	//	*FollowResponse_Hidden
+	Event isFollowResponse_Event `protobuf_oneof:"event"`
+	// Character offset after this event's output, to continue from on a new stream.
+	Offset int64 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	// True if output between the requested offset and this event was no longer retained.
+	Truncated     bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FollowResponse) Reset() {
+	*x = FollowResponse{}
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FollowResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FollowResponse) ProtoMessage() {}
+
+func (x *FollowResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FollowResponse.ProtoReflect.Descriptor instead.
+func (*FollowResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *FollowResponse) GetEvent() isFollowResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *FollowResponse) GetOutput() string {
+	if x != nil {
+		if x, ok := x.Event.(*FollowResponse_Output); ok {
+			return x.Output
+		}
+	}
+	return ""
+}
+
+func (x *FollowResponse) GetClosed() *Process {
+	if x != nil {
+		if x, ok := x.Event.(*FollowResponse_Closed); ok {
+			return x.Closed
+		}
+	}
+	return nil
+}
+
+func (x *FollowResponse) GetHidden() *Process {
+	if x != nil {
+		if x, ok := x.Event.(*FollowResponse_Hidden); ok {
+			return x.Hidden
+		}
+	}
+	return nil
+}
+
+func (x *FollowResponse) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *FollowResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+type isFollowResponse_Event interface {
+	isFollowResponse_Event()
+}
+
+type FollowResponse_Output struct {
+	// Output with secrets masked, in the order the process wrote it. A line still being written is held back briefly so a secret is
+	// never split across two events.
+	Output string `protobuf:"bytes,1,opt,name=output,proto3,oneof"`
+}
+
+type FollowResponse_Closed struct {
+	// Final event: the process ended.
+	Closed *Process `protobuf:"bytes,2,opt,name=closed,proto3,oneof"`
+}
+
+type FollowResponse_Hidden struct {
+	// Final event: the agent asked clients to stop showing this process. The process keeps running and can be followed again.
+	Hidden *Process `protobuf:"bytes,5,opt,name=hidden,proto3,oneof"`
+}
+
+func (*FollowResponse_Output) isFollowResponse_Event() {}
+
+func (*FollowResponse_Closed) isFollowResponse_Event() {}
+
+func (*FollowResponse_Hidden) isFollowResponse_Event() {}
+
 type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
@@ -497,7 +681,7 @@ type Check struct {
 
 func (x *Check) Reset() {
 	*x = Check{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[7]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -509,7 +693,7 @@ func (x *Check) String() string {
 func (*Check) ProtoMessage() {}
 
 func (x *Check) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[7]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -522,7 +706,7 @@ func (x *Check) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Check.ProtoReflect.Descriptor instead.
 func (*Check) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{7}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Check) GetOk() bool {
@@ -596,7 +780,7 @@ type Backend struct {
 
 func (x *Backend) Reset() {
 	*x = Backend{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[8]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -608,7 +792,7 @@ func (x *Backend) String() string {
 func (*Backend) ProtoMessage() {}
 
 func (x *Backend) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[8]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -621,7 +805,7 @@ func (x *Backend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Backend.ProtoReflect.Descriptor instead.
 func (*Backend) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{8}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Backend) GetName() string {
@@ -720,7 +904,7 @@ type BackendsRequest struct {
 
 func (x *BackendsRequest) Reset() {
 	*x = BackendsRequest{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[9]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -732,7 +916,7 @@ func (x *BackendsRequest) String() string {
 func (*BackendsRequest) ProtoMessage() {}
 
 func (x *BackendsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[9]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -745,7 +929,7 @@ func (x *BackendsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackendsRequest.ProtoReflect.Descriptor instead.
 func (*BackendsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{9}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *BackendsRequest) GetProfile() string {
@@ -774,7 +958,7 @@ type BackendsResponse struct {
 
 func (x *BackendsResponse) Reset() {
 	*x = BackendsResponse{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[10]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -786,7 +970,7 @@ func (x *BackendsResponse) String() string {
 func (*BackendsResponse) ProtoMessage() {}
 
 func (x *BackendsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[10]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -799,7 +983,7 @@ func (x *BackendsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackendsResponse.ProtoReflect.Descriptor instead.
 func (*BackendsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{10}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *BackendsResponse) GetProfile() string {
@@ -836,7 +1020,7 @@ type UseRequest struct {
 
 func (x *UseRequest) Reset() {
 	*x = UseRequest{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[11]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -848,7 +1032,7 @@ func (x *UseRequest) String() string {
 func (*UseRequest) ProtoMessage() {}
 
 func (x *UseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[11]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -861,7 +1045,7 @@ func (x *UseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UseRequest.ProtoReflect.Descriptor instead.
 func (*UseRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{11}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UseRequest) GetBackend() string {
@@ -897,7 +1081,7 @@ type UseResponse struct {
 
 func (x *UseResponse) Reset() {
 	*x = UseResponse{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[12]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -909,7 +1093,7 @@ func (x *UseResponse) String() string {
 func (*UseResponse) ProtoMessage() {}
 
 func (x *UseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[12]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -922,7 +1106,7 @@ func (x *UseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UseResponse.ProtoReflect.Descriptor instead.
 func (*UseResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{12}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *UseResponse) GetNote() string {
@@ -952,7 +1136,7 @@ type PrepareRequest struct {
 
 func (x *PrepareRequest) Reset() {
 	*x = PrepareRequest{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[13]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -964,7 +1148,7 @@ func (x *PrepareRequest) String() string {
 func (*PrepareRequest) ProtoMessage() {}
 
 func (x *PrepareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[13]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -977,7 +1161,7 @@ func (x *PrepareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareRequest.ProtoReflect.Descriptor instead.
 func (*PrepareRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{13}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PrepareRequest) GetBackend() string {
@@ -1014,7 +1198,7 @@ type PrepareResponse struct {
 
 func (x *PrepareResponse) Reset() {
 	*x = PrepareResponse{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[14]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1026,7 +1210,7 @@ func (x *PrepareResponse) String() string {
 func (*PrepareResponse) ProtoMessage() {}
 
 func (x *PrepareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[14]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1039,7 +1223,7 @@ func (x *PrepareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareResponse.ProtoReflect.Descriptor instead.
 func (*PrepareResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{14}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PrepareResponse) GetLine() string {
@@ -1082,7 +1266,7 @@ type SudoAsk struct {
 
 func (x *SudoAsk) Reset() {
 	*x = SudoAsk{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[15]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1094,7 +1278,7 @@ func (x *SudoAsk) String() string {
 func (*SudoAsk) ProtoMessage() {}
 
 func (x *SudoAsk) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[15]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1107,7 +1291,7 @@ func (x *SudoAsk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SudoAsk.ProtoReflect.Descriptor instead.
 func (*SudoAsk) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{15}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SudoAsk) GetId() string {
@@ -1164,7 +1348,7 @@ type SudoAsksRequest struct {
 
 func (x *SudoAsksRequest) Reset() {
 	*x = SudoAsksRequest{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[16]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1176,7 +1360,7 @@ func (x *SudoAsksRequest) String() string {
 func (*SudoAsksRequest) ProtoMessage() {}
 
 func (x *SudoAsksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[16]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1189,7 +1373,7 @@ func (x *SudoAsksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SudoAsksRequest.ProtoReflect.Descriptor instead.
 func (*SudoAsksRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{16}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SudoAsksRequest) GetProfile() string {
@@ -1219,7 +1403,7 @@ type SudoAsksResponse struct {
 
 func (x *SudoAsksResponse) Reset() {
 	*x = SudoAsksResponse{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[17]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1231,7 +1415,7 @@ func (x *SudoAsksResponse) String() string {
 func (*SudoAsksResponse) ProtoMessage() {}
 
 func (x *SudoAsksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[17]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1244,7 +1428,7 @@ func (x *SudoAsksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SudoAsksResponse.ProtoReflect.Descriptor instead.
 func (*SudoAsksResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{17}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SudoAsksResponse) GetEvent() isSudoAsksResponse_Event {
@@ -1302,7 +1486,7 @@ type AnswerSudoRequest struct {
 
 func (x *AnswerSudoRequest) Reset() {
 	*x = AnswerSudoRequest{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[18]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1314,7 +1498,7 @@ func (x *AnswerSudoRequest) String() string {
 func (*AnswerSudoRequest) ProtoMessage() {}
 
 func (x *AnswerSudoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[18]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1327,7 +1511,7 @@ func (x *AnswerSudoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerSudoRequest.ProtoReflect.Descriptor instead.
 func (*AnswerSudoRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{18}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AnswerSudoRequest) GetId() string {
@@ -1361,7 +1545,7 @@ type AnswerSudoResponse struct {
 
 func (x *AnswerSudoResponse) Reset() {
 	*x = AnswerSudoResponse{}
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[19]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1373,7 +1557,7 @@ func (x *AnswerSudoResponse) String() string {
 func (*AnswerSudoResponse) ProtoMessage() {}
 
 func (x *AnswerSudoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[19]
+	mi := &file_icebath_terminal_v1_terminal_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1386,7 +1570,7 @@ func (x *AnswerSudoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnswerSudoResponse.ProtoReflect.Descriptor instead.
 func (*AnswerSudoResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{19}
+	return file_icebath_terminal_v1_terminal_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AnswerSudoResponse) GetGone() bool {
@@ -1436,7 +1620,18 @@ const file_icebath_terminal_v1_terminal_proto_rawDesc = "" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\"&\n" +
 	"\fStopResponse\x12\x16\n" +
-	"\x06killed\x18\x01 \x01(\x05R\x06killed\"\x87\x01\n" +
+	"\x06killed\x18\x01 \x01(\x05R\x06killed\"Q\n" +
+	"\rFollowRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x03R\x06offset\"\xd9\x01\n" +
+	"\x0eFollowResponse\x12\x18\n" +
+	"\x06output\x18\x01 \x01(\tH\x00R\x06output\x126\n" +
+	"\x06closed\x18\x02 \x01(\v2\x1c.icebath.terminal.v1.ProcessH\x00R\x06closed\x126\n" +
+	"\x06hidden\x18\x05 \x01(\v2\x1c.icebath.terminal.v1.ProcessH\x00R\x06hidden\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x1c\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncatedB\a\n" +
+	"\x05event\"\x87\x01\n" +
 	"\x05Check\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
@@ -1500,11 +1695,12 @@ const file_icebath_terminal_v1_terminal_proto_rawDesc = "" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x18\n" +
 	"\aprofile\x18\x03 \x01(\tR\aprofile\"(\n" +
 	"\x12AnswerSudoResponse\x12\x12\n" +
-	"\x04gone\x18\x01 \x01(\bR\x04gone2\xf7\x01\n" +
+	"\x04gone\x18\x01 \x01(\bR\x04gone2\xcc\x02\n" +
 	"\x0eProcessService\x12K\n" +
 	"\x04List\x12 .icebath.terminal.v1.ListRequest\x1a!.icebath.terminal.v1.ListResponse\x12K\n" +
 	"\x04Kill\x12 .icebath.terminal.v1.KillRequest\x1a!.icebath.terminal.v1.KillResponse\x12K\n" +
-	"\x04Stop\x12 .icebath.terminal.v1.StopRequest\x1a!.icebath.terminal.v1.StopResponse2\x8b\x02\n" +
+	"\x04Stop\x12 .icebath.terminal.v1.StopRequest\x1a!.icebath.terminal.v1.StopResponse\x12S\n" +
+	"\x06Follow\x12\".icebath.terminal.v1.FollowRequest\x1a#.icebath.terminal.v1.FollowResponse0\x012\x8b\x02\n" +
 	"\x0eBackendService\x12W\n" +
 	"\bBackends\x12$.icebath.terminal.v1.BackendsRequest\x1a%.icebath.terminal.v1.BackendsResponse\x12V\n" +
 	"\aPrepare\x12#.icebath.terminal.v1.PrepareRequest\x1a$.icebath.terminal.v1.PrepareResponse0\x01\x12H\n" +
@@ -1526,7 +1722,7 @@ func file_icebath_terminal_v1_terminal_proto_rawDescGZIP() []byte {
 	return file_icebath_terminal_v1_terminal_proto_rawDescData
 }
 
-var file_icebath_terminal_v1_terminal_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_icebath_terminal_v1_terminal_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_icebath_terminal_v1_terminal_proto_goTypes = []any{
 	(*Process)(nil),            // 0: icebath.terminal.v1.Process
 	(*ListRequest)(nil),        // 1: icebath.terminal.v1.ListRequest
@@ -1535,46 +1731,52 @@ var file_icebath_terminal_v1_terminal_proto_goTypes = []any{
 	(*KillResponse)(nil),       // 4: icebath.terminal.v1.KillResponse
 	(*StopRequest)(nil),        // 5: icebath.terminal.v1.StopRequest
 	(*StopResponse)(nil),       // 6: icebath.terminal.v1.StopResponse
-	(*Check)(nil),              // 7: icebath.terminal.v1.Check
-	(*Backend)(nil),            // 8: icebath.terminal.v1.Backend
-	(*BackendsRequest)(nil),    // 9: icebath.terminal.v1.BackendsRequest
-	(*BackendsResponse)(nil),   // 10: icebath.terminal.v1.BackendsResponse
-	(*UseRequest)(nil),         // 11: icebath.terminal.v1.UseRequest
-	(*UseResponse)(nil),        // 12: icebath.terminal.v1.UseResponse
-	(*PrepareRequest)(nil),     // 13: icebath.terminal.v1.PrepareRequest
-	(*PrepareResponse)(nil),    // 14: icebath.terminal.v1.PrepareResponse
-	(*SudoAsk)(nil),            // 15: icebath.terminal.v1.SudoAsk
-	(*SudoAsksRequest)(nil),    // 16: icebath.terminal.v1.SudoAsksRequest
-	(*SudoAsksResponse)(nil),   // 17: icebath.terminal.v1.SudoAsksResponse
-	(*AnswerSudoRequest)(nil),  // 18: icebath.terminal.v1.AnswerSudoRequest
-	(*AnswerSudoResponse)(nil), // 19: icebath.terminal.v1.AnswerSudoResponse
+	(*FollowRequest)(nil),      // 7: icebath.terminal.v1.FollowRequest
+	(*FollowResponse)(nil),     // 8: icebath.terminal.v1.FollowResponse
+	(*Check)(nil),              // 9: icebath.terminal.v1.Check
+	(*Backend)(nil),            // 10: icebath.terminal.v1.Backend
+	(*BackendsRequest)(nil),    // 11: icebath.terminal.v1.BackendsRequest
+	(*BackendsResponse)(nil),   // 12: icebath.terminal.v1.BackendsResponse
+	(*UseRequest)(nil),         // 13: icebath.terminal.v1.UseRequest
+	(*UseResponse)(nil),        // 14: icebath.terminal.v1.UseResponse
+	(*PrepareRequest)(nil),     // 15: icebath.terminal.v1.PrepareRequest
+	(*PrepareResponse)(nil),    // 16: icebath.terminal.v1.PrepareResponse
+	(*SudoAsk)(nil),            // 17: icebath.terminal.v1.SudoAsk
+	(*SudoAsksRequest)(nil),    // 18: icebath.terminal.v1.SudoAsksRequest
+	(*SudoAsksResponse)(nil),   // 19: icebath.terminal.v1.SudoAsksResponse
+	(*AnswerSudoRequest)(nil),  // 20: icebath.terminal.v1.AnswerSudoRequest
+	(*AnswerSudoResponse)(nil), // 21: icebath.terminal.v1.AnswerSudoResponse
 }
 var file_icebath_terminal_v1_terminal_proto_depIdxs = []int32{
 	0,  // 0: icebath.terminal.v1.ListResponse.processes:type_name -> icebath.terminal.v1.Process
-	7,  // 1: icebath.terminal.v1.Backend.checks:type_name -> icebath.terminal.v1.Check
-	8,  // 2: icebath.terminal.v1.BackendsResponse.backends:type_name -> icebath.terminal.v1.Backend
-	15, // 3: icebath.terminal.v1.SudoAsksResponse.ask:type_name -> icebath.terminal.v1.SudoAsk
-	1,  // 4: icebath.terminal.v1.ProcessService.List:input_type -> icebath.terminal.v1.ListRequest
-	3,  // 5: icebath.terminal.v1.ProcessService.Kill:input_type -> icebath.terminal.v1.KillRequest
-	5,  // 6: icebath.terminal.v1.ProcessService.Stop:input_type -> icebath.terminal.v1.StopRequest
-	9,  // 7: icebath.terminal.v1.BackendService.Backends:input_type -> icebath.terminal.v1.BackendsRequest
-	13, // 8: icebath.terminal.v1.BackendService.Prepare:input_type -> icebath.terminal.v1.PrepareRequest
-	11, // 9: icebath.terminal.v1.BackendService.Use:input_type -> icebath.terminal.v1.UseRequest
-	16, // 10: icebath.terminal.v1.SudoService.Asks:input_type -> icebath.terminal.v1.SudoAsksRequest
-	18, // 11: icebath.terminal.v1.SudoService.Answer:input_type -> icebath.terminal.v1.AnswerSudoRequest
-	2,  // 12: icebath.terminal.v1.ProcessService.List:output_type -> icebath.terminal.v1.ListResponse
-	4,  // 13: icebath.terminal.v1.ProcessService.Kill:output_type -> icebath.terminal.v1.KillResponse
-	6,  // 14: icebath.terminal.v1.ProcessService.Stop:output_type -> icebath.terminal.v1.StopResponse
-	10, // 15: icebath.terminal.v1.BackendService.Backends:output_type -> icebath.terminal.v1.BackendsResponse
-	14, // 16: icebath.terminal.v1.BackendService.Prepare:output_type -> icebath.terminal.v1.PrepareResponse
-	12, // 17: icebath.terminal.v1.BackendService.Use:output_type -> icebath.terminal.v1.UseResponse
-	17, // 18: icebath.terminal.v1.SudoService.Asks:output_type -> icebath.terminal.v1.SudoAsksResponse
-	19, // 19: icebath.terminal.v1.SudoService.Answer:output_type -> icebath.terminal.v1.AnswerSudoResponse
-	12, // [12:20] is the sub-list for method output_type
-	4,  // [4:12] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	0,  // 1: icebath.terminal.v1.FollowResponse.closed:type_name -> icebath.terminal.v1.Process
+	0,  // 2: icebath.terminal.v1.FollowResponse.hidden:type_name -> icebath.terminal.v1.Process
+	9,  // 3: icebath.terminal.v1.Backend.checks:type_name -> icebath.terminal.v1.Check
+	10, // 4: icebath.terminal.v1.BackendsResponse.backends:type_name -> icebath.terminal.v1.Backend
+	17, // 5: icebath.terminal.v1.SudoAsksResponse.ask:type_name -> icebath.terminal.v1.SudoAsk
+	1,  // 6: icebath.terminal.v1.ProcessService.List:input_type -> icebath.terminal.v1.ListRequest
+	3,  // 7: icebath.terminal.v1.ProcessService.Kill:input_type -> icebath.terminal.v1.KillRequest
+	5,  // 8: icebath.terminal.v1.ProcessService.Stop:input_type -> icebath.terminal.v1.StopRequest
+	7,  // 9: icebath.terminal.v1.ProcessService.Follow:input_type -> icebath.terminal.v1.FollowRequest
+	11, // 10: icebath.terminal.v1.BackendService.Backends:input_type -> icebath.terminal.v1.BackendsRequest
+	15, // 11: icebath.terminal.v1.BackendService.Prepare:input_type -> icebath.terminal.v1.PrepareRequest
+	13, // 12: icebath.terminal.v1.BackendService.Use:input_type -> icebath.terminal.v1.UseRequest
+	18, // 13: icebath.terminal.v1.SudoService.Asks:input_type -> icebath.terminal.v1.SudoAsksRequest
+	20, // 14: icebath.terminal.v1.SudoService.Answer:input_type -> icebath.terminal.v1.AnswerSudoRequest
+	2,  // 15: icebath.terminal.v1.ProcessService.List:output_type -> icebath.terminal.v1.ListResponse
+	4,  // 16: icebath.terminal.v1.ProcessService.Kill:output_type -> icebath.terminal.v1.KillResponse
+	6,  // 17: icebath.terminal.v1.ProcessService.Stop:output_type -> icebath.terminal.v1.StopResponse
+	8,  // 18: icebath.terminal.v1.ProcessService.Follow:output_type -> icebath.terminal.v1.FollowResponse
+	12, // 19: icebath.terminal.v1.BackendService.Backends:output_type -> icebath.terminal.v1.BackendsResponse
+	16, // 20: icebath.terminal.v1.BackendService.Prepare:output_type -> icebath.terminal.v1.PrepareResponse
+	14, // 21: icebath.terminal.v1.BackendService.Use:output_type -> icebath.terminal.v1.UseResponse
+	19, // 22: icebath.terminal.v1.SudoService.Asks:output_type -> icebath.terminal.v1.SudoAsksResponse
+	21, // 23: icebath.terminal.v1.SudoService.Answer:output_type -> icebath.terminal.v1.AnswerSudoResponse
+	15, // [15:24] is the sub-list for method output_type
+	6,  // [6:15] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_icebath_terminal_v1_terminal_proto_init() }
@@ -1582,7 +1784,12 @@ func file_icebath_terminal_v1_terminal_proto_init() {
 	if File_icebath_terminal_v1_terminal_proto != nil {
 		return
 	}
-	file_icebath_terminal_v1_terminal_proto_msgTypes[17].OneofWrappers = []any{
+	file_icebath_terminal_v1_terminal_proto_msgTypes[8].OneofWrappers = []any{
+		(*FollowResponse_Output)(nil),
+		(*FollowResponse_Closed)(nil),
+		(*FollowResponse_Hidden)(nil),
+	}
+	file_icebath_terminal_v1_terminal_proto_msgTypes[19].OneofWrappers = []any{
 		(*SudoAsksResponse_Ask)(nil),
 		(*SudoAsksResponse_Settled)(nil),
 	}
@@ -1592,7 +1799,7 @@ func file_icebath_terminal_v1_terminal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_terminal_v1_terminal_proto_rawDesc), len(file_icebath_terminal_v1_terminal_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

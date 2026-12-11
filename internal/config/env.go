@@ -109,6 +109,32 @@ func fold(name string) string {
 // unwritablePrefixes lists variable name prefixes rejected by .env writes.
 var unwritablePrefixes = []string{"LD_", "DYLD_", "GIT_CONFIG_"}
 
+// controlled reports whether the already folded name is a loader, interpreter, command, or icebath variable that .env writes refuse.
+func controlled(folded string) bool {
+	return unwritable[folded] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(folded, prefix) })
+}
+
+// Controls reports whether name is a variable that controls program startup, file locations, or security policy (the names .env writes
+// refuse): launch-only variables, loader and interpreter hooks, and command or editor overrides. It ignores case, because the variable
+// may reach commands on another system, such as a container or a remote machine, whose case rules differ from this one.
+func Controls(name string) bool {
+	upper := strings.ToUpper(name)
+	return launchOnlyNames[upper] || controlled(upper)
+}
+
+// Controls reports whether name is a variable Controls refuses or one a plugin declares as deciding how processes launch, ignoring case.
+func (c *Config) Controls(name string) bool {
+	return Controls(name) || c.launches(strings.ToUpper(name), strings.ToUpper)
+}
+
+// launches reports whether a variable name a plugin declares as deciding how processes launch matches folded once folded the same way.
+func (c *Config) launches(folded string, foldName func(string) string) bool {
+	c.mu.RLock()
+	launching := c.launching
+	c.mu.RUnlock()
+	return launching != nil && slices.ContainsFunc(launching(), func(launch string) bool { return foldName(launch) == folded })
+}
+
 // credentialEndings lists variable suffixes treated as credentials.
 var credentialEndings = []string{"_API_KEY", "_TOKEN", "_SECRET", "_KEY", "_PASSWORD", "_PASSWD"}
 
@@ -180,7 +206,7 @@ func (c *Config) lookupEnv(name string) (string, bool) {
 	if environment := c.layer(); environment != nil {
 		return environment.Lookup(c, name)
 	}
-	if value, ok := c.Dotenv()[name]; ok {
+	if value, ok := c.Loaded()[name]; ok {
 		return value, true
 	}
 	over, fill := c.Layers()
@@ -317,7 +343,7 @@ func (c *Config) Environ() map[string]string {
 		out = maps.Clone(fill)
 		maps.Copy(out, c.ProcessEnv())
 		maps.Copy(out, over)
-		maps.Copy(out, c.Dotenv())
+		maps.Copy(out, c.Loaded())
 	}
 	if out == nil {
 		out = map[string]string{}
@@ -383,6 +409,11 @@ func (c *Config) Layers() (over, fill map[string]string) {
 func (c *Config) loadLayers() envLayers {
 	name := c.Profile()
 	path := c.EnvPath()
+	// A profile a plugin runs elsewhere has no layer of its own on this host: its .op.env is not read, and the .env beside icebath
+	// applies as it does for a profile without a .env.
+	if c.Away() != nil {
+		path = ""
+	}
 	op, project := "", ProjectEnvPath()
 	if path != "" {
 		op = filepath.Join(filepath.Dir(path), opFile)
@@ -566,12 +597,8 @@ func (c *Config) envWritable(name, path string) error {
 	if !EnvName(name) {
 		return fmt.Errorf("%q is not a valid variable name. Use letters, digits, and underscores, without starting with a digit.", name)
 	}
-	c.mu.RLock()
-	launching := c.launching
-	c.mu.RUnlock()
 	folded := fold(name)
-	launches := launching != nil && slices.ContainsFunc(launching(), func(launch string) bool { return fold(launch) == folded })
-	if LaunchOnly(name) || launches || unwritable[folded] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(folded, prefix) }) {
+	if LaunchOnly(name) || c.launches(folded, fold) || controlled(folded) {
 		return fmt.Errorf("icebath refuses to save %s because it controls program startup, file locations, or security policy. Edit %s "+
 			"manually to set it anyway.", name, filepath.Clean(path))
 	}

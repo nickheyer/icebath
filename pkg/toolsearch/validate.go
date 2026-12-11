@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,6 +33,14 @@ var printer = message.NewPrinter(language.English)
 
 // Validate checks args against the tool's parameters schema and returns a JSON refusal string on failure, or "" if valid or if the schema uses external refs or fails to compile.
 func Validate(name string, parameters, args map[string]any) string {
+	return ValidateOwn(name, parameters, nil, args)
+}
+
+// ValidateOwn is Validate for a built-in tool whose handler applies the upper limits its registered parameters (own) state: a number
+// above its maximum or a list longer than a variable length limit reaches the handler, which cuts or refuses it exactly as on a direct
+// call. A number below its minimum, a list whose length is fixed, and a limit only the served schema states are still refused. Pass
+// nil own for a third-party tool, whose schema describes an API that receives the value unchanged.
+func ValidateOwn(name string, parameters, own, args map[string]any) string {
 	if parameters == nil {
 		return ""
 	}
@@ -60,7 +70,11 @@ func Validate(name string, parameters, args map[string]any) string {
 	if !errors.As(schema.Validate(instance), &failed) {
 		return ""
 	}
-	best := bestMatch(flatten(failed))
+	found := flatten(failed)
+	if own != nil {
+		found = slices.DeleteFunc(found, func(e *jsonschema.ValidationError) bool { return handled(e, local, own) })
+	}
+	best := bestMatch(found)
 	if best == nil {
 		return ""
 	}
@@ -72,6 +86,86 @@ func Validate(name string, parameters, args map[string]any) string {
 	}
 	return refusal(fmt.Sprintf("tool_call to '%s' failed argument validation at %s (%s): %s. The tool was NOT invoked.", name, path, constraint,
 		detail), path, constraint, parameters)
+}
+
+// handled reports whether e is an upper limit the built-in handler applies itself: a maximum, exclusive maximum, or a maxItems that
+// differs from minItems, whose value the tool's own registered parameters state at the same schema location.
+func handled(e *jsonschema.ValidationError, local any, own map[string]any) bool {
+	var limit *big.Rat
+	switch k := e.ErrorKind.(type) {
+	case *kind.Maximum:
+		limit = k.Want
+	case *kind.ExclusiveMaximum:
+		limit = k.Want
+	case *kind.MaxItems:
+		node, _ := at(local, e.SchemaURL).(map[string]any)
+		least, leastOK := ratOf(node["minItems"])
+		most, mostOK := ratOf(node["maxItems"])
+		if leastOK && mostOK && least.Cmp(most) == 0 {
+			return false
+		}
+		limit = new(big.Rat).SetInt64(int64(k.Want))
+	default:
+		return false
+	}
+	path := e.ErrorKind.KeywordPath()
+	node, _ := at(own, e.SchemaURL).(map[string]any)
+	if len(path) == 0 || node == nil {
+		return false
+	}
+	stated, ok := ratOf(node[path[0]])
+	return ok && limit != nil && stated.Cmp(limit) == 0
+}
+
+// at returns the schema node a compiled schema location names, following the JSON pointer after its '#', or nil when absent.
+func at(schema any, location string) any {
+	_, fragment, _ := strings.Cut(location, "#")
+	if unescaped, err := url.PathUnescape(fragment); err == nil {
+		fragment = unescaped
+	}
+	node := schema
+	if fragment == "" {
+		return node
+	}
+	for _, token := range strings.Split(strings.TrimPrefix(fragment, "/"), "/") {
+		token = strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
+		switch value := node.(type) {
+		case map[string]any:
+			next, ok := value[token]
+			if !ok {
+				return nil
+			}
+			node = next
+		case []any:
+			i, err := strconv.Atoi(token)
+			if err != nil || i < 0 || i >= len(value) {
+				return nil
+			}
+			node = value[i]
+		default:
+			return nil
+		}
+	}
+	return node
+}
+
+// ratOf converts a JSON schema number into an exact rational.
+func ratOf(value any) (*big.Rat, bool) {
+	switch n := value.(type) {
+	case int:
+		return new(big.Rat).SetInt64(int64(n)), true
+	case int64:
+		return new(big.Rat).SetInt64(n), true
+	case float64:
+		r := new(big.Rat)
+		if r.SetFloat64(n) == nil {
+			return nil, false
+		}
+		return r, true
+	case json.Number:
+		return new(big.Rat).SetString(n.String())
+	}
+	return nil, false
 }
 
 // names extracts a string slice from either []string or []any.
@@ -298,7 +392,9 @@ func pathOf(location []string, instance any) string {
 	for _, token := range location {
 		if list, ok := at.([]any); ok {
 			if i, err := strconv.Atoi(token); err == nil && i >= 0 && i < len(list) {
-				b.WriteString("[" + token + "]")
+				b.WriteByte('[')
+				b.WriteString(token)
+				b.WriteByte(']')
 				at = list[i]
 				continue
 			}
@@ -309,10 +405,13 @@ func pathOf(location []string, instance any) string {
 			at = nil
 		}
 		if identifier.MatchString(token) {
-			b.WriteString("." + token)
+			b.WriteByte('.')
+			b.WriteString(token)
 		} else {
 			quoted, _ := json.Marshal(token)
-			b.WriteString("[" + string(quoted) + "]")
+			b.WriteByte('[')
+			b.Write(quoted)
+			b.WriteByte(']')
 		}
 	}
 	return b.String()

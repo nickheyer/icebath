@@ -9,17 +9,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Lowercase substring patterns and error codes used by the failure classifier.
+// Lowercase substring patterns and error codes the failure classifier matches on every route. Each is wording of the request formats or
+// of HTTP itself; what one provider's servers alone say, its plugin declares as provider.Wording.
 var (
 	billing = []string{
 		"insufficient credits", "insufficient_quota", "insufficient balance", "credit balance",
 		"credits exhausted", "credits have been exhausted", "requires available credits",
-		"account balance is too low", "no usable credits", "top up your credits", "payment required",
+		"account balance is too low", "top up your credits", "payment required",
 		"billing hard limit", "exceeded your current quota", "account is deactivated", "plan does not include",
-		"out of extra usage", "out of funds", "run out of funds", "balance_depleted", "insufficient funds",
-		"can only afford", "budget limit exceeded",
-		"model_not_supported_on_free_tier", "not available on the free tier", "isn't available on the free tier",
-		"hard billing limit",
+		"out of funds", "run out of funds", "balance_depleted", "insufficient funds",
 	}
 	// Daily or weekly quota windows treated as billing exhaustion unless a reset time is present.
 	longQuotaWindow = []string{
@@ -33,32 +31,18 @@ var (
 	wallWords         = slices.Concat(accountWall, []string{"quota", "billing", "free tier", "free-tier"})
 	resourceExhausted = []string{"resource exhausted", "resource_exhausted", "resource-exhausted", "resourceexhausted"}
 	wall403404        = slices.Concat(accountWall, resourceExhausted)
-	// Billing phrases that may also appear in content-filter refusals, marking the verdict unverified.
-	unverifiedBilling = []string{"out of extra usage"}
-	billingCodes      = strs.Set(
-		"insufficient_quota", "billing_not_active", "payment_required", "insufficient_credits",
-		"no_usable_credits", "balance_depleted", "model_not_supported_on_free_tier",
-		"member_spend_cap_exceeded", "terminal_quota_exhausted", "personal-team-blocked:spending-limit",
-		"credit_balance_exhausted", "organization_spend_limit_exceeded",
-		"organization_usage_limit_exceeded", "project_spend_limit_exceeded",
-		"insufficient_credits_for_paid_model",
-	)
-	rateLimit = slices.Concat([]string{
+	billingCodes      = strs.Set("insufficient_quota", "billing_not_active", "payment_required", "insufficient_credits", "balance_depleted")
+	rateLimit         = slices.Concat([]string{
 		"rate limit", "rate_limit", "too many requests", "throttled", "requests per minute",
 		"tokens per minute", "requests per day", "try again in", "please retry after",
-	}, resourceExhausted, []string{
-		"rate increased too quickly", "throttlingexception", "too many concurrent requests",
-		"servicequotaexceededexception", "throttling",
-	})
+	}, resourceExhausted, []string{"rate increased too quickly", "too many concurrent requests", "throttling"})
 	// Rate-limit codes that rotate credentials without falling back to another model.
 	rateLimitCodes = strs.Set("resource_exhausted", "throttled", "rate_limit_exceeded")
 	overloaded     = []string{
 		"overloaded", "temporarily overloaded", "service is temporarily overloaded",
 		"service may be temporarily overloaded", "server is overloaded", "server overloaded",
 		"server overload", "server_overload",
-		"service overloaded", "service is overloaded", "upstream overloaded", "currently overloaded",
-		"upstream model provider is temporarily unavailable. please try again in a moment.",
-		"at capacity", "over capacity",
+		"service overloaded", "service is overloaded", "upstream overloaded", "currently overloaded", "at capacity", "over capacity",
 	}
 	usageLimit          = []string{"usage limit", "quota", "limit exceeded", "key limit exceeded"}
 	usageLimitTransient = []string{
@@ -71,47 +55,25 @@ var (
 	}
 	imageTooLarge = []string{
 		"image exceeds", "image too large", "image_too_large", "image size exceeds", "image dimensions exceed",
-		"dimensions exceed max allowed size", "max allowed size: 8000", "media exceeds", "media too large",
-		"patches after processing", "make sure your payload is below", "streamreadconstraints.getmaxstringlength",
+		"dimensions exceed max allowed size",
 	}
-	imageCorrupt = []string{
-		"invalid png image", "invalid jpeg image", "base64 string of provided image cannot be decoded",
-		"downloaded response does not contain a valid jpg, png, webp, or ico image",
-	}
+	imageCorrupt   = []string{"base64 string of provided image cannot be decoded"}
 	multimodalTool = []string{
-		"text is not set", "tool message content must be a string", "tool content must be a string",
-		"tool message must be a string", "expected string, got list", "expected string, got array",
-		"tool_call.content must be string", "tool.content.str", "input should be a valid string",
-		"chatcompletionrequesttoolmessagecontent",
+		"tool message content must be a string", "tool content must be a string", "tool message must be a string",
+		"expected string, got list", "expected string, got array", "input should be a valid string",
 	}
-	memoryCeiling = []string{
-		"memory guard", "memory limit exceeded", "memory_guard_tier", "dynamic ceiling",
-		"memory ceiling", "available memory", "out of memory", "insufficient memory",
-		"prefill would require", "predicted peak" + " would", "prefill safety cap", "metal_cap",
-	}
-	memoryCodes = strs.Set("prefill_memory_exceeded", "prefill_memory_aborted", "omlx_prefill_memory_exceeded")
+	// Memory ceilings a self-hosted server reports in bytes when a prefill would not fit, never a token count.
+	memoryCeiling = []string{"memory limit exceeded", "memory ceiling", "available memory", "out of memory", "insufficient memory"}
 	// Error codes that always indicate context overflow regardless of surrounding text.
-	overflowCodes = strs.Set("context_length_exceeded", "context_window_exceeded")
-	// TGI HTTP 422 context-overflow validation error substrings.
-	tgiOverflow     = []string{"`inputs` tokens + `max_new_tokens`", "`inputs` must have less than"}
-	contextOverflow = slices.Concat([]string{
+	overflowCodes   = strs.Set("context_length_exceeded", "context_window_exceeded")
+	contextOverflow = []string{
 		"context length", "context size", "maximum context", "token limit", "too many tokens",
 		"reduce the length", "exceeds the limit", "context window", "prompt is too long",
 		"prompt exceeds max length", "max_tokens", "maximum number of tokens",
-		"exceeds the max_model_len", "max_model_len", "prompt length", "input is too long", "maximum model length",
-		"context length exceeded", "truncating input", "slot context", "n_ctx_slot",
+		"prompt length", "input is too long", "maximum model length", "context length exceeded", "truncating input",
 		"超过最大长度", "上下文长度", "tokens in request more than max tokens allowed",
-		"max input token", "input token", "exceeds the maximum number of input tokens", "maximum allowed input length",
-		"exceeds maximum input length",
-	}, tgiOverflow, []string{"range of input length should be", "must be less than max_seq_len"})
-	// Invalid-key phrases some providers return with HTTP 400 instead of 401.
-	auth400 = []string{
-		"incorrect api key provided", "api key not valid", "api_key_invalid", "no connected db", "no api key passed in",
+		"max input token", "input token", "exceeds the maximum number of input tokens",
 	}
-	// Google ErrorInfo reason indicating an invalid API key.
-	keyInvalidReasons = strs.Set("API_KEY_INVALID")
-	// Subscription-account model entitlement refusal substring.
-	entitlementMarker = "model is not supported when using codex with a chatgpt account"
 	// Substrings indicating a route or credential does not support the requested model.
 	routeModelRejection = []string{
 		"model is not supported", "model_not_supported", "does not support this model",
@@ -119,8 +81,7 @@ var (
 	}
 	modelNotFound = []string{
 		"is not a valid model", "invalid model", "model not found", "model_not_found", "does not exist",
-		"no such model", "unknown model", "unsupported model", "no endpoints found that support tool use",
-		"is no longer free",
+		"no such model", "unknown model", "unsupported model",
 	}
 	modelNotFoundCodes = strs.Set("model_not_found", "model_not_available", "invalid_model")
 	noUserQuery        = "no user query found"
@@ -154,25 +115,15 @@ var (
 	// Rejection verbs paired with rejected parameter names.
 	paramRejection = []string{"not supported", "unsupported", "unknown", "unrecognized"}
 	// Phrases indicating a thinking block signature was invalidated by transcript edits.
-	thinkingMutation = []string{"signature", "cannot be modified", "must remain" + " as they were"}
-	policyBlocked    = []string{
-		"no endpoints available matching your guardrail", "no endpoints available matching your data policy",
-		"no endpoints found matching your data policy",
-	}
-	accountPolicyBlock   = []string{"blocked for a previous policy violation"}
+	thinkingMutation     = []string{"signature", "cannot be modified", "must remain" + " as they were"}
 	contentPolicyBlocked = []string{
-		"flagged for possible cybersecurity risk", "trusted access for cyber",
-		"violates our usage policies", "violates openai's usage policies", "your request was" + " flagged by",
-		"prompt was flagged by our safety", "responses cannot be generated due to safety",
-		"content_filter", "responsibleaipolicyviolation", "new_sensitive",
-		"content exists risk", "data may contain inappropriate content", "data_inspection_failed",
+		"your request was" + " flagged by", "prompt was flagged by our safety", "responses cannot be generated due to safety",
+		"content_filter",
 	}
-	// Prompt-injection guardrail refusal substrings.
-	promptInjection = []string{"prompt injection patterns detected"}
-	auth            = []string{
+	auth = []string{
 		"invalid api key", "invalid_api_key", "gateway_auth_failed", "authentication", "unauthorized",
 		"error code: 401", "forbidden", "invalid token", "token expired", "token revoked", "access denied",
-		"access token has been revoked", "failed to extract accountid from token",
+		"access token has been revoked",
 	}
 	emptyResponse = []string{
 		"returned an empty response", "empty response despite retries", "provider returned an empty response",
@@ -211,9 +162,8 @@ var (
 		"challenge-error-text", "__cf_chl", "cf-error-details", "attention required! | cloudflare",
 		"unable to load site", "cloudflare ray id",
 	}
-	regionCodes   = strs.Set("unsupported_country_region_territory")
 	regionBlocked = []string{
-		"unsupported_country_region_territory", "country, region, or territory not supported",
+		"country, region, or territory not supported",
 		"not available in your country", "not available in your region", "not supported in your region",
 		"user location is not supported", "region is not supported",
 	}

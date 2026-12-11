@@ -419,7 +419,8 @@ func programOf(p running.Process) string {
 	return p.Install
 }
 
-// Close stops the watcher, detaches all open windows, and finalizes directory ownership if running as root.
+// Close stops the watcher, detaches all open windows, records a clean container stop, and finalizes directory ownership if running as
+// root.
 func (p *Profiles) Close() error {
 	p.windows.mu.Lock()
 	stop, done := p.windows.stop, p.windows.done
@@ -433,6 +434,8 @@ func (p *Profiles) Close() error {
 	for _, a := range attending {
 		a.Close()
 	}
+	// The next container start reads this stop as clean.
+	p.leftBoot()
 	// Re-apply configured ownership when running as root so newly written files belong to the target user.
 	if h := Settled(p.config); h.Owned() && os.Geteuid() == 0 {
 		if _, problems := Settle(p.config, nil); len(problems) > 0 {

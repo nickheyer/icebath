@@ -26,6 +26,8 @@ const (
 const (
 	// VerifyServiceRunProcedure is the procedure name of the VerifyService's Run RPC.
 	VerifyServiceRunProcedure = "/icebath.plugins.verify.v1.VerifyService/Run"
+	// VerifyServiceStatusProcedure is the procedure name of the VerifyService's Status RPC.
+	VerifyServiceStatusProcedure = "/icebath.plugins.verify.v1.VerifyService/Status"
 )
 
 var (
@@ -36,12 +38,21 @@ var (
 			Procedure:  VerifyServiceRunProcedure,
 		}
 	})
+	verifyServiceStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_verify_v1_verify_proto.Services().ByName("VerifyService").Methods().ByName("Status"),
+			Procedure:  VerifyServiceStatusProcedure,
+		}
+	})
 )
 
 // VerifyServiceClient is a client for the icebath.plugins.verify.v1.VerifyService service.
 type VerifyServiceClient interface {
 	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
 	Run(context.Context, *v1.RunRequest) (VerifyServiceRunClientStream, error)
+	// Reports the best known verification evidence for a working directory or session. Read-only: never runs a check.
+	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 }
 
 // NewVerifyServiceClient constructs a client for the icebath.plugins.verify.v1.VerifyService
@@ -74,6 +85,8 @@ func (s VerifyServiceRunClientStream) Close() error {
 type VerifyServiceHandler interface {
 	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
 	Run(context.Context, *v1.RunRequest, VerifyServiceRunServerStream) error
+	// Reports the best known verification evidence for a working directory or session. Read-only: never runs a check.
+	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 }
 
 // RegisterVerifyServiceHandler registers svc as the icebath.plugins.verify.v1.VerifyService
@@ -82,6 +95,7 @@ func RegisterVerifyServiceHandler(server *connect.Server, svc VerifyServiceHandl
 	adapter := verifyServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: verifyServiceRunSpec(), Handler: adapter.run},
+		connect.Method{Spec: verifyServiceStatusSpec(), Handler: adapter.status},
 	)
 }
 
@@ -107,6 +121,10 @@ func (UnimplementedVerifyServiceHandler) Run(context.Context, *v1.RunRequest, Ve
 	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.verify.v1.VerifyService.Run is not implemented")
 }
 
+func (UnimplementedVerifyServiceHandler) Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.verify.v1.VerifyService.Status is not implemented")
+}
+
 type verifyServiceClient struct {
 	client *connect.Client
 }
@@ -119,6 +137,14 @@ func (c *verifyServiceClient) Run(ctx context.Context, req *v1.RunRequest) (Veri
 	return VerifyServiceRunClientStream{stream: stream}, nil
 }
 
+func (c *verifyServiceClient) Status(ctx context.Context, req *v1.StatusRequest) (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := c.client.CallUnary(ctx, verifyServiceStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type verifyServiceHandler struct{ svc VerifyServiceHandler }
 
 func (h verifyServiceHandler) run(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -127,4 +153,16 @@ func (h verifyServiceHandler) run(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	return h.svc.Run(ctx, &req, VerifyServiceRunServerStream{stream: stream})
+}
+
+func (h verifyServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Status(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

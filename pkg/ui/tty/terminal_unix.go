@@ -35,6 +35,12 @@ func (t *ttyState) raw() error {
 	return err
 }
 
+// drain discards input that arrived but was never read, such as a mouse report or the tail of a key sequence still queued when the
+// screen let go of the terminal, so the shell or the next program does not receive it as typed text.
+func (t *ttyState) drain() {
+	flushInput(int(t.in.Fd()))
+}
+
 // adoptInput is a no-op on Unix because the reader can poll any file descriptor.
 func adoptInput(*os.File) (func() error, error) {
 	return func() error { return nil }, nil

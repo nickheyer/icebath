@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -108,6 +110,9 @@ func lists(info, site, exe string) bool {
 		if folded(filepath.Join(site, filepath.FromSlash(path))) == want {
 			return true
 		}
+	}
+	if err := lines.Err(); err != nil {
+		log.Debug().Err(err).Str("record", filepath.Join(info, "RECORD")).Msg("Failed to read the package record to its end")
 	}
 	return false
 }

@@ -142,6 +142,8 @@ type reading struct {
 	records []logs.Record
 	cut     bool
 	ends    []int64
+	// Components of the recent unfiltered records, filled when a component filter matched nothing
+	parts []string
 }
 
 // read queries records from the target log, restricting remote callers to files inside the profile folder.
@@ -220,6 +222,19 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if len(read.records) == 0 && strings.TrimSpace(asked.Component) != "" {
+		// Component names come from source folders, so name the ones this log holds when the asked one matched nothing.
+		wide := asked
+		wide.Component = ""
+		if all, err := v.read(cfg, wide, from.Here, count); err == nil {
+			for _, record := range all.records {
+				if record.Component != "" && !slices.Contains(read.parts, record.Component) {
+					read.parts = append(read.parts, record.Component)
+				}
+			}
+			slices.Sort(read.parts)
+		}
+	}
 	return v.shown(cfg, from.Here, read), nil
 }
 
@@ -229,6 +244,10 @@ func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	if len(read.records) == 0 {
 		if read.file.Written.IsZero() {
 			return head + "\n\nLog is empty."
+		}
+		if len(read.parts) > 0 {
+			return head + "\n\nNo records from component " + strs.Typed(strings.TrimSpace(read.asked.Component)) +
+				". Components in the recent records: " + strings.Join(read.parts, ", ") + "."
 		}
 		return head + "\n\nNo matching records."
 	}

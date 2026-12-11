@@ -82,6 +82,9 @@ type queued struct {
 	idle bool
 	// Background delegation ID for this delivered result (reclaimed if the session is evicted before read).
 	owed string
+	// Further background delegation IDs whose results ride in this item's text, and every result the item carries, oldest first,
+	// once results that arrived together were joined into one turn (delegation.go).
+	siblings, blocks []string
 	// Display title shown in the queue for late background results.
 	title string
 	// Deferred background results wait for the next user message or manual queue release instead of starting a turn immediately.
@@ -106,6 +109,14 @@ type queued struct {
 	beat *tools.Beat
 	// Data usage restrictions inherited from delegated subagent work.
 	dataUse []string
+	// True for a proactive wakeup, such as a heartbeat, whose linked chats show only its final reply.
+	quiet bool
+	// True for a message an integration sent rather than a person, whose turn lets the session's running background work finish
+	// before it supersedes it (forks.go awaitForks).
+	waiting bool
+	// Chat message a turn resumed after a restart answers. Its row was written before the restart, so it is not the row's platform
+	// ID a second time.
+	answers string
 }
 
 // admitted returns a copy of q tagged with its store admission ID.
@@ -155,6 +166,13 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			a.cacheTurnEnd(r)
 		}
 	}()
+	// A person's turn ends the background forks of earlier turns at once. A message an integration sent lets them finish first, so it
+	// never cancels the work it may report on, and its hooks wait for other background work of the session by the same rule (forks.go).
+	if q.waiting && r.subagent() == nil {
+		var unwait func()
+		ctx, unwait = a.awaitForks(ctx, r)
+		defer unwait()
+	}
 	// Fence background extension forks from prior turns before writing anything (forks.go).
 	a.fenceForks(r)
 	// Return unpersisted background delegation results to the queue on failure.
@@ -170,7 +188,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	landing := func() {
 		if q.owed != "" && !landed {
 			landed = true
-			a.async.told(q.owed)
+			for _, id := range q.delegations() {
+				a.async.told(id)
+			}
 		}
 	}
 	store, err := a.store()
@@ -183,7 +203,11 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	anchor, own := "", false
 	defer func() {
 		safety := safetyRefusal(err)
-		if !safety && !a.oversized(r, err) {
+		oversized := !safety && a.oversized(r, err)
+		// A reply that failed because the session outgrew the model leaves the message it started from out of the session, so the
+		// next attempt is not larger still (overflow.go). Only a stored user turn of the session itself is taken out.
+		outgrown := !safety && !oversized && boundary > 0 && r.subagent() == nil && outgrewWindow(err)
+		if !safety && !oversized && !outgrown {
 			return
 		}
 		// Release the turn lease first so RetainRefused can rewind the active turn's rows cleanly.
@@ -191,15 +215,18 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		lease := r.lease
 		r.mu.Unlock()
 		lease.release()
-		if safety {
+		switch {
+		case safety:
 			err = a.retainRefused(ctx, store, r, boundary, err, lang.Of(a.speaking(ctx, r)).Copy(refusedNoticeName, refusedNotice),
 				"That message was taken out of the conversation, so the session is not stuck: ask something else to continue. If a later "+
 					"message is refused too, start a new session with /new.")
-			return
+		case oversized:
+			err = a.retainRefused(ctx, store, r, boundary, err, oversizedNotice,
+				"That message was left out of the conversation, so the session does not grow past what the model takes. Run /compress or "+
+					"start a new session with /new.")
+		default:
+			err = a.retainRefused(ctx, store, r, boundary, err, oversizedNotice, outgrownTold)
 		}
-		err = a.retainRefused(ctx, store, r, boundary, err, oversizedNotice,
-			"That message was left out of the conversation, so the session does not grow past what the model takes. Run /compress or "+
-				"start a new session with /new.")
 	}()
 	session, err := store.Get(ctx, r.sessionID())
 	if err != nil {
@@ -214,12 +241,19 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		defer a.endOnce(ctx, r)
 	}
 	settings := a.settings(r)
+	// A session whose profile moved its commands to another backend leaves the old environment, its jobs and its folder behind
+	// before the turn runs a command (policyrefresh.go).
+	if a.terminal != nil && r.subagent() == nil {
+		a.terminal.Switched(ctx, settings, r.sessionID())
+	}
 	// Disclose any fallback switch deferred from a non-user turn (fallback.go).
 	a.discloseFallback(ctx, r, settings, q)
 	// Bracket the turn for prompt cache TTL and inactivity tracking.
 	a.cacheTurnStart(r)
 	cacheTurn = true
 	surface := platformOf(session)
+	// Model requests name the surface the reply serves; a /bg task serves the session that started it (background.go).
+	requested := a.requestSource(ctx, store, session)
 	// Emit turn start/end lifecycle hooks for this turn.
 	ctx, th := a.beginTurn(ctx, r, settings, session, surface, cmp.Or(q.display, q.text))
 	defer func() { a.endTurn(ctx, r, settings, th, err) }()
@@ -228,23 +262,36 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	muted := q.diagnostic && a.quiet(settings, session)
 	r.mu.Lock()
 	r.turnID, r.turnRow = th.ID, 0
+	r.turnAnswers, r.turnUnasked = cmp.Or(q.platform, q.answers), q.started != "" || q.notice || q.goal || q.quiet
 	// Mute diagnostic turns on quiet interfaces until background verification completes (muted.go).
 	r.muted = muted
+	// Watchers learn the turn's ID, which a Stop may name, whether it is a quiet wakeup, and what it answers: the chat message it
+	// was sent as, or nobody's message when icebath began it by itself, so a linked chat holds each reply to its own message
+	// (chats.go).
+	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_TurnStarted{TurnStarted: &agentv1.TurnStart{TurnId: th.ID, Quiet: r.quiet,
+		Answers: r.turnAnswers, Unasked: r.turnUnasked}}})
 	r.mu.Unlock()
 	env := &tools.Env{Cwd: session.GetDirectory(), Config: settings, OneShot: r.oneshot, Client: r.shell(), Platform: surface,
 		Peer: session.GetPeer()}
+	// A session its chat moved past binds this computer's view, so what the turn schedules or sends for "here" never reaches the chat
+	// (detached.go).
+	if a.movedPast(ctx, store, session) {
+		env.Platform, env.Peer = detachedSurface, nil
+	}
 	// Pass author, notice flag, and git worktree tracking into tool environments (worktrees.go).
 	env.Author = th.author
 	env.Notice = th.notice
 	env.Worked = a.worked(r, env.Cwd)
 	if a.terminal != nil {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
+		// Large results spill where the session's commands can read them when that environment does not share this machine's files.
+		env.Sandbox = a.terminal.Sandbox(settings, r.sessionID(), env.Cwd)
 	}
 	finite := r.finite.Load()
 	r.mu.Lock()
 	turnStarted, turnAsker, turnViewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
-	asking := approvals.Context{Session: r.sessionID(), Config: settings, Source: surfaceOf(session), Finite: finite, Launched: r.launched.Load(),
+	asking := approvals.Context{Session: r.sessionID(), Config: r.unattending(settings), Source: surfaceOf(session), Finite: finite, Launched: r.launched.Load(),
 		Started: turnStarted, Asker: turnAsker, Viewer: turnViewer, Viewing: r.viewed, Fork: forkContext(ctx), Activity: func(text string) {
 			// Persist session activity status through the receipt stream when active.
 			var err error
@@ -265,6 +312,10 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 		}}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
+		// Nobody answers a single query, so its question is never shown and the model decides (finite.go).
+		if finite {
+			return finiteClarify(), nil
+		}
 		return a.clarify(ctx, r, questions)
 	}
 	r.yield.Store(false)
@@ -292,6 +343,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
 		c.asks(&asking)
 	}
+	// A session whose client offered the user's own computer gets the device parameter on its device-capable tools for this turn.
+	env.Device = a.tools.Device(env, r.sessionID())
 	bind := func(route provider.Route) {
 		if c == nil {
 			r.mu.Lock()
@@ -356,9 +409,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		if q.hidden {
 			message.Display = "hidden"
 		}
-		// Render notices by kind and title, skipping heartbeats (notices.go).
-		if q.notice && q.kind != "" {
-			message.Display, message.Shown = noticeDisplay(q.kind), q.title
+		// Render notices by kind and title, skipping heartbeats; a notice whose producer named no kind is a machinery notice (notices.go).
+		if q.notice {
+			message.Display, message.Shown = noticeDisplay(q.kind, q.title), q.title
 		}
 		if sent := strings.TrimSpace(told + "\n\n" + note); sent != message.Text {
 			message.Sent = sent
@@ -434,6 +487,11 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	// Hold paused profiles before running, persisting the message so /retry works after lifting the pause.
 	if why := a.paused(r); why != "" {
 		return errors.Join(keep(""), errors.New(why+" Your message was saved: send /retry once the stop is lifted."))
+	}
+	// A folder that is still gone after the repairs the reply started with runs nothing: the message is kept with the reason as the
+	// failed reply, so a reopened chat shows why (workspace.go).
+	if err := a.goneFolder(settings, env.Cwd); err != nil {
+		return errors.Join(keep(""), err)
 	}
 	// Bind mixture-of-agents acting model and adviser hook if configured.
 	if _, err := a.bindMixture(ctx, r, settings, q); err != nil {
@@ -516,6 +574,8 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	if told, attachments, err = a.refer(ctx, r, settings, session, env, route, q); err != nil {
 		return errors.Join(keep(note), err)
 	}
+	// Let tools see what the user message already carries natively, so vision does not embed an attached image a second time.
+	ctx = hooks.WithMessage(ctx, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: told, Media: q.media})
 	defer a.referSteers(ctx, r, settings, session, env, route)()
 	// Prompt user approval before downloading a missing tokenizer for user-facing messages.
 	if c == nil && q.text != "" && !q.hidden && !q.notice && a.tokenizers != nil && env.Gate != nil {
@@ -537,6 +597,10 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				display, text = "", q.typed
 			}
 			message, preview := titleParts(display, text)
+			// A client that sent a large paste names the text the titler reads instead of it, for this turn only.
+			if q.preview != "" {
+				preview = q.preview
+			}
 			a.title(ctx, r, store, env.Aux, route, message, preview)
 		}
 	}
@@ -792,7 +856,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 			// Convert images for route compatibility, append any retry hint, and patch empty messages.
 			outgoing := append(append(append(noted(built.messages(route, primary), history), messages...), guide...), cont.tail...)
-			outgoing = a.healRequest(r, settings, tailed(a.routeImages(r, instance.Spec, outgoing), blank.hint))
+			outgoing = a.healRequest(r, settings, tailed(a.routeImages(r, route, outgoing), blank.hint))
 			request := &provider.Request{
 				Model:              route.Model,
 				Messages:           outgoing,
@@ -808,7 +872,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 				Config:             settings,
 				Deadline:           deadline,
 				UserTurn:           personal,
-				Source:             surfaceOf(session),
+				Source:             requested,
 				// Session-level system prompt, requested prompt cache tier, and warm-keep handle.
 				SessionSystem: built.session(route, primary),
 				CacheTier:     a.cacheTier(r),
@@ -1257,12 +1321,16 @@ func (a *Agent) retainRefused(ctx context.Context, store sessions.Store, r *run,
 	if !retained {
 		return failure
 	}
+	// A message an outage holds must not land after the refused turn was taken back (outage.go).
+	a.forgetHeld(r)
 	failure = fmt.Errorf("%w\n%s", failure, told)
 	after, err := store.Messages(a.ctx, id, sessions.Display)
 	if err != nil {
 		log.Warn().Str("session", id).Err(err).Msg("Failed to read displayed messages after retaining refused turn")
 		return failure
 	}
+	// The removed turn may have written the task list, so it is read again for the watchers (shown.go).
+	listed, read := a.todosStored(a.ctx, store, id)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	kept := 0
@@ -1286,6 +1354,7 @@ func (a *Agent) retainRefused(ctx context.Context, store sessions.Store, r *run,
 		last = after[n-1].GetId()
 	}
 	r.forget(last)
+	r.relist(listed, read)
 	return failure
 }
 
@@ -1389,12 +1458,12 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 			if route.Mode == provider.ModeCodexResponses || route.Mode == provider.ModeAnthropicMessages {
 				offer = nil
 			}
-			outgoing := a.healRequest(r, settings, a.routeImages(r, instance.Spec, append(noted(built.messages(route, primary), history), messages...)))
+			outgoing := a.healRequest(r, settings, a.routeImages(r, route, append(noted(built.messages(route, primary), history), messages...)))
 			return &provider.Request{Model: route.Model, Messages: outgoing, Tools: offer,
 				Temperature: r.actingTemperature(), MaxTokens: r.recovery.takeAfford(r.outputCap(instance.Spec.DefaultMaxTokens)),
 				Reasoning: provider.ReasoningRequest{Effort: a.reasoningOf(ctx, settings, route, a.effort(r))}, SessionID: r.sessionID(), CacheScope: a.cacheScope(ctx, r),
 				StaticSystemPrefix: built.static, WebSearch: searching, Extra: a.requestFields(r, settings, route, engine), Config: settings,
-				Deadline: deadline, Source: surfaceOf(session), SessionSystem: built.session(route, primary), CacheTier: a.cacheTier(r),
+				Deadline: deadline, Source: a.requestSource(ctx, store, session), SessionSystem: built.session(route, primary), CacheTier: a.cacheTier(r),
 				Sending: a.sending(r, route), Session: a.hosting(r, env, store), DataUse: contexts.DataUse(slices.Concat(history, outgoing))}
 		})
 		if err != nil {
@@ -1711,8 +1780,10 @@ func receipted[T any](ctx context.Context, store sessions.Store, stream *workers
 func (a *Agent) persist(store sessions.Store, r *run, message *sessionsv1.Message) error {
 	id := r.sessionID()
 	stream := r.writesThrough()
-	if stream == nil {
-		return store.Append(a.ctx, id, message)
+	// Rows the transcript backlog still holds are older than message, so message queues behind them instead of overtaking them through
+	// the worker stream (outage.go).
+	if stream == nil || a.heldBack(store, r, id) {
+		return a.appendHeld(a.ctx, store, r, id, message)
 	}
 	// Assign a UID upfront so blind writes can still be matched in history.
 	minted := message.GetUid() == ""

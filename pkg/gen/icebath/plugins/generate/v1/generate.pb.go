@@ -807,6 +807,399 @@ func (x *VideosRequest) GetOn() bool {
 	return false
 }
 
+type GenerateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Image description; required unless probe is set.
+	Prompt string `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Image shape: "landscape", "square", or "portrait"; defaults to square.
+	Aspect string `protobuf:"bytes,3,opt,name=aspect,proto3" json:"aspect,omitempty"`
+	// If true, reports only whether image generation is available without generating anything.
+	Probe bool `protobuf:"varint,4,opt,name=probe,proto3" json:"probe,omitempty"`
+	// Largest data URL returned, in bytes; defaults to 8 MB and is capped at 16 MB.
+	MaxBytes      int64 `protobuf:"varint,5,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GenerateRequest) Reset() {
+	*x = GenerateRequest{}
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GenerateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GenerateRequest) ProtoMessage() {}
+
+func (x *GenerateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GenerateRequest.ProtoReflect.Descriptor instead.
+func (*GenerateRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_generate_v1_generate_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GenerateRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *GenerateRequest) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *GenerateRequest) GetAspect() string {
+	if x != nil {
+		return x.Aspect
+	}
+	return ""
+}
+
+func (x *GenerateRequest) GetProbe() bool {
+	if x != nil {
+		return x.Probe
+	}
+	return false
+}
+
+func (x *GenerateRequest) GetMaxBytes() int64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
+type GenerateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the profile has a ready image service.
+	Available bool `protobuf:"varint,1,opt,name=available,proto3" json:"available,omitempty"`
+	Success   bool `protobuf:"varint,2,opt,name=success,proto3" json:"success,omitempty"`
+	// Generated image as the service returned it: a local cache path or a remote URL.
+	Image string `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
+	// Generated image as a data URL; empty when it could not be read or exceeded max_bytes, so clients fall back to image.
+	ImageData string `protobuf:"bytes,4,opt,name=image_data,json=imageData,proto3" json:"image_data,omitempty"`
+	// User-facing failure reason, or empty on success.
+	Error string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// Failure category (e.g., "no_provider_configured", "invalid_request", "provider_error").
+	ErrorType string `protobuf:"bytes,6,opt,name=error_type,json=errorType,proto3" json:"error_type,omitempty"`
+	// Service name and model that handled the request.
+	Provider      string `protobuf:"bytes,7,opt,name=provider,proto3" json:"provider,omitempty"`
+	Model         string `protobuf:"bytes,8,opt,name=model,proto3" json:"model,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GenerateResponse) Reset() {
+	*x = GenerateResponse{}
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GenerateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GenerateResponse) ProtoMessage() {}
+
+func (x *GenerateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GenerateResponse.ProtoReflect.Descriptor instead.
+func (*GenerateResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_generate_v1_generate_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GenerateResponse) GetAvailable() bool {
+	if x != nil {
+		return x.Available
+	}
+	return false
+}
+
+func (x *GenerateResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *GenerateResponse) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *GenerateResponse) GetImageData() string {
+	if x != nil {
+		return x.ImageData
+	}
+	return ""
+}
+
+func (x *GenerateResponse) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *GenerateResponse) GetErrorType() string {
+	if x != nil {
+		return x.ErrorType
+	}
+	return ""
+}
+
+func (x *GenerateResponse) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *GenerateResponse) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+type RenderRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name whose inline image setting applies; defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Local image file on the server; URLs and data URLs are not fetched.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Cell budget; the image keeps its aspect inside it and never upscales. Capped at 64 columns by 16 rows.
+	Cols int32 `protobuf:"varint,3,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows int32 `protobuf:"varint,4,opt,name=rows,proto3" json:"rows,omitempty"`
+	// True if the client paints into a real terminal that accepts graphics escapes.
+	Graphics bool `protobuf:"varint,5,opt,name=graphics,proto3" json:"graphics,omitempty"`
+	// Graphics protocol the client verified on its own terminal ("kitty", "kitty placed", "sixel", "iterm2", or "none").
+	Protocol string `protobuf:"bytes,6,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	// Measured terminal cell size in pixels, each side capped at 128; 8 by 16 is assumed when zero.
+	CellWidth     int32 `protobuf:"varint,7,opt,name=cell_width,json=cellWidth,proto3" json:"cell_width,omitempty"`
+	CellHeight    int32 `protobuf:"varint,8,opt,name=cell_height,json=cellHeight,proto3" json:"cell_height,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenderRequest) Reset() {
+	*x = RenderRequest{}
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenderRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenderRequest) ProtoMessage() {}
+
+func (x *RenderRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenderRequest.ProtoReflect.Descriptor instead.
+func (*RenderRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_generate_v1_generate_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *RenderRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RenderRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *RenderRequest) GetCols() int32 {
+	if x != nil {
+		return x.Cols
+	}
+	return 0
+}
+
+func (x *RenderRequest) GetRows() int32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+func (x *RenderRequest) GetGraphics() bool {
+	if x != nil {
+		return x.Graphics
+	}
+	return false
+}
+
+func (x *RenderRequest) GetProtocol() string {
+	if x != nil {
+		return x.Protocol
+	}
+	return ""
+}
+
+func (x *RenderRequest) GetCellWidth() int32 {
+	if x != nil {
+		return x.CellWidth
+	}
+	return 0
+}
+
+func (x *RenderRequest) GetCellHeight() int32 {
+	if x != nil {
+		return x.CellHeight
+	}
+	return 0
+}
+
+type RenderResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Rendering mode used: "kitty", "sixel", "iterm", "unicode", or "off" when inline images are disabled or the file is not a readable image.
+	Mode string `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`
+	// Cell grid the image occupies.
+	Cols int32 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows int32 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	// Kitty mode: placeholder foreground color as #rrggbb; empty when the client reported "kitty placed" and the image is drawn at the cursor.
+	Color string `protobuf:"bytes,4,opt,name=color,proto3" json:"color,omitempty"`
+	// Escape sequence the client writes once: the kitty transmit, the sixel image, or the iTerm2 inline image. Sixel, iTerm2 and cursor-placed
+	// kitty images draw at the cursor, so the client writes them with the cursor at the top-left cell of the blank rows.
+	Transmit string `protobuf:"bytes,5,opt,name=transmit,proto3" json:"transmit,omitempty"`
+	// Rows the client paints: kitty placeholder rows, colored block rows in unicode mode, or blank rows that reserve space for sixel, iTerm2
+	// and cursor-placed kitty images.
+	Lines []string `protobuf:"bytes,6,rep,name=lines,proto3" json:"lines,omitempty"`
+	// Unicode mode half-block pixels for clients that paint cells themselves: per cell the top then bottom RGBA (8 bytes), row by row.
+	Cells         []byte `protobuf:"bytes,7,opt,name=cells,proto3" json:"cells,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenderResponse) Reset() {
+	*x = RenderResponse{}
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenderResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenderResponse) ProtoMessage() {}
+
+func (x *RenderResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_generate_v1_generate_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenderResponse.ProtoReflect.Descriptor instead.
+func (*RenderResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_generate_v1_generate_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RenderResponse) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *RenderResponse) GetCols() int32 {
+	if x != nil {
+		return x.Cols
+	}
+	return 0
+}
+
+func (x *RenderResponse) GetRows() int32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+func (x *RenderResponse) GetColor() string {
+	if x != nil {
+		return x.Color
+	}
+	return ""
+}
+
+func (x *RenderResponse) GetTransmit() string {
+	if x != nil {
+		return x.Transmit
+	}
+	return ""
+}
+
+func (x *RenderResponse) GetLines() []string {
+	if x != nil {
+		return x.Lines
+	}
+	return nil
+}
+
+func (x *RenderResponse) GetCells() []byte {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
+}
+
 var File_icebath_plugins_generate_v1_generate_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_generate_v1_generate_proto_rawDesc = "" +
@@ -864,7 +1257,43 @@ const file_icebath_plugins_generate_v1_generate_proto_rawDesc = "" +
 	"\x04note\x18\x01 \x01(\tR\x04note\"9\n" +
 	"\rVideosRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x0e\n" +
-	"\x02on\x18\x02 \x01(\bR\x02on*<\n" +
+	"\x02on\x18\x02 \x01(\bR\x02on\"\x8e\x01\n" +
+	"\x0fGenerateRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x16\n" +
+	"\x06aspect\x18\x03 \x01(\tR\x06aspect\x12\x14\n" +
+	"\x05probe\x18\x04 \x01(\bR\x05probe\x12\x1b\n" +
+	"\tmax_bytes\x18\x05 \x01(\x03R\bmaxBytes\"\xe6\x01\n" +
+	"\x10GenerateResponse\x12\x1c\n" +
+	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x18\n" +
+	"\asuccess\x18\x02 \x01(\bR\asuccess\x12\x14\n" +
+	"\x05image\x18\x03 \x01(\tR\x05image\x12\x1d\n" +
+	"\n" +
+	"image_data\x18\x04 \x01(\tR\timageData\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12\x1d\n" +
+	"\n" +
+	"error_type\x18\x06 \x01(\tR\terrorType\x12\x1a\n" +
+	"\bprovider\x18\a \x01(\tR\bprovider\x12\x14\n" +
+	"\x05model\x18\b \x01(\tR\x05model\"\xdd\x01\n" +
+	"\rRenderRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
+	"\x04cols\x18\x03 \x01(\x05R\x04cols\x12\x12\n" +
+	"\x04rows\x18\x04 \x01(\x05R\x04rows\x12\x1a\n" +
+	"\bgraphics\x18\x05 \x01(\bR\bgraphics\x12\x1a\n" +
+	"\bprotocol\x18\x06 \x01(\tR\bprotocol\x12\x1d\n" +
+	"\n" +
+	"cell_width\x18\a \x01(\x05R\tcellWidth\x12\x1f\n" +
+	"\vcell_height\x18\b \x01(\x05R\n" +
+	"cellHeight\"\xaa\x01\n" +
+	"\x0eRenderResponse\x12\x12\n" +
+	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x12\n" +
+	"\x04cols\x18\x02 \x01(\x05R\x04cols\x12\x12\n" +
+	"\x04rows\x18\x03 \x01(\x05R\x04rows\x12\x14\n" +
+	"\x05color\x18\x04 \x01(\tR\x05color\x12\x1a\n" +
+	"\btransmit\x18\x05 \x01(\tR\btransmit\x12\x14\n" +
+	"\x05lines\x18\x06 \x03(\tR\x05lines\x12\x14\n" +
+	"\x05cells\x18\a \x01(\fR\x05cells*<\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -879,12 +1308,14 @@ const file_icebath_plugins_generate_v1_generate_proto_rawDesc = "" +
 	"STATE_FREE\x10\x03\x12\x13\n" +
 	"\x0fSTATE_NEEDS_KEY\x10\x04\x12\x17\n" +
 	"\x13STATE_NOT_CONNECTED\x10\x05\x12\x15\n" +
-	"\x11STATE_NEEDS_SETUP\x10\x062\x97\x03\n" +
+	"\x11STATE_NEEDS_SETUP\x10\x062\xe3\x04\n" +
 	"\x0fGenerateService\x12[\n" +
 	"\x04List\x12(.icebath.plugins.generate.v1.ListRequest\x1a).icebath.plugins.generate.v1.ListResponse\x12a\n" +
 	"\x06Models\x12*.icebath.plugins.generate.v1.ModelsRequest\x1a+.icebath.plugins.generate.v1.ModelsResponse\x12a\n" +
 	"\x06Choose\x12*.icebath.plugins.generate.v1.ChooseRequest\x1a+.icebath.plugins.generate.v1.ChooseResponse\x12a\n" +
-	"\x06Videos\x12*.icebath.plugins.generate.v1.VideosRequest\x1a+.icebath.plugins.generate.v1.ChooseResponseB\x8f\x02\n" +
+	"\x06Videos\x12*.icebath.plugins.generate.v1.VideosRequest\x1a+.icebath.plugins.generate.v1.ChooseResponse\x12g\n" +
+	"\bGenerate\x12,.icebath.plugins.generate.v1.GenerateRequest\x1a-.icebath.plugins.generate.v1.GenerateResponse\x12a\n" +
+	"\x06Render\x12*.icebath.plugins.generate.v1.RenderRequest\x1a+.icebath.plugins.generate.v1.RenderResponseB\x8f\x02\n" +
 	"\x1fcom.icebath.plugins.generate.v1B\rGenerateProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1;generatev1\xa2\x02\x03IPG\xaa\x02\x1bIcebath.Plugins.Generate.V1\xca\x02\x1bIcebath\\Plugins\\Generate\\V1\xe2\x02'Icebath\\Plugins\\Generate\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Generate::V1b\x06proto3"
 
 var (
@@ -900,19 +1331,23 @@ func file_icebath_plugins_generate_v1_generate_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_plugins_generate_v1_generate_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_plugins_generate_v1_generate_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_icebath_plugins_generate_v1_generate_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_icebath_plugins_generate_v1_generate_proto_goTypes = []any{
-	(Kind)(0),              // 0: icebath.plugins.generate.v1.Kind
-	(State)(0),             // 1: icebath.plugins.generate.v1.State
-	(*Service)(nil),        // 2: icebath.plugins.generate.v1.Service
-	(*ListRequest)(nil),    // 3: icebath.plugins.generate.v1.ListRequest
-	(*ListResponse)(nil),   // 4: icebath.plugins.generate.v1.ListResponse
-	(*Model)(nil),          // 5: icebath.plugins.generate.v1.Model
-	(*ModelsRequest)(nil),  // 6: icebath.plugins.generate.v1.ModelsRequest
-	(*ModelsResponse)(nil), // 7: icebath.plugins.generate.v1.ModelsResponse
-	(*ChooseRequest)(nil),  // 8: icebath.plugins.generate.v1.ChooseRequest
-	(*ChooseResponse)(nil), // 9: icebath.plugins.generate.v1.ChooseResponse
-	(*VideosRequest)(nil),  // 10: icebath.plugins.generate.v1.VideosRequest
+	(Kind)(0),                // 0: icebath.plugins.generate.v1.Kind
+	(State)(0),               // 1: icebath.plugins.generate.v1.State
+	(*Service)(nil),          // 2: icebath.plugins.generate.v1.Service
+	(*ListRequest)(nil),      // 3: icebath.plugins.generate.v1.ListRequest
+	(*ListResponse)(nil),     // 4: icebath.plugins.generate.v1.ListResponse
+	(*Model)(nil),            // 5: icebath.plugins.generate.v1.Model
+	(*ModelsRequest)(nil),    // 6: icebath.plugins.generate.v1.ModelsRequest
+	(*ModelsResponse)(nil),   // 7: icebath.plugins.generate.v1.ModelsResponse
+	(*ChooseRequest)(nil),    // 8: icebath.plugins.generate.v1.ChooseRequest
+	(*ChooseResponse)(nil),   // 9: icebath.plugins.generate.v1.ChooseResponse
+	(*VideosRequest)(nil),    // 10: icebath.plugins.generate.v1.VideosRequest
+	(*GenerateRequest)(nil),  // 11: icebath.plugins.generate.v1.GenerateRequest
+	(*GenerateResponse)(nil), // 12: icebath.plugins.generate.v1.GenerateResponse
+	(*RenderRequest)(nil),    // 13: icebath.plugins.generate.v1.RenderRequest
+	(*RenderResponse)(nil),   // 14: icebath.plugins.generate.v1.RenderResponse
 }
 var file_icebath_plugins_generate_v1_generate_proto_depIdxs = []int32{
 	1,  // 0: icebath.plugins.generate.v1.Service.state:type_name -> icebath.plugins.generate.v1.State
@@ -925,12 +1360,16 @@ var file_icebath_plugins_generate_v1_generate_proto_depIdxs = []int32{
 	6,  // 7: icebath.plugins.generate.v1.GenerateService.Models:input_type -> icebath.plugins.generate.v1.ModelsRequest
 	8,  // 8: icebath.plugins.generate.v1.GenerateService.Choose:input_type -> icebath.plugins.generate.v1.ChooseRequest
 	10, // 9: icebath.plugins.generate.v1.GenerateService.Videos:input_type -> icebath.plugins.generate.v1.VideosRequest
-	4,  // 10: icebath.plugins.generate.v1.GenerateService.List:output_type -> icebath.plugins.generate.v1.ListResponse
-	7,  // 11: icebath.plugins.generate.v1.GenerateService.Models:output_type -> icebath.plugins.generate.v1.ModelsResponse
-	9,  // 12: icebath.plugins.generate.v1.GenerateService.Choose:output_type -> icebath.plugins.generate.v1.ChooseResponse
-	9,  // 13: icebath.plugins.generate.v1.GenerateService.Videos:output_type -> icebath.plugins.generate.v1.ChooseResponse
-	10, // [10:14] is the sub-list for method output_type
-	6,  // [6:10] is the sub-list for method input_type
+	11, // 10: icebath.plugins.generate.v1.GenerateService.Generate:input_type -> icebath.plugins.generate.v1.GenerateRequest
+	13, // 11: icebath.plugins.generate.v1.GenerateService.Render:input_type -> icebath.plugins.generate.v1.RenderRequest
+	4,  // 12: icebath.plugins.generate.v1.GenerateService.List:output_type -> icebath.plugins.generate.v1.ListResponse
+	7,  // 13: icebath.plugins.generate.v1.GenerateService.Models:output_type -> icebath.plugins.generate.v1.ModelsResponse
+	9,  // 14: icebath.plugins.generate.v1.GenerateService.Choose:output_type -> icebath.plugins.generate.v1.ChooseResponse
+	9,  // 15: icebath.plugins.generate.v1.GenerateService.Videos:output_type -> icebath.plugins.generate.v1.ChooseResponse
+	12, // 16: icebath.plugins.generate.v1.GenerateService.Generate:output_type -> icebath.plugins.generate.v1.GenerateResponse
+	14, // 17: icebath.plugins.generate.v1.GenerateService.Render:output_type -> icebath.plugins.generate.v1.RenderResponse
+	12, // [12:18] is the sub-list for method output_type
+	6,  // [6:12] is the sub-list for method input_type
 	6,  // [6:6] is the sub-list for extension type_name
 	6,  // [6:6] is the sub-list for extension extendee
 	0,  // [0:6] is the sub-list for field type_name
@@ -947,7 +1386,7 @@ func file_icebath_plugins_generate_v1_generate_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_generate_v1_generate_proto_rawDesc), len(file_icebath_plugins_generate_v1_generate_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   9,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

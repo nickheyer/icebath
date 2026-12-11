@@ -5,7 +5,8 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-func Register(cfg *config.Config) {
+// Register adds the computer use settings, listing the selectable drivers through drivers.
+func Register(cfg *config.Config, drivers func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Parent: toolsconfig.Key,
@@ -33,9 +34,8 @@ func Register(cfg *config.Config) {
 			)},
 			{Key: Autostart, Title: "Autostart", About: "Start the driver each time you sign in to Windows.", Default: false},
 			{Key: Telemetry, Title: "Telemetry", About: "Share driver usage data with the developers.", Default: false},
-			{Key: Backend, Title: "Driver", About: "Driver for screen control.", Default: Cua, Options: config.Options(
-				config.Option{Value: Cua, Title: "cua-driver", About: "Built-in driver that works without taking over your cursor"},
-			), Advanced: true},
+			{Key: Backend, Title: "Driver", About: "Driver for screen control.", Help: "Extensions can add more drivers.", Default: Cua,
+				OptionsOf: drivers, Advanced: true},
 			{Key: CapabilityManifest, Title: "Capabilities", About: "File defining permitted driver actions.",
 				Help: "Required for Bounded access.", Default: "", Empty: true, Advanced: true,
 				Path: &config.Path{Kind: config.PathFile, Exists: true}},

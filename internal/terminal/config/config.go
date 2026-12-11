@@ -46,6 +46,8 @@ const (
 	SudoPassword = Key + ".sudo_password"
 	// Background job notification verbosity.
 	Notifications = Key + ".notifications"
+	// Tenant the profile is hosted for; when set, every command runs only in a remote sandbox that serves hosted agents.
+	HostedTenant = Key + ".hosted_tenant"
 )
 
 const (

@@ -3,6 +3,7 @@ package dispatch
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -161,6 +162,24 @@ func stoppedWords(failure string) string { return "Stopped from the runs list: "
 
 // stoppedInSessionWords formats the error message for a run stopped directly in its session.
 func stoppedInSessionWords(failure string) string { return "Stopped in session: " + failure }
+
+// lapsedWords explains the release of a hand-claimed run whose lease ran out without a heartbeat or a handoff.
+func lapsedWords(run board.Run) string {
+	holder := strings.TrimPrefix(run.Claim, board.HandClaim)
+	if at := strings.LastIndex(holder, "@"); at > 0 {
+		holder = holder[:at]
+	}
+	return fmt.Sprintf("The claim %s took by hand lapsed at %s without a heartbeat or a handoff, so the task went back to the queue.", holder,
+		run.Expires.Local().Format(time.DateTime))
+}
+
+// heartbeatOf returns the run's last heartbeat as Unix seconds, or nil when it never sent one.
+func heartbeatOf(run board.Run) any {
+	if run.Heartbeat.IsZero() {
+		return nil
+	}
+	return run.Heartbeat.Unix()
+}
 
 // timedOutWords formats the elapsed and limit durations for a timed-out run.
 func timedOutWords(elapsed, limit int64) string {

@@ -72,7 +72,7 @@ func (e *FrameReadError) Error() string {
 	return "AWS event stream frame error (" + e.Kind + "): " + strings.TrimSuffix(e.Detail, ".") + "."
 }
 
-// exceptionStatus maps Bedrock exception types to HTTP status codes.
+// exceptionStatus maps the exception types of AWS event streams to HTTP status codes.
 var exceptionStatus = map[string]int{
 	"accessdeniedexception": 403, "conflictexception": 400, "internalserverexception": 500, "modelerrorexception": 424,
 	"modelnotreadyexception": 429, "modelstreamerrorexception": 424, "modeltimeoutexception": 408, "resourcenotfoundexception": 404,

@@ -156,8 +156,12 @@ func (p *pass) signedOut(failure *provider.APIError) error {
 	return failure
 }
 
-// refused formats an RPC failure or process exit during an app server call.
+// refused formats an RPC failure or process exit during an app server call. A call that failed because icebath's own code handling the
+// app server's messages panicked ends the request with that crash, which is not retried.
 func (p *pass) refused(doing string, err error) error {
+	if failure := fromCrash(p.route, p.request.Model, err); failure != nil {
+		return failure
+	}
 	if ended, ok := errors.AsType[*appserver.Ended](err); ok {
 		return own(p.route, provider.ErrServer, ended.Error())
 	}
@@ -197,8 +201,12 @@ func errandFailed(cfg *config.Config, doing string, err error) error {
 	return err
 }
 
-// ended formats an error when the app server process terminates mid-turn.
+// ended formats an error when the app server process terminates mid-turn. When icebath stopped it because its own code handling the
+// app server's messages panicked, the turn ends with that crash, which is not retried.
 func (p *pass) ended() error {
+	if crash := p.prog.Crash(); crash != nil {
+		return fromCrash(p.route, p.request.Model, crash)
+	}
 	said := p.prog.Said()
 	message := "Codex app server exited during the turn."
 	if said != "" {

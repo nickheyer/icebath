@@ -77,13 +77,24 @@ func (c Chats) Send(ctx context.Context, session string, said gateway.Said) erro
 		answered[i] = slash.Command{Name: command.Name, Aliases: command.Aliases, Usage: command.Usage, Help: command.Help,
 			Steers: command.Steers}
 	}
-	// This normalizes the chat sender as the turn author.
+	// This normalizes the chat sender as the turn author. A message an integration sent into the chat's session is the
+	// integration's, so no client and no model request shows it as something the person wrote.
 	author, _ := tools.CleanAuthor(said.From.ID, said.From.Name, said.From.Bot, 0, "")
+	if said.By != "" {
+		author, _ = tools.CleanAuthor("", said.By, true, 0, "")
+	}
 	// Forward voice flags and preserve the user's raw typed text for titling, @-attachments, display, hooks, and memory.
-	return c.Agent.wrote(ctx, session, writing{text: said.Text, voice: said.Spoken, interrupted: said.Cut, known: known, answered: answered,
-		commands: said.Commands, picks: true, media: media, grace: said.Grace, platform: said.ID, waits: said.Waits, surface: said.Platform,
-		asker:  approvals.Asker{ID: said.From.ID, Name: said.From.Name, Chat: said.ChatType},
-		byline: byline{author: author, typed: said.Typed, written: said.Written, chat: true}})
+	// A redelivered message is taken once (its request keys the admission), and its retained attachments and source are kept with it
+	// (chatinputs.go). Only an integration sends a chat message that waits behind active work (gateway.Inject, a bridge's wake), so its
+	// turn lets the session's background work finish (forks.go awaitForks).
+	err := c.Agent.wrote(ctx, session, writing{text: said.Text, voice: said.Spoken, interrupted: said.Cut, known: known, answered: answered,
+		commands: said.Commands, picks: true, media: media, grace: said.Grace, platform: said.ID, waits: said.Waits, injected: said.Waits,
+		surface: said.Platform, asker: approvals.Asker{ID: said.From.ID, Name: said.From.Name, Chat: said.ChatType}, stand: standing{chat: true, admin: said.Admin, guarded: said.Guarded}, request: said.Request,
+		byline: byline{author: author, typed: said.Typed, written: said.Written, chat: true, input: chatInputOf(said)}})
+	if errors.Is(err, errRetried) {
+		return gateway.ErrTaken
+	}
+	return err
 }
 
 // retracted replaces the text of a read message when retracted on a chat platform.
@@ -166,7 +177,11 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 	standing, _ := chatEvent(a.state(r))
 	r.mu.Lock()
 	r.watchers[events] = nil
-	busy := r.busy
+	busy, quiet := r.busy, r.quiet
+	// turning is set once a turn of the busy stretch has started, so each further one is a reply that begins behind another. A
+	// turn in progress has an ID, which its end clears, and the chat is told what that turn answers as it was told at its start.
+	turning := r.busy && r.turnID != ""
+	answers, unasked := r.turnAnswers, r.turnUnasked
 	questions := r.questions
 	r.mu.Unlock()
 	prompts := a.approvals.Pending(r.sessionID())
@@ -192,7 +207,10 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 		if standing.Standing != nil && !tell(standing) {
 			return
 		}
-		if busy && !tell(gateway.Event{Busy: true}) {
+		if busy && !tell(gateway.Event{Busy: true, Quiet: quiet}) {
+			return
+		}
+		if turning && !tell(gateway.Event{Turn: true, Quiet: quiet, Answers: answers, Unasked: unasked}) {
 			return
 		}
 		if len(prompts) > 0 && !tell(gateway.Event{Prompted: true, Approvals: chatApprovals(approvalsEvent(prompts).GetApprovals())}) {
@@ -218,13 +236,50 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 				if !ok {
 					return
 				}
+				// Each turn is a reply of its own in the chat, held to the message it answers: the worker runs the waiting messages
+				// back to back and says busy and idle only around all of them, so the chat learns from the turn's start where one
+				// reply ends and the next begins. A quiet wakeup shows only its final reply, and the busy event carried the mark of
+				// the job a starting worker takes first: a first turn under another mark begins the reply again under its own.
+				if started := event.GetTurnStarted(); started != nil {
+					if !turning && started.GetQuiet() != quiet && !tell(gateway.Event{Busy: true, Quiet: started.GetQuiet()}) {
+						return
+					}
+					next := turning
+					turning, quiet = true, started.GetQuiet()
+					if !tell(gateway.Event{Turn: true, Next: next, Quiet: quiet, Answers: started.GetAnswers(), Unasked: started.GetUnasked()}) {
+						return
+					}
+					continue
+				}
 				told, is := chatEvent(event)
+				switch {
+				case told.Busy:
+					r.mu.Lock()
+					told.Quiet = r.quiet
+					r.mu.Unlock()
+					quiet, turning = told.Quiet, false
+				case told.Idle:
+					quiet, turning = false, false
+				case told.Failed:
+					// The gateway holds bot messages in the chat after a billing or sign-in failure, until the limit lifts when known.
+					r.mu.Lock()
+					told.Failure, told.Resets = string(r.failedWhy), r.failedUntil
+					r.mu.Unlock()
+				}
 				// Attach step counts and model info to message, tool call, and intake events.
 				if is && (told.Message != 0 || len(told.Calls) > 0 || told.Taken != "") {
 					r.mu.Lock()
 					told.Step, told.Steps = r.step, r.steps
 					told.Model, told.Served = r.modelsAsked()
+					// A reply to a turn the agent started itself, such as a finished process or a delegation result, may stay silent.
+					told.Machinery = told.Message != 0 && r.started != ""
 					r.mu.Unlock()
+				}
+				// A finished tool call carries the files it made for the person, which the chat sends when the reply does not.
+				for i := range told.Calls {
+					if call := &told.Calls[i]; call.Ended && !call.Failed {
+						call.Made, call.Voice = r.madeBy(call.ID)
+					}
 				}
 				// When the reply finishes, attach the closing summary line.
 				if is && told.Idle {
@@ -313,10 +368,13 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 			return gateway.Event{Taken: gateway.TakenSteered, Tip: busyTips[gateway.TakenSteered]}, true
 		}
 		failed := strings.HasPrefix(e.Notice, agentlaunch.Failed)
-		// Mark echoed command notices (prefixed with backtick) and stop notices as short.
-		short := strings.HasPrefix(e.Notice, "`") || e.Notice == agentlaunch.Stopped
-		return gateway.Event{Notice: e.Notice, Cut: e.Notice == agentlaunch.Stopped, Failed: failed,
-			Warning: failed || strings.HasPrefix(e.Notice, warningMark), Short: short && !failed}, true
+		// Mark echoed command notices (prefixed with backtick) as short.
+		short := strings.HasPrefix(e.Notice, "`")
+		return gateway.Event{Notice: e.Notice, Failed: failed, Warning: failed || strings.HasPrefix(e.Notice, warningMark), Short: short && !failed},
+			true
+	case *agentv1.WatchResponse_Stopped:
+		// A stop cuts the reply. Its words are short unless icebath stopped it by stopping itself and says what to do next.
+		return gateway.Event{Notice: e.Stopped.GetNotice(), Cut: true, Short: !haltedByIcebath(e.Stopped.GetCause())}, true
 	case *agentv1.WatchResponse_Busy:
 		return gateway.Event{Busy: e.Busy, Idle: !e.Busy}, true
 	case *agentv1.WatchResponse_Activity:
@@ -480,22 +538,6 @@ func (a *Agent) end(ctx context.Context, id, next, reason, stop string) ([]strin
 
 // leaveFor ends left, routes hook messages to next, and fires on_session_reset.
 func (a *Agent) leaveFor(ctx context.Context, left, next, reason, stop string) error {
-	r, err := a.run(next)
-	if err != nil {
-		return err
-	}
-	messages, err := a.end(ctx, left, next, reason, stop)
-	if err != nil {
-		return err
-	}
-	for _, message := range messages {
-		a.tell(r, message)
-	}
-	session, settings, err := a.stored(ctx, next)
-	if err != nil {
-		return err
-	}
-	a.hooks.Fire(context.WithoutCancel(ctx), settings, hooks.Reset{Session: hooks.Optional(next), Reason: reason, Platform: platformOf(session),
-		Old: hooks.Optional(left), New: hooks.Optional(next)})
-	return nil
+	_, err := a.leftFor(ctx, left, next, reason, stop)
+	return err
 }

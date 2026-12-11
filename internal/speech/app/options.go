@@ -11,7 +11,7 @@ import (
 )
 
 // parts lists the subsections included under the Voice area.
-var parts = []string{speechconfig.STT, speechconfig.TTS, speechconfig.Wake}
+var parts = []string{speechconfig.STT, speechconfig.TTS, speechconfig.Live, speechconfig.Wake}
 
 // section returns the settings for key, excluding leave keys. shown includes advanced settings when too few for a separate row.
 func (p *page) section(key string, leave ...string) (shown, behind []*configv1.Setting) {

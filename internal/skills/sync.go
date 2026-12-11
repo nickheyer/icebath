@@ -171,7 +171,10 @@ func (s *Scope) manifest() (map[string]string, error) {
 func (s *Scope) writeManifest(entries map[string]string) error {
 	var b strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
-		b.WriteString(name + ":" + entries[name] + "\n")
+		b.WriteString(name)
+		b.WriteString(":")
+		b.WriteString(entries[name])
+		b.WriteString("\n")
 	}
 	return fsx.Replace(s.manifestPath(), []byte(b.String()), 0o644)
 }
@@ -529,20 +532,13 @@ func (s *Scope) describeCategories(shipped []packaged, essential bool) {
 	}
 }
 
-// removeTree deletes p inside Dir, making read-only entries writable if needed.
+// removeTree deletes p inside Dir without following links, opening up folders nobody can write if the first removal is refused.
 func (s *Scope) removeTree(p string) error {
 	target, root := fsx.Resolved(p), fsx.Resolved(s.Dir())
 	if target == root || !fsx.Within(target, root) {
 		return fmt.Errorf("Refusing to remove %s outside %s.", target, root)
 	}
-	if err := os.RemoveAll(p); err == nil {
-		return nil
-	}
-	filepath.WalkDir(p, func(entry string, d fs.DirEntry, err error) error {
-		os.Chmod(entry, 0o700)
-		return nil
-	})
-	return os.RemoveAll(p)
+	return fsx.RemoveTree(p)
 }
 
 // offered pairs a packaged offered skill with its relative install path.

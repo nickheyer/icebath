@@ -270,8 +270,12 @@ func TestShippedServersAreKeptWholeOnceChanged(t *testing.T) {
 	if err := m.Enable(cfg, "shipped", false); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Stored(cfg, "shipped"); !reflect.DeepEqual(got, map[string]any{"command": "ship", "env": map[string]any{"A": "b"},
-		"enabled": false}) {
+	// The change is kept over the package's settings, so the server stays the extension's and is still whole.
+	if m.Stored(cfg, "shipped") != nil {
+		t.Fatal("changing a bundled server copied it into the profile's own servers")
+	}
+	if got := m.base(cfg, "shipped"); got["command"] != "ship" || got["enabled"] != false || len(envOf(got["env"])) != 1 ||
+		envOf(got["env"])["A"] != "b" {
 		t.Fatalf("modified bundled server = %v", got)
 	}
 }

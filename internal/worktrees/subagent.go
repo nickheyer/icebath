@@ -20,7 +20,14 @@ import (
 const subagentGit = 30 * time.Second
 
 // Subagent creates an isolated worktree at .worktrees/subagent-<id> on branch icebath-subagent/subagent-<id>, returning nil on failure.
+// The repository is recorded in the launch profile; SubagentFor records it in the subagent's own profile.
 func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
+	return w.SubagentFor(ctx, w.config, cwd, id)
+}
+
+// SubagentFor creates a subagent worktree like Subagent and records its repository in cfg's profile, so only that profile's
+// periodic upkeep visits it.
+func (w *Worktrees) SubagentFor(ctx context.Context, cfg *config.Config, cwd, id string) *Tree {
 	repo := git.Root(ctx, cwd, nil)
 	if repo == "" {
 		return nil
@@ -60,6 +67,7 @@ func (w *Worktrees) Subagent(ctx context.Context, cwd, id string) *Tree {
 		return nil
 	}
 	log.Info().Str("path", path).Str("branch", branch).Msg("Created subagent worktree")
+	w.Remember(cfg, repo)
 	w.Hooks().Recorded(ctx, repo)
 	return &Tree{Path: path, Branch: branch, Repo: repo, Base: base}
 }

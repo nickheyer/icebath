@@ -41,6 +41,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if cfg.GetBool(modelsconfig.GuardDeprecated) {
 		deprecated.Value, deprecated.Mark = "Warn before using a model marked as deprecated", status.Good
 	}
+	training := status.Row{Label: "Data-training models", Value: "No warning", Mark: status.Off}
+	if cfg.GetBool(modelsconfig.GuardTraining) {
+		training.Value, training.Mark = "Warn before using a model whose vendor may train on what you send", status.Good
+		if cfg.GetBool(modelsconfig.GuardTrainingUnattended) {
+			training.Value += ", and let unattended runs use it"
+		}
+	}
 	switched := status.Row{Label: "Model switch warnings", Value: "Disabled", Mark: status.Off}
 	if threshold := cfg.GetInt(modelsconfig.GuardSwitch); threshold > 0 {
 		switched.Value, switched.Mark = "Warn at "+strs.Thousands(threshold)+" context tokens", status.Good
@@ -52,7 +59,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			notAsked.Rows = append(notAsked.Rows, status.Row{Label: model})
 		}
 	}
-	row.Rows = []status.Row{expensive, deprecated, switched, notAsked}
+	row.Rows = []status.Row{expensive, deprecated, training, switched, notAsked}
 	warned, answered := r.models.Tallies()
 	total := 0
 	for _, n := range warned {

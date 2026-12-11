@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,15 +18,18 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	linesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lines/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lines/v1/linesv1connect"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -48,6 +52,12 @@ const (
 	sentKept = 4 << 10
 )
 
+// lineLimit bounds a command the user typed, so a stray long-running one cannot hold the session's shell.
+const lineLimit = 2 * time.Minute
+
+// lineUsage explains the shell line to a user who sent a bare "!".
+const lineUsage = "Usage: !<command>. Runs a shell command in the session's folder without asking the model, for example !git status."
+
 // outputFile defines the per-session filename extension in the shell-output directory.
 var outputFile = sessions.Filename{After: ".jsonl"}
 
@@ -58,12 +68,14 @@ type service struct {
 	config   *config.Config
 	sessions *sessions.Registry
 	terminal *terminal.Terminal
+	// Approval gate a typed command passes before it runs, as the terminal tool's commands do.
+	approvals *approvals.Approvals
 	// mu serializes writes to shell output files.
 	mu sync.Mutex
 }
 
-func Register(registry *server.Registry, cfg *config.Config, stores *sessions.Registry, host *terminal.Terminal) {
-	registry.Register(&service{config: cfg, sessions: stores, terminal: host})
+func Register(registry *server.Registry, cfg *config.Config, stores *sessions.Registry, host *terminal.Terminal, gate *approvals.Approvals) {
+	registry.Register(&service{config: cfg, sessions: stores, terminal: host, approvals: gate})
 	stores.Register(leaves{})
 }
 
@@ -71,41 +83,81 @@ func (s *service) Mount(services *connect.Server) {
 	linesv1connect.RegisterLineServiceHandler(services, s)
 }
 
-// chat resolves the profile config and working directory for a run request,
-// validating that any provided session ID belongs to that profile.
-func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*config.Config, string, error) {
+// chat resolves the profile config, the session (nil without one) and the working directory for a run request, validating that any
+// provided session ID belongs to that profile.
+func (s *service) chat(ctx context.Context, request *linesv1.RunRequest) (*config.Config, *sessionsv1.Session, string, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	folder := request.GetFolder()
-	if id := request.GetSessionId(); id != "" {
-		store, err := s.sessions.Of(cfg)
-		if err != nil {
-			return nil, "", err
-		}
-		session, err := store.Get(ctx, id)
-		switch {
-		case err != nil && !errors.Is(err, sessions.ErrNotFound):
-			return nil, "", err
-		case err != nil || session.GetProfile() != cfg.Profile():
-			return nil, "", connect.NewError(connect.CodeNotFound, "Session "+id+" does not exist in profile "+cfg.Profile()+". Your sessions are in /sessions.")
-		}
-		if session.GetDirectory() != "" {
-			folder = session.GetDirectory()
-		}
+	id := request.GetSessionId()
+	if id == "" {
+		return cfg, nil, folder, nil
 	}
-	return cfg, folder, nil
+	store, err := s.sessions.Of(cfg)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	session, err := store.Get(ctx, id)
+	switch {
+	case err != nil && !errors.Is(err, sessions.ErrNotFound):
+		return nil, nil, "", err
+	case err != nil || session.GetProfile() != cfg.Profile():
+		return nil, nil, "", connect.NewError(connect.CodeNotFound, "Session "+id+" does not exist in profile "+cfg.Profile()+". Your sessions are in /sessions.")
+	}
+	if session.GetDirectory() != "" {
+		folder = session.GetDirectory()
+	}
+	return cfg, session, folder, nil
+}
+
+// typed reports whether a session of source has a person at a keyboard: a terminal window, the command line, or an editor. Gateway,
+// API and scheduled sessions have nobody there, so running typed commands for them would be a remote execution route.
+func typed(source string) bool {
+	switch source {
+	case "", "tui", "cli", "acp":
+		return true
+	}
+	return false
 }
 
 func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream linesv1connect.LineServiceRunServerStream) error {
-	cfg, folder, err := s.chat(ctx, request)
+	if strings.TrimSpace(request.GetLine()) == "" {
+		return connect.NewError(connect.CodeInvalidArgument, lineUsage)
+	}
+	cfg, session, folder, err := s.chat(ctx, request)
 	if err != nil {
 		return err
+	}
+	if session != nil && !typed(session.GetSource()) {
+		return connect.NewError(connect.CodePermissionDenied, "Shell lines run only in sessions opened from a terminal or an editor.")
+	}
+	settings := cfg
+	if session != nil {
+		settings = sessions.Settings(cfg, session)
+	}
+	_, hosted := terminal.Hosted(settings)
+	// A line of a session whose commands run in a container, on another machine or in a hosted sandbox runs there too, never on this
+	// machine behind the session's back.
+	if session != nil && (hosted || s.elsewhere(ctx, settings, session.GetId())) {
+		return s.runThere(ctx, stream, cfg, settings, session, request, folder)
+	}
+	// A hosted profile acts only inside its sandbox, and a line of no session runs on this machine, so not even its folder is looked at.
+	if hosted {
+		return connect.NewError(connect.CodePermissionDenied, "A shell line with no session runs on this machine, and a hosted profile "+
+			"runs commands only in its sandbox. Run the line in one of the profile's sessions.")
 	}
 	line := &linesv1.Line{Time: timestamppb.Now(), Command: request.GetLine(), Folder: folder}
 	if folder == "" || !fsx.IsDir(folder) {
 		line.Error = "The session directory does not exist on this machine, so the command did not run."
+		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
+	}
+	// A typed command passes the same floor rules, deny rules and dangerous-command prompt as the terminal tool's commands.
+	verdict := s.approvals.Command(ctx, approvals.Context{Session: request.GetSessionId(), Config: settings, Source: session.GetSource(),
+		Viewer: true}, request.GetLine(), folder, false)
+	if verdict.Refusal != nil {
+		line.Code, line.Error = 126, strs.Full(cmp.Or(verdict.Refusal.Summary, verdict.Refusal.Message))
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
 	// Propagate the session profile so nested icebath invocations target the same profile.
@@ -116,7 +168,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	terminal.NewSession(cmd)
 	p, err := terminal.Start(cmd, nil)
 	if err != nil {
-		line.Error = "Failed to start shell; command did not run: " + strs.Sentence(err.Error())
+		line.Code, line.Error = 127, "Failed to start shell; command did not run: "+strs.Sentence(err.Error())
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
 	p.Own(s.terminal.Supervisor)
@@ -138,11 +190,17 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 		pieces(p.Output(), shown.add)
 		shown.settle(true)
 	}()
+	limit := time.NewTimer(lineLimit)
+	defer limit.Stop()
+	timedOut := false
 	select {
 	case <-ctx.Done():
 		line.Stopped = true
 		p.ForceKill()
-	case <-wait(p):
+	case <-limit.C:
+		timedOut = true
+		p.ForceKill()
+	case <-p.Done():
 	}
 	code, _ := p.Wait(0)
 	select {
@@ -152,6 +210,13 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 		<-read
 	}
 	line.Code = int32(code)
+	// A stopped command reports the shell's interrupted status, whatever the killed process returned.
+	if line.Stopped {
+		line.Code = 130
+	}
+	if timedOut {
+		line.Code, line.Error = 124, "The command ran longer than "+strs.Span(lineLimit)+" and was stopped."
+	}
 	line.Output, line.Cut = tail(output.String())
 	if id := request.GetSessionId(); id != "" {
 		// Persist output even if the user cancelled the command.
@@ -165,14 +230,74 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 }
 
-// wait returns a channel that closes when the process exits.
-func wait(p *terminal.HostProc) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		p.Wait(0)
-		close(done)
-	}()
-	return done
+// elsewhere reports whether the commands of session run somewhere other than this machine's own shell: on a backend a client bound
+// the session to, or on a configured backend that is a container or another machine. A backend that cannot be resolved counts too, so a
+// typed line never falls back to this machine; Acquire then says why the session's environment cannot start.
+func (s *service) elsewhere(ctx context.Context, settings *config.Config, session string) bool {
+	if _, _, bound := s.terminal.Binding(ctx, settings, session); bound {
+		return true
+	}
+	backend, err := s.terminal.Configured(settings)
+	return err != nil || backend.Container || backend.Remote
+}
+
+// thereKept caps the output a line run in a session's command environment hands back, keeping its head and tail.
+const thereKept = 256 << 10
+
+// runThere runs a typed line of session in the environment the session's commands run in, as the person who typed it expects: it starts
+// where those commands start, passes the same approvals as a line on this machine, and sends and keeps the redacted output once the
+// command ends. Nothing reaches the transcript.
+func (s *service) runThere(ctx context.Context, stream linesv1connect.LineServiceRunServerStream, cfg, settings *config.Config,
+	session *sessionsv1.Session, request *linesv1.RunRequest, folder string) error {
+	id := session.GetId()
+	line := &linesv1.Line{Time: timestamppb.Now(), Command: request.GetLine(), Folder: folder}
+	// A session whose profile moved its commands to another backend leaves the old environment and its folder behind first.
+	s.terminal.Switched(ctx, settings, id)
+	lease, err := s.terminal.Acquire(ctx, settings, id, folder)
+	if err != nil {
+		line.Code, line.Error = 127, "The session's command environment could not start, so the command did not run: "+strs.Sentence(err.Error())
+		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
+	}
+	defer lease.Release()
+	line.Folder = lease.Folder("")
+	verdict := s.approvals.Command(ctx, approvals.Context{Session: id, Config: settings, Source: session.GetSource(), Viewer: true},
+		request.GetLine(), line.Folder, lease.Backend.Isolated)
+	if verdict.Refusal != nil {
+		line.Code, line.Error = 126, strs.Full(cmp.Or(verdict.Refusal.Summary, verdict.Refusal.Message))
+		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
+	}
+	vars := tools.SessionVars(&tools.Call{SessionID: id, Env: &tools.Env{Config: settings}})
+	result, err := lease.Env.Execute(ctx, request.GetLine(), terminal.Exec{Cwd: line.Folder, Timeout: lineLimit, Limit: thereKept, Env: vars,
+		Profile: cfg.Profile()})
+	switch {
+	case ctx.Err() != nil:
+		// A stopped command reports the shell's interrupted status, whatever the environment returned.
+		line.Stopped, line.Code = true, 130
+	case err != nil:
+		line.Code, line.Error = 127, "The command could not run in the session's command environment: "+strs.Sentence(err.Error())
+	case result.TimedOut:
+		line.Code, line.Error = 124, "The command ran longer than "+strs.Span(lineLimit)+" and was stopped."
+	default:
+		line.Code = int32(result.Code)
+	}
+	text := ""
+	if result != nil {
+		// Redact with the command as context, so secret values an env dump or a printed file shows are masked.
+		text = terminal.Redact(cfg, result.Output, request.GetLine(), false)
+	}
+	line.Output, line.Cut = tail(text)
+	var sent error
+	if text != "" && ctx.Err() == nil {
+		sent = stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Output{Output: text}})
+	}
+	// Output is kept even when the person stopped the command.
+	if err := s.keep(context.WithoutCancel(ctx), cfg, id, line); err != nil {
+		line.Error = "The command ran, but saving it to the session failed: " + strs.Sentence(err.Error())
+	}
+	if sent != nil || ctx.Err() != nil {
+		return sent
+	}
+	return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 }
 
 // shellCommand builds the exec.Cmd for the requested shell, falling back to SHELL or sh on Unix, or cmd on Windows.
@@ -351,7 +476,7 @@ func entryOf(line *linesv1.Line) entry {
 }
 
 func (s *service) List(ctx context.Context, request *linesv1.ListRequest) (*linesv1.ListResponse, error) {
-	cfg, _, err := s.chat(ctx, &linesv1.RunRequest{SessionId: request.GetSessionId(), Profile: request.GetProfile()})
+	cfg, _, _, err := s.chat(ctx, &linesv1.RunRequest{SessionId: request.GetSessionId(), Profile: request.GetProfile()})
 	if err != nil {
 		return nil, err
 	}

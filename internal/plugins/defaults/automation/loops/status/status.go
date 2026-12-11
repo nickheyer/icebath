@@ -48,8 +48,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			if loop.Interval > 0 {
 				item.Value += ", every " + strs.Span(loop.Interval)
 			}
-			if !loop.Next.IsZero() {
-				item.Rows = append(item.Rows, status.Row{Label: "Next", Value: loop.Next.Local().Format(time.DateTime)})
+			if next := entry.Next(); !next.IsZero() {
+				item.Rows = append(item.Rows, status.Row{Label: "Next", Value: next.Local().Format(time.DateTime)})
 			}
 			if loop.Until != "" {
 				item.Rows = append(item.Rows, status.Row{Label: "Until", Value: strs.Line(loop.Until)})
@@ -61,6 +61,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			if !beat.Last.IsZero() {
 				item.Rows = append(item.Rows, status.Row{Label: "Last", Value: beat.Last.Local().Format(time.DateTime)})
 			}
+			if next := entry.Next(); !next.IsZero() {
+				item.Rows = append(item.Rows, status.Row{Label: "Next", Value: next.Local().Format(time.DateTime)})
+			}
+		}
+		if entry.Deferred {
+			item.Rows = append(item.Rows, status.Row{Label: "Waiting", Value: "The session's goal runs first."})
 		}
 		row.Rows = append(row.Rows, item)
 	}

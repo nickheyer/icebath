@@ -63,7 +63,12 @@ func (a *Agent) choose(r *run, text string, offers []offer, then func(ctx contex
 // pickedAnswer resolves an active interactive command question and runs its callback asynchronously (r.mu held).
 func (a *Agent) pickedAnswer(ctx context.Context, r *run, values []string) {
 	picked := r.picked
-	r.questions, r.settled, r.picked = nil, nil, nil
+	reason := withdrawnAnswered
+	if len(values) == 0 {
+		reason = withdrawnCancelled
+	}
+	r.publish(withdrawnEvent(r.questions.GetId(), promptQuestions, reason))
+	r.unask()
 	r.publish(questionsEvent(&agentv1.Questions{}))
 	if len(values) == 0 {
 		return

@@ -27,6 +27,8 @@ var scopes = config.Options(
 )
 
 func Register(cfg *config.Config) {
+	// The Spotify sign-in (account.Folder/account.File) holds the access and refresh tokens.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "spotify/auth.json"}}})
 	cfg.Register(config.Sections{{
 		Key:    Key,
 		Parent: toolsconfig.Key,

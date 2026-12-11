@@ -320,6 +320,48 @@ func Files(snap Snapshot) (map[string][]byte, error) {
 	return files(entries), nil
 }
 
+// PackageFiles streams snap's archive and returns the regular files whose slash-separated path equals a prefix or sits under one,
+// keyed by that path. Unsafe member names (absolute, traversing, backslashed) are skipped one by one, and only matching members are
+// read into memory.
+func PackageFiles(snap Snapshot, prefixes []string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	if len(prefixes) == 0 {
+		return out, nil
+	}
+	f, err := os.Open(filepath.Join(snap.Dir, cmpOr(snap.Archive, Archive)))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	zipped, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer zipped.Close()
+	r := tar.NewReader(zipped)
+	for {
+		header, err := r.Next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		name := strings.TrimPrefix(header.Name, "./")
+		if header.Typeflag != tar.TypeReg || name == "" || strings.Contains(name, `\`) || !filepath.IsLocal(filepath.FromSlash(name)) {
+			continue
+		}
+		if !slices.ContainsFunc(prefixes, func(prefix string) bool { return name == prefix || strings.HasPrefix(name, prefix+"/") }) {
+			continue
+		}
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = data
+	}
+}
+
 // Get loads a complete snapshot by ID, returning ErrGone if missing or invalid.
 func (s Store) Get(id string) (Snapshot, error) {
 	if !idPattern.MatchString(id) {

@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"path/filepath"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
@@ -36,6 +37,14 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if err != nil {
 		return []status.Section{{Name: status.Sessions, Rows: []status.Row{{Label: "Session store", Value: "Cannot be opened", Mark: status.Bad,
 			Notes: []string{strs.Full(plain(err.Error()))}}}}}
+	}
+	// A store backing off after failed opens is reported without another open attempt.
+	if opener, ok := store.(sessions.Opener); ok {
+		if opening := opener.Opening(); opening.Status == sessions.OpenUnavailable {
+			value := "Unavailable, retrying in " + strs.Span(max(time.Until(opening.Retry), time.Second).Round(time.Second))
+			return []status.Section{{Name: status.Sessions, Rows: []status.Row{{Label: "Session store", Value: value, Mark: status.Bad,
+				Notes: []string{strs.Full(plain(opening.Reason)), "Failed to open " + strs.Count(opening.Failures, "time") + " in a row."}}}}}
+		}
 	}
 	stats, err := store.Stats(ctx, cfg.Profile())
 	if err != nil {
@@ -74,7 +83,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	case health.State() == sessions.StateCorrupt || probe.Detail == sessions.DetailCorrupt:
 		kept.Mark = status.Bad
 		kept.Rows = append(kept.Rows, status.Row{Label: "Health", Value: "Damaged", Mark: status.Bad,
-			Notes: []string{"Session store has structural damage. Run icebath sessions repair to fix it (creates a backup first)."}})
+			Notes: []string{"Session store has structural damage. Run Repair in /storage to fix it, which makes a backup first."}})
 	case probe.Status != sessions.ProbeOK:
 		unreadable := status.Row{Label: "Health", Value: "Unavailable", Mark: status.Warn}
 		if detail := plain(probe.Detail); detail != "" {

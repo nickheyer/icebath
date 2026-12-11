@@ -405,7 +405,7 @@ func (p *pool) toolDef(srv *server, s *spec, t *mcp.Tool) tools.Def {
 	def.Live = strings.HasPrefix(named, "browser_")
 	def.Polls = strings.HasSuffix(named, "_poll") || strings.HasSuffix(named, "_get_result")
 	if s.Trust == TrustUntrusted && !t.ReadOnly() {
-		def.Risks = []string{trustKey(s.Name, t.Name)}
+		def.Risks = []string{trustKey(s, t.Name)}
 	}
 	// Servers marked runs_code inherit the terminal execution policy.
 	if s.RunsCode {
@@ -531,7 +531,22 @@ func (s *server) unready() string {
 	return "MCP server " + s.name + " is still connecting."
 }
 
-// trustKey returns the approval storage key for write-capable tools on an untrusted server.
-func trustKey(server, tool string) string {
-	return fmt.Sprintf("mcp:%s/%s", server, tool)
+// trustKey returns the approval storage key for a write-capable tool on the untrusted server s. A server an extension brings carries the
+// extension's name, so an approval given to it never covers the profile's own server of that name or another extension's, and goes when
+// the extension goes.
+func trustKey(s *spec, tool string) string {
+	if s.Extension != "" {
+		return fmt.Sprintf("mcp:%s@%s/%s", s.Name, s.Extension, tool)
+	}
+	return fmt.Sprintf("mcp:%s/%s", s.Name, tool)
+}
+
+// extensionTrust reports whether key is an approval of a tool on a server that extension brings.
+func extensionTrust(key, extension string) bool {
+	rest, ok := strings.CutPrefix(key, "mcp:")
+	if !ok {
+		return false
+	}
+	server, _, ok := strings.Cut(rest, "/")
+	return ok && strings.HasSuffix(server, "@"+extension) && len(server) > len(extension)+1
 }

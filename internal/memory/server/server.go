@@ -89,7 +89,8 @@ func (s *service) State(ctx context.Context, request *memoryv1.StateRequest) (*m
 		return nil, err
 	}
 	store := memory.StoreOf(cfg)
-	response := &memoryv1.StateResponse{Service: cfg.GetString(memoryconfig.Service), Approval: memoryconfig.Approval(cfg)}
+	response := &memoryv1.StateResponse{Service: cfg.GetString(memoryconfig.Service), Approval: memoryconfig.Approval(cfg),
+		Tool: s.memory.ToolOffered(cfg)}
 	for _, name := range memory.Targets() {
 		entries, used := store.Held(name)
 		written := make([]*timestamppb.Timestamp, len(entries))
@@ -126,13 +127,73 @@ func (s *service) State(ctx context.Context, request *memoryv1.StateRequest) (*m
 			lacks = kind.Lacks(cfg)
 		}
 		described := &memoryv1.Service{Name: kind.Name, Title: kind.Title, About: kind.About, Site: kind.Site, Lacks: lacks,
-			Settings: kind.Settings, Program: kind.Program}
+			Settings: kind.Settings, Program: kind.Program, Hint: memory.Hint(cfg, kind), Active: kind.Name == response.Service,
+			Installed: s.memory.ProgramReady(kind), Fields: fields(cfg, kind)}
 		for _, def := range kind.Tools {
 			described.Tools = append(described.Tools, def.Name)
 		}
 		response.Services = append(response.Services, described)
 	}
+	for _, offer := range s.memory.Offers(ctx, cfg) {
+		response.Offers = append(response.Offers, &memoryv1.Offer{Name: offer.Name, Title: offer.Title, Off: offer.Off, Install: offer.Install})
+	}
 	return response, nil
+}
+
+// fields describes kind's settings for a setup form, showing values only for settings that are not secret.
+func fields(cfg *config.Config, kind memory.Kind) []*memoryv1.Field {
+	var out []*memoryv1.Field
+	for _, key := range kind.Settings {
+		_, setting, ok := cfg.Setting(key)
+		if !ok {
+			continue
+		}
+		value := cfg.GetString(key)
+		field := &memoryv1.Field{Key: key, Title: setting.Title, About: setting.About, Secret: setting.Secret,
+			Set: strings.TrimSpace(value) != ""}
+		if !setting.Secret {
+			field.Value = value
+		}
+		out = append(out, field)
+	}
+	return out
+}
+
+func (s *service) Reset(ctx context.Context, request *memoryv1.ResetRequest) (*memoryv1.ResetResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	targets, err := memory.ResetTargets(request.GetTarget())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	erased, err := s.memory.Reset(ctx, cfg, targets, request.GetPreview())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	response := &memoryv1.ResetResponse{Message: memory.ResetSaid(erased, request.GetPreview())}
+	for _, file := range erased {
+		response.Erased = append(response.Erased, &memoryv1.Erased{Target: file.Target, Title: memory.Title(file.Target), Path: file.Path,
+			Bytes: file.Bytes, Entries: int64(file.Entries)})
+	}
+	return response, nil
+}
+
+func (s *service) Setup(ctx context.Context, request *memoryv1.SetupRequest) (*memoryv1.SetupResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	chosen, err := s.memory.Choose(ctx, cfg, request.GetService(), request.GetValues())
+	if errors.Is(err, memory.ErrNoService) {
+		return nil, connect.NewError(connect.CodeNotFound, s.memory.Unknown(ctx, cfg, request.GetService()))
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &memoryv1.SetupResponse{Service: chosen.Kind.Name, Missing: chosen.Missing, Installed: chosen.Installed,
+		Message: memory.ChosenSaid(chosen)}, nil
 }
 
 func (s *service) Add(ctx context.Context, request *memoryv1.AddRequest) (*memoryv1.ChangeResponse, error) {

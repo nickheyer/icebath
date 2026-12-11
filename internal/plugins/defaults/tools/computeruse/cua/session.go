@@ -24,11 +24,14 @@ import (
 // errDeadline indicates a driver MCP call timed out with an unknown effect.
 var errDeadline = errors.New("cua-driver call timed out")
 
-// envelope normalizes a driver tool response across MCP and CLI transports.
-type envelope struct {
-	Data       any
-	Images     []string
-	Mimes      []string
+// Result is a driver tool response normalized across the MCP and CLI transports.
+type Result struct {
+	// Joined text parts, decoded as JSON when they hold a JSON value.
+	Data any
+	// Base64 images and their MIME types, index for index (empty when a part carried no type).
+	Images []string
+	Mimes  []string
+	// structuredContent of the reply, or nil when absent.
 	Structured map[string]any
 	IsError    bool
 }
@@ -43,15 +46,15 @@ var unknownOutcomes = map[string]string{
 }
 
 // unknownOutcome builds an error envelope for a call that cannot be safely replayed.
-func unknownOutcome(name string, cause error, code string) *envelope {
+func unknownOutcome(name string, cause error, code string) *Result {
 	message := strings.ReplaceAll(unknownOutcomes[code], "{name}", name)
-	return &envelope{IsError: true, Data: message, Images: []string{}, Mimes: []string{}, Structured: map[string]any{"ok": false, "code": code,
+	return &Result{IsError: true, Data: message, Images: []string{}, Mimes: []string{}, Structured: map[string]any{"ok": false, "code": code,
 		"message": message, "operation": name, "next_step": "fresh_state", "detail": cause.Error()}}
 }
 
 // extract converts a raw MCP tools/call result into an envelope.
-func extract(result map[string]any) *envelope {
-	out := &envelope{Images: []string{}, Mimes: []string{}, IsError: result["isError"] == true}
+func extract(result map[string]any) *Result {
+	out := &Result{Images: []string{}, Mimes: []string{}, IsError: result["isError"] == true}
 	var chunks []string
 	content, _ := result["content"].([]any)
 	for _, raw := range content {
@@ -93,7 +96,7 @@ func extract(result map[string]any) *envelope {
 }
 
 // text concatenates envelope data and structured content for error classification.
-func (e *envelope) text() string {
+func (e *Result) text() string {
 	var chunks []string
 	for _, value := range []any{e.Data, e.Structured} {
 		switch v := value.(type) {
@@ -114,7 +117,7 @@ func (e *envelope) text() string {
 }
 
 // endedSession reports whether the driver rejected a call because the declared session ended.
-func (e *envelope) endedSession() bool {
+func (e *Result) endedSession() bool {
 	if e == nil || !e.IsError {
 		return false
 	}
@@ -146,16 +149,21 @@ type session struct {
 	client       *client
 	capabilities map[string]map[string]bool
 	schemas      map[string]map[string]any
+	// Cached accepts verdicts keyed by tool, property, and JSON value, cleared whenever the schemas change.
+	fits map[string]bool
 
 	suspect    atomic.Bool
 	declared   string
 	generation int
+	// Driver on the user's own computer reached through its shell, or nil for a driver on this computer.
+	remote *device
 	// Invoked when the transport reconnects to clear cached element tokens and targets.
 	reset func()
 }
 
 func newSession(d *Driver, cfg *config.Config, daemon *daemon) *session {
-	return &session{driver: d, config: cfg, daemon: daemon, capabilities: map[string]map[string]bool{}, schemas: map[string]map[string]any{}}
+	return &session{driver: d, config: cfg, daemon: daemon, capabilities: map[string]map[string]bool{}, schemas: map[string]map[string]any{},
+		fits: map[string]bool{}}
 }
 
 // open connects and initializes the MCP server within readyTimeout.
@@ -260,18 +268,19 @@ func (s *session) connect(ctx context.Context, phase func(string)) (*client, err
 
 // discover caches tool capabilities and input schemas from tools/list.
 func (s *session) discover(ctx context.Context, c *client) {
-	capabilities, schemas := map[string]map[string]bool{}, map[string]map[string]any{}
-	defer func() {
-		s.state.Lock()
-		s.capabilities, s.schemas = capabilities, schemas
-		s.state.Unlock()
-	}()
 	list, err := c.tools(ctx)
 	if err != nil {
 		log.Debug().Err(err).Msg("cua-driver tools/list capability discovery failed")
+		s.record(nil)
 		return
 	}
 	tools, _ := list["tools"].([]any)
+	s.record(tools)
+}
+
+// record replaces the cached capability tokens and input schemas with those of the listed tools.
+func (s *session) record(tools []any) {
+	capabilities, schemas := map[string]map[string]bool{}, map[string]map[string]any{}
 	for _, raw := range tools {
 		tool, _ := raw.(map[string]any)
 		name, ok := tool["name"].(string)
@@ -295,6 +304,9 @@ func (s *session) discover(ctx context.Context, c *client) {
 		}
 		schemas[name] = schema
 	}
+	s.state.Lock()
+	s.capabilities, s.schemas, s.fits = capabilities, schemas, map[string]bool{}
+	s.state.Unlock()
 }
 
 // start ensures the MCP session is open.
@@ -302,6 +314,18 @@ func (s *session) start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started.Load() {
+		return nil
+	}
+	if s.remote != nil {
+		if err := s.remote.start(ctx, s); err != nil {
+			return err
+		}
+		s.generation++
+		if s.generation > 1 {
+			// A restarted daemon voids every element token the previous one issued.
+			s.transportReset()
+		}
+		s.started.Store(true)
 		return nil
 	}
 	if err := s.open(ctx); err != nil {
@@ -316,8 +340,21 @@ func (s *session) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started.Swap(false) {
+		if s.remote != nil {
+			s.remote.stop()
+			return
+		}
 		s.closeClient()
 	}
+}
+
+// reachable reports whether a driver call can run now without asking the user for permission.
+func (s *session) reachable() bool {
+	if s.remote == nil {
+		return true
+	}
+	asker, ok := s.remote.shell.(Asker)
+	return !ok || asker.Unasked()
 }
 
 func (s *session) closeClient() {
@@ -370,6 +407,37 @@ func (s *session) takes(tool, property string) bool {
 	return ok
 }
 
+// accepts reports whether value is valid for property in tool's live input schema. Presence alone is not enough for enums such as
+// get_window_state.tree_format. A missing or invalid schema, or one that refers outside itself, fails closed.
+func (s *session) accepts(tool, property string, value any) bool {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	key := tool + "\x00" + property + "\x00" + string(encoded)
+	s.state.Lock()
+	schema := s.schemas[tool]
+	known, cached := s.fits[key]
+	s.state.Unlock()
+	if cached {
+		return known
+	}
+	props, _ := schema["properties"].(map[string]any)
+	valid := false
+	if _, ok := props[property]; ok {
+		if valid, err = valueFits(schema, property, value); err != nil {
+			log.Debug().Err(err).Msgf("cua-driver input value schema validation failed for %s.%s", tool, property)
+			valid = false
+		}
+	}
+	s.state.Lock()
+	if s.fits != nil {
+		s.fits[key] = valid
+	}
+	s.state.Unlock()
+	return valid
+}
+
 func (s *session) discovered() bool {
 	s.state.Lock()
 	defer s.state.Unlock()
@@ -394,7 +462,7 @@ func transientErr(err error) bool {
 }
 
 // once sends a single MCP tools/call request with the specified timeout.
-func (s *session) once(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*envelope, error) {
+func (s *session) once(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*Result, error) {
 	s.state.Lock()
 	c := s.client
 	s.state.Unlock()
@@ -447,7 +515,7 @@ func (s *session) recreate(ctx context.Context, name string, timeout time.Durati
 				s.closeClient()
 			}
 			s.state.Lock()
-			s.capabilities, s.schemas = map[string]map[string]bool{}, map[string]map[string]any{}
+			s.capabilities, s.schemas, s.fits = map[string]map[string]bool{}, map[string]map[string]any{}, map[string]bool{}
 			s.state.Unlock()
 			if err := s.open(ctx); err != nil {
 				return err
@@ -471,7 +539,10 @@ func (s *session) recreate(ctx context.Context, name string, timeout time.Durati
 }
 
 // call executes a driver tool call with session recovery, fail-closed timeouts, and read-only CLI fallback.
-func (s *session) call(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*envelope, error) {
+func (s *session) call(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*Result, error) {
+	if s.remote != nil {
+		return s.remoteCall(ctx, name, args, timeout)
+	}
 	if !lifecycleCalls[name] {
 		if s.suspect.Load() {
 			if err := s.recreate(ctx, name, timeout, "cua-driver session marked suspect after prior timeout, recreating before %s", true,
@@ -541,6 +612,31 @@ func (s *session) call(ctx context.Context, name string, args map[string]any, ti
 // Maximum CLI fallback retry attempts with exponential backoff starting at 500ms.
 const cliAttempts = 4
 
+// errDaemonDown reports that cua-driver call found no daemon socket to talk to.
+var errDaemonDown = errors.New("daemon is not running")
+
+// parseCLI returns the JSON value a cua-driver call printed, false when it printed none yet (a congestion warning or empty output),
+// or errDaemonDown when the CLI found no daemon.
+func parseCLI(stdout, stderr string) (any, bool, error) {
+	if strings.Contains(stdout, "daemon is not running") || strings.Contains(stderr, "daemon is not running") {
+		return nil, false, errDaemonDown
+	}
+	text := strings.TrimSpace(stdout)
+	start := -1
+	for _, i := range []int{strings.Index(text, "{"), strings.Index(text, "[")} {
+		if i != -1 && (start == -1 || i < start) {
+			start = i
+		}
+	}
+	if start != -1 {
+		var parsed any
+		if json.Unmarshal([]byte(text[start:]), &parsed) == nil {
+			return parsed, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
 // cliJSON runs cua-driver call with retries until valid JSON is returned, aborting immediately if the daemon is down.
 func cliJSON(ctx context.Context, argv []string, env map[string]string, name string, timeout time.Duration) (any, error) {
 	backoff, last := 500*time.Millisecond, ""
@@ -549,23 +645,14 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 		if err != nil {
 			return nil, fmt.Errorf("cua-driver CLI fallback for %s failed to spawn: %v", name, err)
 		}
-		text := strings.TrimSpace(out.stdout)
-		last = cmp.Or(text, strings.TrimSpace(out.stderr))
-		if strings.Contains(text, "daemon is not running") || strings.Contains(out.stderr, "daemon is not running") {
+		last = cmp.Or(strings.TrimSpace(out.stdout), strings.TrimSpace(out.stderr))
+		parsed, found, err := parseCLI(out.stdout, out.stderr)
+		if errors.Is(err, errDaemonDown) {
 			return nil, fmt.Errorf("cua-driver CLI fallback for %s unavailable: the system cua-driver daemon is not running "+
 				"(required by CLI transport, not MCP).", name)
 		}
-		start := -1
-		for _, i := range []int{strings.Index(text, "{"), strings.Index(text, "[")} {
-			if i != -1 && (start == -1 || i < start) {
-				start = i
-			}
-		}
-		if start != -1 {
-			var parsed any
-			if json.Unmarshal([]byte(text[start:]), &parsed) == nil {
-				return parsed, nil
-			}
+		if found {
+			return parsed, nil
 		}
 		if attempt < cliAttempts-1 {
 			log.Warn().Msgf("cua-driver CLI fallback for %s returned non-JSON (attempt %d/%d), retrying in %.1fs", name, attempt+1,
@@ -582,12 +669,12 @@ func cliJSON(ctx context.Context, argv []string, env map[string]string, name str
 }
 
 // cliEnvelope converts parsed CLI JSON output into an envelope, loading any external screenshot file.
-func cliEnvelope(parsed any, shot string) *envelope {
+func cliEnvelope(parsed any, shot string) *Result {
 	obj, ok := parsed.(map[string]any)
 	if !ok {
-		return &envelope{Images: []string{}}
+		return &Result{Images: []string{}}
 	}
-	out := &envelope{Images: []string{}, Structured: obj, IsError: obj["isError"] == true || obj["is_error"] == true}
+	out := &Result{Images: []string{}, Structured: obj, IsError: obj["isError"] == true || obj["is_error"] == true}
 	image, _ := obj["screenshot_png_b64"].(string)
 	path, _ := obj["screenshot_file_path"].(string)
 	if path = cmp.Or(path, shot); image == "" && path != "" {
@@ -618,7 +705,11 @@ func number(v any) any {
 }
 
 // viaCLI executes a driver tool via `cua-driver call`, staging get_window_state screenshots through a scratch file.
-func (s *session) viaCLI(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*envelope, error) {
+func (s *session) viaCLI(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*Result, error) {
+	if s.remote != nil {
+		// The user's computer is only reached through cua-driver call, so the fallback is the same transport.
+		return s.remoteCall(ctx, name, args, timeout)
+	}
 	call := map[string]any{}
 	for k, v := range args {
 		call[k] = v
@@ -658,4 +749,22 @@ func (s *session) viaCLI(ctx context.Context, name string, args map[string]any, 
 		return nil, err
 	}
 	return cliEnvelope(parsed, shot), nil
+}
+
+// remoteCall runs a driver tool on the user's computer, starting its daemon first when needed. Session state lives in that daemon,
+// so the declared session label is remembered exactly as with the local transport.
+func (s *session) remoteCall(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*Result, error) {
+	if !s.started.Load() {
+		if err := s.start(ctx); err != nil {
+			return nil, err
+		}
+	}
+	result, err := s.remote.call(ctx, s, name, args, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if declared, ok := args["session"].(string); name == "start_session" && !result.IsError && ok && declared != "" {
+		s.declared = declared
+	}
+	return result, nil
 }

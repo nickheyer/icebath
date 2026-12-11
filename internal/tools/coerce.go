@@ -1,35 +1,44 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"math"
+	"math/big"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-var (
-	pointerIndex = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
-	floatWord    = regexp.MustCompile(`^[+-]?(inf|infinity|nan)$`)
-	digitGroup   = regexp.MustCompile(`([0-9])_([0-9])`)
-)
+var pointerIndex = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 
 // coerce normalizes tool arguments against the JSON schema: restoring sanitized property names,
 // parsing stringified numbers/booleans/arrays/objects/nulls, and wrapping scalar values for array fields.
+// It works on a copy decoded with exact numbers, so integers beyond 2^53 keep every digit when the arguments are re-encoded.
 func coerce(call *Call, parameters map[string]any) error {
 	properties, _ := parameters["properties"].(map[string]any)
 	if len(call.Args) == 0 || len(properties) == 0 {
 		return nil
 	}
-	changed := restore(call.Args, parameters, parameters, 0)
-	keys := make([]string, 0, len(call.Args))
-	for key := range call.Args {
+	var args map[string]any
+	if err := decodeExact(cmp.Or(call.RawArgs, "{}"), &args); err != nil {
+		return fmt.Errorf("arguments are not a JSON object: %w", err)
+	}
+	changed := restore(args, parameters, parameters, 0)
+	keys := make([]string, 0, len(args))
+	for key := range args {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
@@ -38,19 +47,35 @@ func coerce(call *Call, parameters map[string]any) error {
 		if property == nil {
 			continue
 		}
-		if value, ok := coerceArg(call.Name, key, call.Args[key], property, parameters); ok {
-			call.Args[key], changed = value, true
+		if value, ok := coerceArg(call.Name, key, args[key], property, parameters); ok {
+			args[key], changed = value, true
 		}
 	}
 	if !changed {
 		return nil
 	}
-	raw, err := json.Marshal(call.Args)
+	raw, err := json.Marshal(args)
 	if err != nil {
 		return err
 	}
 	call.RawArgs, call.Args = string(raw), nil
 	return json.Unmarshal(raw, &call.Args)
+}
+
+// errTrailing reports JSON text that continues after its first complete value.
+var errTrailing = errors.New("extra data after the JSON value")
+
+// decodeExact parses one JSON value from text into into, keeping numbers as json.Number and refusing trailing data.
+func decodeExact(text string, into any) error {
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	if err := decoder.Decode(into); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errTrailing
+	}
+	return nil
 }
 
 // restore recursively renames schema-sanitized keys back to their declared property names when not already present.
@@ -94,6 +119,9 @@ func restore(args map[string]any, node any, root map[string]any, depth int) bool
 // coerceArg converts value to match schema when possible, returning the converted value and whether it changed.
 func coerceArg(tool, key string, value any, schema, root map[string]any) (any, bool) {
 	expected := schema["type"]
+	if emptyType(expected) {
+		expected = unionTypes(schema, root)
+	}
 	_, isList := value.([]any)
 	if expected == "array" && value != nil && !isList {
 		if text, ok := value.(string); ok {
@@ -105,6 +133,7 @@ func coerceArg(tool, key string, value any, schema, root map[string]any) (any, b
 					Msg("tool argument looks like an unparseable JSON array, wrapping it in a single-item list")
 			}
 		}
+		log.Debug().Str("tool", tool).Str("argument", key).Msg("wrapped a bare tool argument in a single-item list")
 		return []any{value}, true
 	}
 	text, isText := value.(string)
@@ -131,6 +160,35 @@ func coerceArg(tool, key string, value any, schema, root map[string]any) (any, b
 	return parsed, true
 }
 
+// unionTypes desugars a type-less anyOf/oneOf property into the equivalent type list, so anyOf[X, Y] coerces exactly like
+// type: [X, Y]. It returns nil, leaving the value alone, when a branch has no plain type (a nested union or an unresolvable $ref)
+// or a branch accepts a string, since the string is then already valid.
+func unionTypes(schema, root map[string]any) any {
+	for _, union := range []string{"anyOf", "oneOf"} {
+		branches, _ := schema[union].([]any)
+		if len(branches) == 0 {
+			continue
+		}
+		var types []any
+		for _, branch := range branches {
+			resolved, _ := resolveRef(branch, root, nil).(map[string]any)
+			kind, ok := resolved["type"].(string)
+			if !ok || kind == "string" {
+				return nil
+			}
+			if !slices.Contains(types, any(kind)) {
+				types = append(types, kind)
+			}
+		}
+		if len(types) == 1 {
+			return types[0]
+		}
+		return types
+	}
+	return nil
+}
+
+// emptyType reports whether a schema type value names no type at all.
 func emptyType(expected any) bool {
 	switch t := expected.(type) {
 	case nil:
@@ -170,14 +228,16 @@ func coerceValue(text string, expected any, schema map[string]any) (any, bool) {
 			}
 		case "array":
 			var list []any
-			if err := json.Unmarshal([]byte(text), &list); err == nil && list != nil {
+			if err := decodeExact(text, &list); err == nil && list != nil {
 				return list, true
 			}
+			log.Debug().Msg("a tool argument string did not parse as the JSON array its schema expects")
 		case "object":
 			var object map[string]any
-			if err := json.Unmarshal([]byte(text), &object); err == nil && object != nil {
+			if err := decodeExact(text, &object); err == nil && object != nil {
 				return object, true
 			}
+			log.Debug().Msg("a tool argument string did not parse as the JSON object its schema expects")
 		case "null":
 			if strings.ToLower(strings.TrimSpace(text)) == "null" {
 				return nil, true
@@ -187,34 +247,116 @@ func coerceValue(text string, expected any, schema map[string]any) (any, bool) {
 	return text, false
 }
 
-// number parses numeric strings (allowing digit-grouping underscores, rejecting NaN/Inf/hex and fractional values for integers).
+// number parses a numeric string the way Python's int() and float() read it (surrounding whitespace, digit-grouping underscores and
+// Unicode decimal digits allowed), rejecting NaN, infinities and, for integers, fractional values. Integer literals parse exactly, and
+// a float literal that lands on an integer ("1e3", "2.0") becomes that integer only when the literal spells it exactly, so ids beyond
+// 2^53 never pass through a rounding float.
 func number(text string, integer bool) (any, bool) {
-	trimmed := strings.TrimSpace(text)
-	lower := strings.ToLower(trimmed)
-	if trimmed == "" || floatWord.MatchString(lower) || strings.ContainsAny(lower, "xp") {
-		return text, false
+	if n, err := jsonx.PyInt(text); err == nil {
+		return wireInteger(n), true
 	}
-	candidate := trimmed
-	for digitGroup.MatchString(candidate) {
-		candidate = digitGroup.ReplaceAllString(candidate, "$1$2")
-	}
-	if strings.Contains(candidate, "_") {
-		return text, false
-	}
-	f, err := strconv.ParseFloat(candidate, 64)
+	f, err := jsonx.PyFloat(text)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return text, false
 	}
 	if math.Trunc(f) == f {
-		if f >= math.MinInt64 && f <= math.MaxInt64 {
-			return int64(f), true
+		if n, ok := exactInteger(text); ok {
+			return wireInteger(n), true
 		}
-		return f, true
 	}
 	if integer {
 		return text, false
 	}
 	return f, true
+}
+
+// wireInteger returns n as int64 when it fits, otherwise as a json.Number holding every digit.
+func wireInteger(n *big.Int) any {
+	if n.IsInt64() {
+		return n.Int64()
+	}
+	return json.Number(n.String())
+}
+
+// Largest positive decimal exponent shift exactInteger expands; a finite float64 never needs more.
+const integerShift = 400
+
+// exactInteger returns the integer a decimal float literal spells exactly, or false when the literal names a fraction.
+func exactInteger(text string) (*big.Int, bool) {
+	t, ok := asciiNumeral(text)
+	if !ok {
+		return nil, false
+	}
+	negative := false
+	if t != "" && (t[0] == '+' || t[0] == '-') {
+		negative, t = t[0] == '-', t[1:]
+	}
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(t), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return new(big.Int), true
+	}
+	shift := 0
+	if exponent != "" {
+		e, err := strconv.Atoi(exponent)
+		if err != nil {
+			return nil, false
+		}
+		shift = e
+	}
+	shift -= len(fraction)
+	switch {
+	case shift < 0:
+		if len(digits)-len(strings.TrimRight(digits, "0")) < -shift {
+			return nil, false
+		}
+		digits = digits[:len(digits)+shift]
+	case shift > integerShift:
+		return nil, false
+	default:
+		digits += strings.Repeat("0", shift)
+	}
+	n, ok := new(big.Int).SetString(cmp.Or(digits, "0"), 10)
+	if !ok {
+		return nil, false
+	}
+	if negative {
+		n.Neg(n)
+	}
+	return n, true
+}
+
+// asciiNumeral trims whitespace, drops digit-grouping underscores and maps Unicode decimal digits to ASCII.
+func asciiNumeral(text string) (string, bool) {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(text) {
+		switch {
+		case r == '_':
+		case r < utf8.RuneSelf:
+			b.WriteRune(r)
+		default:
+			digit, ok := decimalDigit(r)
+			if !ok {
+				return "", false
+			}
+			b.WriteByte('0' + digit)
+		}
+	}
+	return b.String(), true
+}
+
+// decimalDigit returns the value of a Unicode decimal digit. Unicode assigns decimal digits in contiguous runs of ten that start
+// at zero, so the value is the distance from the start of the run modulo ten.
+func decimalDigit(r rune) (byte, bool) {
+	if !unicode.Is(unicode.Nd, r) {
+		return 0, false
+	}
+	start := r
+	for unicode.Is(unicode.Nd, start-1) {
+		start--
+	}
+	return byte((r - start) % 10), true
 }
 
 // allowsNull reports whether schema permits null values.
@@ -284,7 +426,7 @@ func normalizeNested(value any, schema any, root map[string]any) (any, bool) {
 			return value, false
 		}
 		var parsed any
-		if json.Unmarshal([]byte(trimmed), &parsed) != nil {
+		if decodeExact(trimmed, &parsed) != nil {
 			return value, false
 		}
 		_, isList := parsed.([]any)

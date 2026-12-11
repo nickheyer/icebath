@@ -214,9 +214,12 @@ func chatAdopted(alias string) string {
 		`') END IS NOT NULL)`
 }
 
-// delegateChild matches subagent sessions unless claimed by a local reset or chat adoption.
+// delegateChild matches subagent sessions unless claimed by a local reset or chat adoption. The DelegateFromKey lineage marker counts too,
+// because a compression continuation of a subagent's session keeps it while taking the continuation relation and the parent's source.
 func delegateChild(alias string) string {
-	return `((` + alias + `.relation = '` + sessions.RelationSubagent + `' OR ` + alias + `.source = '` + sessions.SourceSubagent + `')
+	return `((` + alias + `.relation = '` + sessions.RelationSubagent + `' OR ` + alias + `.source = '` + sessions.SourceSubagent + `'
+		OR COALESCE(CASE WHEN json_valid(` + alias + `.model_config) THEN json_extract(` + alias + `.model_config, '$.` +
+		sessions.DelegateFromKey + `') END, '') <> '')
 		AND NOT ` + resetMarked(alias) + ` AND NOT ` + chatAdopted(alias) + `)`
 }
 

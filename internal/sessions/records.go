@@ -1,7 +1,10 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -102,6 +105,46 @@ var Relations = []string{RelationContinuation, RelationBranch, RelationSubagent,
 
 // SourceSubagent is the source value for all sessions in a subagent conversation, including continuations.
 const SourceSubagent = "subagent"
+
+// SourceKanban is the source value of a kanban worker's sessions, which the board's dispatcher runs and supervises.
+const SourceKanban = "kanban"
+
+// KanbanOwned reports whether resuming id would continue a kanban worker's transcript: id, the session a resume of it loads, or any
+// compression segment that resume reads has the kanban source. Only the board's dispatcher may continue such a transcript, because a
+// client writing to it would be a second writer in the task's workspace that the board can neither see nor supervise.
+func KanbanOwned(ctx context.Context, store Store, id string) (bool, error) {
+	target, err := store.ResumeTarget(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	lineage, err := store.ResumeLineage(ctx, cmp.Or(target, id))
+	if err != nil {
+		return false, err
+	}
+	seen := map[string]bool{}
+	for _, segment := range append([]string{id, target}, lineage...) {
+		if segment == "" || seen[segment] {
+			continue
+		}
+		seen[segment] = true
+		session, err := store.Get(ctx, segment)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			continue
+		case err != nil:
+			return false, err
+		case session.GetSource() == SourceKanban:
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// KanbanRefusal is the refusal for a client write to a kanban worker's transcript.
+func KanbanRefusal(id string) error {
+	return fmt.Errorf("Session %s is a kanban worker's transcript. Continuing it here would make a writer the kanban board cannot see or "+
+		"supervise, so retry or unblock its card on the board instead.", id)
+}
 
 // Surface returns the current surface for session (falling back to the creation source if surface is unset), lowercased and trimmed.
 func Surface(session *sessionsv1.Session) string {

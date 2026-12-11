@@ -34,6 +34,7 @@ type wakeRow struct {
 	phrase      bool
 	listener    bool
 	recognition bool
+	speaking    bool
 	advanced    bool
 }
 
@@ -79,8 +80,11 @@ func (p *page) wakeRows() []wakeRow {
 		rows = append(rows, wakeRow{setting: setting})
 	}
 	rows = append(rows, wakeRow{phrase: true}, wakeRow{listener: true})
-	if p.wake.Row == voice.AtRecognition {
+	switch p.wake.Row {
+	case voice.AtRecognition:
 		rows = append(rows, wakeRow{recognition: true})
+	case voice.AtSpeaking:
+		rows = append(rows, wakeRow{speaking: true})
 	}
 	shown, behind := p.wakeOptions()
 	for _, setting := range shown {
@@ -122,6 +126,8 @@ func (p *page) wakePage() tea.Cmd {
 				return []string{"Wake word detection engine."}
 			case row.recognition:
 				return []string{partAbout[speechconfig.STT]}
+			case row.speaking:
+				return []string{partAbout[speechconfig.TTS]}
 			}
 			return nil
 		},
@@ -163,6 +169,8 @@ func (p *page) wakePage() tea.Cmd {
 					return p.listenersPage("")
 				case row.recognition:
 					return p.openPart(speechconfig.STT)
+				case row.speaking:
+					return p.openPart(speechconfig.TTS)
 				}
 				return p.advanced(speechconfig.Wake, speechconfig.WakeEnabled)
 			},
@@ -199,7 +207,7 @@ func (p *page) landWake(list *cards.List) tea.Cmd {
 	for i, row := range p.wakeRows() {
 		switch {
 		case p.wake.Row == voice.AtListener && row.listener, p.wake.Row == voice.AtRecognition && row.recognition,
-			p.wake.Row == voice.AtMicrophone && row.setting.GetKey() == speechconfig.WakeInput:
+			p.wake.Row == voice.AtSpeaking && row.speaking, p.wake.Row == voice.AtMicrophone && row.setting.GetKey() == speechconfig.WakeInput:
 			list.Select(i)
 		}
 	}
@@ -259,6 +267,8 @@ func (p *page) wakeCells(row wakeRow) []string {
 		return []string{"Listener", opens, title + " · " + p.stateWords(standing.State, standing.Cause != "")}
 	case row.recognition:
 		return []string{partTitle[speechconfig.STT], opens, p.partState(speechconfig.STT)}
+	case row.speaking:
+		return []string{partTitle[speechconfig.TTS], opens, p.partState(speechconfig.TTS)}
 	}
 	return p.advancedRow(speechconfig.Wake, speechconfig.WakeEnabled)
 }
@@ -493,7 +503,7 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 			case st.title == "Install":
 				return []string{"Install the " + e.Title + " Python extra on this computer and show progress."}
 			}
-			return []string{"Stored in your keys file. Picovoice offers free access keys."}
+			return []string{"Stored in your keys file."}
 		},
 		Facts: func(i int) []render.Fact {
 			switch st := steps[i]; {
@@ -502,7 +512,11 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 			case st.title == "Use", st.title == "Install":
 				return nil
 			}
-			return []render.Fact{{Label: "Variable", Value: speechconfig.AccessKeyEnv}, {Label: "API keys", Value: "https://console.picovoice.ai"}}
+			facts := []render.Fact{{Label: "Variable", Value: e.KeyEnv}}
+			if e.KeyLink != "" {
+				facts = append(facts, render.Fact{Label: "Access keys", Value: e.KeyLink})
+			}
+			return facts
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -578,15 +592,18 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 		steps = append(steps, step{title: "Install", value: render.Warm(speech.NotInstalled, t), verb: "install", fixes: true,
 			run: func() tea.Cmd { return p.installHere(e.Title, e.Extra) }})
 	}
-	if e.Key {
+	if e.KeyEnv != "" {
 		value := ""
-		if strings.TrimSpace(w.GetAccessKey()) != "" {
+		if slices.Contains(w.GetKeys(), e.KeyEnv) {
 			value = "Set"
 		}
 		steps = append(steps, step{title: "Access key", value: value, verb: "change", fixes: s.State == voice.NeedsAccessKey, run: func() tea.Cmd {
-			help := "Get a free access key at https://console.picovoice.ai. Saved in your keys file as " + speechconfig.AccessKeyEnv + "."
+			help := "Saved in your keys file as " + e.KeyEnv + "."
+			if e.KeyLink != "" {
+				help = "Get an access key at " + e.KeyLink + ". " + help
+			}
 			return p.kit.Ask(p.hub, "Access key", cards.Field{Label: "Access key", Kind: cards.FieldSecret, Help: help}, "Save", func(text string) tea.Cmd {
-				return p.putKey(e.Title, speechconfig.AccessKeyEnv, text)
+				return p.putKey(e.Title, e.KeyEnv, text)
 			})
 		}})
 	}

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
@@ -108,6 +110,15 @@ func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatM
 // route resolves a requested model and provider against configured aliases and direct provider models.
 func (a *API) route(cfg *config.Config, model, from string) modelRoute {
 	model, from = strings.TrimSpace(model), strings.TrimSpace(from)
+	// A mixture preset is named by provider MixtureProvider, or as MixtureProvider/<preset>.
+	if preset, named := strings.CutPrefix(model, MixtureProvider+"/"); named || strings.EqualFold(from, MixtureProvider) {
+		if !named {
+			preset = model
+		}
+		if presets, _ := a.mixture(cfg); slices.Contains(presets, preset) {
+			return modelRoute{Provider: MixtureProvider, Model: preset}
+		}
+	}
 	if _, routes := modelRoutes(cfg); model != "" {
 		if named, ok := routes[model]; ok {
 			return named
@@ -210,45 +221,50 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		return err
 	}
 	// Resume a named session if provided; otherwise derive or match the conversation session.
-	store, err := a.runner.Store(cfg)
-	if err != nil {
-		return err
-	}
-	var session string
-	switch {
-	case given != "":
-		if found, err := store.Resolve(ctx, cfg.Profile(), given); err == nil && found.GetProfile() == cfg.Profile() {
-			session = found.GetId()
-		} else if session, err = a.conversing(ctx, cfg, store, "id:"+given, key, asked.first, nil, false); err != nil {
-			return err
+	place := func() (string, error) {
+		store, err := a.runner.Store(cfg)
+		if err != nil {
+			return "", err
 		}
-	default:
-		if session, err = a.conversing(ctx, cfg, store, derived(key+"\x00"+asked.system, asked.first), key, asked.first, asked.history,
-			true); err != nil {
-			return err
+		if given != "" {
+			if found, err := store.Resolve(ctx, cfg.Profile(), given); err == nil && found.GetProfile() == cfg.Profile() {
+				return found.GetId(), nil
+			}
+			return a.conversing(ctx, cfg, store, "id:"+given, key, asked.first, nil, false)
 		}
+		return a.conversing(ctx, cfg, store, derived(key+"\x00"+asked.system, asked.first), key, asked.first, asked.history, true)
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
 	id, created := "chatcmpl-"+strs.Random(15)[:29], time.Now().Unix()
-	ask := asking{session: session, title: sessions.DeriveTitle(asked.first, ""), text: strings.TrimSpace(asked.last.text), media: asked.last.media,
-		system: asked.system, route: a.route(cfg, body.Model, body.Provider), tuning: tuning}
-	if ask.text == "" {
-		ask.text = lookAt
-	}
-	headers := map[string]string{sessionHeader: strs.Filled(given, session)}
+	ask := asking{title: sessions.DeriveTitle(asked.first, ""), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
+		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tuning: tuning}
+	headers := map[string]string{}
 	if key != "" {
 		headers[keyHeader] = key
 	}
 	if Flag(body.Stream, false) {
+		session, err := place()
+		if err != nil {
+			return err
+		}
+		ask.session, headers[sessionHeader] = session, strs.Filled(given, session)
 		return a.chatStream(w, r, cfg, ask, id, model, created, headers)
 	}
 	ask.unattended, ask.whole = true, true
-	return a.once(w, r, cfg, "chat_completions", raw, func() (int, map[string]string, any, error) {
+	return a.once(w, r, cfg, "chat_completions", raw, false, func(*claim) (int, map[string]string, any, error) {
+		session, err := place()
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		ask.session, headers[sessionHeader] = session, strs.Filled(given, session)
 		t, err := a.begin(ctx, cfg, ask)
 		if err != nil {
 			return 0, nil, nil, err
 		}
 		reply := t.wait(ctx)
+		if reply.Unstarted {
+			return 0, nil, nil, draining()
+		}
 		reason, completed := finished(reply)
 		text := a.inlined(cfg, reply.Text)
 		if given == "" {
@@ -280,81 +296,166 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	})
 }
 
-// once deduplicates non-streaming responses by Idempotency-Key and request fingerprint.
-func (a *API) once(w http.ResponseWriter, r *http.Request, cfg *config.Config, what string, raw []byte,
-	work func() (int, map[string]string, any, error)) error {
+// claim is the Idempotency-Key reservation a keyed request holds while it is answered.
+type claim struct {
+	api               *API
+	cfg               *config.Config
+	key, slot, finger string
+	// strict marks Responses and run requests: a key reused for another request is refused, and a reservation left without a reply is
+	// refused as possibly executed.
+	strict  bool
+	release func()
+	ended   bool
+}
+
+// settle stores a 2xx reply for exact retries and releases the reservation; a failed request leaves the key free for a retry.
+func (c *claim) settle(status int, headers map[string]string, body []byte) {
+	if c == nil || c.ended {
+		return
+	}
+	c.ended = true
+	defer c.release()
+	if status/100 != 2 {
+		c.forget()
+		return
+	}
+	if err := c.api.keep(c.cfg, func(state *kept) {
+		state.Replays[c.slot] = replay{Fingerprint: c.finger, Status: status, Headers: headers, Body: body, At: time.Now()}
+	}); err != nil {
+		log.Warn().Err(err).Str("profile", c.cfg.Profile()).Msg("Failed to store the reply of an idempotent API request")
+	}
+}
+
+// drop releases a reservation whose request failed before it had a reply, leaving the key free for a retry.
+func (c *claim) drop() {
+	if c == nil || c.ended {
+		return
+	}
+	c.ended = true
+	c.forget()
+	c.release()
+}
+
+// forget removes this request's reservation record when it holds one.
+func (c *claim) forget() {
+	if !c.strict {
+		return
+	}
+	if err := c.api.keep(c.cfg, func(state *kept) {
+		if found, ok := state.Replays[c.slot]; ok && found.Status == 0 && found.Instance == c.api.instance {
+			delete(state.Replays, c.slot)
+		}
+	}); err != nil {
+		log.Warn().Err(err).Str("profile", c.cfg.Profile()).Msg("Failed to release the Idempotency-Key of a failed API request")
+	}
+}
+
+// reserve answers an exact retry of a keyed request through replayed before the request resolves any session or conversation name, so
+// a retry never moves a conversation or opens a session. It returns a nil claim for a request without an Idempotency-Key, and true when
+// the request was answered.
+func (a *API) reserve(r *http.Request, cfg *config.Config, what string, identity []byte, strict bool, conflicting string,
+	replayed func(replay)) (*claim, bool, error) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	respond := func(status int, headers map[string]string, body []byte) {
-		for name, value := range headers {
-			w.Header().Set(name, value)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		w.Write(body)
-	}
-	run := func() (int, map[string]string, []byte, error) {
-		status, headers, answer, err := work()
-		if err != nil {
-			return 0, nil, nil, err
-		}
-		body, err := json.Marshal(answer)
-		return status, headers, body, err
-	}
 	if key == "" {
-		status, headers, body, err := run()
-		if err != nil {
-			return err
-		}
-		respond(status, headers, body)
-		return nil
+		return nil, false, nil
+	}
+	if !validKey(key) {
+		return nil, false, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_idempotency_key",
+			Message: "Invalid Idempotency-Key. Send 1 to 255 printable ASCII characters without spaces."}
 	}
 	var compact bytes.Buffer
-	if json.Compact(&compact, raw) != nil {
-		compact.Write(raw)
+	if json.Compact(&compact, identity) != nil {
+		compact.Write(identity)
 	}
+	// The declared session key is part of the request's identity: the same body under another conversation key is another request.
+	compact.WriteString("\x00" + strings.TrimSpace(r.Header.Get(keyHeader)))
 	sum := sha256.Sum256(compact.Bytes())
-	fingerprint, scoped := hex.EncodeToString(sum[:]), what+"\x00"+key
+	held := &claim{api: a, cfg: cfg, key: key, slot: what + "\x00" + ownerScope(cfg, r.Context()) + "\x00" + key,
+		finger: hex.EncodeToString(sum[:]), strict: strict}
 	var before replay
-	release, done, err := a.take(r.Context(), cfg.Profile()+"\x00"+scoped+"\x00"+fingerprint, func() bool {
-		var ok bool
-		before, ok = a.replayed(cfg, scoped)
-		return ok && before.Fingerprint == fingerprint
+	var found bool
+	release, done, err := a.take(r.Context(), cfg.Profile()+"\x00"+held.slot, func() bool {
+		before, found = a.replayed(cfg, held.slot)
+		return found && before.Status != 0 && (before.Fingerprint == held.finger || strict)
 	})
 	if err != nil {
-		return err
+		return nil, false, err
 	}
+	conflict := &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: conflicting,
+		Message: "The Idempotency-Key was already used for a different request. Use a new key for this request."}
 	if done {
+		if before.Fingerprint != held.finger {
+			return nil, false, conflict
+		}
 		if before.Headers == nil {
 			before.Headers = map[string]string{}
 		}
 		before.Headers[replayedHeader] = "true"
-		respond(before.Status, before.Headers, before.Body)
-		return nil
+		replayed(before)
+		return nil, true, nil
 	}
-	defer release()
-	status, headers, body, err := run()
+	held.release = release
+	// A reservation without a reply belongs to a request still running in another process, or to one that stopped before it stored its
+	// reply: either way the work may have run, so it is never run again under this key.
+	if strict && found && before.Status == 0 {
+		release()
+		if before.Fingerprint != held.finger {
+			return nil, false, conflict
+		}
+		return nil, false, &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "unknown_execution",
+			Message: "An earlier request with this Idempotency-Key started and stored no reply, so it may have run. It is not run again. " +
+				"Read the session to see what happened, or send the request with a new key."}
+	}
+	if strict {
+		if err := a.keep(cfg, func(state *kept) {
+			state.Replays[held.slot] = replay{Fingerprint: held.finger, Instance: a.instance, At: time.Now()}
+		}); err != nil {
+			release()
+			return nil, false, err
+		}
+	}
+	return held, false, nil
+}
+
+// respondKept writes a stored JSON reply with its status and headers.
+func respondKept(w http.ResponseWriter, found replay) {
+	for name, value := range found.Headers {
+		w.Header().Set(name, value)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(found.Status)
+	w.Write(found.Body)
+}
+
+// once answers a keyed non-streaming request at most once: an exact retry gets the stored reply before work runs, and work's 2xx reply
+// is stored for later retries.
+func (a *API) once(w http.ResponseWriter, r *http.Request, cfg *config.Config, what string, raw []byte, strict bool,
+	work func(held *claim) (int, map[string]string, any, error)) error {
+	held, done, err := a.reserve(r, cfg, what, raw, strict, "admission_conflict", func(found replay) { respondKept(w, found) })
+	if err != nil || done {
+		return err
+	}
+	defer held.drop()
+	status, headers, answer, err := work(held)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(answer)
 	if err != nil {
 		return err
 	}
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	// Cache only 2xx responses so failed requests can be retried.
-	if status/100 == 2 {
-		a.keep(cfg, func(state *kept) {
-			state.Replays[scoped] = replay{Fingerprint: fingerprint, Status: status, Headers: headers, Body: body, At: time.Now()}
-		})
-	}
-	respond(status, headers, body)
+	held.settle(status, headers, body)
+	respondKept(w, replay{Status: status, Headers: headers, Body: body})
 	return nil
 }
 
-// take acquires an in-flight lock for flight or returns early if kept reports a cached result.
+// take acquires the in-flight lock for flight, or reports done when kept finds a stored result. kept runs while the lock is held, so a
+// request that settled between another caller's check and its lock is always seen and never answered twice.
 func (a *API) take(ctx context.Context, flight string, kept func() bool) (release func(), done bool, err error) {
 	for {
-		if kept() {
-			return nil, true, nil
-		}
 		a.mu.Lock()
 		going, busy := a.flights[flight]
 		if !busy {
@@ -362,18 +463,24 @@ func (a *API) take(ctx context.Context, flight string, kept func() bool) (releas
 			a.flights[flight] = going
 		}
 		a.mu.Unlock()
-		if !busy {
-			return func() {
-				a.mu.Lock()
-				delete(a.flights, flight)
-				a.mu.Unlock()
-				close(going)
-			}, false, nil
+		if busy {
+			select {
+			case <-going:
+				continue
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
 		}
-		select {
-		case <-going:
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
+		release = func() {
+			a.mu.Lock()
+			delete(a.flights, flight)
+			a.mu.Unlock()
+			close(going)
 		}
+		if kept() {
+			release()
+			return nil, true, nil
+		}
+		return release, false, nil
 	}
 }

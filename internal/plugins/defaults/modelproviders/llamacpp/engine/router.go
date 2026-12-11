@@ -287,6 +287,10 @@ func (e *Engine) follow(ctx context.Context, r Record, model string, tell func(P
 			tell(p)
 		}
 	}
+	// A cancelled watch ends the stream on purpose; anything else means progress stopped arriving before loading finished.
+	if err := lines.Err(); err != nil && ctx.Err() == nil {
+		log.Debug().Err(err).Str("model", model).Msg("Stopped reading model load progress from llama.cpp")
+	}
 }
 
 // stages parses loading stage names in order from a JSON array or object.
@@ -493,6 +497,9 @@ func (e *Engine) metric(ctx context.Context, r Record, model, name string) float
 			n, _ := strconv.ParseFloat(fields[len(fields)-1], 64)
 			return n
 		}
+	}
+	if err := lines.Err(); err != nil {
+		log.Debug().Err(err).Str("model", model).Str("metric", name).Msg("Failed to read llama.cpp metrics")
 	}
 	return 0
 }

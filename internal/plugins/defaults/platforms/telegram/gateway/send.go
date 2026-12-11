@@ -115,13 +115,19 @@ func (b *bot) keyboard(rows [][]gateway.Button) map[string]any {
 	return map[string]any{"inline_keyboard": out}
 }
 
-// carry returns data directly if within carryLimit, or stores it under a short generated token.
+// carry returns data directly if within carryLimit, or stores it under a short token, reusing the token data already has.
 func (b *bot) carry(data string) string {
 	if len(data) <= carryLimit {
 		return data
 	}
-	word := "~" + strs.Token(24)
 	b.mu.Lock()
+	for word, whole := range b.carried {
+		if whole == data {
+			b.mu.Unlock()
+			return word
+		}
+	}
+	word := "~" + strs.Token(24)
 	b.carried[word] = data
 	b.carrying = append(b.carrying, word)
 	for len(b.carrying) > carriedMax {
@@ -288,7 +294,11 @@ func wordy(side string, before bool) bool {
 
 // settled wraps non-retryable Bot API failures as *gateway.Refusal.
 func settled(err error) error {
-	if refused, ok := errors.AsType[*failure](err); ok && refused.final() {
+	refused, ok := errors.AsType[*failure](err)
+	switch {
+	case ok && refused.gone():
+		return gateway.RefuseGone(err)
+	case ok && refused.final():
 		return gateway.Refuse(err)
 	}
 	return err
@@ -301,6 +311,11 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	err := b.paced(ctx, place.ID, func() error {
 		var err error
 		sent, err = b.send(ctx, place, out)
+		if _, maybe := errors.AsType[*unconfirmed](err); maybe {
+			// The upload left and its answer was lost, so it may already be in the chat: report it sent rather than resend it.
+			b.link.Log().Warn().Err(err).Str("chat", place.ID).Msg("Telegram did not confirm an upload that may already be in the chat")
+			return nil
+		}
 		if refused, ok := errors.AsType[*failure](err); ok && refused.Migrated != 0 {
 			b.mu.Lock()
 			b.moved[place.ID] = strconv.FormatInt(refused.Migrated, 10)
@@ -308,8 +323,21 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			sent, err = b.send(ctx, place, out)
 		}
 		if refused, ok := errors.AsType[*failure](err); ok && refused.topicless() && place.Thread != "" && !marked(place.Thread) {
-			b.link.Log().Warn().Str("chat", place.ID).Str("topic", place.Thread).Msg("Forum topic missing, sending message to main chat")
+			name, gone := b.topics.madeName(place.ID, place.Thread), place.Thread
 			b.topics.forget(place.ID, place.Thread)
+			// A topic the bot created by name (a configured topic, or one a delivery addressed by name) that was deleted after it was
+			// cached is created again once, so the message still lands in it. A topic configured by its ID cannot be made again.
+			if name != "" {
+				again, made := b.Topic(ctx, gateway.Chat{ID: place.ID, Kind: place.Kind, Scope: place.Scope, Title: place.Title}, name)
+				if made == nil && again.Thread != "" && again.Thread != gone {
+					b.link.Log().Warn().Str("chat", place.ID).Str("topic", name).Msg("Forum topic missing, created it again")
+					place.Thread, place.Topic = again.Thread, again.Topic
+					more, retried := b.send(ctx, place, out)
+					sent.IDs, err = append(sent.IDs, more.IDs...), retried
+					return err
+				}
+			}
+			b.link.Log().Warn().Str("chat", place.ID).Str("topic", place.Thread).Msg("Forum topic missing, sending message to main chat")
 			place.Thread, place.Topic = "", ""
 			more, retried := b.send(ctx, place, out)
 			sent.IDs, err = append(sent.IDs, more.IDs...), retried
@@ -319,6 +347,12 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	// Sending a message clears Telegram's typing indicator, so refresh it while a reply continues.
 	if err == nil && (out.Role == gateway.Interim || out.Growing && out.Role == gateway.Answer) {
 		b.retype(place)
+	}
+	// Index the buttons on the message that carries them, so each press can be bound to it.
+	if err == nil && len(out.Buttons) > 0 {
+		if first, parsed := strconv.ParseInt(sent.ID(), 10, 64); parsed == nil {
+			b.cards.remember(place, first, b.buttonData(out.Buttons), bare(out.Text))
+		}
 	}
 	return sent, settled(err)
 }
@@ -488,11 +522,11 @@ func (b *bot) album(ctx context.Context, place gateway.Chat, out gateway.Outgoin
 		}
 		return b.upload(ctx, "sendMediaGroup", form(params), files, &messages)
 	}
-	err := post()
+	err := b.retrying(ctx, "sendMediaGroup", post)
 	if unreadable(err) && caption != "" {
 		media[0]["caption"] = bare(caption)
 		delete(media[0], "parse_mode")
-		err = post()
+		err = b.retrying(ctx, "sendMediaGroup", post)
 	}
 	return messages, err
 }
@@ -556,6 +590,25 @@ func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 				file.Seconds = b.lasts(ctx, file.Path)
 			}
 		}
+		// Telegram's music player shows the audio file's own artist, title, and cover art.
+		if call == "sendAudio" {
+			performer, title, cover := b.tagged(ctx, file.Path)
+			if performer != "" {
+				params["performer"] = performer
+				shown = append(shown, "performer")
+			}
+			if title != "" {
+				params["title"] = title
+				shown = append(shown, "title")
+			}
+			if cover != "" {
+				defer os.Remove(cover)
+				params["thumbnail"] = "attach://cover"
+				shown = append(shown, "thumbnail")
+				covers = append(covers, enclosure{part: wire.Part{Field: "cover", Name: "cover.jpg", Type: "image/jpeg"},
+					open: func() (io.ReadCloser, error) { return os.Open(cover) }})
+			}
+		}
 	}
 	if seconds := int64(file.Seconds + 0.5); seconds > 0 && (call == "sendVoice" || call == "sendAudio" || call == "sendVideo" ||
 		call == "sendAnimation") {
@@ -582,18 +635,18 @@ func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			}}
 		return b.upload(ctx, call, form(params), append([]enclosure{body}, extra...), &m)
 	}
-	err := post(call, field, covers)
+	err := b.retrying(ctx, call, func() error { return post(call, field, covers) })
 	if unreadable(err) {
 		params["caption"] = bare(caption)
 		delete(params, "parse_mode")
-		err = post(call, field, covers)
+		err = b.retrying(ctx, call, func() error { return post(call, field, covers) })
 	}
 	if refused, ok := errors.AsType[*failure](err); ok && call != "sendDocument" && refused.Code == 400 && refused.Migrated == 0 && !refused.final() {
 		delete(params, field)
 		for _, name := range shown {
 			delete(params, name)
 		}
-		err = post("sendDocument", "document", nil)
+		err = b.retrying(ctx, "sendDocument", func() error { return post("sendDocument", "document", nil) })
 	}
 	if err != nil {
 		return nil, err
@@ -639,7 +692,15 @@ func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gatew
 		return err
 	})
 	if refused, ok := errors.AsType[*failure](err); ok && strings.Contains(strings.ToLower(refused.Description), "message is not modified") {
-		return nil
+		err = nil
+	}
+	// An edit without buttons removes the card's keyboard, so its buttons leave the index too.
+	if err == nil {
+		if len(out.Buttons) > 0 {
+			b.cards.remember(place, number, b.buttonData(out.Buttons), bare(out.Text))
+		} else {
+			b.cards.forget(place.ID, number)
+		}
 	}
 	return settled(err)
 }
@@ -650,6 +711,7 @@ func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	if err != nil {
 		return gateway.Refuse(errors.New("Telegram message IDs must be numeric."))
 	}
+	b.cards.forget(place.ID, number)
 	if connection, ok := business(place.Thread); ok {
 		params := map[string]any{"business_connection_id": connection, "message_ids": []int64{number}}
 		return settled(b.call(ctx, "deleteBusinessMessages", params, nil))
@@ -734,15 +796,17 @@ func (b *bot) reaction(ctx context.Context, place gateway.Chat, id string, marks
 // pressKept bounds how long callback query chat targets are cached for long acknowledgement replies.
 const pressKept = 15 * time.Minute
 
-// pressed tracks the origin chat and message for an active callback query.
+// pressed tracks the origin chat, message, and message text for an active callback query.
 type pressed struct {
 	place   gateway.Chat
 	message string
+	text    string
+	markup  json.RawMessage
 	at      time.Time
 }
 
 // remember caches press chat metadata and prunes entries older than pressKept.
-func (b *bot) remember(press gateway.Message) {
+func (b *bot) remember(press gateway.Message, text string, markup json.RawMessage) {
 	now := time.Now()
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -754,7 +818,7 @@ func (b *bot) remember(press gateway.Message) {
 			delete(b.presses, token)
 		}
 	}
-	b.presses[press.Press.Token] = pressed{place: press.Chat, message: press.Press.Message, at: now}
+	b.presses[press.Press.Token] = pressed{place: press.Chat, message: press.Press.Message, text: text, markup: markup, at: now}
 }
 
 // Acknowledge answers a Telegram callback query via toast/alert, and posts the full text in a reply when it exceeds 200 characters.
@@ -772,7 +836,6 @@ func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string)
 	if !long || !known {
 		return err
 	}
-	render := func(markdown string) string { return markup.Render(markdown, markup.HTML) }
 	for _, part := range gateway.Split(text, messageLimit, render, markup.UTF16) {
 		if _, failed := b.Send(ctx, where.place, gateway.Outgoing{Text: part, Reply: where.message}); failed != nil {
 			return failed
@@ -785,3 +848,7 @@ func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string)
 func (b *bot) answerPress(id, text string) {
 	b.Acknowledge(b.link.Context(), gateway.Press{Token: id}, text)
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a private chat with one person; a topic of it is still that person's), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

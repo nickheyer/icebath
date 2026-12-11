@@ -1,8 +1,6 @@
 package provider
 
 import (
-	"cmp"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -10,16 +8,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-type specs struct{}
+// specs holds the registry whose declared endpoints pick a custom server's default request format.
+type specs struct {
+	registry *provider.Registry
+}
 
 func Register(registry *provider.Registry) {
-	registry.Register(specs{})
+	registry.Register(specs{registry: registry})
 }
 
 // Specs returns the provider specification for user-configured custom endpoints.
-func (specs) Specs() []provider.Spec {
+func (s specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:        customconfig.Name,
+		Wording:     wording,
 		Rank:        10,
 		DisplayName: customconfig.Title,
 		Description: "A self-hosted or rented model server",
@@ -44,7 +46,7 @@ func (specs) Specs() []provider.Spec {
 		},
 		Resolve: func(spec provider.Spec, settings config.View) provider.Spec {
 			if !provider.KnownMode(settings.GetString(providerconfig.APIMode)) {
-				spec.Mode = cmp.Or(provider.ModeForURL(spec.BaseURL), provider.ModeChatCompletions)
+				spec.Mode = s.registry.Claim(spec.BaseURL).Mode
 			}
 			if httpx.BaseHostMatches(spec.BaseURL, "api.perplexity.ai") {
 				spec.ReservedTools = perplexityReserved
@@ -60,4 +62,15 @@ func (specs) Specs() []provider.Spec {
 		Shape:            shape,
 		Carriers:         carriers(""),
 	}}
+}
+
+// wording declares the error text of servers people run themselves: the model length cap of vLLM and of hosts built on it, the memory
+// guard of MLX servers, which refuses a prefill by its memory peak, and the budget and key refusals of LiteLLM proxies.
+var wording = []provider.Wording{
+	{Reason: provider.ReasonContextOverflow, Phrases: []string{"exceeds the max_model_len", "max_model_len", "must be less than max_seq_len"}},
+	{Reason: provider.ReasonOverloaded, Phrases: []string{"memory guard", "memory_guard_tier", "dynamic ceiling", "prefill would require",
+		"predicted peak" + " would", "prefill safety cap", "metal_cap"},
+		Codes: []string{"prefill_memory_exceeded", "prefill_memory_aborted", "omlx_prefill_memory_exceeded"}},
+	{Reason: provider.ReasonBilling, Phrases: []string{"hard billing limit"}, Codes: []string{"terminal_quota_exhausted"}},
+	{Reason: provider.ReasonAuth, Phrases: []string{"no connected db", "no api key passed in"}},
 }

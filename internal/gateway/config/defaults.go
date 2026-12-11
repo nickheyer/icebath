@@ -65,6 +65,21 @@ func Register(cfg *config.Config) {
 				About:   "Use environment proxy and certificate settings for chat app connections.",
 				Help:    "Turn off when icebath inherits a proxy its chat apps must not use.",
 				Default: true, Advanced: true},
+			{Key: QuietNarration, Title: "Drop silence notes", About: "Drop posts that only say the agent stays silent, such as a lone period.",
+				Help:    "Keeps bots in shared chats from answering each other's silent replies. Results of scheduled runs are always sent.",
+				Default: true, Advanced: true},
+			{Key: JobMirror, Title: "Mirror job results", About: "Let a reply to a scheduled job result in a chat continue from it.",
+				Help:    "Applies to results posted to a home chat or back to the chat the job came from. A job can choose for itself.",
+				Default: false, Advanced: true},
+			{Key: RouteDays, Title: "Chat retention", About: "Days a silent chat stays linked to a session.",
+				Help:    "A chat silent for longer starts a new session on the next message. Earlier sessions stay in history. Set 0 to keep every chat.",
+				Default: 90, Counts: "days", Least: config.Num(0), Advanced: true},
+			{Key: StallNotice, Title: "Stall notice", About: "Time without progress before the chat is told.",
+				Help:    "Applies to a running reply, which keeps running until the stall limit stops it. Set 0 to disable.",
+				Default: 5 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
+			{Key: ReconnectAttention, Title: "Reconnect alert", About: "Time a chat app may fail to reconnect before it is flagged.",
+				Help:    "Reconnecting never stops. The flag shows in the chat app list and the profile is told once. Set 0 to disable.",
+				Default: 2 * time.Hour, Empty: true, Min: config.Bound(0), Advanced: true},
 		},
 	}, {
 		Key:    SessionsKey,
@@ -110,6 +125,12 @@ func Register(cfg *config.Config) {
 			{Key: BusyCap, Title: "Busy batch limit", About: "Maximum wait before delivering a batch during a reply.",
 				Help: "Measured from the first message, even if more keep arriving.", Default: time.Second, Unit: time.Millisecond,
 				Empty: true, Min: config.Bound(0), Advanced: true},
+			{Key: MessageTimes, Title: "Message times", About: "Show the agent when each chat message was sent.",
+				Help:    "Each message the agent reads starts with its date, time and time zone. The chat history keeps the message as written.",
+				Default: false, Advanced: true},
+			{Key: HideIDs, Title: "Hide chat IDs", About: "Show the agent digests instead of people and chat IDs.",
+				Help:    "Applies to chat apps where people are mentioned by name. Messages are still routed by the real IDs.",
+				Default: false, Advanced: true},
 			{Key: ProfileRoutes, Title: "Profile routes", About: "Route chats to other profiles through this profile's accounts.",
 				Help:    "Match chats, threads or users to a profile. More specific rules win.",
 				Default: []any{}, Advanced: true, Entry: &config.Entry{Noun: "route", Fields: []config.Setting{
@@ -120,6 +141,8 @@ func Register(cfg *config.Config) {
 					{Key: RouteThread, Title: "Thread", About: "Thread or topic ID to match.", Default: "",
 						Empty: true},
 					{Key: RouteUser, Title: "Person", About: "User ID to match.", Default: "", Empty: true},
+					{Key: RouteScope, Title: "Server", About: "Server, workspace or team ID to match.", Default: "", Empty: true},
+					{Key: RouteOn, Title: "Active", About: "Whether this route applies.", Default: true},
 				}}},
 		},
 	}, {
@@ -195,6 +218,7 @@ func Register(cfg *config.Config) {
 				Default: []string{}, Split: config.SplitLines, Entry: &config.Entry{Noun: "folder"}, Advanced: true},
 		},
 	}, everyApp()})
+	registerLifecycle(cfg)
 }
 
 // everyApp returns the shared default display section. Values set here apply to any app without its own override,
@@ -289,6 +313,22 @@ func Common(name, title string, has Has) []config.Setting {
 		{Key: Home(name), Title: "Home chat", About: "Default chat for deliveries to " + title + ".",
 			Help:    "Scheduled jobs and webhooks use this chat when no destination is specified. Use /sethome in a chat to select it.",
 			Default: "", Empty: true, Env: []string{env + "_HOME_CHANNEL"}, Picks: PickChatOf(name)},
+		{Key: JobThread(name), Title: "Job thread", About: "Thread or topic of the home chat that job results go to.",
+			Help:    "Used when a job is delivered to the home chat. A destination naming its own thread overrides it.",
+			Default: "", Empty: true, Advanced: true},
+		{Key: JobSurface(name), Title: "Job result place", About: "Where a job result that a reply can continue is posted.",
+			Help: "Applies when job results are mirrored. Chats without threads post it in the chat itself.", Default: SurfaceThread,
+			Advanced: true, Options: config.Options(
+				config.Option{Value: SurfaceThread, Title: "Own thread", About: "Open a thread for the result and continue there"},
+				config.Option{Value: SurfaceChannel, Title: "In the chat", About: "Post in the chat and continue its own session"},
+			)},
+		{Key: FreshThread(name), Title: "Fresh thread per run", About: "Open a new thread for each run of a job made in a thread.",
+			Help: "When off, results of a job created in a thread or topic go back to that thread.", Default: false, Advanced: true},
+		{Key: HomeTipped(name), Title: "Home tip shown", About: "Whether a chat was already told how to set a home chat.",
+			Default: false, Internal: true},
+		{Key: RestartNotice(name), Title: "Restart notice", About: "Tell the home chat when icebath is back after a restart.",
+			Help:    "Sent once per home chat after a planned restart, as soon as " + title + " is connected again.",
+			Default: true, Env: []string{env + "_RESTART_NOTIFICATION"}, Advanced: true},
 	}
 	if has.Reactions {
 		settings = append(settings, config.Setting{Key: Reactions(name), Title: "Reactions",

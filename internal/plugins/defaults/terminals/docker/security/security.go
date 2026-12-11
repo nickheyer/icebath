@@ -81,9 +81,6 @@ func without(cfg *config.Config, key string, listed, gone []string) func(context
 	}
 }
 
-// Home-relative credential folders checked in volume mounts.
-var keyFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", filepath.Join(".config", "gcloud"), filepath.Join(".config", "gh")}
-
 // Host Docker socket paths that grant daemon control.
 var sockets = []string{"/var/run/docker.sock", "/run/docker.sock", "//./pipe/docker_engine", `\\.\pipe\docker_engine`}
 
@@ -110,6 +107,12 @@ func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	}
 	listed := cfg.GetStringSlice(dockerconfig.Volumes)
 	home, _ := os.UserHomeDir()
+	var homes []string
+	if home != "" {
+		homes = []string{home}
+	}
+	// A volume inside a credential location, or one holding a credential location, exposes credentials to the sandbox.
+	places := cfg.Secrets().Places(homes, []string{cfg.Dir()})
 	var socket, wide, keys []string
 	for _, volume := range listed {
 		host := hostOf(volume)
@@ -120,7 +123,7 @@ func mounts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		case filepath.Dir(path) == path || home != "" && fsx.Within(fsx.Resolved(home), path):
 			wide = append(wide, volume)
 		case fsx.Within(path, fsx.Resolved(cfg.Dir())) || fsx.Within(fsx.Resolved(cfg.Dir()), path) ||
-			home != "" && slices.ContainsFunc(keyFolders, func(folder string) bool { return fsx.Within(path, filepath.Join(home, folder)) }):
+			slices.ContainsFunc(places, func(place string) bool { return fsx.Within(path, place) || fsx.Within(place, path) }):
 			keys = append(keys, volume)
 		}
 	}

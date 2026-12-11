@@ -3,6 +3,7 @@ package provider
 import (
 	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}
@@ -23,6 +24,7 @@ func (specs) Specs() []provider.Spec {
 		BaseURLEnv:         actualconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(NormalizeBaseURL(base)),
 		Mode:               provider.ModeChatCompletions,
+		Endpoints:          []provider.Endpoint{{Hosts: []string{httpx.BaseHost(base)}, Mode: provider.ModeChatCompletions}},
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{actualconfig.APIKeyEnv},
 		Aliases:            []string{"actual-computer", "actualcomputer", "aci"},

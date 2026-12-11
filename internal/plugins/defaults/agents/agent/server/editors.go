@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -25,9 +27,10 @@ import (
 )
 
 const (
-	// ACP option IDs for session model and reasoning effort.
+	// ACP option IDs for session model, reasoning effort and service tier.
 	modelOption  = "model"
 	effortOption = "reasoning_effort"
+	tierOption   = "service_tier"
 	// Effort value that reverts a session to the profile default.
 	effortDefault = "default"
 	// Maximum models offered per provider in the editor model picker.
@@ -87,9 +90,11 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 	settings := cfg.In(session.GetProfile()).With(own.Layer())
 	name, model := settings.GetString(agentconfig.Provider), settings.GetString(agentconfig.Model)
 	shown, about := writtenText(settings, agentconfig.Model), writtenText(settings, agentconfig.Provider)
+	speeding := a.tiers(settings, id, provider.Route{}, false)
 	if instance, route, err := a.routeModel(settings, "", name, model); err == nil {
 		name, model = instance.ID, cmp.Or(route.Model, model)
 		shown, about = shownModel(settings, instance, agentconfig.Model, model), instance.ID
+		speeding = a.tiers(settings, id, route, true)
 	}
 	// Each choice updates the session's model and provider overrides.
 	held := map[string][2]string{}
@@ -145,9 +150,37 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		}
 	}
 	if len(picking.Choices) == 0 {
-		return []acp.Option{thinking}
+		return []acp.Option{thinking, speeding}
 	}
-	return []acp.Option{picking, thinking}
+	return []acp.Option{picking, thinking, speeding}
+}
+
+// tiers returns the service tier option of session id: the speeds its model can answer at, and the one in force. A model without a
+// faster tier, or one that could not be routed, gets the option with Off set, so an editor is not shown it and a pick is refused.
+func (a *Agent) tiers(settings *config.Config, id string, route provider.Route, routed bool) acp.Option {
+	current := provider.TierWord(speedTier(settings))
+	option := acp.Option{ID: tierOption, Title: "Service tier", Value: current,
+		Set: func(ctx context.Context, value string) (string, error) { return a.SetSpeed(ctx, id, value, false) }}
+	if routed {
+		// Cached facts only: the options are read again after every state change.
+		facts := a.facts(models.Offline(a.ctx), settings, route)
+		for _, speed := range provider.SpeedChoices() {
+			tier, err := provider.Tier(speed.Value)
+			if speed.Value == provider.SpeedNormal || err == nil && len(speedFields(windowed(tier), facts, route.Mode)) > 0 {
+				option.Choices = append(option.Choices, acp.Choice{Value: speed.Value, Title: speed.Title, About: speed.About})
+			}
+		}
+	}
+	if len(option.Choices) < 2 {
+		option.Choices = nil
+		option.Off = "The session's model has no faster service tier, so the tier stays normal. Pick a model that has one first."
+		return option
+	}
+	// A speed kept from another model is shown as what it is, never as normal.
+	if !slices.ContainsFunc(option.Choices, func(choice acp.Choice) bool { return choice.Value == current }) {
+		option.Choices = append(option.Choices, acp.Choice{Value: current, Title: provider.SpeedTitle(current) + " (unavailable for this model)"})
+	}
+	return option
 }
 
 // Keep persists session-level setting overrides, deleting keys with nil values.
@@ -173,6 +206,8 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	if err := a.attach(r, editor); err != nil {
 		return nil, acp.Shown{}, err
 	}
+	// A session ended because its last editor left is live again with an editor in it (left.go).
+	a.reopenEditor(ctx, store, r.sessionID())
 	w := &window{agent: a, run: r, editor: editor, events: make(chan *agentv1.WatchResponse), behind: newBacklog(), told: make(chan acp.Event),
 		marks: map[*agentv1.WatchResponse]acp.End{}, turns: map[string]*ticket{}}
 	w.ctx, w.cancel = context.WithCancel(ctx)
@@ -189,6 +224,12 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 		w.leave()
 		return nil, acp.Shown{}, err
 	}
+	// A turn lost when icebath stopped blocks the session: the editor is told at once why its next prompt will be refused.
+	if block := a.blocked(ctx, r); block != nil {
+		r.mu.Lock()
+		w.behind.add(noticeEvent(refused(ctx, block)))
+		r.mu.Unlock()
+	}
 	prompts := a.approvals.Pending(r.sessionID())
 	if !a.aside(func() { w.tell(state, prompts, questions) }) {
 		w.leave()
@@ -200,17 +241,19 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 // window streams session events and handles editor input for a single attached ACP client.
 type window struct {
 	agent  *Agent
-	run    *run
 	editor string
 	ctx    context.Context
 	cancel context.CancelFunc
-	// Session events and turn-end marks arrive via events and behind, while told forwards converted ACP events to the editor.
-	events chan *agentv1.WatchResponse
-	behind *backlog
-	told   chan acp.Event
-	left   sync.Once
+	// told forwards converted ACP events to the editor.
+	told chan acp.Event
+	left sync.Once
 
 	mu sync.Mutex
+	// Run the window watches, with the channel and backlog its events and turn-end marks arrive on. A session ended for a new one
+	// hands the window to the run of the new session (move).
+	run    *run
+	events chan *agentv1.WatchResponse
+	behind *backlog
 	// Pending turn-end marks and active tickets keyed by editor message ID.
 	marks map[*agentv1.WatchResponse]acp.End
 	turns map[string]*ticket
@@ -220,14 +263,55 @@ func (w *window) Events() <-chan acp.Event {
 	return w.told
 }
 
+// watching returns the run the window watches with the channel and backlog its events arrive on.
+func (w *window) watching() (*run, chan *agentv1.WatchResponse, *backlog) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.run, w.events, w.behind
+}
+
+// watched returns the run the window watches.
+func (w *window) watched() *run {
+	r, _, _ := w.watching()
+	return r
+}
+
+// move hands the window to next, the run of the session that replaces the one it watches. The window keeps its place on the old
+// run until that run closes, so what the old run still says reaches the editor first.
+func (w *window) move(next *run) error {
+	a := w.agent
+	old := w.watched()
+	// The editor leaves the old run first, so the move never counts as one more session open in the editor.
+	a.detach(old, w.editor)
+	if err := a.attach(next, w.editor); err != nil {
+		if again := a.attach(old, w.editor); again != nil {
+			log.Debug().Str("session", old.sessionID()).Err(again).Msg("Could not put the editor back on the session it was leaving")
+		}
+		return err
+	}
+	events, behind := make(chan *agentv1.WatchResponse), newBacklog()
+	state := a.state(next)
+	next.mu.Lock()
+	next.watchers[events] = behind
+	behind.add(state)
+	next.mu.Unlock()
+	w.mu.Lock()
+	w.run, w.events, w.behind = next, events, behind
+	w.mu.Unlock()
+	return nil
+}
+
 // leave detaches the window and releases the session if no other clients remain.
 func (w *window) leave() {
 	w.left.Do(func() {
 		w.cancel()
-		w.run.mu.Lock()
-		delete(w.run.watchers, w.events)
-		w.run.mu.Unlock()
-		w.agent.detach(w.run, w.editor)
+		r, events, _ := w.watching()
+		r.mu.Lock()
+		delete(r.watchers, events)
+		r.mu.Unlock()
+		w.agent.detach(r, w.editor)
+		// The session an editor created ends when its last editor leaves it with nothing running or waiting (left.go).
+		w.agent.editorLeft(r.sessionID())
 	})
 }
 
@@ -261,6 +345,22 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 	}
 	held := time.NewTicker(heldEvery)
 	defer held.Stop()
+	r, events, behind := w.watching()
+	// gone handles a released run: what it still holds goes out, then the window follows the run it was moved to, or tells the
+	// editor that the session closed. It reports whether the window goes on.
+	gone := func() bool {
+		if !w.pass(r, behind, say) {
+			return false
+		}
+		next, nextEvents, nextBehind := w.watching()
+		if nextEvents == events {
+			say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
+			return false
+		}
+		r, events, behind = next, nextEvents, nextBehind
+		// What the new run said before the window followed it is waiting already.
+		return w.pass(r, behind, say)
+	}
 	for {
 		select {
 		case <-w.ctx.Done():
@@ -269,29 +369,26 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 			return
 		case <-held.C:
 			// Stop streaming once the agent releases the session.
-			if !a.holds(w.run) {
-				say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
+			if !a.holds(r) && !gone() {
 				return
 			}
-		case <-w.behind.wake:
-			if !w.pass(say) {
+		case <-behind.wake:
+			if !w.pass(r, behind, say) {
 				return
 			}
-		case <-w.events:
-			// Run released: flush remaining backlog events, then notify the editor.
-			if w.pass(say) {
-				say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
+		case <-events:
+			if !gone() {
+				return
 			}
-			return
 		}
 	}
 }
 
-// pass drains backlogged session events, converts them to ACP events, and returns false if the editor stops receiving.
-func (w *window) pass(say func(acp.Event) bool) bool {
-	w.run.mu.Lock()
-	taken := w.behind.take()
-	w.run.mu.Unlock()
+// pass drains the events waiting in behind for run r, converts them to ACP events, and returns false if the editor stops receiving.
+func (w *window) pass(r *run, behind *backlog, say func(acp.Event) bool) bool {
+	r.mu.Lock()
+	taken := behind.take()
+	r.mu.Unlock()
 	for _, event := range taken {
 		w.mu.Lock()
 		end, marked := w.marks[event]
@@ -302,6 +399,14 @@ func (w *window) pass(say func(acp.Event) bool) bool {
 				return false
 			}
 			continue
+		}
+		// Another client ended the session for a new one: the editor goes on with the new one, as it does after its own /new.
+		if renewed := event.GetRenewed(); renewed != "" && w.watched() == r {
+			if next, err := w.agent.run(renewed); err != nil {
+				log.Debug().Str("session", renewed).Err(err).Msg("Could not open the session that replaced the editor's session")
+			} else if err := w.move(next); err != nil {
+				log.Debug().Str("session", renewed).Err(err).Msg("Could not move the editor to the session that replaced its session")
+			}
 		}
 		told, is := editorEvent(event)
 		if !is {
@@ -319,8 +424,9 @@ func (w *window) pass(say func(acp.Event) bool) bool {
 
 // sent reports whether a failure message matches a turn-end mark queued in the current batch.
 func (w *window) sent(failure string) bool {
-	w.run.mu.Lock()
-	defer w.run.mu.Unlock()
+	r := w.watched()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, end := range w.marks {
@@ -337,13 +443,14 @@ func (w *window) mark(end acp.End) {
 	w.mu.Lock()
 	delete(w.turns, end.ID)
 	w.marks[sign] = end
+	r, events := w.run, w.events
 	w.mu.Unlock()
-	mark(w.run, w.events, sign)
+	mark(r, events, sign)
 }
 
 // Send routes an editor message into the session and emits an acp.End event when its turn completes.
 func (w *window) Send(ctx context.Context, said acp.Said) error {
-	a, r := w.agent, w.run
+	a, r := w.agent, w.watched()
 	turn := newTicket()
 	turn.told = func(end turnEnd) {
 		told := acp.End{ID: said.ID, Stopped: end.stopped}
@@ -359,7 +466,20 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 	if strings.TrimSpace(text) == "" && len(said.Media) > 0 {
 		text = imageOnly
 	}
-	err := a.wrote(ctx, r.sessionID(), writing{text: text, media: said.Media, platform: said.ID, turn: turn, surface: acp.Source})
+	// A command the editor has an action of its own for is answered by name, never sent to the model.
+	if answer, own := editorAnswer(text); own && len(said.Media) == 0 {
+		line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		a.notify(r, echo(line)+"\n\n"+answer)
+		w.mark(acp.End{ID: said.ID})
+		return nil
+	}
+	// A command that replaces the session takes this window along (renew.go).
+	err := a.wrote(context.WithValue(ctx, movesKey{}, w), r.sessionID(), writing{text: text, media: said.Media, platform: said.ID, turn: turn,
+		surface: acp.Source})
+	// The mark goes to the run the window watches after the command, which is the new session's when the command replaced it.
+	r = w.watched()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Messages queued, started, or already ended report their end via turn.told.
@@ -382,15 +502,16 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 
 // Stop cancels the turn started by message id, or the active reply if id is empty.
 func (w *window) Stop(id string) {
+	r := w.watched()
 	if id == "" {
-		w.agent.Stop(w.run.sessionID())
+		w.agent.Stop(r.sessionID())
 		return
 	}
 	w.mu.Lock()
 	turn := w.turns[id]
 	w.mu.Unlock()
 	if turn != nil {
-		w.agent.cancelTicket(w.run, turn, hooks.StopAsked)
+		w.agent.cancelTicket(r, turn, hooks.StopAsked)
 	}
 }
 
@@ -398,16 +519,16 @@ func (w *window) Stop(id string) {
 func (w *window) Approve(id, choice string) error {
 	var err error
 	if choice == approvals.Deny {
-		_, err = w.agent.Deny(w.run.sessionID(), approvals.Answer{ID: id})
+		_, err = w.agent.Deny(w.watched().sessionID(), approvals.Answer{ID: id})
 	} else {
-		_, err = w.agent.Approve(w.run.sessionID(), approvals.Answer{ID: id, Choice: choice})
+		_, err = w.agent.Approve(w.watched().sessionID(), approvals.Answer{ID: id, Choice: choice})
 	}
 	return err
 }
 
 // Answer submits user answers for a question in set using the window context's language.
 func (w *window) Answer(set, question string, values []string) error {
-	_, err := w.agent.Answer(w.ctx, w.run.sessionID(), set, question, values)
+	_, err := w.agent.Answer(w.ctx, w.watched().sessionID(), set, question, values)
 	return err
 }
 
@@ -427,15 +548,22 @@ func editorEvent(event *agentv1.WatchResponse) (acp.Event, bool) {
 		return acp.Event{Asked: true, Questions: editorQuestions(e.Questions)}, true
 	case *agentv1.WatchResponse_Continued:
 		return acp.Event{Continued: e.Continued}, e.Continued != ""
+	case *agentv1.WatchResponse_Renewed:
+		return acp.Event{Renewed: e.Renewed}, e.Renewed != ""
 	case *agentv1.WatchResponse_Notice:
 		switch text := e.Notice; {
-		case text == agentlaunch.Stopped:
-			return acp.Event{Stopped: true}, true
 		case strings.HasPrefix(text, agentlaunch.Failed):
 			return acp.Event{Failure: strings.TrimPrefix(text, agentlaunch.Failed)}, true
 		case strings.TrimSpace(text) != "":
 			return acp.Event{Notice: text}, true
 		}
+	case *agentv1.WatchResponse_Stopped:
+		// The editor ends the prompt on a stop; it also says why when icebath stopped the reply by stopping itself.
+		stopped := acp.Event{Stopped: true}
+		if haltedByIcebath(e.Stopped.GetCause()) {
+			stopped.Notice = e.Stopped.GetNotice()
+		}
+		return stopped, true
 	case *agentv1.WatchResponse_State:
 		return acp.Event{State: &acp.State{Used: e.State.GetContextUsed(), Window: e.State.GetContextMax(), Cost: e.State.GetCost()}}, true
 	case *agentv1.WatchResponse_Title:

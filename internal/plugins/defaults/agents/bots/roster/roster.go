@@ -58,6 +58,10 @@ type Bot struct {
 	Own bool
 	// Whether this bot's Bot Session receives teammate rules and can message teammates
 	Teammate bool
+	// Relaying client connection and its label for a bot on the client's other connections, empty otherwise
+	Link, LinkLabel string
+	// Liveness the relaying client reported, or nil when unknown or not relayed
+	Online *bool
 }
 
 // Unreached describes a peer for which the bot roster could not be fetched.
@@ -342,6 +346,10 @@ func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, query string) 
 		peer, there, _ = strings.Cut(want, "/")
 	case strings.Contains(want, "@"):
 		there, peer, _ = strings.Cut(want, "@")
+		// A connection of a relaying client, not a configured peer, carries handle@connection.
+		if r.peers == nil || !r.configured(cfg, peer) {
+			return r.linked(ctx, cfg, there, peer, query)
+		}
 	}
 	local, err := r.Local()
 	if err != nil {
@@ -349,11 +357,14 @@ func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, query string) 
 	}
 	if peer == "" {
 		found, err := Find(local, want)
-		if err == nil || !errors.Is(err, ErrNoBot) || r.peers == nil {
+		if err == nil || !errors.Is(err, ErrNoBot) {
 			return found, err
 		}
-		// Fall back to matching a bare peer name for its default bot
-		if _, perr := r.peers.Peer(cfg, want); perr != nil {
+		// Fall back to a bare peer name for its default bot, then to a bot a relaying client reaches.
+		if r.peers == nil || !r.configured(cfg, want) {
+			if linked, lerr := r.linked(ctx, cfg, want, "", query); !errors.Is(lerr, ErrNoBot) {
+				return linked, lerr
+			}
 			return Bot{}, err
 		}
 		peer = want
@@ -385,6 +396,12 @@ func (r *Roster) Resolve(ctx context.Context, cfg *config.Config, query string) 
 	}
 	// Peer is unreachable, so pass the target through for the relay to queue or refuse
 	return Bot{Peer: peer, There: there, Handle: peer + "/" + there, Name: peer + "/" + there}, nil
+}
+
+// configured reports whether name is a peer configured for cfg's profile.
+func (r *Roster) configured(cfg *config.Config, name string) bool {
+	_, err := r.peers.Peer(cfg, name)
+	return err == nil
 }
 
 // Formats bot handles with a leading @, returning ["none"] if empty.

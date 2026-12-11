@@ -92,16 +92,55 @@ func (p *Process) Cwd() string {
 	return dir
 }
 
-// Close closes the PTY and kills the process tree if it does not exit within closeGrace.
+// Close ends the child's process group: closing the PTY hangs up the session (SIGHUP), a child still running after closeGrace gets
+// SIGTERM to save its state, and one still running termGrace later is killed with its process tree. Helpers of the group that
+// outlive the leader would keep running detached, so the group is swept after the leader is gone.
 func (p *Process) Close() {
-	p.pty.Close()
+	pid := p.Pid()
 	select {
 	case <-p.done:
+		// A leader that ended first never hung up its helpers, so they get SIGHUP before the sweep.
+		p.pty.Close()
+		sweepGroup(pid, true)
 		return
-	case <-time.After(closeGrace):
+	default:
 	}
-	killTree(p.Pid())
-	<-p.done
+	p.pty.Close()
+	if !p.exited(closeGrace) {
+		syscall.Kill(-pid, syscall.SIGTERM)
+		if !p.exited(termGrace) {
+			killTree(pid)
+			<-p.done
+		}
+	}
+	sweepGroup(pid, false)
+}
+
+// exited reports whether the child exits within d.
+func (p *Process) exited(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// sweepGroup ends what is left of the process group pgid once its leader exited: helpers that ignored the hangup get helperGrace to
+// save their state, after SIGHUP first when hangup is set, then the group is killed. An empty group is left alone.
+func sweepGroup(pgid int, hangup bool) {
+	if syscall.Kill(-pgid, 0) != nil {
+		return
+	}
+	if hangup {
+		syscall.Kill(-pgid, syscall.SIGHUP)
+	}
+	timer := time.NewTimer(helperGrace)
+	defer timer.Stop()
+	<-timer.C
+	syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 // defaultShell returns $SHELL if it exists, or the system default shell.
@@ -112,8 +151,9 @@ func defaultShell() string {
 	return proc.Shell()
 }
 
-// setSize applies the window size to the PTY file descriptor.
+// setSize applies the window size to the PTY file descriptor, bounded by clampSize.
 func setSize(f *os.File, cols, rows int) error {
+	cols, rows = clampSize(cols, rows)
 	ws := &unix.Winsize{Col: uint16(cols), Row: uint16(rows), Xpixel: uint16(cols * cellPixelW), Ypixel: uint16(rows * cellPixelH)}
 	return unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, ws)
 }

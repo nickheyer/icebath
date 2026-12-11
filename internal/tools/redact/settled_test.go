@@ -146,14 +146,16 @@ func TestSettledHoldsAQuotedValuePastAnApostrophe(t *testing.T) {
 	}
 }
 
-// Unlabelled Discord mfa. tokens are buffered from the first character until the full 84-character body completes.
-func TestSettledHoldsADiscordMFATokenUntilWhole(t *testing.T) {
-	secret := "mfa." + strings.Repeat("V", 84)
+// An unlabelled key that a declared run opens mid-word is buffered from its first character until its whole 84-character body
+// completes.
+func TestSettledHoldsAKeyThatOpensMidWordUntilWhole(t *testing.T) {
+	declare(t)
+	secret := "wfa." + strings.Repeat("V", 84)
 	const preface = "Result: "
 	if strings.Contains(chatScrub(preface+secret), secret) {
 		t.Fatal("full scrub leaked token")
 	}
-	for _, partial := range []string{"m", "mf", "mfa", "mfa.", secret[:40], secret[:len(secret)-1]} {
+	for _, partial := range []string{"w", "wf", "wfa", "wfa.", secret[:40], secret[:len(secret)-1]} {
 		if preview, end := Settled(preface+partial, "", false, chatScrub); preview[:end] != preface {
 			t.Errorf("for partial %q settled prefix is %q, want %q", partial, preview[:end], preface)
 		}
@@ -192,8 +194,10 @@ func TestSettledFramesArePrefixStable(t *testing.T) {
 	}
 }
 
-// Split vendor keys, JWTs, and age keys are buffered before emitting until complete (allowing bare digits before 1//0 and preceding ANSI escapes).
+// Split prefixed keys, JWTs, and age keys are buffered before emitting until complete (allowing the bare digit a digit-led prefix
+// starts with, and preceding ANSI escapes).
 func TestSettledNeverShowsTheHeadOfASplitKey(t *testing.T) {
+	declare(t)
 	const lead = "Here it is: "
 	for _, c := range []struct {
 		name, colour, key, reset string
@@ -203,11 +207,11 @@ func TestSettledNeverShowsTheHeadOfASplitKey(t *testing.T) {
 		{name: "github", key: "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5q6R7r8"},
 		{name: "generic", key: "sk-Zq3vT8mLx2Wc9RbN4kHd7HsJ1fGy6tBnQe5uYa0D"},
 		{name: "aws", key: "AKIAZ7Q3M5T2W8R4N6X0"},
-		{name: "slack", key: "xoxb-2048-1024-Zq3vT8mLx2Wc9RbN"},
+		{name: "declared", key: "zoxb-2048-1024-Zq3vT8mLx2Wc9RbN"},
 		{name: "gitlab", key: "glpat-Zq3vT8mLx2Wc9RbN4kHd"},
 		{name: "jwt", key: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.Zq3vT8mLx2Wc9RbN4kHd7HsJ1fGy6tBnQe5uYa0D"},
 		{name: "age", key: "AGE-SECRET-KEY-1QYZ7Q3M5T2W8R4N6X0ABCDEFGHJKLMNPQRSTUVWX"},
-		{name: "refresh token", key: "1//0AbCdEfGhIjKlMnOpQrStUvWx", shown: 1},
+		{name: "digit-led prefix", key: "9//9AbCdEfGhIjKlMnOpQrStUvWx", shown: 1},
 		{name: "coloured", colour: "\x1b[32m", key: "AKIAZ7Q3M5T2W8R4N6X0", reset: "\x1b[0m"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -339,8 +343,10 @@ func TestSettledHoldsWhatWouldChangeTextSent(t *testing.T) {
 	}
 }
 
-// settledEnd defers open labels, unclosed key blocks, PuTTY bodies, Zhipu IDs, and secret prefixes (raw and shadowed).
+// settledEnd defers open labels, unclosed key blocks, PuTTY bodies, the starts of declared keys, and secret prefixes (raw and
+// shadowed).
 func TestSettledEndHoldsOpenShapes(t *testing.T) {
+	declare(t)
 	closedKey := "x\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nok\n"
 	certificate := "x\n-----BEGIN CERTIFICATE-----\nMIIB\n"
 	putty := "Private-Lines: 2\nAAAA\nPrivate-MAC: ab\n"
@@ -365,11 +371,11 @@ func TestSettledEndHoldsOpenShapes(t *testing.T) {
 		{"Private-Lines: 2\nAAAAB3NzaC1yc2E\n", 0},
 		{putty, len(putty)},
 		{"id 0123456789abcdef", 3},
-		{"code 1", 6},
-		{"code 1/", 5},
+		{"code 9", 6},
+		{"code 9/", 5},
 		{"stream_accepted", 15},
 		{"x \x1b[32mAK", 2},
-		{"Result: m", 8},
+		{"Result: w", 8},
 		{"a eyJ", 2},
 		{"see ghp_", 4},
 	} {
@@ -379,15 +385,16 @@ func TestSettledEndHoldsOpenShapes(t *testing.T) {
 	}
 }
 
-// SettledEnd probes trailing tokens with chatScrub (catching newline/DEL splits, Zhipu IDs, and Telegram bot IDs).
+// SettledEnd probes trailing tokens with chatScrub (catching newline/DEL splits and the first parts of declared keys).
 func TestSettledEndProbesWithTheChatScrub(t *testing.T) {
+	declare(t)
 	for text, want := range map[string]int{
-		"":                                     0,
-		"plain words\n":                        12,
-		"see ghp_abcdefgh\n":                   4,
-		"see ghp_abcd\x7fefgh\n":               4,
-		"id 0123456789abcdef0123456789abcdef.": 3,
-		"sent 1234567890:":                     5,
+		"":                             0,
+		"plain words\n":                12,
+		"see ghp_abcdefgh\n":           4,
+		"see ghp_abcd\x7fefgh\n":       4,
+		"id 0123456789abcdef01234567~": 3,
+		"sent 1234567890!":             5,
 	} {
 		if got := SettledEnd(text); got != want {
 			t.Errorf("SettledEnd(%q) = %d, want %d", text, got, want)

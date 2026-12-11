@@ -564,6 +564,10 @@ func (p *Pump) apply(ctx context.Context, t target, installation, called string,
 		_, err = v.Discard(ctx, from, op.Room, change.Task, change.Generation, change.Cancels)
 	case room.OpDisband:
 		_, _, err = v.Disband(ctx, from, op.Room)
+	case room.OpConfigure:
+		_, _, _, err = v.Configure(ctx, from, op.Room, change.Event, change.Purpose, change.Notes, change.Routing, change.Lead)
+	case room.OpMembers:
+		_, _, err = v.EditMembers(ctx, from, op.Room, change.Event, change.Revision, change.Members)
 	case room.OpFetch:
 		file, data, err := v.store.Fetch(ctx, op.Room, change.File, "")
 		if err != nil {

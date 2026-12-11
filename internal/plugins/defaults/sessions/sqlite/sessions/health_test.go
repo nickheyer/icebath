@@ -22,11 +22,25 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Expected probe results for missing and corrupt databases.
-var (
-	uninitialized = sessions.Probe{Status: sessions.ProbeOK, Detail: sessions.DetailUninitialized}
-	corrupted     = sessions.Probe{Status: sessions.ProbeDegraded, Detail: sessions.DetailCorrupt}
-)
+// uninitialized is the expected probe result for a missing database.
+var uninitialized = sessions.Probe{Status: sessions.ProbeOK, Detail: sessions.DetailUninitialized}
+
+// corrupted fails the test unless got reports structural damage on path as writes meet it: degraded, DetailCorrupt, and a halted
+// quarantine error (also ErrCorrupt) that names the file and the damage, the classification the gateway's warning words.
+func corrupted(t *testing.T, what string, got sessions.Probe, path, damage string) {
+	t.Helper()
+	if got.Status != sessions.ProbeDegraded || got.Detail != sessions.DetailCorrupt {
+		t.Fatalf("%s Probe = %+v, want status %s and detail %s", what, got, sessions.ProbeDegraded, sessions.DetailCorrupt)
+	}
+	err := got.Err
+	if !errors.Is(err, fault.ErrQuarantined) || !errors.Is(err, fault.ErrCorrupt) || !errors.Is(err, sessions.ErrHalted) ||
+		errors.Is(err, fault.ErrIndexCorrupt) {
+		t.Fatalf("%s Probe error = %v, want a halted quarantine of structural damage", what, err)
+	}
+	if text := err.Error(); !strings.Contains(text, path) || !strings.Contains(text, damage) {
+		t.Fatalf("%s Probe error = %q, want it to name %s and %q", what, text, path, damage)
+	}
+}
 
 // Verifies that Probe and State do not create a missing database file and probe cleanly once written.
 func TestProbeOfAMissingFileCreatesNothing(t *testing.T) {
@@ -75,18 +89,14 @@ func TestProbeLatchesAFileThatIsNotADatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	health := st.Health()
-	if got := health.Probe(t.Context()); got != corrupted {
-		t.Fatalf("non-database Probe = %+v, want %+v", got, corrupted)
-	}
+	corrupted(t, "non-database", health.Probe(t.Context()), path, "not a database")
 	if got := health.State(); got != sessions.StateCorrupt {
 		t.Fatalf("State after Probe = %s, want %s", got, sessions.StateCorrupt)
 	}
 	if _, ok := latched(path); !ok {
 		t.Fatal("Probe did not latch the corrupt file")
 	}
-	if got := health.Probe(t.Context()); got != corrupted {
-		t.Fatalf("latched file Probe = %+v, want %+v", got, corrupted)
-	}
+	corrupted(t, "latched file", health.Probe(t.Context()), path, "not a database")
 }
 
 // Verifies that Probe reads the sessions table root and latches structural corruption there.
@@ -112,9 +122,7 @@ func TestProbeReadsTheSessionsTable(t *testing.T) {
 		t.Fatalf("closed store Probe before damage = %+v", got)
 	}
 	smashRoot(t, path, "sessions")
-	if got := health.Probe(ctx); got != corrupted {
-		t.Fatalf("corrupt sessions table Probe = %+v, want %+v", got, corrupted)
-	}
+	corrupted(t, "corrupt sessions table", health.Probe(ctx), path, "malformed")
 	if got := health.State(); got != sessions.StateCorrupt {
 		t.Fatalf("State after sessions corruption = %s, want %s", got, sessions.StateCorrupt)
 	}

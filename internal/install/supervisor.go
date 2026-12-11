@@ -19,7 +19,15 @@ const (
 	Service = "service"
 	// runit runsv supervisor (used by termux-services, Void Linux, and containers).
 	Runit = "runit"
+	// s6 s6-supervise supervisor (used by s6-overlay containers).
+	S6 = "s6"
+	// Windows scheduled task that starts the server at sign-in through the launcher icebath writes.
+	Task = "task"
 )
+
+// StartupScope is the scope of a Task whose launcher the account's Startup folder runs at sign-in, because Windows refused to register
+// the scheduled task. Nothing can start it between sign-ins, and the launcher starts a failed server again itself.
+const StartupScope = "startup"
 
 // Cached supervisor detection for the current process.
 var supervised = sync.OnceValue(supervisor)
@@ -43,6 +51,13 @@ func (s Supervisor) Said() string {
 		return "the Windows service " + s.Name
 	case Runit:
 		return "the runit service " + s.Name
+	case S6:
+		return "the s6 service " + s.Name
+	case Task:
+		if s.Scope == StartupScope {
+			return "the Startup folder entry " + s.Name
+		}
+		return "the scheduled task " + s.Name
 	}
 	return ""
 }

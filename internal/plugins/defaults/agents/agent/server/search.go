@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,10 @@ import (
 // assemble builds the session's toolset definitions and configures tool search using the route's context window and token counter.
 func (a *Agent) assemble(ctx context.Context, r *run, env *tools.Env, settings *config.Config, route provider.Route,
 	offered []tools.Def) tools.Assembly {
+	// A background fork cannot reach the user, so it is not offered a tool that waits on an answer from them.
+	if forkContext(ctx) != "" {
+		offered = slices.DeleteFunc(slices.Clone(offered), func(def tools.Def) bool { return def.Unforked })
+	}
 	env.Window = a.window(ctx, settings, route)
 	if p := a.priced(settings, route); p.counter != nil {
 		env.Count = func(text string, definitions []map[string]any) int {
@@ -90,11 +95,12 @@ func peeled(p *pending) (*pending, bool) {
 // allotted returns the total timeout across all bridged entries, or 0 if any entry manages its own liveness.
 func (x *executor) allotted(p *pending, base time.Duration) time.Duration {
 	total := time.Duration(0)
-	for _, entry := range p.bridged {
+	for i, entry := range p.bridged {
 		if entry.Refusal != "" {
 			continue
 		}
-		one := x.limit(&pending{def: entry.Def}, base)
+		// The entry's arguments go along so a blocking window it declares, such as a process wait, raises its share.
+		one := x.limit(entryOf(p, i), base)
 		if one == 0 {
 			return 0
 		}

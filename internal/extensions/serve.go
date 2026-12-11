@@ -23,6 +23,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
@@ -104,6 +105,10 @@ func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messa
 		name := body.GetEnv.GetName()
 		if !slices.Contains(m.Readable(), name) {
 			return nil, wire.Denied("%s manifest does not grant access to variable %s.", m.Name, name)
+		}
+		if mcp.KeyName(name) {
+			return nil, wire.Denied("%s cannot read %s, which holds the API key of an MCP server sign-in that icebath keeps from extensions.",
+				m.Name, name)
 		}
 		value, ok := cfg.LookupEnv(name)
 		return &protocolv1.Variable{Value: value, Set: ok}, nil
@@ -331,6 +336,9 @@ func reaches(net []string, host string) bool {
 
 // fetch executes an HTTP request for an extension with SSRF protection, per-hop grant validation, and cross-origin credential stripping.
 func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocolv1.Fetch) (*protocolv1.Response, error) {
+	if request.GetSignIn() != "" {
+		return g.signedFetch(ctx, cfg, request)
+	}
 	net := g.extension.Manifest.Grants.Net
 	allowed := func(u *url.URL) error {
 		if u.Scheme != "http" && u.Scheme != "https" {
@@ -381,6 +389,11 @@ func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocol
 	if err != nil {
 		return nil, err
 	}
+	return responded(resp, target)
+}
+
+// responded reads resp into the reply an extension receives, up to httpMaxBody.
+func responded(resp *http.Response, target *url.URL) (*protocolv1.Response, error) {
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, httpMaxBody+1))
 	if err != nil {

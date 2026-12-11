@@ -47,7 +47,7 @@ const (
 
 // Hindrance describes a missing prerequisite blocking a speech feature.
 type Hindrance struct {
-	// Short clause describing the issue (for example, "faster-whisper is not installed").
+	// Short clause describing the issue (for example, "the local engine is not installed").
 	Cause string
 	Lack  Lack
 	// Affected service ID, or empty if general.

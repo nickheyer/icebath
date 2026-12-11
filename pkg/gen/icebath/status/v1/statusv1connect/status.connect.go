@@ -28,6 +28,8 @@ const (
 	StatusServiceReportProcedure = "/icebath.status.v1.StatusService/Report"
 	// StatusServiceDumpProcedure is the procedure name of the StatusService's Dump RPC.
 	StatusServiceDumpProcedure = "/icebath.status.v1.StatusService/Dump"
+	// StatusServiceHealthProcedure is the procedure name of the StatusService's Health RPC.
+	StatusServiceHealthProcedure = "/icebath.status.v1.StatusService/Health"
 )
 
 var (
@@ -45,6 +47,13 @@ var (
 			Procedure:  StatusServiceDumpProcedure,
 		}
 	})
+	statusServiceHealthSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_status_v1_status_proto.Services().ByName("StatusService").Methods().ByName("Health"),
+			Procedure:  StatusServiceHealthProcedure,
+		}
+	})
 )
 
 // StatusServiceClient is a client for the icebath.status.v1.StatusService service.
@@ -53,6 +62,8 @@ type StatusServiceClient interface {
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
 	// Builds a plain-text diagnostic summary for support requests, with secrets masked unless keys are requested.
 	Dump(context.Context, *v1.DumpRequest) (*v1.DumpResponse, error)
+	// Reads the live health of this process: lifecycle state, chat app connections, memory and disk pressure, and status report delivery.
+	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 }
 
 // NewStatusServiceClient constructs a client for the icebath.status.v1.StatusService service.
@@ -67,6 +78,8 @@ type StatusServiceHandler interface {
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
 	// Builds a plain-text diagnostic summary for support requests, with secrets masked unless keys are requested.
 	Dump(context.Context, *v1.DumpRequest) (*v1.DumpResponse, error)
+	// Reads the live health of this process: lifecycle state, chat app connections, memory and disk pressure, and status report delivery.
+	Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error)
 }
 
 // RegisterStatusServiceHandler registers svc as the icebath.status.v1.StatusService implementation
@@ -76,6 +89,7 @@ func RegisterStatusServiceHandler(server *connect.Server, svc StatusServiceHandl
 	server.Register(
 		connect.Method{Spec: statusServiceReportSpec(), Handler: adapter.report},
 		connect.Method{Spec: statusServiceDumpSpec(), Handler: adapter.dump},
+		connect.Method{Spec: statusServiceHealthSpec(), Handler: adapter.health},
 	)
 }
 
@@ -88,6 +102,10 @@ func (UnimplementedStatusServiceHandler) Report(context.Context, *v1.ReportReque
 
 func (UnimplementedStatusServiceHandler) Dump(context.Context, *v1.DumpRequest) (*v1.DumpResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.status.v1.StatusService.Dump is not implemented")
+}
+
+func (UnimplementedStatusServiceHandler) Health(context.Context, *v1.HealthRequest) (*v1.HealthResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.status.v1.StatusService.Health is not implemented")
 }
 
 type statusServiceClient struct {
@@ -105,6 +123,14 @@ func (c *statusServiceClient) Report(ctx context.Context, req *v1.ReportRequest)
 func (c *statusServiceClient) Dump(ctx context.Context, req *v1.DumpRequest) (*v1.DumpResponse, error) {
 	var res v1.DumpResponse
 	if err := c.client.CallUnary(ctx, statusServiceDumpSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *statusServiceClient) Health(ctx context.Context, req *v1.HealthRequest) (*v1.HealthResponse, error) {
+	var res v1.HealthResponse
+	if err := c.client.CallUnary(ctx, statusServiceHealthSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -130,6 +156,18 @@ func (h statusServiceHandler) dump(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Dump(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h statusServiceHandler) health(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HealthRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Health(ctx, &req)
 	if err != nil {
 		return err
 	}

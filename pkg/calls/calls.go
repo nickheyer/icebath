@@ -2,6 +2,7 @@
 package calls
 
 import (
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -102,6 +103,17 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 	"Microphones", "Voice", "Size", "Channels", "Updates", "Env", "Imports", "Trees", "Goals", "Subagents", "Tail", "Chats", "Installed",
 	"Hatches", "Drawn", "Quote", "Changes", "Sources", "Thumbnail", "Player", "Calls", "Transcript", "Signed", "Pending", "Plan",
 	"ContextView", "Worktrees"}
+
+// opens lists the procedures that open a session, which a client sends again to the server that took its settings folder over after a
+// restart. Create and Branch carry a request id the server answers a repeated request by, and Get and Resolve only read.
+var opens = []string{"/icebath.sessions.v1.SessionsService/Create", "/icebath.sessions.v1.SessionsService/Branch",
+	"/icebath.sessions.v1.SessionsService/Get", "/icebath.sessions.v1.SessionsService/Resolve"}
+
+// Restartable reports whether procedure opens a session and may be sent again once the server that refused or dropped it because it
+// restarts has come back. A request that changes something is sent again only when it carries a request id.
+func Restartable(procedure string) bool {
+	return slices.Contains(opens, procedure)
+}
 
 // Repeatable reports whether procedure is safe to retry (idempotent or read-only by method prefix).
 func Repeatable(procedure string, idempotent bool) bool {

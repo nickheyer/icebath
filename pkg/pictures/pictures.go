@@ -1,4 +1,5 @@
-// Package pictures defines shared terminal image rendering mode and protocol identifiers.
+// Package pictures decodes images and encodes them for terminal graphics protocols (kitty, sixel, iTerm2, and colored text blocks),
+// and defines the shared terminal image rendering mode and protocol identifiers.
 package pictures
 
 // Configured rendering mode values stored in user settings.

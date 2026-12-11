@@ -405,7 +405,8 @@ func (j jobs) Run(ctx context.Context, cfg *config.Config, id, extra string) (*s
 	if _, err := j.find(cfg, id); err != nil {
 		return nil, err
 	}
-	if err := j.scheduler.Fire(ctx, cfg, id, extra); err != nil {
+	// A run queued behind the job's current run is accepted; the job shows it as queued.
+	if err := j.scheduler.Fire(ctx, cfg, id, extra); err != nil && !errors.Is(err, server.Queued) {
 		return nil, err
 	}
 	return j.find(cfg, id)

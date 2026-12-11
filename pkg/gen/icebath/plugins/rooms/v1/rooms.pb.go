@@ -851,7 +851,8 @@ func (x *EvidenceRun) GetRun() string {
 type Queued struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", or "fetch".
+	// Operation type: "send", "rename", "stop", "continue", "approve", "retry", "discard", "disband", "fetch", "configure", or
+	// "members".
 	Op     string                 `protobuf:"bytes,2,opt,name=op,proto3" json:"op,omitempty"`
 	Queued *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=queued,proto3" json:"queued,omitempty"`
 	// Rejection error from the host, or empty while pending.
@@ -944,7 +945,13 @@ type Task struct {
 	Reason string `protobuf:"bytes,15,opt,name=reason,proto3" json:"reason,omitempty"`
 	Error  string `protobuf:"bytes,16,opt,name=error,proto3" json:"error,omitempty"`
 	// True if the user can retry this task.
-	Retryable     bool `protobuf:"varint,17,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	Retryable bool `protobuf:"varint,17,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	// Discussion round the reply belongs to (0-based).
+	Round int32 `protobuf:"varint,18,opt,name=round,proto3" json:"round,omitempty"`
+	// Tool the member is running now, or empty; known only on the icebath running the reply.
+	Tool string `protobuf:"bytes,19,opt,name=tool,proto3" json:"tool,omitempty"`
+	// Time of the reply's latest progress, unset until it reports any.
+	Progressed    *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=progressed,proto3" json:"progressed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1096,6 +1103,27 @@ func (x *Task) GetRetryable() bool {
 		return x.Retryable
 	}
 	return false
+}
+
+func (x *Task) GetRound() int32 {
+	if x != nil {
+		return x.Round
+	}
+	return 0
+}
+
+func (x *Task) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+func (x *Task) GetProgressed() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Progressed
+	}
+	return nil
 }
 
 // Pending approval prompt blocking a member's reply.
@@ -3071,6 +3099,141 @@ func (x *Assignment) GetFallback() bool {
 	return false
 }
 
+// One tool call a member made while writing a reply, shown to the people reading the room and never to a model.
+type ToolUse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tool name, with an MCP server name reduced to the tool name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// True if the tool call returned an error.
+	Failed bool `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
+	// Call duration in seconds, when known.
+	Seconds       *float64 `protobuf:"fixed64,3,opt,name=seconds,proto3,oneof" json:"seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolUse) Reset() {
+	*x = ToolUse{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolUse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolUse) ProtoMessage() {}
+
+func (x *ToolUse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolUse.ProtoReflect.Descriptor instead.
+func (*ToolUse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ToolUse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ToolUse) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
+func (x *ToolUse) GetSeconds() float64 {
+	if x != nil && x.Seconds != nil {
+		return *x.Seconds
+	}
+	return 0
+}
+
+// Tool record event payload for a posted reply (turn.tools).
+type Tools struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Member string                 `protobuf:"bytes,1,opt,name=member,proto3" json:"member,omitempty"`
+	// Event ID of the reply the tool calls produced.
+	Reply string     `protobuf:"bytes,2,opt,name=reply,proto3" json:"reply,omitempty"`
+	Tools []*ToolUse `protobuf:"bytes,3,rep,name=tools,proto3" json:"tools,omitempty"`
+	// Number of further tool calls left out of the record.
+	Omitted       int32 `protobuf:"varint,4,opt,name=omitted,proto3" json:"omitted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Tools) Reset() {
+	*x = Tools{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Tools) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Tools) ProtoMessage() {}
+
+func (x *Tools) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Tools.ProtoReflect.Descriptor instead.
+func (*Tools) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *Tools) GetMember() string {
+	if x != nil {
+		return x.Member
+	}
+	return ""
+}
+
+func (x *Tools) GetReply() string {
+	if x != nil {
+		return x.Reply
+	}
+	return ""
+}
+
+func (x *Tools) GetTools() []*ToolUse {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+func (x *Tools) GetOmitted() int32 {
+	if x != nil {
+		return x.Omitted
+	}
+	return 0
+}
+
 // Single event in a room's append-only log.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3106,6 +3269,7 @@ type Event struct {
 	//	*Event_Membership
 	//	*Event_Routed
 	//	*Event_Assignment
+	//	*Event_Tools
 	Payload       isEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3113,7 +3277,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3125,7 +3289,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3138,7 +3302,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{37}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *Event) GetRoom() string {
@@ -3377,6 +3541,15 @@ func (x *Event) GetAssignment() *Assignment {
 	return nil
 }
 
+func (x *Event) GetTools() *Tools {
+	if x != nil {
+		if x, ok := x.Payload.(*Event_Tools); ok {
+			return x.Tools
+		}
+	}
+	return nil
+}
+
 type isEvent_Payload interface {
 	isEvent_Payload()
 }
@@ -3461,6 +3634,10 @@ type Event_Assignment struct {
 	Assignment *Assignment `protobuf:"bytes,29,opt,name=assignment,proto3,oneof"`
 }
 
+type Event_Tools struct {
+	Tools *Tools `protobuf:"bytes,30,opt,name=tools,proto3,oneof"`
+}
+
 func (*Event_Message) isEvent_Payload() {}
 
 func (*Event_Reply) isEvent_Payload() {}
@@ -3501,6 +3678,8 @@ func (*Event_Routed) isEvent_Payload() {}
 
 func (*Event_Assignment) isEvent_Payload() {}
 
+func (*Event_Tools) isEvent_Payload() {}
+
 type CapabilitiesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile. Defaults to the active profile when empty.
@@ -3511,7 +3690,7 @@ type CapabilitiesRequest struct {
 
 func (x *CapabilitiesRequest) Reset() {
 	*x = CapabilitiesRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3523,7 +3702,7 @@ func (x *CapabilitiesRequest) String() string {
 func (*CapabilitiesRequest) ProtoMessage() {}
 
 func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[38]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3536,12 +3715,103 @@ func (x *CapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*CapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{38}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CapabilitiesRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
+	}
+	return ""
+}
+
+// Whether rooms on other icebaths can seat the requested profile of this icebath as a member.
+type RoomLink struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when the profile has an address other icebaths can reach and runs commands behind approvals.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Profile the answer is for.
+	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Address other icebaths reach the profile at, set when enabled.
+	Url string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	// Transport security of url: "tls" or "loopback".
+	Security string `protobuf:"bytes,4,opt,name=security,proto3" json:"security,omitempty"`
+	// Why the profile cannot be seated elsewhere, set when not enabled: "not_configured", "invalid_configuration", or "approvals_off".
+	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
+	// What to change so the profile can be seated elsewhere, set when not enabled.
+	Advice        string `protobuf:"bytes,6,opt,name=advice,proto3" json:"advice,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RoomLink) Reset() {
+	*x = RoomLink{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RoomLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RoomLink) ProtoMessage() {}
+
+func (x *RoomLink) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RoomLink.ProtoReflect.Descriptor instead.
+func (*RoomLink) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *RoomLink) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *RoomLink) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RoomLink) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *RoomLink) GetSecurity() string {
+	if x != nil {
+		return x.Security
+	}
+	return ""
+}
+
+func (x *RoomLink) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *RoomLink) GetAdvice() string {
+	if x != nil {
+		return x.Advice
 	}
 	return ""
 }
@@ -3566,14 +3836,22 @@ type CapabilitiesResponse struct {
 	// Eligible local profile names for new rooms.
 	Profiles []string `protobuf:"bytes,11,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	// Maximum length of a room name in characters.
-	NameChars     int32 `protobuf:"varint,12,opt,name=name_chars,json=nameChars,proto3" json:"name_chars,omitempty"`
+	NameChars int32 `protobuf:"varint,12,opt,name=name_chars,json=nameChars,proto3" json:"name_chars,omitempty"`
+	// Routing modes accepted for unaddressed messages: "everyone", "lead", and "auto".
+	Routing []string `protobuf:"bytes,13,rep,name=routing,proto3" json:"routing,omitempty"`
+	// True while this icebath runs member replies for the rooms it hosts, with or without a client connected.
+	Driver bool `protobuf:"varint,14,opt,name=driver,proto3" json:"driver,omitempty"`
+	// True if rooms here can seat members from peer icebaths.
+	Peers bool `protobuf:"varint,15,opt,name=peers,proto3" json:"peers,omitempty"`
+	// Whether rooms on other icebaths can seat the requested profile as a member.
+	Link          *RoomLink `protobuf:"bytes,16,opt,name=link,proto3" json:"link,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CapabilitiesResponse) Reset() {
 	*x = CapabilitiesResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3585,7 +3863,7 @@ func (x *CapabilitiesResponse) String() string {
 func (*CapabilitiesResponse) ProtoMessage() {}
 
 func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3598,7 +3876,7 @@ func (x *CapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*CapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{39}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CapabilitiesResponse) GetAuthority() string {
@@ -3685,6 +3963,34 @@ func (x *CapabilitiesResponse) GetNameChars() int32 {
 	return 0
 }
 
+func (x *CapabilitiesResponse) GetRouting() []string {
+	if x != nil {
+		return x.Routing
+	}
+	return nil
+}
+
+func (x *CapabilitiesResponse) GetDriver() bool {
+	if x != nil {
+		return x.Driver
+	}
+	return false
+}
+
+func (x *CapabilitiesResponse) GetPeers() bool {
+	if x != nil {
+		return x.Peers
+	}
+	return false
+}
+
+func (x *CapabilitiesResponse) GetLink() *RoomLink {
+	if x != nil {
+		return x.Link
+	}
+	return nil
+}
+
 type ListRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -3699,7 +4005,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3711,7 +4017,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[40]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3724,7 +4030,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{40}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ListRequest) GetProfile() string {
@@ -3766,7 +4072,7 @@ type ListResponse struct {
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3778,7 +4084,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[41]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3791,7 +4097,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{41}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ListResponse) GetRooms() []*Room {
@@ -3820,7 +4126,7 @@ type StateRequest struct {
 
 func (x *StateRequest) Reset() {
 	*x = StateRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3832,7 +4138,7 @@ func (x *StateRequest) String() string {
 func (*StateRequest) ProtoMessage() {}
 
 func (x *StateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[42]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3845,7 +4151,7 @@ func (x *StateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateRequest.ProtoReflect.Descriptor instead.
 func (*StateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{42}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *StateRequest) GetProfile() string {
@@ -3870,15 +4176,17 @@ func (x *StateRequest) GetDisbanded() bool {
 }
 
 type StateResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Room          *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Purpose, notes, and routing in force for the next message; unset for a disbanded room.
+	Settings      *ContextSet `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3890,7 +4198,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[43]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3903,12 +4211,19 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{43}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *StateResponse) GetRoom() *Room {
 	if x != nil {
 		return x.Room
+	}
+	return nil
+}
+
+func (x *StateResponse) GetSettings() *ContextSet {
+	if x != nil {
+		return x.Settings
 	}
 	return nil
 }
@@ -3931,7 +4246,7 @@ type LogRequest struct {
 
 func (x *LogRequest) Reset() {
 	*x = LogRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3943,7 +4258,7 @@ func (x *LogRequest) String() string {
 func (*LogRequest) ProtoMessage() {}
 
 func (x *LogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[44]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3956,7 +4271,7 @@ func (x *LogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogRequest.ProtoReflect.Descriptor instead.
 func (*LogRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{44}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *LogRequest) GetProfile() string {
@@ -4018,7 +4333,7 @@ type LogResponse struct {
 
 func (x *LogResponse) Reset() {
 	*x = LogResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4030,7 +4345,7 @@ func (x *LogResponse) String() string {
 func (*LogResponse) ProtoMessage() {}
 
 func (x *LogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[45]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4043,7 +4358,7 @@ func (x *LogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogResponse.ProtoReflect.Descriptor instead.
 func (*LogResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{45}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *LogResponse) GetEvents() []*Event {
@@ -4101,7 +4416,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4113,7 +4428,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[46]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4126,7 +4441,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{46}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *CreateRequest) GetProfile() string {
@@ -4168,7 +4483,7 @@ type CreateResponse struct {
 
 func (x *CreateResponse) Reset() {
 	*x = CreateResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4180,7 +4495,7 @@ func (x *CreateResponse) String() string {
 func (*CreateResponse) ProtoMessage() {}
 
 func (x *CreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[47]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4193,7 +4508,7 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
 func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{47}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *CreateResponse) GetRoom() *Room {
@@ -4223,7 +4538,7 @@ type RenameRequest struct {
 
 func (x *RenameRequest) Reset() {
 	*x = RenameRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4235,7 +4550,7 @@ func (x *RenameRequest) String() string {
 func (*RenameRequest) ProtoMessage() {}
 
 func (x *RenameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[48]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4248,7 +4563,7 @@ func (x *RenameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameRequest.ProtoReflect.Descriptor instead.
 func (*RenameRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{48}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *RenameRequest) GetProfile() string {
@@ -4291,7 +4606,7 @@ type RenameResponse struct {
 
 func (x *RenameResponse) Reset() {
 	*x = RenameResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4303,7 +4618,7 @@ func (x *RenameResponse) String() string {
 func (*RenameResponse) ProtoMessage() {}
 
 func (x *RenameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[49]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4316,7 +4631,7 @@ func (x *RenameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameResponse.ProtoReflect.Descriptor instead.
 func (*RenameResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{49}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RenameResponse) GetRoom() *Room {
@@ -4350,7 +4665,7 @@ type DisbandRequest struct {
 
 func (x *DisbandRequest) Reset() {
 	*x = DisbandRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4362,7 +4677,7 @@ func (x *DisbandRequest) String() string {
 func (*DisbandRequest) ProtoMessage() {}
 
 func (x *DisbandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[50]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4375,7 +4690,7 @@ func (x *DisbandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisbandRequest.ProtoReflect.Descriptor instead.
 func (*DisbandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{50}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *DisbandRequest) GetProfile() string {
@@ -4410,7 +4725,7 @@ type DisbandResponse struct {
 
 func (x *DisbandResponse) Reset() {
 	*x = DisbandResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4422,7 +4737,7 @@ func (x *DisbandResponse) String() string {
 func (*DisbandResponse) ProtoMessage() {}
 
 func (x *DisbandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[51]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4435,7 +4750,7 @@ func (x *DisbandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisbandResponse.ProtoReflect.Descriptor instead.
 func (*DisbandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{51}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *DisbandResponse) GetRoom() string {
@@ -4499,7 +4814,7 @@ type SendRequest struct {
 
 func (x *SendRequest) Reset() {
 	*x = SendRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4511,7 +4826,7 @@ func (x *SendRequest) String() string {
 func (*SendRequest) ProtoMessage() {}
 
 func (x *SendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[52]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4524,7 +4839,7 @@ func (x *SendRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRequest.ProtoReflect.Descriptor instead.
 func (*SendRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{52}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SendRequest) GetProfile() string {
@@ -4587,7 +4902,7 @@ type SendResponse struct {
 
 func (x *SendResponse) Reset() {
 	*x = SendResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4599,7 +4914,7 @@ func (x *SendResponse) String() string {
 func (*SendResponse) ProtoMessage() {}
 
 func (x *SendResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[53]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4612,7 +4927,7 @@ func (x *SendResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendResponse.ProtoReflect.Descriptor instead.
 func (*SendResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{53}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *SendResponse) GetEvent() *Event {
@@ -4646,7 +4961,7 @@ type UploadRequest struct {
 
 func (x *UploadRequest) Reset() {
 	*x = UploadRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4658,7 +4973,7 @@ func (x *UploadRequest) String() string {
 func (*UploadRequest) ProtoMessage() {}
 
 func (x *UploadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[54]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4671,7 +4986,7 @@ func (x *UploadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadRequest.ProtoReflect.Descriptor instead.
 func (*UploadRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{54}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *UploadRequest) GetProfile() string {
@@ -4725,7 +5040,7 @@ type UploadResponse struct {
 
 func (x *UploadResponse) Reset() {
 	*x = UploadResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4737,7 +5052,7 @@ func (x *UploadResponse) String() string {
 func (*UploadResponse) ProtoMessage() {}
 
 func (x *UploadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[55]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4750,7 +5065,7 @@ func (x *UploadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadResponse.ProtoReflect.Descriptor instead.
 func (*UploadResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{55}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *UploadResponse) GetFile() *File {
@@ -4772,7 +5087,7 @@ type DownloadRequest struct {
 
 func (x *DownloadRequest) Reset() {
 	*x = DownloadRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4784,7 +5099,7 @@ func (x *DownloadRequest) String() string {
 func (*DownloadRequest) ProtoMessage() {}
 
 func (x *DownloadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[56]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4797,7 +5112,7 @@ func (x *DownloadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadRequest.ProtoReflect.Descriptor instead.
 func (*DownloadRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{56}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *DownloadRequest) GetProfile() string {
@@ -4831,7 +5146,7 @@ type DownloadResponse struct {
 
 func (x *DownloadResponse) Reset() {
 	*x = DownloadResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4843,7 +5158,7 @@ func (x *DownloadResponse) String() string {
 func (*DownloadResponse) ProtoMessage() {}
 
 func (x *DownloadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[57]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4856,7 +5171,7 @@ func (x *DownloadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadResponse.ProtoReflect.Descriptor instead.
 func (*DownloadResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{57}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *DownloadResponse) GetFile() *File {
@@ -4885,7 +5200,7 @@ type StopRequest struct {
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4897,7 +5212,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[58]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4910,7 +5225,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{58}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *StopRequest) GetProfile() string {
@@ -4947,7 +5262,7 @@ type StopResponse struct {
 
 func (x *StopResponse) Reset() {
 	*x = StopResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4959,7 +5274,7 @@ func (x *StopResponse) String() string {
 func (*StopResponse) ProtoMessage() {}
 
 func (x *StopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[59]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4972,7 +5287,7 @@ func (x *StopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
 func (*StopResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{59}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *StopResponse) GetEvent() *Event {
@@ -5008,7 +5323,7 @@ type ContinueRequest struct {
 
 func (x *ContinueRequest) Reset() {
 	*x = ContinueRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5020,7 +5335,7 @@ func (x *ContinueRequest) String() string {
 func (*ContinueRequest) ProtoMessage() {}
 
 func (x *ContinueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[60]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5033,7 +5348,7 @@ func (x *ContinueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContinueRequest.ProtoReflect.Descriptor instead.
 func (*ContinueRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{60}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ContinueRequest) GetProfile() string {
@@ -5066,7 +5381,7 @@ type ContinueResponse struct {
 
 func (x *ContinueResponse) Reset() {
 	*x = ContinueResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5078,7 +5393,7 @@ func (x *ContinueResponse) String() string {
 func (*ContinueResponse) ProtoMessage() {}
 
 func (x *ContinueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[61]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5091,7 +5406,7 @@ func (x *ContinueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContinueResponse.ProtoReflect.Descriptor instead.
 func (*ContinueResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{61}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ContinueResponse) GetEvent() *Event {
@@ -5116,7 +5431,7 @@ type RetryRequest struct {
 
 func (x *RetryRequest) Reset() {
 	*x = RetryRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5128,7 +5443,7 @@ func (x *RetryRequest) String() string {
 func (*RetryRequest) ProtoMessage() {}
 
 func (x *RetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[62]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5141,7 +5456,7 @@ func (x *RetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRequest.ProtoReflect.Descriptor instead.
 func (*RetryRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{62}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *RetryRequest) GetProfile() string {
@@ -5189,7 +5504,7 @@ type RetryResponse struct {
 
 func (x *RetryResponse) Reset() {
 	*x = RetryResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5201,7 +5516,7 @@ func (x *RetryResponse) String() string {
 func (*RetryResponse) ProtoMessage() {}
 
 func (x *RetryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[63]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5214,7 +5529,7 @@ func (x *RetryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryResponse.ProtoReflect.Descriptor instead.
 func (*RetryResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{63}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *RetryResponse) GetTask() *Task {
@@ -5238,7 +5553,7 @@ type DiscardRequest struct {
 
 func (x *DiscardRequest) Reset() {
 	*x = DiscardRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5250,7 +5565,7 @@ func (x *DiscardRequest) String() string {
 func (*DiscardRequest) ProtoMessage() {}
 
 func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[64]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5263,7 +5578,7 @@ func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardRequest.ProtoReflect.Descriptor instead.
 func (*DiscardRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{64}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *DiscardRequest) GetProfile() string {
@@ -5310,7 +5625,7 @@ type DiscardResponse struct {
 
 func (x *DiscardResponse) Reset() {
 	*x = DiscardResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5322,7 +5637,7 @@ func (x *DiscardResponse) String() string {
 func (*DiscardResponse) ProtoMessage() {}
 
 func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[65]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5335,7 +5650,7 @@ func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardResponse.ProtoReflect.Descriptor instead.
 func (*DiscardResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{65}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *DiscardResponse) GetTask() *Task {
@@ -5362,7 +5677,7 @@ type ApproveRequest struct {
 
 func (x *ApproveRequest) Reset() {
 	*x = ApproveRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5374,7 +5689,7 @@ func (x *ApproveRequest) String() string {
 func (*ApproveRequest) ProtoMessage() {}
 
 func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[66]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5387,7 +5702,7 @@ func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveRequest.ProtoReflect.Descriptor instead.
 func (*ApproveRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{66}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ApproveRequest) GetProfile() string {
@@ -5448,7 +5763,7 @@ type ApproveResponse struct {
 
 func (x *ApproveResponse) Reset() {
 	*x = ApproveResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5460,7 +5775,7 @@ func (x *ApproveResponse) String() string {
 func (*ApproveResponse) ProtoMessage() {}
 
 func (x *ApproveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[67]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5473,7 +5788,7 @@ func (x *ApproveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveResponse.ProtoReflect.Descriptor instead.
 func (*ApproveResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{67}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ApproveResponse) GetApproval() *Approval {
@@ -5496,7 +5811,7 @@ type CommandRequest struct {
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5508,7 +5823,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[68]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5521,7 +5836,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{68}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *CommandRequest) GetProfile() string {
@@ -5557,7 +5872,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5569,7 +5884,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[69]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5582,7 +5897,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{69}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CommandResponse) GetOk() bool {
@@ -5610,7 +5925,7 @@ type PeersRequest struct {
 
 func (x *PeersRequest) Reset() {
 	*x = PeersRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5622,7 +5937,7 @@ func (x *PeersRequest) String() string {
 func (*PeersRequest) ProtoMessage() {}
 
 func (x *PeersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[70]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5635,7 +5950,7 @@ func (x *PeersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeersRequest.ProtoReflect.Descriptor instead.
 func (*PeersRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{70}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *PeersRequest) GetProfile() string {
@@ -5666,7 +5981,7 @@ type PeersResponse struct {
 
 func (x *PeersResponse) Reset() {
 	*x = PeersResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5678,7 +5993,7 @@ func (x *PeersResponse) String() string {
 func (*PeersResponse) ProtoMessage() {}
 
 func (x *PeersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[71]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5691,7 +6006,7 @@ func (x *PeersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeersResponse.ProtoReflect.Descriptor instead.
 func (*PeersResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{71}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PeersResponse) GetPeers() []*Peer {
@@ -5727,7 +6042,7 @@ type ShareRequest struct {
 
 func (x *ShareRequest) Reset() {
 	*x = ShareRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5739,7 +6054,7 @@ func (x *ShareRequest) String() string {
 func (*ShareRequest) ProtoMessage() {}
 
 func (x *ShareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[72]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5752,7 +6067,7 @@ func (x *ShareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareRequest.ProtoReflect.Descriptor instead.
 func (*ShareRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{72}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ShareRequest) GetProfile() string {
@@ -5785,7 +6100,7 @@ type ShareResponse struct {
 
 func (x *ShareResponse) Reset() {
 	*x = ShareResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5797,7 +6112,7 @@ func (x *ShareResponse) String() string {
 func (*ShareResponse) ProtoMessage() {}
 
 func (x *ShareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[73]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5810,7 +6125,7 @@ func (x *ShareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareResponse.ProtoReflect.Descriptor instead.
 func (*ShareResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{73}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ShareResponse) GetShare() *Share {
@@ -5831,7 +6146,7 @@ type UnshareRequest struct {
 
 func (x *UnshareRequest) Reset() {
 	*x = UnshareRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5843,7 +6158,7 @@ func (x *UnshareRequest) String() string {
 func (*UnshareRequest) ProtoMessage() {}
 
 func (x *UnshareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[74]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5856,7 +6171,7 @@ func (x *UnshareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnshareRequest.ProtoReflect.Descriptor instead.
 func (*UnshareRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{74}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *UnshareRequest) GetProfile() string {
@@ -5889,7 +6204,7 @@ type UnshareResponse struct {
 
 func (x *UnshareResponse) Reset() {
 	*x = UnshareResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5901,7 +6216,7 @@ func (x *UnshareResponse) String() string {
 func (*UnshareResponse) ProtoMessage() {}
 
 func (x *UnshareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[75]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5914,7 +6229,7 @@ func (x *UnshareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnshareResponse.ProtoReflect.Descriptor instead.
 func (*UnshareResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{75}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *UnshareResponse) GetShare() *Share {
@@ -5934,7 +6249,7 @@ type ReplicaStateRequest struct {
 
 func (x *ReplicaStateRequest) Reset() {
 	*x = ReplicaStateRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5946,7 +6261,7 @@ func (x *ReplicaStateRequest) String() string {
 func (*ReplicaStateRequest) ProtoMessage() {}
 
 func (x *ReplicaStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[76]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5959,7 +6274,7 @@ func (x *ReplicaStateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicaStateRequest.ProtoReflect.Descriptor instead.
 func (*ReplicaStateRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{76}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ReplicaStateRequest) GetProfile() string {
@@ -5998,7 +6313,7 @@ type ReplicaStateResponse struct {
 
 func (x *ReplicaStateResponse) Reset() {
 	*x = ReplicaStateResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6010,7 +6325,7 @@ func (x *ReplicaStateResponse) String() string {
 func (*ReplicaStateResponse) ProtoMessage() {}
 
 func (x *ReplicaStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[77]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6023,7 +6338,7 @@ func (x *ReplicaStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicaStateResponse.ProtoReflect.Descriptor instead.
 func (*ReplicaStateResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{77}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *ReplicaStateResponse) GetRoom() *Room {
@@ -6108,7 +6423,7 @@ type PromoteRequest struct {
 
 func (x *PromoteRequest) Reset() {
 	*x = PromoteRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6120,7 +6435,7 @@ func (x *PromoteRequest) String() string {
 func (*PromoteRequest) ProtoMessage() {}
 
 func (x *PromoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[78]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6133,7 +6448,7 @@ func (x *PromoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteRequest.ProtoReflect.Descriptor instead.
 func (*PromoteRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{78}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *PromoteRequest) GetProfile() string {
@@ -6172,7 +6487,7 @@ type PromoteResponse struct {
 
 func (x *PromoteResponse) Reset() {
 	*x = PromoteResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6184,7 +6499,7 @@ func (x *PromoteResponse) String() string {
 func (*PromoteResponse) ProtoMessage() {}
 
 func (x *PromoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[79]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6197,7 +6512,7 @@ func (x *PromoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteResponse.ProtoReflect.Descriptor instead.
 func (*PromoteResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{79}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *PromoteResponse) GetRoom() *Room {
@@ -6245,7 +6560,7 @@ type WorkRequest struct {
 
 func (x *WorkRequest) Reset() {
 	*x = WorkRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6257,7 +6572,7 @@ func (x *WorkRequest) String() string {
 func (*WorkRequest) ProtoMessage() {}
 
 func (x *WorkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[80]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6270,7 +6585,7 @@ func (x *WorkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkRequest.ProtoReflect.Descriptor instead.
 func (*WorkRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{80}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *WorkRequest) GetProfile() string {
@@ -6299,7 +6614,7 @@ type WorkResponse struct {
 
 func (x *WorkResponse) Reset() {
 	*x = WorkResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6311,7 +6626,7 @@ func (x *WorkResponse) String() string {
 func (*WorkResponse) ProtoMessage() {}
 
 func (x *WorkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[81]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6324,7 +6639,7 @@ func (x *WorkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkResponse.ProtoReflect.Descriptor instead.
 func (*WorkResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{81}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *WorkResponse) GetSpans() []*Span {
@@ -6351,7 +6666,7 @@ type SettingsRequest struct {
 
 func (x *SettingsRequest) Reset() {
 	*x = SettingsRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6363,7 +6678,7 @@ func (x *SettingsRequest) String() string {
 func (*SettingsRequest) ProtoMessage() {}
 
 func (x *SettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[82]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6376,7 +6691,7 @@ func (x *SettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsRequest.ProtoReflect.Descriptor instead.
 func (*SettingsRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{82}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SettingsRequest) GetProfile() string {
@@ -6403,7 +6718,7 @@ type SettingsResponse struct {
 
 func (x *SettingsResponse) Reset() {
 	*x = SettingsResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6415,7 +6730,7 @@ func (x *SettingsResponse) String() string {
 func (*SettingsResponse) ProtoMessage() {}
 
 func (x *SettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[83]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6428,7 +6743,7 @@ func (x *SettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingsResponse.ProtoReflect.Descriptor instead.
 func (*SettingsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{83}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *SettingsResponse) GetSettings() *ContextSet {
@@ -6456,7 +6771,7 @@ type ConfigureRequest struct {
 
 func (x *ConfigureRequest) Reset() {
 	*x = ConfigureRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6468,7 +6783,7 @@ func (x *ConfigureRequest) String() string {
 func (*ConfigureRequest) ProtoMessage() {}
 
 func (x *ConfigureRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6481,7 +6796,7 @@ func (x *ConfigureRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigureRequest.ProtoReflect.Descriptor instead.
 func (*ConfigureRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{84}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ConfigureRequest) GetProfile() string {
@@ -6545,7 +6860,7 @@ type ConfigureResponse struct {
 
 func (x *ConfigureResponse) Reset() {
 	*x = ConfigureResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6557,7 +6872,7 @@ func (x *ConfigureResponse) String() string {
 func (*ConfigureResponse) ProtoMessage() {}
 
 func (x *ConfigureResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[85]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6570,7 +6885,7 @@ func (x *ConfigureResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigureResponse.ProtoReflect.Descriptor instead.
 func (*ConfigureResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{85}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ConfigureResponse) GetSettings() *ContextSet {
@@ -6610,7 +6925,7 @@ type EditMembersRequest struct {
 
 func (x *EditMembersRequest) Reset() {
 	*x = EditMembersRequest{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6622,7 +6937,7 @@ func (x *EditMembersRequest) String() string {
 func (*EditMembersRequest) ProtoMessage() {}
 
 func (x *EditMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[86]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6635,7 +6950,7 @@ func (x *EditMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMembersRequest.ProtoReflect.Descriptor instead.
 func (*EditMembersRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{86}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *EditMembersRequest) GetProfile() string {
@@ -6684,7 +6999,7 @@ type EditMembersResponse struct {
 
 func (x *EditMembersResponse) Reset() {
 	*x = EditMembersResponse{}
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6696,7 +7011,7 @@ func (x *EditMembersResponse) String() string {
 func (*EditMembersResponse) ProtoMessage() {}
 
 func (x *EditMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87]
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6709,7 +7024,7 @@ func (x *EditMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditMembersResponse.ProtoReflect.Descriptor instead.
 func (*EditMembersResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{87}
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *EditMembersResponse) GetRoom() *Room {
@@ -6724,6 +7039,306 @@ func (x *EditMembersResponse) GetExisted() bool {
 		return x.Existed
 	}
 	return false
+}
+
+type DemoteRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Room    string                 `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Installation ID of the icebath observed hosting the room, and the newer epoch it hosts it at.
+	Authority     string `protobuf:"bytes,3,opt,name=authority,proto3" json:"authority,omitempty"`
+	Epoch         int64  `protobuf:"varint,4,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DemoteRequest) Reset() {
+	*x = DemoteRequest{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DemoteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DemoteRequest) ProtoMessage() {}
+
+func (x *DemoteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DemoteRequest.ProtoReflect.Descriptor instead.
+func (*DemoteRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *DemoteRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DemoteRequest) GetRoom() string {
+	if x != nil {
+		return x.Room
+	}
+	return ""
+}
+
+func (x *DemoteRequest) GetAuthority() string {
+	if x != nil {
+		return x.Authority
+	}
+	return ""
+}
+
+func (x *DemoteRequest) GetEpoch() int64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+type DemoteResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Room  *Room                  `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// True if the room was already fenced against this authority and epoch.
+	Existed       bool `protobuf:"varint,2,opt,name=existed,proto3" json:"existed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DemoteResponse) Reset() {
+	*x = DemoteResponse{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DemoteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DemoteResponse) ProtoMessage() {}
+
+func (x *DemoteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DemoteResponse.ProtoReflect.Descriptor instead.
+func (*DemoteResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *DemoteResponse) GetRoom() *Room {
+	if x != nil {
+		return x.Room
+	}
+	return nil
+}
+
+func (x *DemoteResponse) GetExisted() bool {
+	if x != nil {
+		return x.Existed
+	}
+	return false
+}
+
+type WatchRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Room to watch, or empty to watch every room the caller can list.
+	Room string `protobuf:"bytes,2,opt,name=room,proto3" json:"room,omitempty"`
+	// Includes disbanded rooms with retained logs.
+	Disbanded     bool `protobuf:"varint,3,opt,name=disbanded,proto3" json:"disbanded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchRequest) Reset() {
+	*x = WatchRequest{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchRequest) ProtoMessage() {}
+
+func (x *WatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
+func (*WatchRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *WatchRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WatchRequest) GetRoom() string {
+	if x != nil {
+		return x.Room
+	}
+	return ""
+}
+
+func (x *WatchRequest) GetDisbanded() bool {
+	if x != nil {
+		return x.Disbanded
+	}
+	return false
+}
+
+// Room whose log, revision, or live work changed.
+type Change struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Room  string                 `protobuf:"bytes,1,opt,name=room,proto3" json:"room,omitempty"`
+	// Sequence number of the latest log event and the room revision after the change.
+	Latest   int64 `protobuf:"varint,2,opt,name=latest,proto3" json:"latest,omitempty"`
+	Revision int64 `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	// True once the room is disbanded or no longer readable here.
+	Gone          bool `protobuf:"varint,4,opt,name=gone,proto3" json:"gone,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Change) Reset() {
+	*x = Change{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Change) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Change) ProtoMessage() {}
+
+func (x *Change) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Change.ProtoReflect.Descriptor instead.
+func (*Change) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *Change) GetRoom() string {
+	if x != nil {
+		return x.Room
+	}
+	return ""
+}
+
+func (x *Change) GetLatest() int64 {
+	if x != nil {
+		return x.Latest
+	}
+	return 0
+}
+
+func (x *Change) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *Change) GetGone() bool {
+	if x != nil {
+		return x.Gone
+	}
+	return false
+}
+
+type WatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Rooms that changed since the previous message; the first message lists every watched room.
+	Changes       []*Change `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchResponse) Reset() {
+	*x = WatchResponse{}
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchResponse) ProtoMessage() {}
+
+func (x *WatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
+func (*WatchResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *WatchResponse) GetChanges() []*Change {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
 }
 
 var File_icebath_plugins_rooms_v1_rooms_proto protoreflect.FileDescriptor
@@ -6813,7 +7428,7 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x122\n" +
 	"\x06queued\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x06queued\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"\xa8\x04\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"\x8e\x05\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x16\n" +
@@ -6834,7 +7449,12 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04lost\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x04lost\x12\x16\n" +
 	"\x06reason\x18\x0f \x01(\tR\x06reason\x12\x14\n" +
 	"\x05error\x18\x10 \x01(\tR\x05error\x12\x1c\n" +
-	"\tretryable\x18\x11 \x01(\bR\tretryable\"\xd4\x02\n" +
+	"\tretryable\x18\x11 \x01(\bR\tretryable\x12\x14\n" +
+	"\x05round\x18\x12 \x01(\x05R\x05round\x12\x12\n" +
+	"\x04tool\x18\x13 \x01(\tR\x04tool\x12:\n" +
+	"\n" +
+	"progressed\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"progressed\"\xd4\x02\n" +
 	"\bApproval\x12\x16\n" +
 	"\x06member\x18\x01 \x01(\tR\x06member\x12\x12\n" +
 	"\x04task\x18\x02 \x01(\tR\x04task\x12\x1e\n" +
@@ -7005,7 +7625,18 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04task\x18\x03 \x01(\tR\x04task\x12\x12\n" +
 	"\x04lead\x18\x04 \x01(\tR\x04lead\x12\x18\n" +
 	"\amembers\x18\x05 \x03(\tR\amembers\x12\x1a\n" +
-	"\bfallback\x18\x06 \x01(\bR\bfallback\"\xee\v\n" +
+	"\bfallback\x18\x06 \x01(\bR\bfallback\"`\n" +
+	"\aToolUse\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06failed\x18\x02 \x01(\bR\x06failed\x12\x1d\n" +
+	"\aseconds\x18\x03 \x01(\x01H\x00R\aseconds\x88\x01\x01B\n" +
+	"\n" +
+	"\b_seconds\"\x88\x01\n" +
+	"\x05Tools\x12\x16\n" +
+	"\x06member\x18\x01 \x01(\tR\x06member\x12\x14\n" +
+	"\x05reply\x18\x02 \x01(\tR\x05reply\x127\n" +
+	"\x05tools\x18\x03 \x03(\v2!.icebath.plugins.rooms.v1.ToolUseR\x05tools\x12\x18\n" +
+	"\aomitted\x18\x04 \x01(\x05R\aomitted\"\xa7\f\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04room\x18\x01 \x01(\tR\x04room\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x03R\x03seq\x12\x0e\n" +
@@ -7042,10 +7673,18 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x06routed\x18\x1c \x01(\v2 .icebath.plugins.rooms.v1.RoutedH\x00R\x06routed\x12F\n" +
 	"\n" +
 	"assignment\x18\x1d \x01(\v2$.icebath.plugins.rooms.v1.AssignmentH\x00R\n" +
-	"assignmentB\t\n" +
+	"assignment\x127\n" +
+	"\x05tools\x18\x1e \x01(\v2\x1f.icebath.plugins.rooms.v1.ToolsH\x00R\x05toolsB\t\n" +
 	"\apayload\"/\n" +
 	"\x13CapabilitiesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xa6\x03\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x9c\x01\n" +
+	"\bRoomLink\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\x12\x1a\n" +
+	"\bsecurity\x18\x04 \x01(\tR\bsecurity\x12\x16\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06advice\x18\x06 \x01(\tR\x06advice\"\xa6\x04\n" +
 	"\x14CapabilitiesResponse\x12\x1c\n" +
 	"\tauthority\x18\x01 \x01(\tR\tauthority\x12#\n" +
 	"\rleast_members\x18\x02 \x01(\x05R\fleastMembers\x12!\n" +
@@ -7063,7 +7702,11 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	" \x01(\x03R\fmessageBytes\x12\x1a\n" +
 	"\bprofiles\x18\v \x03(\tR\bprofiles\x12\x1d\n" +
 	"\n" +
-	"name_chars\x18\f \x01(\x05R\tnameChars\"s\n" +
+	"name_chars\x18\f \x01(\x05R\tnameChars\x12\x18\n" +
+	"\arouting\x18\r \x03(\tR\arouting\x12\x16\n" +
+	"\x06driver\x18\x0e \x01(\bR\x06driver\x12\x14\n" +
+	"\x05peers\x18\x0f \x01(\bR\x05peers\x126\n" +
+	"\x04link\x18\x10 \x01(\v2\".icebath.plugins.rooms.v1.RoomLinkR\x04link\"s\n" +
 	"\vListRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\tdisbanded\x18\x02 \x01(\bR\tdisbanded\x12\x14\n" +
@@ -7075,9 +7718,10 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\fStateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04room\x18\x02 \x01(\tR\x04room\x12\x1c\n" +
-	"\tdisbanded\x18\x03 \x01(\bR\tdisbanded\"C\n" +
+	"\tdisbanded\x18\x03 \x01(\bR\tdisbanded\"\x85\x01\n" +
 	"\rStateResponse\x122\n" +
-	"\x04room\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\x04room\"\x9c\x01\n" +
+	"\x04room\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\x04room\x12@\n" +
+	"\bsettings\x18\x02 \x01(\v2$.icebath.plugins.rooms.v1.ContextSetR\bsettings\"\x9c\x01\n" +
 	"\n" +
 	"LogRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
@@ -7281,7 +7925,26 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\amembers\x18\x05 \x03(\v2 .icebath.plugins.rooms.v1.MemberR\amembers\"c\n" +
 	"\x13EditMembersResponse\x122\n" +
 	"\x04room\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\x04room\x12\x18\n" +
-	"\aexisted\x18\x02 \x01(\bR\aexisted2\xd6\x12\n" +
+	"\aexisted\x18\x02 \x01(\bR\aexisted\"q\n" +
+	"\rDemoteRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04room\x18\x02 \x01(\tR\x04room\x12\x1c\n" +
+	"\tauthority\x18\x03 \x01(\tR\tauthority\x12\x14\n" +
+	"\x05epoch\x18\x04 \x01(\x03R\x05epoch\"^\n" +
+	"\x0eDemoteResponse\x122\n" +
+	"\x04room\x18\x01 \x01(\v2\x1e.icebath.plugins.rooms.v1.RoomR\x04room\x12\x18\n" +
+	"\aexisted\x18\x02 \x01(\bR\aexisted\"Z\n" +
+	"\fWatchRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04room\x18\x02 \x01(\tR\x04room\x12\x1c\n" +
+	"\tdisbanded\x18\x03 \x01(\bR\tdisbanded\"d\n" +
+	"\x06Change\x12\x12\n" +
+	"\x04room\x18\x01 \x01(\tR\x04room\x12\x16\n" +
+	"\x06latest\x18\x02 \x01(\x03R\x06latest\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x12\n" +
+	"\x04gone\x18\x04 \x01(\bR\x04gone\"K\n" +
+	"\rWatchResponse\x12:\n" +
+	"\achanges\x18\x01 \x03(\v2 .icebath.plugins.rooms.v1.ChangeR\achanges2\x8f\x14\n" +
 	"\fRoomsService\x12m\n" +
 	"\fCapabilities\x12-.icebath.plugins.rooms.v1.CapabilitiesRequest\x1a..icebath.plugins.rooms.v1.CapabilitiesResponse\x12U\n" +
 	"\x04List\x12%.icebath.plugins.rooms.v1.ListRequest\x1a&.icebath.plugins.rooms.v1.ListResponse\x12X\n" +
@@ -7307,7 +7970,9 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\x04Work\x12%.icebath.plugins.rooms.v1.WorkRequest\x1a&.icebath.plugins.rooms.v1.WorkResponse\x12a\n" +
 	"\bSettings\x12).icebath.plugins.rooms.v1.SettingsRequest\x1a*.icebath.plugins.rooms.v1.SettingsResponse\x12d\n" +
 	"\tConfigure\x12*.icebath.plugins.rooms.v1.ConfigureRequest\x1a+.icebath.plugins.rooms.v1.ConfigureResponse\x12j\n" +
-	"\vEditMembers\x12,.icebath.plugins.rooms.v1.EditMembersRequest\x1a-.icebath.plugins.rooms.v1.EditMembersResponseB\xf7\x01\n" +
+	"\vEditMembers\x12,.icebath.plugins.rooms.v1.EditMembersRequest\x1a-.icebath.plugins.rooms.v1.EditMembersResponse\x12[\n" +
+	"\x06Demote\x12'.icebath.plugins.rooms.v1.DemoteRequest\x1a(.icebath.plugins.rooms.v1.DemoteResponse\x12Z\n" +
+	"\x05Watch\x12&.icebath.plugins.rooms.v1.WatchRequest\x1a'.icebath.plugins.rooms.v1.WatchResponse0\x01B\xf7\x01\n" +
 	"\x1ccom.icebath.plugins.rooms.v1B\n" +
 	"RoomsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1;roomsv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Rooms.V1\xca\x02\x18Icebath\\Plugins\\Rooms\\V1\xe2\x02$Icebath\\Plugins\\Rooms\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Rooms::V1b\x06proto3"
 
@@ -7323,7 +7988,7 @@ func file_icebath_plugins_rooms_v1_rooms_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_rooms_v1_rooms_proto_rawDescData
 }
 
-var file_icebath_plugins_rooms_v1_rooms_proto_msgTypes = make([]protoimpl.MessageInfo, 89)
+var file_icebath_plugins_rooms_v1_rooms_proto_msgTypes = make([]protoimpl.MessageInfo, 97)
 var file_icebath_plugins_rooms_v1_rooms_proto_goTypes = []any{
 	(*Member)(nil),                // 0: icebath.plugins.rooms.v1.Member
 	(*Room)(nil),                  // 1: icebath.plugins.rooms.v1.Room
@@ -7362,207 +8027,226 @@ var file_icebath_plugins_rooms_v1_rooms_proto_goTypes = []any{
 	(*MembersChanged)(nil),        // 34: icebath.plugins.rooms.v1.MembersChanged
 	(*Routed)(nil),                // 35: icebath.plugins.rooms.v1.Routed
 	(*Assignment)(nil),            // 36: icebath.plugins.rooms.v1.Assignment
-	(*Event)(nil),                 // 37: icebath.plugins.rooms.v1.Event
-	(*CapabilitiesRequest)(nil),   // 38: icebath.plugins.rooms.v1.CapabilitiesRequest
-	(*CapabilitiesResponse)(nil),  // 39: icebath.plugins.rooms.v1.CapabilitiesResponse
-	(*ListRequest)(nil),           // 40: icebath.plugins.rooms.v1.ListRequest
-	(*ListResponse)(nil),          // 41: icebath.plugins.rooms.v1.ListResponse
-	(*StateRequest)(nil),          // 42: icebath.plugins.rooms.v1.StateRequest
-	(*StateResponse)(nil),         // 43: icebath.plugins.rooms.v1.StateResponse
-	(*LogRequest)(nil),            // 44: icebath.plugins.rooms.v1.LogRequest
-	(*LogResponse)(nil),           // 45: icebath.plugins.rooms.v1.LogResponse
-	(*CreateRequest)(nil),         // 46: icebath.plugins.rooms.v1.CreateRequest
-	(*CreateResponse)(nil),        // 47: icebath.plugins.rooms.v1.CreateResponse
-	(*RenameRequest)(nil),         // 48: icebath.plugins.rooms.v1.RenameRequest
-	(*RenameResponse)(nil),        // 49: icebath.plugins.rooms.v1.RenameResponse
-	(*DisbandRequest)(nil),        // 50: icebath.plugins.rooms.v1.DisbandRequest
-	(*DisbandResponse)(nil),       // 51: icebath.plugins.rooms.v1.DisbandResponse
-	(*SendRequest)(nil),           // 52: icebath.plugins.rooms.v1.SendRequest
-	(*SendResponse)(nil),          // 53: icebath.plugins.rooms.v1.SendResponse
-	(*UploadRequest)(nil),         // 54: icebath.plugins.rooms.v1.UploadRequest
-	(*UploadResponse)(nil),        // 55: icebath.plugins.rooms.v1.UploadResponse
-	(*DownloadRequest)(nil),       // 56: icebath.plugins.rooms.v1.DownloadRequest
-	(*DownloadResponse)(nil),      // 57: icebath.plugins.rooms.v1.DownloadResponse
-	(*StopRequest)(nil),           // 58: icebath.plugins.rooms.v1.StopRequest
-	(*StopResponse)(nil),          // 59: icebath.plugins.rooms.v1.StopResponse
-	(*ContinueRequest)(nil),       // 60: icebath.plugins.rooms.v1.ContinueRequest
-	(*ContinueResponse)(nil),      // 61: icebath.plugins.rooms.v1.ContinueResponse
-	(*RetryRequest)(nil),          // 62: icebath.plugins.rooms.v1.RetryRequest
-	(*RetryResponse)(nil),         // 63: icebath.plugins.rooms.v1.RetryResponse
-	(*DiscardRequest)(nil),        // 64: icebath.plugins.rooms.v1.DiscardRequest
-	(*DiscardResponse)(nil),       // 65: icebath.plugins.rooms.v1.DiscardResponse
-	(*ApproveRequest)(nil),        // 66: icebath.plugins.rooms.v1.ApproveRequest
-	(*ApproveResponse)(nil),       // 67: icebath.plugins.rooms.v1.ApproveResponse
-	(*CommandRequest)(nil),        // 68: icebath.plugins.rooms.v1.CommandRequest
-	(*CommandResponse)(nil),       // 69: icebath.plugins.rooms.v1.CommandResponse
-	(*PeersRequest)(nil),          // 70: icebath.plugins.rooms.v1.PeersRequest
-	(*PeersResponse)(nil),         // 71: icebath.plugins.rooms.v1.PeersResponse
-	(*ShareRequest)(nil),          // 72: icebath.plugins.rooms.v1.ShareRequest
-	(*ShareResponse)(nil),         // 73: icebath.plugins.rooms.v1.ShareResponse
-	(*UnshareRequest)(nil),        // 74: icebath.plugins.rooms.v1.UnshareRequest
-	(*UnshareResponse)(nil),       // 75: icebath.plugins.rooms.v1.UnshareResponse
-	(*ReplicaStateRequest)(nil),   // 76: icebath.plugins.rooms.v1.ReplicaStateRequest
-	(*ReplicaStateResponse)(nil),  // 77: icebath.plugins.rooms.v1.ReplicaStateResponse
-	(*PromoteRequest)(nil),        // 78: icebath.plugins.rooms.v1.PromoteRequest
-	(*PromoteResponse)(nil),       // 79: icebath.plugins.rooms.v1.PromoteResponse
-	(*WorkRequest)(nil),           // 80: icebath.plugins.rooms.v1.WorkRequest
-	(*WorkResponse)(nil),          // 81: icebath.plugins.rooms.v1.WorkResponse
-	(*SettingsRequest)(nil),       // 82: icebath.plugins.rooms.v1.SettingsRequest
-	(*SettingsResponse)(nil),      // 83: icebath.plugins.rooms.v1.SettingsResponse
-	(*ConfigureRequest)(nil),      // 84: icebath.plugins.rooms.v1.ConfigureRequest
-	(*ConfigureResponse)(nil),     // 85: icebath.plugins.rooms.v1.ConfigureResponse
-	(*EditMembersRequest)(nil),    // 86: icebath.plugins.rooms.v1.EditMembersRequest
-	(*EditMembersResponse)(nil),   // 87: icebath.plugins.rooms.v1.EditMembersResponse
-	nil,                           // 88: icebath.plugins.rooms.v1.Status.CountsEntry
-	(*timestamppb.Timestamp)(nil), // 89: google.protobuf.Timestamp
+	(*ToolUse)(nil),               // 37: icebath.plugins.rooms.v1.ToolUse
+	(*Tools)(nil),                 // 38: icebath.plugins.rooms.v1.Tools
+	(*Event)(nil),                 // 39: icebath.plugins.rooms.v1.Event
+	(*CapabilitiesRequest)(nil),   // 40: icebath.plugins.rooms.v1.CapabilitiesRequest
+	(*RoomLink)(nil),              // 41: icebath.plugins.rooms.v1.RoomLink
+	(*CapabilitiesResponse)(nil),  // 42: icebath.plugins.rooms.v1.CapabilitiesResponse
+	(*ListRequest)(nil),           // 43: icebath.plugins.rooms.v1.ListRequest
+	(*ListResponse)(nil),          // 44: icebath.plugins.rooms.v1.ListResponse
+	(*StateRequest)(nil),          // 45: icebath.plugins.rooms.v1.StateRequest
+	(*StateResponse)(nil),         // 46: icebath.plugins.rooms.v1.StateResponse
+	(*LogRequest)(nil),            // 47: icebath.plugins.rooms.v1.LogRequest
+	(*LogResponse)(nil),           // 48: icebath.plugins.rooms.v1.LogResponse
+	(*CreateRequest)(nil),         // 49: icebath.plugins.rooms.v1.CreateRequest
+	(*CreateResponse)(nil),        // 50: icebath.plugins.rooms.v1.CreateResponse
+	(*RenameRequest)(nil),         // 51: icebath.plugins.rooms.v1.RenameRequest
+	(*RenameResponse)(nil),        // 52: icebath.plugins.rooms.v1.RenameResponse
+	(*DisbandRequest)(nil),        // 53: icebath.plugins.rooms.v1.DisbandRequest
+	(*DisbandResponse)(nil),       // 54: icebath.plugins.rooms.v1.DisbandResponse
+	(*SendRequest)(nil),           // 55: icebath.plugins.rooms.v1.SendRequest
+	(*SendResponse)(nil),          // 56: icebath.plugins.rooms.v1.SendResponse
+	(*UploadRequest)(nil),         // 57: icebath.plugins.rooms.v1.UploadRequest
+	(*UploadResponse)(nil),        // 58: icebath.plugins.rooms.v1.UploadResponse
+	(*DownloadRequest)(nil),       // 59: icebath.plugins.rooms.v1.DownloadRequest
+	(*DownloadResponse)(nil),      // 60: icebath.plugins.rooms.v1.DownloadResponse
+	(*StopRequest)(nil),           // 61: icebath.plugins.rooms.v1.StopRequest
+	(*StopResponse)(nil),          // 62: icebath.plugins.rooms.v1.StopResponse
+	(*ContinueRequest)(nil),       // 63: icebath.plugins.rooms.v1.ContinueRequest
+	(*ContinueResponse)(nil),      // 64: icebath.plugins.rooms.v1.ContinueResponse
+	(*RetryRequest)(nil),          // 65: icebath.plugins.rooms.v1.RetryRequest
+	(*RetryResponse)(nil),         // 66: icebath.plugins.rooms.v1.RetryResponse
+	(*DiscardRequest)(nil),        // 67: icebath.plugins.rooms.v1.DiscardRequest
+	(*DiscardResponse)(nil),       // 68: icebath.plugins.rooms.v1.DiscardResponse
+	(*ApproveRequest)(nil),        // 69: icebath.plugins.rooms.v1.ApproveRequest
+	(*ApproveResponse)(nil),       // 70: icebath.plugins.rooms.v1.ApproveResponse
+	(*CommandRequest)(nil),        // 71: icebath.plugins.rooms.v1.CommandRequest
+	(*CommandResponse)(nil),       // 72: icebath.plugins.rooms.v1.CommandResponse
+	(*PeersRequest)(nil),          // 73: icebath.plugins.rooms.v1.PeersRequest
+	(*PeersResponse)(nil),         // 74: icebath.plugins.rooms.v1.PeersResponse
+	(*ShareRequest)(nil),          // 75: icebath.plugins.rooms.v1.ShareRequest
+	(*ShareResponse)(nil),         // 76: icebath.plugins.rooms.v1.ShareResponse
+	(*UnshareRequest)(nil),        // 77: icebath.plugins.rooms.v1.UnshareRequest
+	(*UnshareResponse)(nil),       // 78: icebath.plugins.rooms.v1.UnshareResponse
+	(*ReplicaStateRequest)(nil),   // 79: icebath.plugins.rooms.v1.ReplicaStateRequest
+	(*ReplicaStateResponse)(nil),  // 80: icebath.plugins.rooms.v1.ReplicaStateResponse
+	(*PromoteRequest)(nil),        // 81: icebath.plugins.rooms.v1.PromoteRequest
+	(*PromoteResponse)(nil),       // 82: icebath.plugins.rooms.v1.PromoteResponse
+	(*WorkRequest)(nil),           // 83: icebath.plugins.rooms.v1.WorkRequest
+	(*WorkResponse)(nil),          // 84: icebath.plugins.rooms.v1.WorkResponse
+	(*SettingsRequest)(nil),       // 85: icebath.plugins.rooms.v1.SettingsRequest
+	(*SettingsResponse)(nil),      // 86: icebath.plugins.rooms.v1.SettingsResponse
+	(*ConfigureRequest)(nil),      // 87: icebath.plugins.rooms.v1.ConfigureRequest
+	(*ConfigureResponse)(nil),     // 88: icebath.plugins.rooms.v1.ConfigureResponse
+	(*EditMembersRequest)(nil),    // 89: icebath.plugins.rooms.v1.EditMembersRequest
+	(*EditMembersResponse)(nil),   // 90: icebath.plugins.rooms.v1.EditMembersResponse
+	(*DemoteRequest)(nil),         // 91: icebath.plugins.rooms.v1.DemoteRequest
+	(*DemoteResponse)(nil),        // 92: icebath.plugins.rooms.v1.DemoteResponse
+	(*WatchRequest)(nil),          // 93: icebath.plugins.rooms.v1.WatchRequest
+	(*Change)(nil),                // 94: icebath.plugins.rooms.v1.Change
+	(*WatchResponse)(nil),         // 95: icebath.plugins.rooms.v1.WatchResponse
+	nil,                           // 96: icebath.plugins.rooms.v1.Status.CountsEntry
+	(*timestamppb.Timestamp)(nil), // 97: google.protobuf.Timestamp
 }
 var file_icebath_plugins_rooms_v1_rooms_proto_depIdxs = []int32{
 	0,   // 0: icebath.plugins.rooms.v1.Room.members:type_name -> icebath.plugins.rooms.v1.Member
-	89,  // 1: icebath.plugins.rooms.v1.Room.created:type_name -> google.protobuf.Timestamp
-	89,  // 2: icebath.plugins.rooms.v1.Room.updated:type_name -> google.protobuf.Timestamp
-	89,  // 3: icebath.plugins.rooms.v1.Room.disbanded:type_name -> google.protobuf.Timestamp
+	97,  // 1: icebath.plugins.rooms.v1.Room.created:type_name -> google.protobuf.Timestamp
+	97,  // 2: icebath.plugins.rooms.v1.Room.updated:type_name -> google.protobuf.Timestamp
+	97,  // 3: icebath.plugins.rooms.v1.Room.disbanded:type_name -> google.protobuf.Timestamp
 	13,  // 4: icebath.plugins.rooms.v1.Room.status:type_name -> icebath.plugins.rooms.v1.Status
-	89,  // 5: icebath.plugins.rooms.v1.Room.synced:type_name -> google.protobuf.Timestamp
+	97,  // 5: icebath.plugins.rooms.v1.Room.synced:type_name -> google.protobuf.Timestamp
 	2,   // 6: icebath.plugins.rooms.v1.Room.shares:type_name -> icebath.plugins.rooms.v1.Share
-	89,  // 7: icebath.plugins.rooms.v1.Share.synced:type_name -> google.protobuf.Timestamp
-	89,  // 8: icebath.plugins.rooms.v1.Evidence.captured:type_name -> google.protobuf.Timestamp
+	97,  // 7: icebath.plugins.rooms.v1.Share.synced:type_name -> google.protobuf.Timestamp
+	97,  // 8: icebath.plugins.rooms.v1.Evidence.captured:type_name -> google.protobuf.Timestamp
 	6,   // 9: icebath.plugins.rooms.v1.Evidence.tasks:type_name -> icebath.plugins.rooms.v1.EvidenceTask
 	7,   // 10: icebath.plugins.rooms.v1.Evidence.runs:type_name -> icebath.plugins.rooms.v1.EvidenceRun
-	89,  // 11: icebath.plugins.rooms.v1.Queued.queued:type_name -> google.protobuf.Timestamp
-	89,  // 12: icebath.plugins.rooms.v1.Task.created:type_name -> google.protobuf.Timestamp
-	89,  // 13: icebath.plugins.rooms.v1.Task.updated:type_name -> google.protobuf.Timestamp
-	89,  // 14: icebath.plugins.rooms.v1.Task.started:type_name -> google.protobuf.Timestamp
-	89,  // 15: icebath.plugins.rooms.v1.Task.ended:type_name -> google.protobuf.Timestamp
-	89,  // 16: icebath.plugins.rooms.v1.Task.lost:type_name -> google.protobuf.Timestamp
-	89,  // 17: icebath.plugins.rooms.v1.Approval.asked:type_name -> google.protobuf.Timestamp
-	89,  // 18: icebath.plugins.rooms.v1.Approval.deadline:type_name -> google.protobuf.Timestamp
-	89,  // 19: icebath.plugins.rooms.v1.Pending.since:type_name -> google.protobuf.Timestamp
-	88,  // 20: icebath.plugins.rooms.v1.Status.counts:type_name -> icebath.plugins.rooms.v1.Status.CountsEntry
-	9,   // 21: icebath.plugins.rooms.v1.Status.tasks:type_name -> icebath.plugins.rooms.v1.Task
-	10,  // 22: icebath.plugins.rooms.v1.Status.approvals:type_name -> icebath.plugins.rooms.v1.Approval
-	11,  // 23: icebath.plugins.rooms.v1.Status.pending:type_name -> icebath.plugins.rooms.v1.Pending
-	12,  // 24: icebath.plugins.rooms.v1.Status.pause:type_name -> icebath.plugins.rooms.v1.Pause
-	15,  // 25: icebath.plugins.rooms.v1.Message.files:type_name -> icebath.plugins.rooms.v1.File
-	16,  // 26: icebath.plugins.rooms.v1.Reply.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	15,  // 27: icebath.plugins.rooms.v1.Reply.files:type_name -> icebath.plugins.rooms.v1.File
-	16,  // 28: icebath.plugins.rooms.v1.Start.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 29: icebath.plugins.rooms.v1.Settlement.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 30: icebath.plugins.rooms.v1.Failure.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 31: icebath.plugins.rooms.v1.Cancellation.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	16,  // 32: icebath.plugins.rooms.v1.Deferral.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
-	0,   // 33: icebath.plugins.rooms.v1.MembersChanged.previous:type_name -> icebath.plugins.rooms.v1.Member
-	0,   // 34: icebath.plugins.rooms.v1.MembersChanged.members:type_name -> icebath.plugins.rooms.v1.Member
-	14,  // 35: icebath.plugins.rooms.v1.Event.actor:type_name -> icebath.plugins.rooms.v1.Actor
-	89,  // 36: icebath.plugins.rooms.v1.Event.at:type_name -> google.protobuf.Timestamp
-	17,  // 37: icebath.plugins.rooms.v1.Event.message:type_name -> icebath.plugins.rooms.v1.Message
-	18,  // 38: icebath.plugins.rooms.v1.Event.reply:type_name -> icebath.plugins.rooms.v1.Reply
-	19,  // 39: icebath.plugins.rooms.v1.Event.start:type_name -> icebath.plugins.rooms.v1.Start
-	20,  // 40: icebath.plugins.rooms.v1.Event.settlement:type_name -> icebath.plugins.rooms.v1.Settlement
-	21,  // 41: icebath.plugins.rooms.v1.Event.failure:type_name -> icebath.plugins.rooms.v1.Failure
-	22,  // 42: icebath.plugins.rooms.v1.Event.cancellation:type_name -> icebath.plugins.rooms.v1.Cancellation
-	23,  // 43: icebath.plugins.rooms.v1.Event.deferral:type_name -> icebath.plugins.rooms.v1.Deferral
-	24,  // 44: icebath.plugins.rooms.v1.Event.creation:type_name -> icebath.plugins.rooms.v1.Creation
-	25,  // 45: icebath.plugins.rooms.v1.Event.renaming:type_name -> icebath.plugins.rooms.v1.Renaming
-	26,  // 46: icebath.plugins.rooms.v1.Event.disbanding:type_name -> icebath.plugins.rooms.v1.Disbanding
-	27,  // 47: icebath.plugins.rooms.v1.Event.halt:type_name -> icebath.plugins.rooms.v1.Halt
-	28,  // 48: icebath.plugins.rooms.v1.Event.activity:type_name -> icebath.plugins.rooms.v1.Activity
-	29,  // 49: icebath.plugins.rooms.v1.Event.continuation:type_name -> icebath.plugins.rooms.v1.Continuation
-	30,  // 50: icebath.plugins.rooms.v1.Event.outage:type_name -> icebath.plugins.rooms.v1.Outage
-	31,  // 51: icebath.plugins.rooms.v1.Event.claim:type_name -> icebath.plugins.rooms.v1.Claim
-	32,  // 52: icebath.plugins.rooms.v1.Event.loss:type_name -> icebath.plugins.rooms.v1.Loss
-	33,  // 53: icebath.plugins.rooms.v1.Event.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	34,  // 54: icebath.plugins.rooms.v1.Event.membership:type_name -> icebath.plugins.rooms.v1.MembersChanged
-	35,  // 55: icebath.plugins.rooms.v1.Event.routed:type_name -> icebath.plugins.rooms.v1.Routed
-	36,  // 56: icebath.plugins.rooms.v1.Event.assignment:type_name -> icebath.plugins.rooms.v1.Assignment
-	1,   // 57: icebath.plugins.rooms.v1.ListResponse.rooms:type_name -> icebath.plugins.rooms.v1.Room
-	1,   // 58: icebath.plugins.rooms.v1.StateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	37,  // 59: icebath.plugins.rooms.v1.LogResponse.events:type_name -> icebath.plugins.rooms.v1.Event
-	0,   // 60: icebath.plugins.rooms.v1.CreateRequest.members:type_name -> icebath.plugins.rooms.v1.Member
-	1,   // 61: icebath.plugins.rooms.v1.CreateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	1,   // 62: icebath.plugins.rooms.v1.RenameResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	37,  // 63: icebath.plugins.rooms.v1.RenameResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	89,  // 64: icebath.plugins.rooms.v1.DisbandResponse.disbanded:type_name -> google.protobuf.Timestamp
-	37,  // 65: icebath.plugins.rooms.v1.DisbandResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	15,  // 66: icebath.plugins.rooms.v1.SendRequest.files:type_name -> icebath.plugins.rooms.v1.File
-	37,  // 67: icebath.plugins.rooms.v1.SendResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	15,  // 68: icebath.plugins.rooms.v1.UploadResponse.file:type_name -> icebath.plugins.rooms.v1.File
-	15,  // 69: icebath.plugins.rooms.v1.DownloadResponse.file:type_name -> icebath.plugins.rooms.v1.File
-	37,  // 70: icebath.plugins.rooms.v1.StopResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	37,  // 71: icebath.plugins.rooms.v1.ContinueResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	9,   // 72: icebath.plugins.rooms.v1.RetryResponse.task:type_name -> icebath.plugins.rooms.v1.Task
-	9,   // 73: icebath.plugins.rooms.v1.DiscardResponse.task:type_name -> icebath.plugins.rooms.v1.Task
-	10,  // 74: icebath.plugins.rooms.v1.ApproveResponse.approval:type_name -> icebath.plugins.rooms.v1.Approval
-	3,   // 75: icebath.plugins.rooms.v1.PeersResponse.peers:type_name -> icebath.plugins.rooms.v1.Peer
-	2,   // 76: icebath.plugins.rooms.v1.PeersResponse.shares:type_name -> icebath.plugins.rooms.v1.Share
-	2,   // 77: icebath.plugins.rooms.v1.ShareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
-	2,   // 78: icebath.plugins.rooms.v1.UnshareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
-	1,   // 79: icebath.plugins.rooms.v1.ReplicaStateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	89,  // 80: icebath.plugins.rooms.v1.ReplicaStateResponse.synced:type_name -> google.protobuf.Timestamp
-	8,   // 81: icebath.plugins.rooms.v1.ReplicaStateResponse.queued:type_name -> icebath.plugins.rooms.v1.Queued
-	5,   // 82: icebath.plugins.rooms.v1.ReplicaStateResponse.work:type_name -> icebath.plugins.rooms.v1.Evidence
-	1,   // 83: icebath.plugins.rooms.v1.PromoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	4,   // 84: icebath.plugins.rooms.v1.WorkResponse.spans:type_name -> icebath.plugins.rooms.v1.Span
-	5,   // 85: icebath.plugins.rooms.v1.WorkResponse.records:type_name -> icebath.plugins.rooms.v1.Evidence
-	33,  // 86: icebath.plugins.rooms.v1.SettingsResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	33,  // 87: icebath.plugins.rooms.v1.ConfigureResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
-	37,  // 88: icebath.plugins.rooms.v1.ConfigureResponse.event:type_name -> icebath.plugins.rooms.v1.Event
-	0,   // 89: icebath.plugins.rooms.v1.EditMembersRequest.members:type_name -> icebath.plugins.rooms.v1.Member
-	1,   // 90: icebath.plugins.rooms.v1.EditMembersResponse.room:type_name -> icebath.plugins.rooms.v1.Room
-	38,  // 91: icebath.plugins.rooms.v1.RoomsService.Capabilities:input_type -> icebath.plugins.rooms.v1.CapabilitiesRequest
-	40,  // 92: icebath.plugins.rooms.v1.RoomsService.List:input_type -> icebath.plugins.rooms.v1.ListRequest
-	42,  // 93: icebath.plugins.rooms.v1.RoomsService.State:input_type -> icebath.plugins.rooms.v1.StateRequest
-	44,  // 94: icebath.plugins.rooms.v1.RoomsService.Log:input_type -> icebath.plugins.rooms.v1.LogRequest
-	46,  // 95: icebath.plugins.rooms.v1.RoomsService.Create:input_type -> icebath.plugins.rooms.v1.CreateRequest
-	48,  // 96: icebath.plugins.rooms.v1.RoomsService.Rename:input_type -> icebath.plugins.rooms.v1.RenameRequest
-	50,  // 97: icebath.plugins.rooms.v1.RoomsService.Disband:input_type -> icebath.plugins.rooms.v1.DisbandRequest
-	52,  // 98: icebath.plugins.rooms.v1.RoomsService.Send:input_type -> icebath.plugins.rooms.v1.SendRequest
-	54,  // 99: icebath.plugins.rooms.v1.RoomsService.Upload:input_type -> icebath.plugins.rooms.v1.UploadRequest
-	56,  // 100: icebath.plugins.rooms.v1.RoomsService.Download:input_type -> icebath.plugins.rooms.v1.DownloadRequest
-	58,  // 101: icebath.plugins.rooms.v1.RoomsService.Stop:input_type -> icebath.plugins.rooms.v1.StopRequest
-	60,  // 102: icebath.plugins.rooms.v1.RoomsService.Continue:input_type -> icebath.plugins.rooms.v1.ContinueRequest
-	62,  // 103: icebath.plugins.rooms.v1.RoomsService.Retry:input_type -> icebath.plugins.rooms.v1.RetryRequest
-	64,  // 104: icebath.plugins.rooms.v1.RoomsService.Discard:input_type -> icebath.plugins.rooms.v1.DiscardRequest
-	66,  // 105: icebath.plugins.rooms.v1.RoomsService.Approve:input_type -> icebath.plugins.rooms.v1.ApproveRequest
-	68,  // 106: icebath.plugins.rooms.v1.RoomsService.Command:input_type -> icebath.plugins.rooms.v1.CommandRequest
-	70,  // 107: icebath.plugins.rooms.v1.RoomsService.Peers:input_type -> icebath.plugins.rooms.v1.PeersRequest
-	72,  // 108: icebath.plugins.rooms.v1.RoomsService.Share:input_type -> icebath.plugins.rooms.v1.ShareRequest
-	74,  // 109: icebath.plugins.rooms.v1.RoomsService.Unshare:input_type -> icebath.plugins.rooms.v1.UnshareRequest
-	76,  // 110: icebath.plugins.rooms.v1.RoomsService.ReplicaState:input_type -> icebath.plugins.rooms.v1.ReplicaStateRequest
-	78,  // 111: icebath.plugins.rooms.v1.RoomsService.Promote:input_type -> icebath.plugins.rooms.v1.PromoteRequest
-	80,  // 112: icebath.plugins.rooms.v1.RoomsService.Work:input_type -> icebath.plugins.rooms.v1.WorkRequest
-	82,  // 113: icebath.plugins.rooms.v1.RoomsService.Settings:input_type -> icebath.plugins.rooms.v1.SettingsRequest
-	84,  // 114: icebath.plugins.rooms.v1.RoomsService.Configure:input_type -> icebath.plugins.rooms.v1.ConfigureRequest
-	86,  // 115: icebath.plugins.rooms.v1.RoomsService.EditMembers:input_type -> icebath.plugins.rooms.v1.EditMembersRequest
-	39,  // 116: icebath.plugins.rooms.v1.RoomsService.Capabilities:output_type -> icebath.plugins.rooms.v1.CapabilitiesResponse
-	41,  // 117: icebath.plugins.rooms.v1.RoomsService.List:output_type -> icebath.plugins.rooms.v1.ListResponse
-	43,  // 118: icebath.plugins.rooms.v1.RoomsService.State:output_type -> icebath.plugins.rooms.v1.StateResponse
-	45,  // 119: icebath.plugins.rooms.v1.RoomsService.Log:output_type -> icebath.plugins.rooms.v1.LogResponse
-	47,  // 120: icebath.plugins.rooms.v1.RoomsService.Create:output_type -> icebath.plugins.rooms.v1.CreateResponse
-	49,  // 121: icebath.plugins.rooms.v1.RoomsService.Rename:output_type -> icebath.plugins.rooms.v1.RenameResponse
-	51,  // 122: icebath.plugins.rooms.v1.RoomsService.Disband:output_type -> icebath.plugins.rooms.v1.DisbandResponse
-	53,  // 123: icebath.plugins.rooms.v1.RoomsService.Send:output_type -> icebath.plugins.rooms.v1.SendResponse
-	55,  // 124: icebath.plugins.rooms.v1.RoomsService.Upload:output_type -> icebath.plugins.rooms.v1.UploadResponse
-	57,  // 125: icebath.plugins.rooms.v1.RoomsService.Download:output_type -> icebath.plugins.rooms.v1.DownloadResponse
-	59,  // 126: icebath.plugins.rooms.v1.RoomsService.Stop:output_type -> icebath.plugins.rooms.v1.StopResponse
-	61,  // 127: icebath.plugins.rooms.v1.RoomsService.Continue:output_type -> icebath.plugins.rooms.v1.ContinueResponse
-	63,  // 128: icebath.plugins.rooms.v1.RoomsService.Retry:output_type -> icebath.plugins.rooms.v1.RetryResponse
-	65,  // 129: icebath.plugins.rooms.v1.RoomsService.Discard:output_type -> icebath.plugins.rooms.v1.DiscardResponse
-	67,  // 130: icebath.plugins.rooms.v1.RoomsService.Approve:output_type -> icebath.plugins.rooms.v1.ApproveResponse
-	69,  // 131: icebath.plugins.rooms.v1.RoomsService.Command:output_type -> icebath.plugins.rooms.v1.CommandResponse
-	71,  // 132: icebath.plugins.rooms.v1.RoomsService.Peers:output_type -> icebath.plugins.rooms.v1.PeersResponse
-	73,  // 133: icebath.plugins.rooms.v1.RoomsService.Share:output_type -> icebath.plugins.rooms.v1.ShareResponse
-	75,  // 134: icebath.plugins.rooms.v1.RoomsService.Unshare:output_type -> icebath.plugins.rooms.v1.UnshareResponse
-	77,  // 135: icebath.plugins.rooms.v1.RoomsService.ReplicaState:output_type -> icebath.plugins.rooms.v1.ReplicaStateResponse
-	79,  // 136: icebath.plugins.rooms.v1.RoomsService.Promote:output_type -> icebath.plugins.rooms.v1.PromoteResponse
-	81,  // 137: icebath.plugins.rooms.v1.RoomsService.Work:output_type -> icebath.plugins.rooms.v1.WorkResponse
-	83,  // 138: icebath.plugins.rooms.v1.RoomsService.Settings:output_type -> icebath.plugins.rooms.v1.SettingsResponse
-	85,  // 139: icebath.plugins.rooms.v1.RoomsService.Configure:output_type -> icebath.plugins.rooms.v1.ConfigureResponse
-	87,  // 140: icebath.plugins.rooms.v1.RoomsService.EditMembers:output_type -> icebath.plugins.rooms.v1.EditMembersResponse
-	116, // [116:141] is the sub-list for method output_type
-	91,  // [91:116] is the sub-list for method input_type
-	91,  // [91:91] is the sub-list for extension type_name
-	91,  // [91:91] is the sub-list for extension extendee
-	0,   // [0:91] is the sub-list for field type_name
+	97,  // 11: icebath.plugins.rooms.v1.Queued.queued:type_name -> google.protobuf.Timestamp
+	97,  // 12: icebath.plugins.rooms.v1.Task.created:type_name -> google.protobuf.Timestamp
+	97,  // 13: icebath.plugins.rooms.v1.Task.updated:type_name -> google.protobuf.Timestamp
+	97,  // 14: icebath.plugins.rooms.v1.Task.started:type_name -> google.protobuf.Timestamp
+	97,  // 15: icebath.plugins.rooms.v1.Task.ended:type_name -> google.protobuf.Timestamp
+	97,  // 16: icebath.plugins.rooms.v1.Task.lost:type_name -> google.protobuf.Timestamp
+	97,  // 17: icebath.plugins.rooms.v1.Task.progressed:type_name -> google.protobuf.Timestamp
+	97,  // 18: icebath.plugins.rooms.v1.Approval.asked:type_name -> google.protobuf.Timestamp
+	97,  // 19: icebath.plugins.rooms.v1.Approval.deadline:type_name -> google.protobuf.Timestamp
+	97,  // 20: icebath.plugins.rooms.v1.Pending.since:type_name -> google.protobuf.Timestamp
+	96,  // 21: icebath.plugins.rooms.v1.Status.counts:type_name -> icebath.plugins.rooms.v1.Status.CountsEntry
+	9,   // 22: icebath.plugins.rooms.v1.Status.tasks:type_name -> icebath.plugins.rooms.v1.Task
+	10,  // 23: icebath.plugins.rooms.v1.Status.approvals:type_name -> icebath.plugins.rooms.v1.Approval
+	11,  // 24: icebath.plugins.rooms.v1.Status.pending:type_name -> icebath.plugins.rooms.v1.Pending
+	12,  // 25: icebath.plugins.rooms.v1.Status.pause:type_name -> icebath.plugins.rooms.v1.Pause
+	15,  // 26: icebath.plugins.rooms.v1.Message.files:type_name -> icebath.plugins.rooms.v1.File
+	16,  // 27: icebath.plugins.rooms.v1.Reply.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	15,  // 28: icebath.plugins.rooms.v1.Reply.files:type_name -> icebath.plugins.rooms.v1.File
+	16,  // 29: icebath.plugins.rooms.v1.Start.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	16,  // 30: icebath.plugins.rooms.v1.Settlement.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	16,  // 31: icebath.plugins.rooms.v1.Failure.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	16,  // 32: icebath.plugins.rooms.v1.Cancellation.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	16,  // 33: icebath.plugins.rooms.v1.Deferral.coordinates:type_name -> icebath.plugins.rooms.v1.Coordinates
+	0,   // 34: icebath.plugins.rooms.v1.MembersChanged.previous:type_name -> icebath.plugins.rooms.v1.Member
+	0,   // 35: icebath.plugins.rooms.v1.MembersChanged.members:type_name -> icebath.plugins.rooms.v1.Member
+	37,  // 36: icebath.plugins.rooms.v1.Tools.tools:type_name -> icebath.plugins.rooms.v1.ToolUse
+	14,  // 37: icebath.plugins.rooms.v1.Event.actor:type_name -> icebath.plugins.rooms.v1.Actor
+	97,  // 38: icebath.plugins.rooms.v1.Event.at:type_name -> google.protobuf.Timestamp
+	17,  // 39: icebath.plugins.rooms.v1.Event.message:type_name -> icebath.plugins.rooms.v1.Message
+	18,  // 40: icebath.plugins.rooms.v1.Event.reply:type_name -> icebath.plugins.rooms.v1.Reply
+	19,  // 41: icebath.plugins.rooms.v1.Event.start:type_name -> icebath.plugins.rooms.v1.Start
+	20,  // 42: icebath.plugins.rooms.v1.Event.settlement:type_name -> icebath.plugins.rooms.v1.Settlement
+	21,  // 43: icebath.plugins.rooms.v1.Event.failure:type_name -> icebath.plugins.rooms.v1.Failure
+	22,  // 44: icebath.plugins.rooms.v1.Event.cancellation:type_name -> icebath.plugins.rooms.v1.Cancellation
+	23,  // 45: icebath.plugins.rooms.v1.Event.deferral:type_name -> icebath.plugins.rooms.v1.Deferral
+	24,  // 46: icebath.plugins.rooms.v1.Event.creation:type_name -> icebath.plugins.rooms.v1.Creation
+	25,  // 47: icebath.plugins.rooms.v1.Event.renaming:type_name -> icebath.plugins.rooms.v1.Renaming
+	26,  // 48: icebath.plugins.rooms.v1.Event.disbanding:type_name -> icebath.plugins.rooms.v1.Disbanding
+	27,  // 49: icebath.plugins.rooms.v1.Event.halt:type_name -> icebath.plugins.rooms.v1.Halt
+	28,  // 50: icebath.plugins.rooms.v1.Event.activity:type_name -> icebath.plugins.rooms.v1.Activity
+	29,  // 51: icebath.plugins.rooms.v1.Event.continuation:type_name -> icebath.plugins.rooms.v1.Continuation
+	30,  // 52: icebath.plugins.rooms.v1.Event.outage:type_name -> icebath.plugins.rooms.v1.Outage
+	31,  // 53: icebath.plugins.rooms.v1.Event.claim:type_name -> icebath.plugins.rooms.v1.Claim
+	32,  // 54: icebath.plugins.rooms.v1.Event.loss:type_name -> icebath.plugins.rooms.v1.Loss
+	33,  // 55: icebath.plugins.rooms.v1.Event.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	34,  // 56: icebath.plugins.rooms.v1.Event.membership:type_name -> icebath.plugins.rooms.v1.MembersChanged
+	35,  // 57: icebath.plugins.rooms.v1.Event.routed:type_name -> icebath.plugins.rooms.v1.Routed
+	36,  // 58: icebath.plugins.rooms.v1.Event.assignment:type_name -> icebath.plugins.rooms.v1.Assignment
+	38,  // 59: icebath.plugins.rooms.v1.Event.tools:type_name -> icebath.plugins.rooms.v1.Tools
+	41,  // 60: icebath.plugins.rooms.v1.CapabilitiesResponse.link:type_name -> icebath.plugins.rooms.v1.RoomLink
+	1,   // 61: icebath.plugins.rooms.v1.ListResponse.rooms:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 62: icebath.plugins.rooms.v1.StateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	33,  // 63: icebath.plugins.rooms.v1.StateResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	39,  // 64: icebath.plugins.rooms.v1.LogResponse.events:type_name -> icebath.plugins.rooms.v1.Event
+	0,   // 65: icebath.plugins.rooms.v1.CreateRequest.members:type_name -> icebath.plugins.rooms.v1.Member
+	1,   // 66: icebath.plugins.rooms.v1.CreateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 67: icebath.plugins.rooms.v1.RenameResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	39,  // 68: icebath.plugins.rooms.v1.RenameResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	97,  // 69: icebath.plugins.rooms.v1.DisbandResponse.disbanded:type_name -> google.protobuf.Timestamp
+	39,  // 70: icebath.plugins.rooms.v1.DisbandResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	15,  // 71: icebath.plugins.rooms.v1.SendRequest.files:type_name -> icebath.plugins.rooms.v1.File
+	39,  // 72: icebath.plugins.rooms.v1.SendResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	15,  // 73: icebath.plugins.rooms.v1.UploadResponse.file:type_name -> icebath.plugins.rooms.v1.File
+	15,  // 74: icebath.plugins.rooms.v1.DownloadResponse.file:type_name -> icebath.plugins.rooms.v1.File
+	39,  // 75: icebath.plugins.rooms.v1.StopResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	39,  // 76: icebath.plugins.rooms.v1.ContinueResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	9,   // 77: icebath.plugins.rooms.v1.RetryResponse.task:type_name -> icebath.plugins.rooms.v1.Task
+	9,   // 78: icebath.plugins.rooms.v1.DiscardResponse.task:type_name -> icebath.plugins.rooms.v1.Task
+	10,  // 79: icebath.plugins.rooms.v1.ApproveResponse.approval:type_name -> icebath.plugins.rooms.v1.Approval
+	3,   // 80: icebath.plugins.rooms.v1.PeersResponse.peers:type_name -> icebath.plugins.rooms.v1.Peer
+	2,   // 81: icebath.plugins.rooms.v1.PeersResponse.shares:type_name -> icebath.plugins.rooms.v1.Share
+	2,   // 82: icebath.plugins.rooms.v1.ShareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
+	2,   // 83: icebath.plugins.rooms.v1.UnshareResponse.share:type_name -> icebath.plugins.rooms.v1.Share
+	1,   // 84: icebath.plugins.rooms.v1.ReplicaStateResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	97,  // 85: icebath.plugins.rooms.v1.ReplicaStateResponse.synced:type_name -> google.protobuf.Timestamp
+	8,   // 86: icebath.plugins.rooms.v1.ReplicaStateResponse.queued:type_name -> icebath.plugins.rooms.v1.Queued
+	5,   // 87: icebath.plugins.rooms.v1.ReplicaStateResponse.work:type_name -> icebath.plugins.rooms.v1.Evidence
+	1,   // 88: icebath.plugins.rooms.v1.PromoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	4,   // 89: icebath.plugins.rooms.v1.WorkResponse.spans:type_name -> icebath.plugins.rooms.v1.Span
+	5,   // 90: icebath.plugins.rooms.v1.WorkResponse.records:type_name -> icebath.plugins.rooms.v1.Evidence
+	33,  // 91: icebath.plugins.rooms.v1.SettingsResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	33,  // 92: icebath.plugins.rooms.v1.ConfigureResponse.settings:type_name -> icebath.plugins.rooms.v1.ContextSet
+	39,  // 93: icebath.plugins.rooms.v1.ConfigureResponse.event:type_name -> icebath.plugins.rooms.v1.Event
+	0,   // 94: icebath.plugins.rooms.v1.EditMembersRequest.members:type_name -> icebath.plugins.rooms.v1.Member
+	1,   // 95: icebath.plugins.rooms.v1.EditMembersResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	1,   // 96: icebath.plugins.rooms.v1.DemoteResponse.room:type_name -> icebath.plugins.rooms.v1.Room
+	94,  // 97: icebath.plugins.rooms.v1.WatchResponse.changes:type_name -> icebath.plugins.rooms.v1.Change
+	40,  // 98: icebath.plugins.rooms.v1.RoomsService.Capabilities:input_type -> icebath.plugins.rooms.v1.CapabilitiesRequest
+	43,  // 99: icebath.plugins.rooms.v1.RoomsService.List:input_type -> icebath.plugins.rooms.v1.ListRequest
+	45,  // 100: icebath.plugins.rooms.v1.RoomsService.State:input_type -> icebath.plugins.rooms.v1.StateRequest
+	47,  // 101: icebath.plugins.rooms.v1.RoomsService.Log:input_type -> icebath.plugins.rooms.v1.LogRequest
+	49,  // 102: icebath.plugins.rooms.v1.RoomsService.Create:input_type -> icebath.plugins.rooms.v1.CreateRequest
+	51,  // 103: icebath.plugins.rooms.v1.RoomsService.Rename:input_type -> icebath.plugins.rooms.v1.RenameRequest
+	53,  // 104: icebath.plugins.rooms.v1.RoomsService.Disband:input_type -> icebath.plugins.rooms.v1.DisbandRequest
+	55,  // 105: icebath.plugins.rooms.v1.RoomsService.Send:input_type -> icebath.plugins.rooms.v1.SendRequest
+	57,  // 106: icebath.plugins.rooms.v1.RoomsService.Upload:input_type -> icebath.plugins.rooms.v1.UploadRequest
+	59,  // 107: icebath.plugins.rooms.v1.RoomsService.Download:input_type -> icebath.plugins.rooms.v1.DownloadRequest
+	61,  // 108: icebath.plugins.rooms.v1.RoomsService.Stop:input_type -> icebath.plugins.rooms.v1.StopRequest
+	63,  // 109: icebath.plugins.rooms.v1.RoomsService.Continue:input_type -> icebath.plugins.rooms.v1.ContinueRequest
+	65,  // 110: icebath.plugins.rooms.v1.RoomsService.Retry:input_type -> icebath.plugins.rooms.v1.RetryRequest
+	67,  // 111: icebath.plugins.rooms.v1.RoomsService.Discard:input_type -> icebath.plugins.rooms.v1.DiscardRequest
+	69,  // 112: icebath.plugins.rooms.v1.RoomsService.Approve:input_type -> icebath.plugins.rooms.v1.ApproveRequest
+	71,  // 113: icebath.plugins.rooms.v1.RoomsService.Command:input_type -> icebath.plugins.rooms.v1.CommandRequest
+	73,  // 114: icebath.plugins.rooms.v1.RoomsService.Peers:input_type -> icebath.plugins.rooms.v1.PeersRequest
+	75,  // 115: icebath.plugins.rooms.v1.RoomsService.Share:input_type -> icebath.plugins.rooms.v1.ShareRequest
+	77,  // 116: icebath.plugins.rooms.v1.RoomsService.Unshare:input_type -> icebath.plugins.rooms.v1.UnshareRequest
+	79,  // 117: icebath.plugins.rooms.v1.RoomsService.ReplicaState:input_type -> icebath.plugins.rooms.v1.ReplicaStateRequest
+	81,  // 118: icebath.plugins.rooms.v1.RoomsService.Promote:input_type -> icebath.plugins.rooms.v1.PromoteRequest
+	83,  // 119: icebath.plugins.rooms.v1.RoomsService.Work:input_type -> icebath.plugins.rooms.v1.WorkRequest
+	85,  // 120: icebath.plugins.rooms.v1.RoomsService.Settings:input_type -> icebath.plugins.rooms.v1.SettingsRequest
+	87,  // 121: icebath.plugins.rooms.v1.RoomsService.Configure:input_type -> icebath.plugins.rooms.v1.ConfigureRequest
+	89,  // 122: icebath.plugins.rooms.v1.RoomsService.EditMembers:input_type -> icebath.plugins.rooms.v1.EditMembersRequest
+	91,  // 123: icebath.plugins.rooms.v1.RoomsService.Demote:input_type -> icebath.plugins.rooms.v1.DemoteRequest
+	93,  // 124: icebath.plugins.rooms.v1.RoomsService.Watch:input_type -> icebath.plugins.rooms.v1.WatchRequest
+	42,  // 125: icebath.plugins.rooms.v1.RoomsService.Capabilities:output_type -> icebath.plugins.rooms.v1.CapabilitiesResponse
+	44,  // 126: icebath.plugins.rooms.v1.RoomsService.List:output_type -> icebath.plugins.rooms.v1.ListResponse
+	46,  // 127: icebath.plugins.rooms.v1.RoomsService.State:output_type -> icebath.plugins.rooms.v1.StateResponse
+	48,  // 128: icebath.plugins.rooms.v1.RoomsService.Log:output_type -> icebath.plugins.rooms.v1.LogResponse
+	50,  // 129: icebath.plugins.rooms.v1.RoomsService.Create:output_type -> icebath.plugins.rooms.v1.CreateResponse
+	52,  // 130: icebath.plugins.rooms.v1.RoomsService.Rename:output_type -> icebath.plugins.rooms.v1.RenameResponse
+	54,  // 131: icebath.plugins.rooms.v1.RoomsService.Disband:output_type -> icebath.plugins.rooms.v1.DisbandResponse
+	56,  // 132: icebath.plugins.rooms.v1.RoomsService.Send:output_type -> icebath.plugins.rooms.v1.SendResponse
+	58,  // 133: icebath.plugins.rooms.v1.RoomsService.Upload:output_type -> icebath.plugins.rooms.v1.UploadResponse
+	60,  // 134: icebath.plugins.rooms.v1.RoomsService.Download:output_type -> icebath.plugins.rooms.v1.DownloadResponse
+	62,  // 135: icebath.plugins.rooms.v1.RoomsService.Stop:output_type -> icebath.plugins.rooms.v1.StopResponse
+	64,  // 136: icebath.plugins.rooms.v1.RoomsService.Continue:output_type -> icebath.plugins.rooms.v1.ContinueResponse
+	66,  // 137: icebath.plugins.rooms.v1.RoomsService.Retry:output_type -> icebath.plugins.rooms.v1.RetryResponse
+	68,  // 138: icebath.plugins.rooms.v1.RoomsService.Discard:output_type -> icebath.plugins.rooms.v1.DiscardResponse
+	70,  // 139: icebath.plugins.rooms.v1.RoomsService.Approve:output_type -> icebath.plugins.rooms.v1.ApproveResponse
+	72,  // 140: icebath.plugins.rooms.v1.RoomsService.Command:output_type -> icebath.plugins.rooms.v1.CommandResponse
+	74,  // 141: icebath.plugins.rooms.v1.RoomsService.Peers:output_type -> icebath.plugins.rooms.v1.PeersResponse
+	76,  // 142: icebath.plugins.rooms.v1.RoomsService.Share:output_type -> icebath.plugins.rooms.v1.ShareResponse
+	78,  // 143: icebath.plugins.rooms.v1.RoomsService.Unshare:output_type -> icebath.plugins.rooms.v1.UnshareResponse
+	80,  // 144: icebath.plugins.rooms.v1.RoomsService.ReplicaState:output_type -> icebath.plugins.rooms.v1.ReplicaStateResponse
+	82,  // 145: icebath.plugins.rooms.v1.RoomsService.Promote:output_type -> icebath.plugins.rooms.v1.PromoteResponse
+	84,  // 146: icebath.plugins.rooms.v1.RoomsService.Work:output_type -> icebath.plugins.rooms.v1.WorkResponse
+	86,  // 147: icebath.plugins.rooms.v1.RoomsService.Settings:output_type -> icebath.plugins.rooms.v1.SettingsResponse
+	88,  // 148: icebath.plugins.rooms.v1.RoomsService.Configure:output_type -> icebath.plugins.rooms.v1.ConfigureResponse
+	90,  // 149: icebath.plugins.rooms.v1.RoomsService.EditMembers:output_type -> icebath.plugins.rooms.v1.EditMembersResponse
+	92,  // 150: icebath.plugins.rooms.v1.RoomsService.Demote:output_type -> icebath.plugins.rooms.v1.DemoteResponse
+	95,  // 151: icebath.plugins.rooms.v1.RoomsService.Watch:output_type -> icebath.plugins.rooms.v1.WatchResponse
+	125, // [125:152] is the sub-list for method output_type
+	98,  // [98:125] is the sub-list for method input_type
+	98,  // [98:98] is the sub-list for extension type_name
+	98,  // [98:98] is the sub-list for extension extendee
+	0,   // [0:98] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_rooms_v1_rooms_proto_init() }
@@ -7570,7 +8254,8 @@ func file_icebath_plugins_rooms_v1_rooms_proto_init() {
 	if File_icebath_plugins_rooms_v1_rooms_proto != nil {
 		return
 	}
-	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37].OneofWrappers = []any{
+	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[37].OneofWrappers = []any{}
+	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[39].OneofWrappers = []any{
 		(*Event_Message)(nil),
 		(*Event_Reply)(nil),
 		(*Event_Start)(nil),
@@ -7591,15 +8276,16 @@ func file_icebath_plugins_rooms_v1_rooms_proto_init() {
 		(*Event_Membership)(nil),
 		(*Event_Routed)(nil),
 		(*Event_Assignment)(nil),
+		(*Event_Tools)(nil),
 	}
-	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[84].OneofWrappers = []any{}
+	file_icebath_plugins_rooms_v1_rooms_proto_msgTypes[87].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_rooms_v1_rooms_proto_rawDesc), len(file_icebath_plugins_rooms_v1_rooms_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   89,
+			NumMessages:   97,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

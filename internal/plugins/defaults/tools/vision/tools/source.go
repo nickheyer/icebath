@@ -49,6 +49,9 @@ func (r *registrant) resolve(ctx context.Context, call *tools.Call, source strin
 			return nil, "", &prepError{err.Error()}
 		}
 	case strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"):
+		if call.Env.Hosted() {
+			return nil, "", &refusal{hostedDownload}
+		}
 		if !web.SafeURL(call.Env.Config, source) {
 			return nil, "", &prepError{"blocked: unsafe or private URL"}
 		}
@@ -63,7 +66,7 @@ func (r *registrant) resolve(ctx context.Context, call *tools.Call, source strin
 		return nil, "", &prepError{"Unrecognized image source scheme. Use an http(s) URL, a local file path, a file:// URI, or a data: URL."}
 	default:
 		var err error
-		if _, data, err = r.file(call, source); err != nil {
+		if _, data, err = r.named(ctx, call, source); err != nil {
 			return nil, "", err
 		}
 	}
@@ -271,19 +274,27 @@ func fetch(ctx context.Context, call *tools.Call, address string, media kind, li
 	}
 }
 
-// materialize loads video bytes and MIME type from a local path or HTTP(S) URL.
+// materialize loads video bytes and MIME type from a file path, read inside the command sandbox when commands run there, or an HTTP(S) URL.
 func (r *registrant) materialize(ctx context.Context, call *tools.Call, source string) ([]byte, string, error) {
 	invalid := errors.New("Invalid video source. Provide an HTTP/HTTPS URL or a valid local file path.")
-	if path, data, err := r.file(call, source); err == nil {
-		mime := videoTypes[strings.ToLower(filepath.Ext(path))]
-		if mime == "" {
-			return nil, "", unsupported(filepath.Ext(path))
+	if !strings.HasPrefix(source, "http://") && !strings.HasPrefix(source, "https://") {
+		path, data, err := r.named(ctx, call, source)
+		switch {
+		case err == nil:
+			mime := videoTypes[strings.ToLower(filepath.Ext(path))]
+			if mime == "" {
+				return nil, "", unsupported(filepath.Ext(path))
+			}
+			return data, mime, nil
+		case errors.As(err, new(*prepError)) && !r.inSandbox(call):
+			return nil, "", invalid
 		}
-		return data, mime, nil
-	} else if !errors.As(err, new(*prepError)) {
 		return nil, "", err
 	}
-	if !strings.HasPrefix(source, "http://") && !strings.HasPrefix(source, "https://") || !web.SafeURL(call.Env.Config, source) {
+	if call.Env.Hosted() {
+		return nil, "", &refusal{hostedDownload}
+	}
+	if !web.SafeURL(call.Env.Config, source) {
 		return nil, "", invalid
 	}
 	if block := web.Blocked(call.Env.Config, source); block != nil {

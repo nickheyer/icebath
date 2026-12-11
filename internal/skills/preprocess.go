@@ -78,6 +78,10 @@ func (s *Scope) expand(ctx context.Context, content, dir string, timeout time.Du
 
 // snippet runs a single inline shell command in dir and returns its bounded output or diagnostic marker.
 func (s *Scope) snippet(ctx context.Context, command, dir string, timeout time.Duration) string {
+	// A profile a plugin runs elsewhere starts none of the commands its skills name on this host.
+	if away := s.Config.Away(); away != nil {
+		return "[inline-shell refused: " + away.Error() + "]"
+	}
 	if dir != "" {
 		if marker := badFolder(dir); marker != "" {
 			return marker

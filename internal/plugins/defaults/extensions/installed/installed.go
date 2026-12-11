@@ -7,9 +7,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/browsers"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/contexts"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/conversation"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/delegation"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/generate"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/hooks"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/idle"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/locales"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/logins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/mcp"
@@ -45,6 +47,7 @@ func Register(registries *plugins.Registries) {
 	service.Register(registries.Speech, registries.Config, registries.Extensions, registries.Doctor, registries.Monitoring)
 	registerJobs(registries.Runner, registries.Extensions)
 	platforms.Register(registries.Gateway, registries.Config, registries.Extensions)
+	conversation.Register(registries.Extensions, registries.Gateway)
 	memory.Register(registries.Memory, registries.Extensions, registries.Monitoring)
 	contexts.Register(registries.Contexts, registries.Slash, registries.Extensions, registries.Doctor, registries.Monitoring)
 	providers.Register(registries.Provider, registries.Transport, registries.Models, registries.Credentials, registries.Tokenizers,
@@ -60,6 +63,7 @@ func Register(registries *plugins.Registries) {
 	auxiliary.Register(registries.Auxiliary, registries.Extensions, registries.Provider, registries.Transport, registries.Credentials,
 		registries.Sessions, registries.Models, registries.Doctor)
 	scheduler.Register(registries.Runner, registries.Extensions, registries.Monitoring)
+	idle.Register(registries.Runner, registries.Extensions, registries.Sessions, registries.Config)
 	middleware.Register(registries.Transport, registries.Tools, registries.Extensions, registries.Doctor, registries.Status,
 		registries.Monitoring)
 	locales.Register(registries.Languages, registries.Extensions, registries.Doctor, registries.Security)

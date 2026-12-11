@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
@@ -459,8 +460,10 @@ type runner struct {
 	reply   string
 	failure string
 	stopped bool
-	tools   map[string]time.Time
-	model   string
+	// Words of a stop icebath made by stopping itself, which say what to do next.
+	halted string
+	tools  map[string]time.Time
+	model  string
 	// Exit status and failure card for the latest completed turn (or pending before the turn ends).
 	exit    string
 	card    *agentv1.Failure
@@ -496,7 +499,37 @@ func (r *runner) run(parent context.Context, conn *connect.Client, query string)
 	if err != nil && !r.cut.Load() {
 		return err
 	}
-	return r.finish(ctx)
+	done := r.finish(ctx)
+	r.ended(ctx)
+	return done
+}
+
+// ended ends the run's session when the server of this command stops with it, and prints what the end hooks say to standard
+// error, because standard output is the answer. A run attached to another icebath tells that server it is done with the session,
+// which the server ends when nobody else is in it, and a run that detached leaves its session waiting for input.
+func (r *runner) ended(ctx context.Context) {
+	if r.detached != "" {
+		return
+	}
+	id := r.id
+	if current := r.current.Load(); current != nil && *current != "" {
+		id = *current
+	}
+	if !cli.OwnServer(ctx) {
+		if _, err := r.agents.Leave(context.WithoutCancel(ctx), &agentv1.LeaveRequest{SessionId: id, Profile: r.on(),
+			Reason: agentlaunch.CloseReason}); err != nil {
+			log.Debug().Str("session", id).Err(err).Msg("Could not tell the server this command is done with the session")
+		}
+		return
+	}
+	response, err := r.agents.Finalize(context.WithoutCancel(ctx), &agentv1.FinalizeRequest{SessionIds: []string{id}, Reason: "shutdown",
+		Profile: r.on()})
+	if err != nil {
+		return
+	}
+	for _, message := range response.GetMessages() {
+		fmt.Fprintln(r.errs, drawable(message))
+	}
 }
 
 // ask opens the watch stream, configures the session, sends the query, and follows events to completion.
@@ -535,10 +568,17 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 	}
 	// Mark runs spawned from an icebath terminal tool so their prompts are not attributed to a human.
 	launched := terminal.Launched(os.LookupEnv)
+	// A one-shot run approves the prompts of its own turn only. The message names the command line as its client whatever source
+	// label the session was made with, because the label only files the session in lists.
+	oneshot := r.o.oneshot != ""
+	surface := querySource
+	if oneshot {
+		surface = oneshotSource
+	}
 	if _, err := sessions.Resend(ctx, nil, sessions.Reread(r.sessions, r.id, r.on()),
 		func(ctx context.Context, _ *sessionsv1.Session) (*agentv1.SendResponse, error) {
 			return r.agents.Send(ctx, &agentv1.SendRequest{SessionId: r.id, Text: query, ClientEnv: env, ClientHost: host,
-				Yolo: r.o.yolo || r.o.oneshot != "", Launch: r.launch, Finite: true, Launched: launched, Profile: r.on(), Surface: r.o.surface()})
+				Yolo: r.o.yolo, Unattended: oneshot, Launch: r.launch, Finite: true, Launched: launched, Profile: r.on(), Surface: surface})
 		}); err != nil {
 		return sessions.Tell(lang.Of(ctx), err, nil)
 	}
@@ -626,6 +666,15 @@ func (r *runner) follow(stream agentv1connect.AgentServiceWatchClientStream) err
 				continue
 			}
 			r.notice(e.Notice)
+		case *agentv1.WatchResponse_Stopped:
+			if !started {
+				continue
+			}
+			r.stopped = true
+			switch e.Stopped.GetCause() {
+			case agentv1.StopCause_STOP_CAUSE_SHUTDOWN, agentv1.StopCause_STOP_CAUSE_RESTART:
+				r.halted = e.Stopped.GetNotice()
+			}
 		case *agentv1.WatchResponse_Message:
 			if seen++; seen <= r.before || !started {
 				continue
@@ -682,11 +731,9 @@ func (r *runner) delta(text string) {
 	}
 }
 
-// notice records turn stop/failure notices and prints other notices to stderr when verbose.
+// notice records turn failure notices and prints other notices to stderr when verbose.
 func (r *runner) notice(text string) {
 	switch {
-	case text == agentlaunch.Stopped:
-		r.stopped = true
 	case strings.HasPrefix(text, agentlaunch.Failed):
 		r.telling = strings.TrimPrefix(text, agentlaunch.Failed)
 	case r.o.verbose:
@@ -891,7 +938,7 @@ func (r *runner) finish(ctx context.Context) error {
 	if r.o.format != "stream-json" {
 		switch {
 		case r.interrupted() && r.reply == "":
-			fmt.Fprintln(r.errs, "The reply was stopped before it finished. Resume the session to continue.")
+			fmt.Fprintln(r.errs, cmp.Or(r.halted, "The reply was stopped before it finished. Resume the session to continue."))
 		case r.o.oneshot != "" && code == exitEmpty:
 			fmt.Fprintln(r.errs, "✗ The agent did not produce a final reply, so this run counts as failed.")
 		}

@@ -10,11 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -85,8 +88,9 @@ func Worded(action string) (Wording, bool) {
 
 // change captures before/after state and metadata for a ledger entry.
 type change struct {
-	before     []Item
-	captured   bool
+	before   []Item
+	captured bool
+	// Directory snapshotted as the before state when it was not captured, and the package root a removal is completed under.
 	beforeRoot string
 	after      string
 	actor      string
@@ -235,6 +239,13 @@ func (s *Scope) record(ctx context.Context, action, skill string, c change) (str
 	if err != nil {
 		return "", err
 	}
+	if packageActions[action] {
+		root := c.beforeRoot
+		if parents := skillParents(before); root == "" && len(parents) > 0 {
+			root = parents[0]
+		}
+		before = s.fill(root, before, skill)
+	}
 	after, err := s.snapshot(c.after)
 	if err != nil {
 		return "", err
@@ -309,7 +320,10 @@ func (s *Scope) bound(ctx context.Context, limit int64) error {
 	return err
 }
 
-// logLines reads all lines from the ledger file, returning nil if it does not exist.
+// errLedgerText means the ledger file holds bytes that are not UTF-8, so no entry in it can be trusted or rewritten.
+var errLedgerText = errors.New("The skill history file is not valid UTF-8 text, so it was left untouched.")
+
+// logLines reads all lines from the ledger file, returning nil if it does not exist and errLedgerText if it is not UTF-8.
 func (s *Scope) logLines() ([]string, error) {
 	data, err := os.ReadFile(s.LogPath())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -317,6 +331,9 @@ func (s *Scope) logLines() ([]string, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, errLedgerText
 	}
 	var out []string
 	scanner := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte("\uFEFF"))))
@@ -407,7 +424,8 @@ func (s *Scope) Compact(ctx context.Context) (int, int, int, error) {
 	return kept, before, after, err
 }
 
-// Collect deletes unreferenced blobs older than blobGrace and returns the deleted count and freed bytes.
+// Collect deletes unreferenced blobs older than blobGrace and returns the deleted count and freed bytes. A missing, unreadable or
+// malformed ledger keeps every blob, since an entry that cannot be read may still reference them.
 func (s *Scope) Collect(ctx context.Context) (int, int64, error) {
 	_, release, err := s.logLock(ctx)
 	if err != nil {
@@ -416,6 +434,10 @@ func (s *Scope) Collect(ctx context.Context) (int, int64, error) {
 	defer release()
 	blobs, err := os.ReadDir(s.BlobDir())
 	if err != nil {
+		return 0, 0, nil
+	}
+	if !fsx.IsFile(s.LogPath()) {
+		log.Warn().Str("ledger", s.LogPath()).Msg("skills: skill history is missing, so blob cleanup kept every blob")
 		return 0, 0, nil
 	}
 	lines, err := s.logLines()
@@ -429,6 +451,7 @@ func (s *Scope) Collect(ctx context.Context) (int, int64, error) {
 		}
 		var entry LogEntry
 		if json.Unmarshal([]byte(line), &entry) != nil {
+			log.Warn().Str("ledger", s.LogPath()).Msg("skills: skill history has a malformed line, so blob cleanup kept every blob")
 			return 0, 0, nil
 		}
 		for _, item := range append(entry.Before, entry.After...) {
@@ -496,22 +519,48 @@ func (s *Scope) contained(items ...[]Item) string {
 	return ""
 }
 
+// Rolled describes a completed rollback: the change undone, how many files came back and went away, and the ledger entry holding
+// the state from before the rollback so the rollback itself can be undone.
+type Rolled struct {
+	Action, Skill, Safety string
+	Restored, Removed     int
+}
+
+// Message returns a sentence describing the rollback.
+func (r Rolled) Message() string {
+	did, _ := Worded(r.Action)
+	return fmt.Sprintf("Rolled back the change that %s %s: %s restored and %s removed. Ledger entry %s holds the state from before "+
+		"the rollback, so it can be undone too.", did.Did, r.Skill, strs.Count(r.Restored, "file"), strs.Count(r.Removed, "file"), r.Safety)
+}
+
 // Rollback restores files to an entry's before state after recording a pre-rollback safety snapshot.
-func (s *Scope) Rollback(ctx context.Context, id string) error {
+func (s *Scope) Rollback(ctx context.Context, id string) (Rolled, error) {
 	entry, ok, err := s.Entry(id)
 	if err != nil {
-		return err
+		return Rolled{}, err
 	}
 	if !ok {
-		return fmt.Errorf("Ledger entry %s not found.", id)
+		return Rolled{}, fmt.Errorf("Ledger entry %s not found.", id)
 	}
 	if problem := s.contained(entry.Before, entry.After); problem != "" {
-		return errors.New(problem)
+		return Rolled{}, errors.New(problem)
 	}
 	before := entry.Before
+	// An entry for a removal may hold only SKILL.md when support files had moved away first; complete it from the newest curator
+	// snapshot. Recorded hashes win, only absent paths are added, and the completed set is checked again.
+	if packageActions[entry.Action] {
+		root := ""
+		if parents := skillParents(before); len(parents) > 0 {
+			root = parents[0]
+		}
+		before = s.fill(root, before, entry.Skill)
+		if problem := s.contained(before, entry.After); problem != "" {
+			return Rolled{}, errors.New(problem)
+		}
+	}
 	for _, item := range before {
 		if _, ok := s.Blob(item.SHA256); !ok {
-			return fmt.Errorf("Missing historical blob for %s; no files were modified.", item.Path)
+			return Rolled{}, fmt.Errorf("Missing historical blob for %s; no files were modified.", item.Path)
 		}
 	}
 	var touched []string
@@ -534,17 +583,20 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 				continue
 			}
 		}
-		return fmt.Errorf("Failed to snapshot current state (%s); no files were modified.", pathError(err))
+		return Rolled{}, fmt.Errorf("Failed to snapshot current state (%s); no files were modified.", pathError(err))
 	}
-	if _, err := s.write(ctx, "pre-rollback", entry.Skill, safety, safety, "", map[string]any{"rollback_target": id}); err != nil {
-		return fmt.Errorf("Failed to record pre-rollback state (%s); no files were modified.", err)
+	safetyID, err := s.write(ctx, "pre-rollback", entry.Skill, safety, safety, "", map[string]any{"rollback_target": id})
+	if err != nil {
+		return Rolled{}, fmt.Errorf("Failed to record pre-rollback state (%s); no files were modified.", err)
 	}
 	restored := map[string]bool{}
 	for _, item := range before {
 		p := filepath.Clean(item.Path)
 		data, _ := s.Blob(item.SHA256)
 		if err := fsx.Write(p, data, 0o644); err != nil {
-			return err
+			s.registry.Forget()
+			return Rolled{}, fmt.Errorf("Failed to restore %s (%s). Ledger entry %s holds the state from before this rollback.", p, pathError(err),
+				safetyID)
 		}
 		restored[item.Path] = true
 	}
@@ -554,6 +606,7 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 			continue
 		}
 		if err := os.Remove(item.Path); err != nil {
+			log.Warn().Str("path", item.Path).AnErr("err", err).Msg("skills: could not remove a file the rolled back change created")
 			continue
 		}
 		removed++
@@ -564,5 +617,133 @@ func (s *Scope) Rollback(ctx context.Context, id string) error {
 		"removed": removed}); err != nil {
 		log.Warn().Str("id", id).AnErr("err", err).Msg("skills: failed to record rollback in ledger")
 	}
-	return nil
+	return Rolled{Action: entry.Action, Skill: entry.Skill, Safety: safetyID, Restored: len(before), Removed: removed}, nil
+}
+
+// packageActions lists ledger actions whose rollback must restore a complete skill package, since consolidation may have moved
+// support files away before the skill was removed.
+var packageActions = map[string]bool{"delete": true, "archive": true, "purge": true}
+
+// archiveStamp matches the timestamp suffix an archived skill folder carries after a name collision.
+var archiveStamp = regexp.MustCompile(`^(.+)-\d{14}$`)
+
+// nonPackage lists top-level skills directory entries that never hold a skill package.
+var nonPackage = map[string]bool{".curator_backups": true, ".hub": true, ".archive": true, ".locks": true}
+
+// unstamped strips an archive collision suffix from name.
+func unstamped(name string) string {
+	if m := archiveStamp.FindStringSubmatch(name); m != nil {
+		return m[1]
+	}
+	return name
+}
+
+// packageRel returns root's slash-separated path under the skills directory, or "" when root is outside it or under a metadata
+// folder.
+func (s *Scope) packageRel(root string) string {
+	if root == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(filepath.Clean(s.Dir()), filepath.Clean(root))
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return ""
+	}
+	rel = filepath.ToSlash(rel)
+	if top, _, _ := strings.Cut(rel, "/"); nonPackage[top] {
+		return ""
+	}
+	return rel
+}
+
+// skillParents returns the directories of the SKILL.md files among items.
+func skillParents(items []Item) []string {
+	var out []string
+	for _, item := range items {
+		if filepath.Base(item.Path) == "SKILL.md" {
+			out = append(out, filepath.Dir(item.Path))
+		}
+	}
+	return out
+}
+
+// packagePrefixes returns the snapshot path prefixes of a skill package: its location under the skills directory, the packages
+// holding captured SKILL.md files, the bare skill name, and the name without an archive suffix.
+func (s *Scope) packagePrefixes(root, skill string, before []Item) []string {
+	candidates := []string{s.packageRel(root)}
+	for _, parent := range skillParents(before) {
+		candidates = append(candidates, s.packageRel(parent))
+	}
+	candidates = append(candidates, skill, unstamped(skill))
+	var out []string
+	for _, candidate := range candidates {
+		candidate = strings.Trim(candidate, "/")
+		if candidate != "" && filepath.IsLocal(filepath.FromSlash(candidate)) && !slices.Contains(out, candidate) {
+			out = append(out, candidate)
+		}
+	}
+	return out
+}
+
+// fill adds the package files missing from items using the newest curator snapshot, so rolling back a removal restores the whole
+// package. Files go under root when it is known (for a purge that is the archived copy), otherwise to their snapshot path in the
+// skills directory. Only absent paths are added, every target stays inside the skills directory and the profile, and a snapshot that
+// cannot be read leaves items unchanged.
+func (s *Scope) fill(root string, items []Item, skill string) []Item {
+	out := slices.Clone(items)
+	if out == nil {
+		out = []Item{}
+	}
+	prefixes := s.packagePrefixes(root, skill, out)
+	if len(prefixes) == 0 {
+		return out
+	}
+	taken, err := s.Snapshots().List()
+	if err != nil || len(taken) == 0 {
+		return out
+	}
+	found, err := snapshots.PackageFiles(taken[0], prefixes)
+	if err != nil {
+		log.Debug().Str("skill", skill).AnErr("err", err).Msg("skills: could not read the curator snapshot to complete a package")
+		return out
+	}
+	dir, home := filepath.Clean(s.Dir()), filepath.Clean(s.Home())
+	have := map[string]bool{}
+	for _, item := range out {
+		have[filepath.Clean(item.Path)] = true
+	}
+	for _, rel := range slices.Sorted(maps.Keys(found)) {
+		dest := filepath.Join(dir, filepath.FromSlash(rel))
+		if root != "" {
+			inner := packageInner(rel, prefixes)
+			if inner == "" {
+				continue
+			}
+			dest = filepath.Join(filepath.Clean(root), filepath.FromSlash(inner))
+		}
+		if !fsx.Within(dest, dir) || !fsx.Within(dest, home) || have[dest] {
+			continue
+		}
+		digest, err := s.store(found[rel])
+		if err != nil {
+			log.Debug().Str("skill", skill).Str("path", rel).AnErr("err", err).Msg("skills: could not store a snapshot file for the ledger")
+			continue
+		}
+		out = append(out, Item{Path: dest, SHA256: digest})
+		have[dest] = true
+	}
+	return out
+}
+
+// packageInner returns rel's path inside the longest prefix it falls under, or "" when no prefix holds it.
+func packageInner(rel string, prefixes []string) string {
+	best := ""
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(rel, prefix+"/") && len(prefix) > len(best) {
+			best = prefix
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return strings.TrimPrefix(rel, best+"/")
 }

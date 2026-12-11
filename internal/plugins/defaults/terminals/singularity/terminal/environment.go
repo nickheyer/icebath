@@ -84,6 +84,8 @@ func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.
 	}
 	needs, _ := spec.Skills(r.skills)
 	files, folders := terminal.Handed(cfg, home, needs)
+	// A bind mount follows symlinks, so skill folders holding one are mounted from a symlink-free copy.
+	folders = spec.Terminal.SafeSkills(folders)
 	for _, m := range slices.Concat(files, folders) {
 		i.binds = append(i.binds, "--bind", m.Host+":"+m.Sandbox+":ro")
 	}

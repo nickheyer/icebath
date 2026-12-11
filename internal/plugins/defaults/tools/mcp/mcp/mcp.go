@@ -31,7 +31,9 @@ var (
 	envPattern   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	envReference = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 	slugPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-	oauthKeys    = []string{"client_id", "client_secret", "redirect_host", "redirect_port", "scope"}
+	oauthKeys    = []string{"client_id", "client_secret", "client_name", "redirect_host", "redirect_port", "scope", "token_endpoint_auth_method"}
+	// authMethods are the client authentication methods a catalog entry may declare.
+	authMethods = []string{"none", "client_secret_post", "client_secret_basic"}
 )
 
 // Maximum number of external catalog directories cached in memory.
@@ -352,6 +354,10 @@ func auth(path string, raw any, name string, http bool) (mcp.Auth, error) {
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
 		return mcp.Auth{}, fmt.Errorf("auth.oauth in catalog file %s only supports %s, not %s.", path, strings.Join(oauthKeys, ", "), strings.Join(unknown, ", "))
+	}
+	if method, ok := oauth["token_endpoint_auth_method"]; ok && !slices.Contains(authMethods, text(method)) {
+		return mcp.Auth{}, fmt.Errorf("auth.oauth.token_endpoint_auth_method in catalog file %s must be %s, not %s.", path,
+			strings.Join(authMethods, ", "), text(method))
 	}
 	if len(undeclared) > 0 {
 		slices.Sort(undeclared)

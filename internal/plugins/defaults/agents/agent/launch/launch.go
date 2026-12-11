@@ -10,13 +10,15 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 )
 
-// Turn completion notices emitted by the server and parsed by the CLI.
+// Turn completion words: Stopped is what a stopped reply's TurnStopped event says when something other than icebath's own stop
+// stopped it, and Failed starts a failed reply's notice.
 const (
 	Stopped = "The reply was stopped."
 	Failed  = "✗ "
@@ -74,10 +76,35 @@ func (a *Asked) finalize(ctx context.Context, conn *connect.Client) {
 			log.Debug().Str("profile", profile).Err(err).Msg("Could not run session-end hooks for launched sessions")
 			continue
 		}
+		// Standard output is the answer a script reads, so what the end hooks say goes to standard error.
 		for _, message := range response.GetMessages() {
-			fmt.Println(message)
+			fmt.Fprintln(os.Stderr, message)
 		}
 	}
+}
+
+// CloseReason is the end reason a terminal gives for a session of another icebath it was viewing when it closes.
+const CloseReason = "cli_close"
+
+// leave tells the server that owns the held sessions that this terminal is done with them. The server ends each one that no other
+// client watches and that has nothing running or waiting, and leaves the rest open.
+func (a *Asked) leave(ctx context.Context, conn *connect.Client) {
+	a.mu.Lock()
+	held := a.held
+	a.held = nil
+	a.mu.Unlock()
+	agents := agentv1connect.NewAgentServiceClient(conn)
+	// The server waits a moment for this terminal's own streams to close before it decides, so the sessions are left together.
+	var wg sync.WaitGroup
+	for _, h := range held {
+		wg.Go(func() {
+			if _, err := agents.Leave(context.WithoutCancel(ctx), &agentv1.LeaveRequest{SessionId: h.id, Profile: h.profile,
+				Reason: CloseReason}); err != nil {
+				log.Debug().Str("session", h.id).Err(err).Msg("Could not tell the server this terminal is done with the session")
+			}
+		})
+	}
+	wg.Wait()
 }
 
 type flags struct {
@@ -111,7 +138,13 @@ func (f flags) Around(ctx context.Context, conn *connect.Client, given launch.Gi
 		os.Setenv("ICEBATH_IGNORE_RULES", "1")
 	}
 	err := run(ctx)
-	f.asked.finalize(ctx, conn)
+	// A terminal attached to another icebath only views that server's sessions: it tells that server it is done with them, and the
+	// server ends the ones nobody else is in. Only the server that stops with this launch has its sessions finalized here.
+	if cli.OwnServer(ctx) {
+		f.asked.finalize(ctx, conn)
+	} else {
+		f.asked.leave(ctx, conn)
+	}
 	return err
 }
 

@@ -109,12 +109,14 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		},
 	}
 	r.shell = terminal.NewShell(spec, r, terminal.ShellOptions{
-		Backend:    "daytona",
-		Cwd:        cmp.Or(spec.Cwd, "/home/daytona"),
-		Timeout:    spec.Timeout,
-		Persist:    true,
-		Persistent: r.persistent,
-		Forwarded:  r.forwarded,
+		// The askpass prologue checks sudo inside each command, so no probe has to run and be cancelled in the sandbox.
+		AskpassChecked: true,
+		Backend:        "daytona",
+		Cwd:            cmp.Or(spec.Cwd, "/home/daytona"),
+		Timeout:        spec.Timeout,
+		Persist:        true,
+		Persistent:     r.persistent,
+		Forwarded:      r.forwarded,
 	})
 	if err := r.start(ctx); err != nil {
 		client.Close(context.Background())

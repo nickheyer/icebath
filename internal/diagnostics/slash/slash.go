@@ -2,7 +2,10 @@ package slash
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,8 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Usage string for /heapdump.
-const usage = "[list]"
+// Usage strings for /heapdump and /cpuprofile.
+const (
+	usage        = "[list]"
+	profileUsage = "[<duration>]"
+)
 
 type commands struct {
 	diagnostics *diagnostics.Diagnostics
@@ -26,7 +32,70 @@ func Register(registry *slash.Slash, di *diagnostics.Diagnostics) {
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
 		{Name: "heapdump", Usage: usage, Help: "Save a heap profile to diagnose memory use", Run: c.run},
+		{Name: "cpuprofile", Usage: profileUsage, Help: "Record CPU use for a while and list the busiest functions", Run: c.profile},
 	}
+}
+
+// here reports whether call comes from the terminal app or an interactive shell session. Profiles and memory dumps are written on this
+// computer and describe the whole process, so a chat can neither start them nor learn where they are.
+func here(call *slash.Call) bool {
+	return call.Platform == "tui" || call.Platform == "cli"
+}
+
+// refused answers a /heapdump or /cpuprofile sent from a chat.
+func refused(command string) (string, error) {
+	return slash.Answered("", errors.New("/"+command+" works only in the terminal app, because it writes files on the computer that runs "+
+		"icebath. Nothing was written."))
+}
+
+// profile handles /cpuprofile: it records for the given duration (seconds or a duration such as 2m) and lists the busiest functions.
+func (c commands) profile(ctx context.Context, call *slash.Call) (string, error) {
+	words, err := strs.Chat(call.Argument)
+	if err != nil {
+		return "", err
+	}
+	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
+		return "Usage: /cpuprofile " + profileUsage, nil
+	}
+	if !here(call) {
+		return refused("cpuprofile")
+	}
+	given, err := slash.Parse("cpuprofile", "", profileUsage, slash.Options{}, call.Argument, words)
+	if err != nil {
+		return slash.Answered("", err)
+	}
+	var span time.Duration
+	switch {
+	case len(given.Words) > 1:
+		return slash.Answered("", given.Wrong("/cpuprofile accepts one duration."))
+	case len(given.Words) == 1:
+		word := given.Words[0]
+		if seconds, err := strconv.Atoi(word); err == nil && seconds > 0 {
+			span = time.Duration(seconds) * time.Second
+		} else if span, err = time.ParseDuration(word); err != nil || span <= 0 {
+			return slash.Answered("", given.Wrong("Give the duration in seconds or as a duration such as 2m."))
+		}
+	}
+	profiled, err := c.diagnostics.ProfileCPU(ctx, span)
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	if profiled.Continuous {
+		out.WriteString("**CPU profile so far**\n\nThe CPU profile from settings is recording, so this summarizes it instead of starting a second one.\n\n")
+	} else {
+		out.WriteString("**CPU profile recorded**\n\n")
+	}
+	fmt.Fprintf(&out, "- Recorded: %s, %s of CPU time sampled\n- Profile: %s\n- Text summary: %s\n", strs.Rounded(profiled.Recorded),
+		profiled.Sampled.Round(time.Millisecond), filepath.Clean(profiled.Path), filepath.Clean(profiled.Text))
+	if len(profiled.Busiest) > 0 {
+		out.WriteString("\nBusiest functions by cumulative time:\n")
+		for _, busy := range profiled.Busiest[:min(len(profiled.Busiest), 10)] {
+			fmt.Fprintf(&out, "- %s: %s, %s in itself\n", busy.Name, busy.Cumulative.Round(time.Millisecond), busy.Flat.Round(time.Millisecond))
+		}
+	}
+	out.WriteString("\nOpen the profile with go tool pprof for the full call graph.")
+	return out.String(), nil
 }
 
 // run handles /heapdump and /heapdump list.
@@ -37,6 +106,9 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	}
 	if slash.Asked(words, 0) || len(words) == 1 && slash.Helping(words[0].Text) {
 		return "Usage: /heapdump " + usage, nil
+	}
+	if !here(call) {
+		return refused("heapdump")
 	}
 	given, err := slash.Parse("heapdump", "", usage, slash.Options{}, call.Argument, words)
 	if err != nil {

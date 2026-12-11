@@ -99,7 +99,7 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 		}
 	}
 	call := auxiliary.Request{Task: name, Messages: auxiliary.Prompt(asked.GetSystem(), asked.GetPrompt(), media...),
-		MaxTokens: int(max(asked.GetMaxTokens(), 0)), For: asker.Title()}
+		MaxTokens: int(max(asked.GetMaxTokens(), 0)), For: asker.Extension.Name}
 	if shape := asked.GetSchema().AsMap(); len(shape) > 0 {
 		call.Format = &provider.Format{Name: formatName(asked.GetSchemaName()), Schema: shape, Strict: true}
 	}
@@ -138,7 +138,7 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 			cancel()
 		}
 		if err != nil {
-			log.Debug().Str("session", session).Str("extension", asker.Title()).Err(err).Msg("Token persistence failed")
+			log.Debug().Str("session", session).Str("extension", asker.Extension.Name).Err(err).Msg("Token persistence failed")
 		}
 	}
 	return out, nil

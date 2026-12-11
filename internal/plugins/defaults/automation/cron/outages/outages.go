@@ -15,6 +15,24 @@ import (
 // Rungs defines backoff intervals (5m, 15m, 30m) for retrying unreachable model failures.
 var Rungs = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
 
+// BusyRungs defines the shorter ladder (1m, 5m) for a turn that failed on a locked session store before any tool call: the store already
+// outwaited its own write patience by the time the turn gave up.
+var BusyRungs = []time.Duration{time.Minute, 5 * time.Minute}
+
+// Causes of a parked retry, as stored on the job and reported to clients.
+const (
+	CauseUnreachable = "model_unreachable"
+	CauseBusy        = "storage_busy"
+)
+
+// Ladder returns the backoff intervals for cause, using the unreachable ladder for an unknown cause.
+func Ladder(cause string) []time.Duration {
+	if cause == CauseBusy {
+		return BusyRungs
+	}
+	return Rungs
+}
+
 const (
 	// Slack is added after a provider's reported reset timestamp so jobs resume safely after reopening.
 	Slack = 60 * time.Second
@@ -31,25 +49,61 @@ const (
 	Unreachable
 	// Limited means the provider rate-limited or quota-exhausted the account until a reset time.
 	Limited
+	// StorageBusy means the turn failed closed on a locked session store before attempting any tool call, so a re-run cannot repeat a
+	// side effect.
+	StorageBusy
 )
+
+// cause names the retry ladder a failure parks on, or empty when it parks none.
+func (f Failure) cause() string {
+	switch f {
+	case Unreachable:
+		return CauseUnreachable
+	case StorageBusy:
+		return CauseBusy
+	}
+	return ""
+}
 
 // Retry tracks a scheduled retry attempt after an unreachable model error.
 type Retry struct {
 	Attempt int       `json:"attempt"`
 	At      time.Time `json:"at"`
 	Expr    string    `json:"expr,omitempty"`
+	// Cause is CauseUnreachable or CauseBusy: which transient failure parked the retry.
+	Cause string `json:"cause,omitempty"`
 }
 
-// Rung computes the next retry timestamp given completed retry attempts, returning false if exhausted or if next occurs first.
+// Rung computes the next unreachable-model retry timestamp given completed retry attempts, returning false if exhausted or if next
+// occurs first.
 func Rung(taken int, next, now time.Time) (time.Time, bool) {
-	if taken < 0 || taken >= len(Rungs) || next.IsZero() {
+	return RungOf(CauseUnreachable, taken, next, now)
+}
+
+// RungOf is Rung on the ladder of cause.
+func RungOf(cause string, taken int, next, now time.Time) (time.Time, bool) {
+	rungs := Ladder(cause)
+	if taken < 0 || taken >= len(rungs) || next.IsZero() {
 		return time.Time{}, false
 	}
-	at := now.Add(Rungs[taken])
+	at := now.Add(rungs[taken])
 	if !next.After(at) {
 		return time.Time{}, false
 	}
 	return at, true
+}
+
+// Of returns the cause of the retry, defaulting to CauseUnreachable.
+func (r *Retry) Of() string {
+	if r != nil && r.Cause == CauseBusy {
+		return CauseBusy
+	}
+	return CauseUnreachable
+}
+
+// Steps returns the number of retries on the retry's ladder.
+func (r *Retry) Steps() int {
+	return len(Ladder(r.Of()))
 }
 
 // Taken returns the number of retry rungs completed, or 0 for nil.
@@ -67,32 +121,52 @@ func (r *Retry) Fires(fired time.Time, expr string) bool {
 
 // Plan returns the next Retry state and exhausted-rung count after a run ends.
 // Unreachable failures advance the retry ladder when eligible and before next; any other outcome resets the ladder.
+// Unreachable-model and storage-busy failures advance the ladder of their cause; the attempt count carries over from the current retry.
 func Plan(current *Retry, failure Failure, may bool, next, now time.Time, expr string) (*Retry, int) {
-	if failure != Unreachable || !may {
+	cause := failure.cause()
+	if cause == "" || !may {
 		return nil, 0
 	}
 	taken := current.Taken()
-	at, ok := Rung(taken, next, now)
+	at, ok := RungOf(cause, taken, next, now)
 	if !ok {
 		return nil, taken
 	}
-	return &Retry{Attempt: taken + 1, At: at, Expr: expr}, 0
+	return &Retry{Attempt: taken + 1, At: at, Expr: expr, Cause: cause}, 0
 }
 
 // Said formats a status line describing the pending retry attempt.
 func (r *Retry) Said() string {
-	return "Model unreachable; retrying at " + r.At.Local().Format(time.DateTime) + " (attempt " + strconv.Itoa(r.Attempt) +
-		" of " + strconv.Itoa(len(Rungs)) + ")."
+	what := "Model unreachable"
+	if r.Of() == CauseBusy {
+		what = "Session storage busy"
+	}
+	return what + "; retrying at " + r.At.Local().Format(time.DateTime) + " (attempt " + strconv.Itoa(r.Attempt) +
+		" of " + strconv.Itoa(r.Steps()) + ")."
 }
 
 // Spent formats the failure notice when all retry rungs were exhausted without reaching the model.
 func Spent(taken int) string {
-	waits := make([]string, 0, min(taken, len(Rungs)))
-	for _, rung := range Rungs[:min(taken, len(Rungs))] {
+	return SpentOf(CauseUnreachable, taken)
+}
+
+// SpentOf formats the failure notice when every rung of the cause's ladder was used without the failure clearing.
+func SpentOf(cause string, taken int) string {
+	rungs := Ladder(cause)
+	waits := make([]string, 0, min(taken, len(rungs)))
+	for _, rung := range rungs[:min(taken, len(rungs))] {
 		waits = append(waits, strconv.Itoa(int(rung.Minutes())))
 	}
-	return "Retried " + strs.Count(taken, "time") + " (after " + strs.And(waits) +
-		" minutes) while the model remained unreachable. Will run at its next scheduled time."
+	while := "the model remained unreachable"
+	if cause == CauseBusy {
+		while = "the session storage stayed busy"
+	}
+	unit := " minutes"
+	if len(waits) == 1 && waits[0] == "1" {
+		unit = " minute"
+	}
+	return "Retried " + strs.Count(taken, "time") + " (after " + strs.And(waits) + unit + ") while " + while +
+		". Will run at its next scheduled time."
 }
 
 // Hold records an active provider rate-limit delay affecting jobs on that provider (or main-model jobs when Main is true).

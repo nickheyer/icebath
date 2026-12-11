@@ -16,7 +16,7 @@ const (
 	KeptMost = 2000
 )
 
-// Prune deletes expired deliveries, excess history per profile, expired pauses, stale chains, and old peer IDs.
+// Prune deletes expired deliveries, excess history per profile, expired pauses, stale chains, emptied fan-out groups, and old peer IDs.
 func (s *Store) Prune(ctx context.Context) (int, error) {
 	var removed int
 	err := s.write(ctx, func(t *tx) error {
@@ -40,6 +40,10 @@ func (s *Store) Prune(ctx context.Context) (int, error) {
 			return err
 		}
 		if err := t.pruneChains(ctx); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM fans WHERE created_at < ? AND id NOT IN (SELECT fan FROM deliveries WHERE fan <> '')`,
+			t.now.Add(-time.Hour).UnixMilli()); err != nil {
 			return err
 		}
 		_, err = t.ExecContext(ctx, `DELETE FROM icebaths WHERE at < ?`, t.now.Add(-Kept).UnixMilli())
@@ -69,6 +73,9 @@ func (s *Store) Rekey(ctx context.Context, old, renamed string) (int, error) {
 		if err := t.rekeyChains(ctx, old, renamed); err != nil {
 			return err
 		}
+		if _, err := t.ExecContext(ctx, `UPDATE fans SET bot = ? WHERE bot = ?`, renamed, old); err != nil {
+			return err
+		}
 		_, err = t.ExecContext(ctx, `UPDATE OR REPLACE icebaths SET profile = ? WHERE profile = ?`, renamed, old)
 		return err
 	})
@@ -93,6 +100,9 @@ func (s *Store) Drop(ctx context.Context, profile string) (int, error) {
 			return err
 		}
 		if err := t.dropChains(ctx, profile); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM fans WHERE bot = ?`, profile); err != nil {
 			return err
 		}
 		_, err = t.ExecContext(ctx, `DELETE FROM icebaths WHERE profile = ?`, profile)

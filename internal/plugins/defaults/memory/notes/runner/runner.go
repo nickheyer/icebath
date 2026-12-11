@@ -104,6 +104,22 @@ func (h *review) end() {
 	}
 }
 
+// over reports whether the review has ended. Caller must hold r.mu.
+func (h *review) over() bool {
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// preemptible reports whether a turn of profile on the review's endpoint preempts it: an unattended review of profile running on a
+// local server that no other turn preempted yet. Caller must hold r.mu.
+func (h *review) preemptible(profile string) bool {
+	return h.run != nil && h.local && !h.Attended && h.preempted == "" && h.profile == profile && !h.over()
+}
+
 // waits returns the sessions that must go idle before this review starts.
 func (h *review) waits() []string {
 	if h.after == "" || h.after == h.Session {
@@ -402,7 +418,10 @@ func (r *Reviews) launch(cfg *config.Config, held *review) {
 	})
 }
 
-// Preempt cancels unattended local reviews on the same endpoint when a user turn arrives and requeues them.
+// Preempt cancels unattended local reviews on the same endpoint when a turn of session arrives and requeues them. A turn no person
+// asked for, such as one a message an integration injected started, first lets the review of its own session finish, until the turn's
+// background wait ends (hooks.BackgroundWait); it preempts that review only if it still runs then. Reviews of other sessions on the
+// endpoint are preempted at once.
 func (r *Reviews) Preempt(ctx context.Context, cfg *config.Config, session string) {
 	if cfg.GetString(taskKey(memoryconfig.ReviewDefer)) == memoryconfig.DeferNever {
 		return
@@ -411,15 +430,7 @@ func (r *Reviews) Preempt(ctx context.Context, cfg *config.Config, session strin
 		return
 	}
 	profile := cfg.Profile()
-	r.mu.Lock()
-	var local []*review
-	for _, held := range r.running {
-		if held.run != nil && held.local && !held.Attended && held.preempted == "" && held.profile == profile {
-			local = append(local, held)
-		}
-	}
-	r.mu.Unlock()
-	if len(local) == 0 {
+	if !r.contended(profile) {
 		return
 	}
 	record, err := r.record(ctx, cfg, session)
@@ -430,18 +441,18 @@ func (r *Reviews) Preempt(ctx context.Context, cfg *config.Config, session strin
 	base, _ := cfg.Expanded(record.GetBaseUrl()).(string)
 	address, _ := r.endpoint(cfg, record.GetProvider(), base)
 	turn := identity(record.GetProvider(), address)
-	var stopped []*review
-	r.mu.Lock()
-	for _, held := range local {
-		if r.running[held.Session] == held && held.preempted == "" && provider.SameEndpoint(turn, held.endpoint) {
-			held.preempted = session
-			stopped = append(stopped, held)
+	ends, waits := hooks.BackgroundWait(ctx)
+	stopped, spared := r.preempting(profile, session, turn, waits)
+	r.halt(stopped)
+	if len(spared) > 0 {
+		if !r.spare(ctx, session, spared, ends) {
+			return
 		}
-	}
-	r.mu.Unlock()
-	host := r.registry.Host()
-	for _, held := range stopped {
-		host.CancelOf(held.profile, Source, held.Session, "Preempted by a user turn on the same model server, waiting to retry.")
+		// The second pass preempts the spared reviews still running, skipping those that finished during the wait, and any review that
+		// started on the endpoint meanwhile.
+		late, _ := r.preempting(profile, session, turn, false)
+		r.halt(late)
+		stopped = append(stopped, late...)
 	}
 	wait := time.NewTimer(preemptWait)
 	defer wait.Stop()
@@ -452,10 +463,83 @@ func (r *Reviews) Preempt(ctx context.Context, cfg *config.Config, session strin
 			return
 		case <-wait.C:
 			log.Warn().Str("session", session).Dur("waited", preemptWait).
-				Msg("Background review did not stop before preemptWait; continuing with user turn")
+				Msg("Background review did not stop before preemptWait; continuing with the turn")
 			return
 		}
 	}
+}
+
+// contended reports whether a turn of profile may preempt a review: an unattended review of profile runs on a local server.
+func (r *Reviews) contended(profile string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, held := range r.running {
+		if held.preemptible(profile) {
+			return true
+		}
+	}
+	return false
+}
+
+// preempting marks the reviews a turn of session on the turn endpoint preempts as preempted by session and returns them. With spare
+// set, the reviews of the turn's own conversation (its session, or one it continues after compaction) are left running and returned
+// as spared instead. A review that already ended or that another turn preempted is skipped, so each is marked once.
+func (r *Reviews) preempting(profile, session string, turn provider.Identity, spare bool) (stopped, spared []*review) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	conversation := r.key(session)
+	for _, held := range r.running {
+		if !held.preemptible(profile) || !provider.SameEndpoint(turn, held.endpoint) {
+			continue
+		}
+		if spare && r.key(held.Session) == conversation {
+			spared = append(spared, held)
+			continue
+		}
+		held.preempted = session
+		stopped = append(stopped, held)
+	}
+	return stopped, spared
+}
+
+// halt cancels the runs of the preempted reviews; each one's end requeues it (ended).
+func (r *Reviews) halt(stopped []*review) {
+	host := r.registry.Host()
+	for _, held := range stopped {
+		host.CancelOf(held.profile, Source, held.Session, "Preempted by a new turn on the same model server, waiting to retry.")
+	}
+}
+
+// spare lets the spared reviews of session finish before its turn preempts them, until the first of: every one finished, the turn's
+// background wait ends (ends), or the turn's ctx ends. It reports false when the turn's ctx ended, since a stopped turn preempts
+// nothing. The wait counts as the turn's work and shows the session what it waits for (hooks.BackgroundWaiting).
+func (r *Reviews) spare(ctx context.Context, session string, spared []*review, ends <-chan struct{}) bool {
+	// A wait the turn already used up, or a turn already stopped, waits for nothing and shows nothing. A stop also ends the wait, so
+	// ctx is looked at whenever ends closed.
+	select {
+	case <-ends:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	default:
+	}
+	log.Info().Str("session", session).Msg("Turn waits for the memory review of the session before starting")
+	done := hooks.BackgroundWaiting(ctx)("Waiting for the memory review of this session to finish...")
+	defer done()
+	for _, held := range spared {
+		select {
+		case <-held.done:
+		case <-ends:
+			if ctx.Err() != nil {
+				return false
+			}
+			log.Info().Str("session", session).Msg("The memory review of the session still runs, so the turn supersedes it")
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return ctx.Err() == nil
 }
 
 // requeue reschedules a preempted review up to requeues times.

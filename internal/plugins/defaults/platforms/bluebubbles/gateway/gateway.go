@@ -19,6 +19,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	bluebubblesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
@@ -37,8 +38,9 @@ const (
 // typingShown is the duration after which the typing indicator is cleared unless refreshed.
 const typingShown = 6 * time.Second
 
-// maxPost caps incoming BlueBubbles webhook request bodies.
-const maxPost = 8 << 20
+// maxPost caps incoming BlueBubbles webhook request bodies: events are small JSON or form payloads, and attachments come through the
+// REST API.
+const maxPost = 1 << 20
 
 // events lists the BlueBubbles webhook event types subscribed to.
 var events = []string{"new-message", "updated-message"}
@@ -48,20 +50,19 @@ var tapbacks = map[string]string{"❤": "love", "👍": "like", "✅": "like", "
 	"👀": "emphasize", "❓": "question", "love": "love", "like": "like", "dislike": "dislike", "laugh": "laugh", "emphasize": "emphasize",
 	"question": "question"}
 
-// wake matches group-chat mentions of icebath (since iMessage lacks native bot mentions).
-var wake = regexp.MustCompile(`(?i)(^|[^\w@])@?icebath(\s+agent)?\b[,:\-]?`)
-
 // groupMark appears in BlueBubbles group chat GUIDs (individual chats use ";-;").
 const groupMark = ";+;"
 
 const hint = "You are on iMessage, in plain text: no Markdown, because its markup would show literally. Keep replies short and " +
-	"conversational, like a text thread: each paragraph arrives as a separate bubble. Write links as bare addresses, which " +
+	"conversational, like texts. Put a blank line between separate thoughts: each block becomes its own bubble, so write one idea " +
+	"per bubble in one to three sentences. Give the short version first and offer to say more. Write links as bare addresses, which " +
 	"iMessage turns into links. To send a file, put MEDIA:/absolute/path on its own line: images show as photos and other " +
 	"files arrive as attachments."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:   bluebubblesconfig.Name,
+		IDFree: true,
 		Title:  "iMessage",
 		About:  "Messages through a BlueBubbles server on your Mac",
 		Limit:  messageLimit,
@@ -69,7 +70,7 @@ func Register(registry *gateway.Registry) {
 		Hint:   hint,
 		Access: bluebubblesconfig.Shape,
 		Ready: func(cfg *config.Config) bool {
-			return strings.TrimSpace(cfg.GetString(bluebubblesconfig.ServerURL)) != "" && cfg.GetString(bluebubblesconfig.Password) != ""
+			return strings.TrimSpace(cfg.GetString(bluebubblesconfig.ServerURL)) != "" && strings.TrimSpace(cfg.GetString(bluebubblesconfig.Password)) != ""
 		},
 		Connect: connect,
 	})
@@ -84,6 +85,8 @@ type server struct {
 	private bool
 	// Whether to send read receipts for incoming messages.
 	receipts bool
+	// Mention patterns that name the bot in a group chat, since iMessage has no bot mention of its own.
+	words []*regexp.Regexp
 	// Bound webhook listener address and registered callback URL.
 	address, hook string
 
@@ -99,6 +102,9 @@ type server struct {
 
 // remembered caps the number of cached message GUIDs and chat GUID lookups.
 const remembered = 512
+
+// errUnauthorized marks a BlueBubbles API call the server refused because the password is wrong.
+var errUnauthorized = errors.New("the BlueBubbles server rejected the password")
 
 // answer is the standard BlueBubbles API response envelope.
 type answer struct {
@@ -128,6 +134,15 @@ func (s *server) call(ctx context.Context, method, path string, body, out any) e
 	return s.read(err, &got, out)
 }
 
+// rejection is a BlueBubbles API error with the HTTP status it came with, carrying the server's words but never the request address,
+// which holds the password.
+type rejection struct {
+	status int
+	said   string
+}
+
+func (r *rejection) Error() string { return "BlueBubbles error: " + r.said }
+
 // read translates BlueBubbles API errors without leaking the password and unmarshals got.Data into out.
 func (s *server) read(err error, got *answer, out any) error {
 	if failed, ok := errors.AsType[*wire.Error](err); ok {
@@ -136,7 +151,10 @@ func (s *server) read(err error, got *answer, out any) error {
 		if got.Error != nil && got.Error.Message != "" {
 			said = got.Error.Message
 		}
-		refused := fmt.Errorf("BlueBubbles error: %s", strings.TrimRight(strs.Filled(said, http.StatusText(failed.Status)), "."))
+		refused := &rejection{status: failed.Status, said: strings.TrimRight(strs.Filled(said, http.StatusText(failed.Status)), ".")}
+		if failed.Status == http.StatusUnauthorized {
+			return fmt.Errorf("%w: %w", errUnauthorized, refused)
+		}
 		if failed.Status == http.StatusBadRequest || failed.Status == http.StatusNotFound {
 			return gateway.Refuse(refused)
 		}
@@ -161,13 +179,22 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	s := &server{link: link, base: base, password: cfg.GetString(bluebubblesconfig.Password), client: link.Client(0),
 		receipts: cfg.GetBool(bluebubblesconfig.ReadReceipts), where: map[string]gateway.Chat{}, edited: map[string]int64{},
 		guids: map[string]string{}, typing: map[string]*time.Timer{}}
+	// A password of only spaces is no password: it would authenticate a webhook that sends spaces.
+	if strings.TrimSpace(s.password) == "" {
+		return nil, errors.New("BlueBubbles has no password. Copy it from BlueBubbles Server > Settings > API into Password under /settings imessage.")
+	}
+	for _, pattern := range cfg.GetStringSlice(accessconfig.Of(bluebubblesconfig.Key, accessconfig.MentionWords)) {
+		if word, err := regexp.Compile("(?i)" + pattern); err == nil {
+			s.words = append(s.words, word)
+		}
+	}
 	var info struct {
 		Private bool `json:"private_api"`
 		// Assume helper is connected if older server omits helper_connected.
 		Helper *bool `json:"helper_connected"`
 	}
 	if err := s.call(ctx, http.MethodGet, "/api/v1/server/info", nil, &info); err != nil {
-		if strings.Contains(err.Error(), "Unauthorized") {
+		if errors.Is(err, errUnauthorized) {
 			return nil, errors.New("The BlueBubbles server rejected the password. Re-enter it in Password under /settings imessage.")
 		}
 		return nil, fmt.Errorf("Cannot reach BlueBubbles server at %s: %w. Check Server in /settings imessage.", s.base, err)
@@ -181,15 +208,28 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	mux.HandleFunc(path, s.Posted)
 	// Health endpoint for external tunnels or reverse proxies.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
-	var err error
-	if s.address, err = link.Serve(cfg.GetString(bluebubblesconfig.WebhookListen), link.Written(bluebubblesconfig.WebhookListen),
-		mux); err != nil {
-		return nil, err
-	}
 	named := strings.TrimRight(strings.TrimSpace(cfg.GetString(bluebubblesconfig.WebhookURL)), "/")
+	// Without a listener of its own, or when another profile already holds its address, the webhook is served on the shared webhook
+	// listener under /p/<profile>/, and the server is told that address.
+	shared := ""
+	address, err := link.Serve(cfg.GetString(bluebubblesconfig.WebhookListen), link.Written(bluebubblesconfig.WebhookListen), mux)
 	switch {
+	case err != nil:
+		if shared = link.Publish(mux); shared == "" || named != "" {
+			return nil, err
+		}
+		link.Tell(fmt.Sprintf("%v. iMessage webhooks are served on the shared webhook listener instead, at the address /platforms shows.",
+			strings.TrimRight(err.Error(), ".")))
+	case address == "":
+		shared = link.Publish(mux)
+	}
+	s.address = address
+	switch {
+	case named == "" && s.address == "" && shared != "":
+		s.hook = shared + path
 	case named == "" && s.address == "":
-		return nil, errors.New("BlueBubbles has no webhook address configured. Set Webhook listener or Webhook URL in /settings imessage.")
+		return nil, errors.New("BlueBubbles has no webhook address configured. Set Webhook listener or Webhook URL in /settings imessage, " +
+			"or enable Webhooks to serve it on the shared webhook listener.")
 	case s.address == "":
 		// External API URL used directly without a local listener.
 		s.hook = named
@@ -203,6 +243,8 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 			s.hook += path
 		}
 	}
+	// The address is reported without the password the server is given with it.
+	link.Served(s.hook)
 	// Authenticate incoming webhook requests via password query parameter.
 	s.hook += "?password=" + url.QueryEscape(s.password)
 	var known []struct {
@@ -442,6 +484,17 @@ func (s *server) Posted(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// mention returns the position of the first mention pattern match in text, or nil when no pattern names the bot.
+func (s *server) mention(text string) []int {
+	var found []int
+	for _, word := range s.words {
+		if at := word.FindStringIndex(text); at != nil && (found == nil || at[0] < found[0]) {
+			found = at
+		}
+	}
+	return found
+}
+
 // placed resolves the gateway.Chat for m, caching by message GUID for updates without chat metadata.
 func (s *server) placed(m incoming) (gateway.Chat, bool) {
 	s.mu.Lock()
@@ -500,9 +553,9 @@ func (s *server) arrived(m incoming, edited bool) {
 		out.Time = time.UnixMilli(m.Created)
 	}
 	// Strip iMessage object replacement character placeholder for attachments.
-	out.Text = strings.TrimSpace(strings.ReplaceAll(strings.TrimSpace(m.Text), "￼", ""))
+	out.Text = strings.TrimSpace(strings.ReplaceAll(strings.TrimSpace(m.Text), "\ufffc", ""))
 	if place.Kind == gateway.Group {
-		if at := wake.FindStringIndex(out.Text); at != nil {
+		if at := s.mention(out.Text); at != nil {
 			out.Mentioned = true
 			// Strip leading bot wake phrase when followed by message content.
 			if strings.TrimSpace(out.Text[:at[0]]) == "" {
@@ -534,7 +587,8 @@ func (s *server) arrived(m incoming, edited bool) {
 		return
 	}
 	s.link.Receive(out)
-	if s.receipts && s.private && !edited {
+	// BlueBubbles runs on the owner's own Apple ID, so a read receipt to a sender the access rules refuse would come from the owner.
+	if s.receipts && s.private && !edited && s.link.Lets(place, out.From) {
 		go func() {
 			ctx, cancel := context.WithTimeout(s.link.Context(), callLimit)
 			defer cancel()
@@ -651,6 +705,11 @@ func (s *server) Send(ctx context.Context, place gateway.Chat, out gateway.Outgo
 		}
 		var data json.RawMessage
 		if err := s.call(ctx, http.MethodPost, "/api/v1/message/text", body, &data); err != nil {
+			// The server not knowing the chat a plain message goes to means the chat is lost for good, so scheduled deliveries stop
+			// trying it until it is reached again.
+			if refused, ok := errors.AsType[*rejection](err); ok && refused.status == http.StatusNotFound && out.Reply == "" {
+				return sent, gateway.RefuseGone(refused)
+			}
 			return sent, err
 		}
 		took(data)
@@ -779,3 +838,7 @@ func (s *server) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	}
 	return out, nil
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a one-to-one iMessage chat; group chats arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (s *server) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

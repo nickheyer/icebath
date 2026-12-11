@@ -18,7 +18,7 @@ func registerSlash(registry *slash.Registry, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "projects", Usage: "[list|show|create|switch|use|rename|describe|icon|add|remove|main|label|bind|unbind|archive|restore|" +
+		{Name: "projects", Usage: "[list|show|create|switch|use|rename|describe|icon|color|add|remove|main|label|bind|unbind|archive|restore|" +
 			"delete] ...", Help: "Manage named project workspace groups", Run: c.projects},
 		{Name: "cd", Usage: "[folder]", Help: "Change the working directory for this session", Run: c.cd},
 	}

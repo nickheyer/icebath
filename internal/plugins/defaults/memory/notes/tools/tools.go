@@ -42,8 +42,17 @@ func (n *notes) Tools() []tools.Def {
 			}
 			return nil
 		},
-		Check:   func(env *tools.Env) bool { return len(memory.StoreOf(env.Config).On()) > 0 },
-		Lacks:   func(*tools.Env) string { return "Notes and About you are both disabled in memory settings." },
+		Check: func(env *tools.Env) bool {
+			return !memory.Hosted(env.Config) && len(memory.StoreOf(env.Config).On()) > 0
+		},
+		Lacks: func(env *tools.Env) string {
+			if memory.Hosted(env.Config) {
+				return memory.HostedRefusal
+			}
+			return "Notes and About you are both disabled in memory settings."
+		},
+		// The handler answers a missing target or operations list itself, saying what each must hold and that nothing was written.
+		Guides:  []string{"target", "operations"},
 		Handler: n.handle,
 		Effect:  tools.Mutates,
 		Search:  tools.Listed,
@@ -77,6 +86,10 @@ type outcome struct {
 
 // handle runs a memory tool call and tracks repeated consolidation failures per turn.
 func (n *notes) handle(ctx context.Context, call *tools.Call) string {
+	if memory.Hosted(call.Env.Config) {
+		call.Display = memory.HostedRefusal
+		return Reply{"success": false, "error": memory.HostedRefusal}.JSON()
+	}
 	o := n.run(ctx, call)
 	call.Display = o.shown
 	n.mu.Lock()

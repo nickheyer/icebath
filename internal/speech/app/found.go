@@ -15,6 +15,8 @@ func voicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, sp *s
 	pages := []tui.Page{
 		{Title: recognizers.title, About: recognizers.about, Words: "recognition stt", Argument: AtRecognition, Keys: []string{speechconfig.STT + "."}},
 		{Title: voices.title, About: voices.about, Words: "speech tts voice", Argument: AtSpeech, Keys: []string{speechconfig.TTS + "."}},
+		{Title: partTitle[speechconfig.Live], About: "A voice model that talks and passes work to the agent", Words: "live realtime webrtc",
+			Argument: AtLive, Keys: []string{speechconfig.Live + "."}},
 		{Title: wake, About: "Say a phrase to start talking, hands-free", Argument: AtWake, Keys: []string{speechconfig.Wake + "."}},
 	}
 	// Cache service discovery because checking local installations can take a moment.

@@ -201,7 +201,7 @@ func (r report) speeds(ctx context.Context, cfg *config.Config, instance provide
 
 // kept describes where a credential environment variable is configured.
 func kept(cfg *config.Config, variable string) (string, []string) {
-	if _, ok := cfg.Dotenv()[variable]; ok {
+	if _, ok := cfg.Loaded()[variable]; ok {
 		return variable + " in .env", nil
 	}
 	if origin := cfg.EnvOrigin(variable); origin != "" {
@@ -268,6 +268,10 @@ func accountRow(cfg *config.Config, account *providerv1.Account, instance provid
 
 // answers checks whether the provider can list its models.
 func (r report) answers(ctx context.Context, ask status.Ask, instance provider.Instance) status.Row {
+	// A profile a plugin runs elsewhere reaches its model from there: the address is in its config, which that backend writes.
+	if away := ask.Config.Away(); away != nil {
+		return status.Row{Label: "Connectivity", Value: "Not checked on this host", Mark: status.Plain, Notes: []string{away.Error()}}
+	}
 	viewed, err := r.credentials.View(instance, "", "", nil)
 	if err != nil {
 		return status.Row{Label: "Connectivity", Value: "No", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}

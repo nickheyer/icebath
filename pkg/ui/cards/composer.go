@@ -21,6 +21,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/filedrop"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/field"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -202,6 +203,8 @@ type Composer struct {
 	Pages func(path, pages string) tea.Cmd
 	// Hint overrides the default command/palette hint shown on an empty prompt.
 	Hint string
+	// suggested is the text suggested after the cursor (SetSuggestion). It is drawn dimmed and is no part of the value.
+	suggested string
 	// Complete inserts the selected completion offer from its replacement offset.
 	Apply func(text string, replace int) tea.Cmd
 	// Prepare rewrites the draft before submission.
@@ -313,6 +316,7 @@ type inputKey struct {
 	label, query              string
 	caret                     int
 	themed                    uint64
+	suggested                 string
 }
 
 // inputShot caches rendered input rows, total line count, hidden top rows, and cursor position.
@@ -579,9 +583,51 @@ func (c *Composer) Value() string { return c.ta.Value() }
 // Revision returns a counter incremented on every wholesale draft replacement so stale async work can detect obsolescence.
 func (c *Composer) Revision() int { return c.revision }
 
+// SetSuggestion sets the text suggested after the cursor, or clears it with "". It is drawn dimmed after the text while the cursor
+// stands at the end and no completion menu is open, and Right or line end there takes it. Any edit drops it. The suggestion comes
+// from the server, so escape sequences, control and bidirectional characters are removed before it is drawn, and a suggestion that
+// spans lines is dropped.
+func (c *Composer) SetSuggestion(suffix string) {
+	suffix = term.StripToolMetadata(term.SanitizeDisplay(suffix))
+	if strings.ContainsAny(suffix, "\n\r") {
+		suffix = ""
+	}
+	c.suggested = strings.ReplaceAll(suffix, "\t", " ")
+}
+
+// Suggestion returns the text suggested after the cursor, or "" when there is none.
+func (c *Composer) Suggestion() string { return c.suggested }
+
+// shownSuggestion returns the suggestion when it is drawn now: the cursor stands at the end of the text, nothing is selected, and
+// no completion menu, history search or vi command mode takes the keys.
+func (c *Composer) shownSuggestion() string {
+	if c.suggested == "" || c.search != nil || c.live() != nil || c.vi.on && c.vi.mode != viInsert || c.ta.HasSelection() ||
+		c.snap().cursor != utf8.RuneCountInString(c.ta.Value()) {
+		return ""
+	}
+	return c.suggested
+}
+
+// suggest draws the suggestion after the cursor in the input rows, clipped to width iw. Rows are the textarea's rows with the
+// first cut rows scrolled away.
+func (c *Composer) suggest(rows []string, iw int) {
+	suggestion := c.shownSuggestion()
+	cur := c.ta.Cursor()
+	if suggestion == "" || cur == nil {
+		return
+	}
+	at := cur.Y - c.cut
+	if at < 0 || at >= len(rows) || cur.X >= iw {
+		return
+	}
+	shown := ansi.Truncate(suggestion, iw-cur.X, "")
+	rows[at] = ansi.Truncate(rows[at], cur.X, "") + lipgloss.NewStyle().Foreground(c.theme.TextDim).Faint(true).Render(shown)
+}
+
 // SetValue replaces the prompt text, moves the cursor to the end, closes completion, and resets recall to the draft slot.
 func (c *Composer) SetValue(text string) tea.Cmd {
 	c.revision++
+	c.suggested = ""
 	c.forget()
 	c.ta.SetValue(text)
 	c.ta.MoveToEnd()
@@ -593,6 +639,7 @@ func (c *Composer) SetValue(text string) tea.Cmd {
 // SetValueAt replaces the prompt text and moves the cursor to rune offset offset.
 func (c *Composer) SetValueAt(text string, offset int) tea.Cmd {
 	c.revision++
+	c.suggested = ""
 	c.forget()
 	c.restore(composerSnap{value: text, cursor: offset})
 	c.comp = nil
@@ -1165,6 +1212,10 @@ func (c *Composer) action(id string) tea.Cmd {
 	if !strings.HasPrefix(id, "text.") && id != "composer.up" && id != "composer.down" {
 		return nil
 	}
+	// Right or line end with the cursor at the end of the text takes the suggestion shown after it.
+	if suggestion := c.shownSuggestion(); suggestion != "" && (id == "text.right" || id == "text.line.end") {
+		return c.Insert(suggestion)
+	}
 	// Paste and image label chips are navigated and deleted atomically as a single unit.
 	if cmd, whole := c.atomic(id); whole {
 		return cmd
@@ -1337,6 +1388,8 @@ func (c *Composer) tracked(before composerSnap) {
 	if c.ta.Value() == before.value {
 		return
 	}
+	// An edit makes the suggestion stale; the owner sets the next one when its answer for the new text arrives.
+	c.suggested = ""
 	kept := len(c.undo) + 1
 	c.undo = keptSnaps(append(c.undo, before))
 	c.redo = nil
@@ -1842,7 +1895,7 @@ func (c *Composer) fit(w, bw int) int {
 // inputKey returns the current rendering cache key for the input rows.
 func (c *Composer) inputKey(w, h, iw int) inputKey {
 	key := inputKey{w: w, h: h, iw: iw, value: c.ta.Value(), line: c.ta.Line(), col: c.ta.Column(), scroll: c.scroll,
-		height: c.ta.Height(), focused: c.ta.Focused(), hint: c.Hint, themed: c.themed}
+		height: c.ta.Height(), focused: c.ta.Focused(), hint: c.Hint, themed: c.themed, suggested: c.shownSuggestion()}
 	key.from, key.to, key.selected = c.ta.Selection()
 	if s := c.search; s != nil {
 		key.search, key.label, key.query, key.caret = true, c.searchLabel(), s.query.Value(), s.query.Cursor()
@@ -1927,6 +1980,9 @@ func (c *Composer) input(rows, iw int) ([]string, int) {
 	}
 	if c.search != nil && len(input) > 0 {
 		input = append([]string{c.searchLine(iw)}, input...)[:len(input)]
+	}
+	if c.ta.Value() != "" {
+		c.suggest(input, iw)
 	}
 	for i := range input {
 		input[i] = render.Fit(input[i], iw)

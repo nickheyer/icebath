@@ -407,3 +407,13 @@ func TestABorrowedSignInIsRenewedIntoTheAccount(t *testing.T) {
 		t.Errorf("expected 1 token refresh, got %d", f.refreshed)
 	}
 }
+
+func TestBaseNamesTheAPIVersion(t *testing.T) {
+	for base, want := range map[string]string{"": "https://cloudcode-pa.googleapis.com/v1internal",
+		"https://daily-cloudcode-pa.googleapis.com/": "https://daily-cloudcode-pa.googleapis.com/v1internal",
+		"https://aicode.googleapis.com/v1alpha":      "https://aicode.googleapis.com/v1alpha"} {
+		if got := Base(base); got != want {
+			t.Errorf("Base(%q) = %q, want %q", base, got, want)
+		}
+	}
+}

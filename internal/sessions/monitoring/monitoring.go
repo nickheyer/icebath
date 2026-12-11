@@ -71,5 +71,17 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return []monitoring.Point{{Value: float64(total)}}
 			}},
+		{Name: "icebath.sessions.store.open_failures", About: "Consecutive failed opens of the session store, 0 while it opens normally",
+			Unit: "{failure}", Kind: monitoring.Gauge, Read: func(context.Context) []monitoring.Point {
+				store, err := m.sessions.Current()
+				if err != nil {
+					return nil
+				}
+				opener, ok := store.(sessions.Opener)
+				if !ok {
+					return nil
+				}
+				return []monitoring.Point{{Value: float64(opener.Opening().Failures)}}
+			}},
 	}
 }

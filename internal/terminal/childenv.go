@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,9 +25,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// blocked lists core credential variables excluded from all commands (GitHub tokens, OpenAI speech key, sudo password,
-// sign-in seed, HTTP API key, and /metrics token). Component-specific secrets are registered dynamically by their owners.
-var blocked = []string{"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "OPENAI_API_KEY", "SUDO_PASSWORD", config.SigninVariable,
+// blocked lists core credential variables excluded from all commands (GitHub tokens, sudo password, sign-in seed, HTTP API key, and
+// /metrics token). Provider keys and other component secrets are registered by their owners.
+var blocked = []string{"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "SUDO_PASSWORD", config.SigninVariable,
 	serverconfig.APIKeyVariable, monitoringconfig.TokenVariable}
 
 // forcePrefix marks variables explicitly injected by a backend, bypassing credential filtering.
@@ -80,6 +81,7 @@ func (t *Terminal) secrets(cfg *config.Config) secrets {
 		}
 	}
 	add(blocked)
+	add(credentialNames(cfg))
 	for _, section := range cfg.Sections() {
 		for _, setting := range section.Settings {
 			if setting.Secret || setting.Private {
@@ -87,7 +89,7 @@ func (t *Terminal) secrets(cfg *config.Config) secrets {
 			}
 		}
 	}
-	for _, backend := range t.Of(cfg) {
+	for _, backend := range t.all(cfg) {
 		add(backend.Secrets)
 	}
 	if t.managing != nil {
@@ -106,6 +108,120 @@ func (t *Terminal) Managing(names func(cfg *config.Config) []string) {
 func (s secrets) has(name string) bool {
 	upper := strings.ToUpper(name)
 	return s.names[upper] || internalSecret(name) || strings.HasSuffix(upper, "_API_KEY") || strings.HasSuffix(upper, "_AUTH_TOKEN")
+}
+
+// numberedSibling matches the rotation-pool suffix of a key's siblings (<KEY>_2, <KEY>_3).
+var numberedSibling = regexp.MustCompile(`_\d+$`)
+
+// reference matches a ${NAME} or ${env:NAME} reference in a written setting value; wholeReference matches a value that is only one.
+var (
+	reference      = regexp.MustCompile(`\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}`)
+	wholeReference = regexp.MustCompile(`^\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}$`)
+)
+
+// pointerField matches a stored field naming the variable a credential is read from (key_env, api_key_env, token_env, secret_env), and
+// credentialField one holding a credential value (key, api_key, token, secret, password). Both are matched by shape, so a reader added
+// anywhere in the settings is covered without listing it.
+var (
+	pointerField    = regexp.MustCompile(`(?:^|_)(?:key|token|secret|password)_env$`)
+	credentialField = regexp.MustCompile(`(?:^|_)(?:key|token|secret|password)$`)
+	camelBoundary   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+)
+
+// credentialNames returns the variables the profile's settings point a credential at, which no fixed list can know: the value of a
+// pointer field anywhere in the stored settings (an account reading its key from a variable the operator named), the name a ${NAME}
+// pointer resolves to, and every name a credential field or a secret setting references as ${NAME}, whole or embedded. They hold a
+// credential icebath uses, so commands never inherit them and the shell snapshot never keeps them.
+func credentialNames(cfg *config.Config) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		if name = strings.TrimSpace(name); envName.MatchString(name) && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	for _, section := range cfg.Sections() {
+		if section.Parent == "" {
+			credentialsIn(cfg, cfg.Stored(section.Key), add)
+		}
+		for _, setting := range section.Settings {
+			if setting.Secret || setting.Private {
+				for _, match := range reference.FindAllStringSubmatch(Written(cfg, setting.Key), -1) {
+					add(match[1])
+				}
+			}
+		}
+	}
+	return out
+}
+
+// credentialsIn walks a stored settings value for pointer and credential fields. The entries of an env block are what its owner hands a
+// child process on purpose, so they are not read as credentials.
+func credentialsIn(cfg *config.Config, node any, add func(string)) {
+	switch value := node.(type) {
+	case []any:
+		for _, item := range value {
+			credentialsIn(cfg, item, add)
+		}
+	case map[string]any:
+		for key, item := range value {
+			field := strings.ToLower(camelBoundary.ReplaceAllString(key, "${1}_${2}"))
+			text, isText := item.(string)
+			switch {
+			case isText && pointerField.MatchString(field):
+				if match := wholeReference.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
+					text = cfg.Getenv(match[1])
+				}
+				add(text)
+			case isText && credentialField.MatchString(field):
+				for _, match := range reference.FindAllStringSubmatch(text, -1) {
+					add(match[1])
+				}
+			case field != "env":
+				credentialsIn(cfg, item, add)
+			}
+		}
+	}
+}
+
+// Consumed returns the subset of names the profile itself consumes as a credential, for variables forwarded implicitly, which no skill,
+// operator or server declared: managed and internal secrets, the variables its settings point a credential at (credentialNames), and a
+// numbered rotation sibling of any of them (<KEY>_2). It is resolved per call, since settings and managed names differ per profile.
+func (t *Terminal) Consumed(cfg *config.Config, names []string) []string {
+	known := t.secrets(cfg)
+	consumed := func(name string) bool {
+		return known.managed(name) || known.managed(numberedSibling.ReplaceAllString(strings.ToUpper(name), ""))
+	}
+	var out []string
+	for _, name := range names {
+		if consumed(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Sourcing registers a callback returning the variables external secret stores supply to a profile, by name.
+func (t *Terminal) Sourcing(values func(cfg *config.Config) map[string]string) {
+	t.sourcing = values
+}
+
+// Sourced returns the variables an external secret store supplies to the profile, minus those the profile consumes as a credential
+// (Consumed), for a child meant to read what the user put in that store, such as a stdio MCP server.
+func (t *Terminal) Sourced(cfg *config.Config) map[string]string {
+	if t.sourcing == nil {
+		return nil
+	}
+	values := t.sourcing(cfg)
+	consumed := t.Consumed(cfg, slices.Collect(maps.Keys(values)))
+	out := make(map[string]string, len(values))
+	for name, value := range values {
+		if !slices.Contains(consumed, name) {
+			out[name] = value
+		}
+	}
+	return out
 }
 
 // managed reports whether name is an icebath-managed credential (case-insensitive) that cannot be exposed via passthrough.
@@ -135,12 +251,13 @@ func (t *Terminal) passthrough(cfg *config.Config, known secrets) map[string]boo
 	return out
 }
 
-// skillValues filters skill-requested variables, removing any icebath-managed secrets.
+// skillValues filters skill-requested variables, removing every credential the profile consumes: icebath-managed and internal secrets,
+// the variables its settings point a credential at, and the numbered rotation siblings of any of them (the set Consumed reports).
 func (t *Terminal) skillValues(cfg *config.Config, values map[string]string) map[string]string {
 	known := t.secrets(cfg)
 	out := map[string]string{}
 	for name, value := range values {
-		if known.managed(name) {
+		if known.managed(name) || known.managed(numberedSibling.ReplaceAllString(strings.ToUpper(name), "")) {
 			log.Warn().Str("name", name).
 				Msg("env passthrough: refused icebath-managed skill variable, keeping variable hidden")
 			continue

@@ -5,54 +5,55 @@ import (
 	"testing"
 )
 
-// Sample incoming webhook URLs (Slack, Discord, Teams connector).
+// Sample incoming webhook URLs of made-up services, in the forms the tests declare (declared_test.go).
 var (
-	urlSlackHook   = "https://hooks.slack.com/services/T00000000/B00000000/" + strings.Repeat("X", 24)
-	urlDiscordHook = "https://discord.com/api/webhooks/1234567890123456789/AbCdEf-GhIjKlMnOpQrStUvWxYz0123456789"
-	urlTeamsHook   = "https://acme.webhook.office.com/webhookb2/abc-def@ghi/IncomingWebhook/0123456789abcdef/aaaa-bbbb"
+	urlChatHook  = "https://hooks.chat.example/services/T00000000/B00000000/" + strings.Repeat("X", 24)
+	urlTalkHook  = "https://talk.example/api/webhooks/1234567890123456789/AbCdEf-GhIjKlMnOpQrStUvWxYz0123456789"
+	urlSuiteHook = "https://acme.webhook.suite.example/webhookb2/abc-def@ghi/IncomingWebhook/0123456789abcdef/aaaa-bbbb"
 )
 
-// Teams workflow, Power Platform, and Slack trigger webhook URLs and secrets.
+// Workflow and trigger webhook URLs of made-up services, and their secrets.
 const (
 	urlWorkflowSig   = "Xq9vT2mK8pL4rN6sW0yZ3aB5cD7eF1gH9jJ2kL4mN6o"
 	urlTriggerSecret = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
-	urlTeamsWorkflow = "https://prod-27.westus.logic.azure.com:443/workflows/0a1b2c3d4e5f67890a1b2c3d4e5f6789" +
+	urlCloudWorkflow = "https://prod-27.westus.logic.cloud.example:443/workflows/0a1b2c3d4e5f67890a1b2c3d4e5f6789" +
 		"/triggers/manual/paths/invoke?api-version=2016-06-01&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=" + urlWorkflowSig
-	urlPowerPlatform = "https://default0a1b2c3d4e5f.67.environment.api.powerplatform.com:443/powerautomate" +
+	urlFlowPlatform = "https://default0a1b2c3d4e5f.67.environment.api.flowplatform.example:443/powerautomate" +
 		"/automations/direct/workflows/0a1b2c3d4e5f67890a1b2c3d4e5f6789/triggers/manual/paths" +
 		"/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=" + urlWorkflowSig
-	urlSlackTrigger = "https://hooks.slack.com/triggers/T0123ABCD/7412589630125/" + urlTriggerSecret
+	urlChatTrigger = "https://hooks.chat.example/triggers/T0123ABCD/7412589630125/" + urlTriggerSecret
 )
 
 // Incoming webhook URLs mask their secret segments across default, file-read, command, and log modes
 // while preserving hosts/IDs and unrelated URLs.
 func TestURLsWebhookSecrets(t *testing.T) {
+	declare(t)
 	was := learned.Load()
 	t.Cleanup(func() { learned.Store(was) })
 	learned.Store(nil)
 	for _, c := range [][2]string{
-		{urlSlackHook, "hooks.slack.com/services/T00000000/B00000000/"},
-		{urlDiscordHook, "discord.com/api/webhooks/1234567890123456789/"},
-		{urlTeamsHook, "acme.webhook.office.com/webhookb2/"},
+		{urlChatHook, "hooks.chat.example/services/T00000000/B00000000/"},
+		{urlTalkHook, "talk.example/api/webhooks/1234567890123456789/"},
+		{urlSuiteHook, "acme.webhook.suite.example/webhookb2/"},
 	} {
 		out := Shapes("posting to "+c[0], Mode{})
 		shapeLeaks(t, out, c[0])
 		shapeKeeps(t, out, c[1])
 	}
-	out := Shapes("webhook: "+urlSlackHook, Mode{Read: true})
-	shapeLeaks(t, out, urlSlackHook, strings.Repeat("X", 4))
+	out := Shapes("webhook: "+urlChatHook, Mode{Read: true})
+	shapeLeaks(t, out, urlChatHook, strings.Repeat("X", 4))
 	shapeKeeps(t, out, "redacted-secret")
-	for _, text := range []string{"see https://api.slack.com/messaging/webhooks for setup", "docs at https://example.com/api/webhooks/overview",
-		"GET https://discord.com/api/v10/users/@me"} {
+	for _, text := range []string{"see https://api.chat.example/messaging/webhooks for setup", "docs at https://example.com/api/webhooks/overview",
+		"GET https://talk.example/api/v10/users/@me"} {
 		if got := Shapes(text, Mode{}); got != text {
 			t.Errorf("Shapes(%q) changed it to %q", text, got)
 		}
 	}
-	for _, c := range [][2]string{{urlTeamsWorkflow, urlWorkflowSig}, {urlPowerPlatform, urlWorkflowSig}, {urlSlackTrigger, urlTriggerSecret}} {
+	for _, c := range [][2]string{{urlCloudWorkflow, urlWorkflowSig}, {urlFlowPlatform, urlWorkflowSig}, {urlChatTrigger, urlTriggerSecret}} {
 		address, secret := c[0], c[1]
-		dump := Command("", "TEAMS_WEBHOOK_URL="+address+"\n", "cat .env", Mode{}, nil)
+		dump := Command("", "NOTIFY_WEBHOOK_URL="+address+"\n", "cat .env", Mode{}, nil)
 		plain := Command("", `curl -X POST "`+address+`"`+"\n", "history", Mode{}, nil)
-		read := Shapes("platforms:\n  teams:\n    incoming_webhook_url: \""+address+"\"\n", Mode{Read: true})
+		read := Shapes("platforms:\n  notify:\n    incoming_webhook_url: \""+address+"\"\n", Mode{Read: true})
 		logged := Logged("POST " + address + " -> 202")
 		for _, out := range []string{dump, plain, read, logged} {
 			shapeLeaks(t, out, secret, secret[6:len(secret)-4])
@@ -63,14 +64,14 @@ func TestURLsWebhookSecrets(t *testing.T) {
 		}
 		shapeKeeps(t, read, "redacted-secret")
 	}
-	if out := Shapes(`url: "`+urlTeamsHook+`"`, Mode{Read: true}); strings.Contains(out, urlTeamsHook) || !strings.HasSuffix(out, `"`) {
-		t.Errorf("quoted Teams connector redacted as %q", out)
+	if out := Shapes(`url: "`+urlSuiteHook+`"`, Mode{Read: true}); strings.Contains(out, urlSuiteHook) || !strings.HasSuffix(out, `"`) {
+		t.Errorf("quoted connector address redacted as %q", out)
 	}
 	for _, text := range []string{
-		"https://prod-27.westus.logic.azure.com:443/workflows/abc/runs?api-version=2016-06-01",
-		"https://management.azure.com/subscriptions/x/workflows/y?api-version=2019-05-01",
-		"https://app.slack.com/client/T0123ABCD/C0123ABCD", "https://slack.com/help/articles/360041352714",
-		"https://api.slack.com/automation/triggers/webhook",
+		"https://prod-27.westus.logic.cloud.example:443/workflows/abc/runs?api-version=2016-06-01",
+		"https://management.cloud.example/subscriptions/x/workflows/y?api-version=2019-05-01",
+		"https://app.chat.example/client/T0123ABCD/C0123ABCD", "https://chat.example/help/articles/360041352714",
+		"https://api.chat.example/automation/triggers/webhook",
 	} {
 		if got := Command("", text, "echo", Mode{}, nil); got != text {
 			t.Errorf("Command changed %q to %q", text, got)
@@ -79,8 +80,8 @@ func TestURLsWebhookSecrets(t *testing.T) {
 			t.Errorf("a file read changed %q to %q", text, got)
 		}
 	}
-	leaks := map[string]string{urlSlackHook: strings.Repeat("X", 12), urlDiscordHook: "GhIjKlMnOp", urlTeamsHook: "0123456789abcdef"}
-	for _, template := range []string{"TEAMS_INCOMING_WEBHOOK_URL=%s", `{"incoming_webhook_url": "%s"}`, "incoming_webhook_url: %s", "curl -X POST %s"} {
+	leaks := map[string]string{urlChatHook: strings.Repeat("X", 12), urlTalkHook: "GhIjKlMnOp", urlSuiteHook: "0123456789abcdef"}
+	for _, template := range []string{"NOTIFY_INCOMING_WEBHOOK_URL=%s", `{"incoming_webhook_url": "%s"}`, "incoming_webhook_url: %s", "curl -X POST %s"} {
 		for hook, leak := range leaks {
 			for _, scheme := range []string{"https://", "http://"} {
 				address := scheme + strings.TrimPrefix(hook, "https://")
@@ -94,10 +95,12 @@ func TestURLsWebhookSecrets(t *testing.T) {
 	}
 }
 
-// Slack Workflow Builder, Slack gov/dot-port variants, Discord www, and Teams connectors mask idempotently up to URL boundaries.
+// Declared address forms mask idempotently up to URL boundaries: a path with a number before the secret, a second domain, a trailing
+// dot with a port, a www subdomain, and a secret that runs on through further path segments.
 func TestURLsWebhookShapes(t *testing.T) {
+	declare(t)
 	const secret = "AbCdEfGhIjKlMnOpQrStUvWx"
-	builder := "https://hooks.slack.com/workflows/T01ABCDEF/A02BCDEFG/412345678901234567/" + secret
+	builder := "https://hooks.chat.example/workflows/T01ABCDEF/A02BCDEFG/412345678901234567/" + secret
 	for _, m := range []Mode{{}, {Read: true}} {
 		out := Shapes(builder, m)
 		shapeLeaks(t, out, secret[6:len(secret)-4])
@@ -106,16 +109,16 @@ func TestURLsWebhookShapes(t *testing.T) {
 			t.Errorf("a second pass changed %q to %q", out, again)
 		}
 	}
-	shapeLeaks(t, Shapes("https://hooks.slack.com/services/T0123ABCD/B0123ABCD/"+secret+"/", Mode{}), secret[6:len(secret)-4])
-	for _, prefix := range []string{"https://hooks.slack.com.:443/services/T0123ABCD/B0123ABCD/", "https://hooks.slack-gov.com/services/T0123ABCD/B0123ABCD/",
-		"https://www.discord.com/api/webhooks/1234567890123456789/"} {
+	shapeLeaks(t, Shapes("https://hooks.chat.example/services/T0123ABCD/B0123ABCD/"+secret+"/", Mode{}), secret[6:len(secret)-4])
+	for _, prefix := range []string{"https://hooks.chat.example.:443/services/T0123ABCD/B0123ABCD/", "https://hooks.chat-gov.example/services/T0123ABCD/B0123ABCD/",
+		"https://www.talk.example/api/webhooks/1234567890123456789/"} {
 		out := Shapes(prefix+secret, Mode{})
 		shapeLeaks(t, out, secret[6:len(secret)-4])
 		if !strings.HasPrefix(out, prefix) {
 			t.Errorf("host of %q was altered: %q", prefix, out)
 		}
 	}
-	connector := "https://acme.webhook.office.com/webhookb2/a1b2c3d4-e5f6@a7b8c9d0-e1f2/IncomingWebhook/" +
+	connector := "https://acme.webhook.suite.example/webhookb2/a1b2c3d4-e5f6@a7b8c9d0-e1f2/IncomingWebhook/" +
 		strings.Repeat("0123456789abcdef", 2) + "/V2" + secret
 	for _, template := range []string{"[hook](%s) next", "use `%s` here", "url=%s,status=200", "Posted to %s."} {
 		text := strings.Replace(template, "%s", connector, 1)
@@ -124,18 +127,18 @@ func TestURLsWebhookShapes(t *testing.T) {
 			out := Shapes(text, m)
 			shapeLeaks(t, out, secret[6:len(secret)-4])
 			if !strings.HasSuffix(out, suffix) {
-				t.Errorf("trailing text after Teams connector in %q was altered: %q", text, out)
+				t.Errorf("trailing text after the connector address in %q was altered: %q", text, out)
 			}
 			if again := Shapes(out, Mode{}); again != out {
 				t.Errorf("a second pass changed %q to %q", out, again)
 			}
 		}
 	}
-	// Repeated Azure Logic Apps workflow URLs scan in linear time.
+	// Repeated workflow addresses scan in linear time.
 	for _, text := range []string{
-		strings.Repeat("https://a.logic.azure.com/workflows/", 1400),
-		"https://a.logic.azure.com/" + strings.Repeat("workflows/", 8000),
-		strings.Repeat("https://a.logic.azure.com/"+strings.Repeat("b/", 8)+"workflows/"+strings.Repeat("c", 500)+"?"+strings.Repeat("a&", 300), 60),
+		strings.Repeat("https://a.logic.cloud.example/workflows/", 1400),
+		"https://a.logic.cloud.example/" + strings.Repeat("workflows/", 8000),
+		strings.Repeat("https://a.logic.cloud.example/"+strings.Repeat("b/", 8)+"workflows/"+strings.Repeat("c", 500)+"?"+strings.Repeat("a&", 300), 60),
 	} {
 		Shapes(text, Mode{})
 	}

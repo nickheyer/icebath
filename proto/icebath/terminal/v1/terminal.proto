@@ -7,6 +7,9 @@ service ProcessService {
   rpc List(ListRequest) returns (ListResponse);
   rpc Kill(KillRequest) returns (KillResponse);
   rpc Stop(StopRequest) returns (StopResponse);
+  // Streams the output a background process writes from an offset on, ending when the process ends or when the agent asks clients to
+  // stop showing it. A client that disconnects ends the stream.
+  rpc Follow(FollowRequest) returns (stream FollowResponse);
 }
 
 message Process {
@@ -66,6 +69,32 @@ message StopRequest {
 
 message StopResponse {
   int32 killed = 1;
+}
+
+message FollowRequest {
+  // Target profile. Defaults to the terminal profile or active profile when empty.
+  string profile = 1;
+  // Process ID or unique prefix within the profile, as List returns it.
+  string id = 2;
+  // Character offset into everything the process has written, as a previous FollowResponse returned it; 0 starts with the oldest
+  // output still retained.
+  int64 offset = 3;
+}
+
+message FollowResponse {
+  oneof event {
+    // Output with secrets masked, in the order the process wrote it. A line still being written is held back briefly so a secret is
+    // never split across two events.
+    string output = 1;
+    // Final event: the process ended.
+    Process closed = 2;
+    // Final event: the agent asked clients to stop showing this process. The process keeps running and can be followed again.
+    Process hidden = 5;
+  }
+  // Character offset after this event's output, to continue from on a new stream.
+  int64 offset = 3;
+  // True if output between the requested offset and this event was no longer retained.
+  bool truncated = 4;
 }
 
 // Inspects, prepares, and selects terminal execution backends.

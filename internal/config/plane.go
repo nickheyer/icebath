@@ -171,16 +171,16 @@ func (c *Config) planeSecret(path []string) bool {
 			}
 			next, declared := at.step(name)
 			if !declared {
-				return credential.Secret(whole)
+				return credential.Secret(whole, c.CredentialNames()...)
 			}
 			at = next
 		}
 		if at.entry {
-			return credential.Secret(whole)
+			return credential.Secret(whole, c.CredentialNames()...)
 		}
 		return at.secret()
 	}
-	return credential.Secret(whole)
+	return credential.Secret(whole, c.CredentialNames()...)
 }
 
 // placed updates tree in memory for key (or deletes it when out is true).

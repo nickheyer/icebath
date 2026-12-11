@@ -6,6 +6,10 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	// What an ElevenLabs key looks like.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `sk_[A-Za-z0-9_]{10,}`},
+	}})
 	cfg.Register(config.Sections{
 		{Key: TTS, Parent: speechconfig.TTS, Title: "ElevenLabs", About: "Speech generation through ElevenLabs", Order: 30,
 			Settings: []config.Setting{

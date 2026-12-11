@@ -237,18 +237,29 @@ func (r *Relay) open(cfg *config.Config) {
 	r.mu.Unlock()
 	r.log(cfg, "Relay listening on "+written+".")
 	go func() {
-		err := server.Serve(taken)
+		err := accepting(server, taken)
 		if errors.Is(err, http.ErrServerClosed) {
 			return
 		}
 		r.mu.Lock()
 		if r.listening[profile] == opened {
 			delete(r.listening, profile)
-			r.problems[profile] = fmt.Sprintf("Relay for %s stopped: %v.", profile, httpx.Unaddressed(err))
+			r.problems[profile] = fmt.Sprintf("Relay for %s stopped: %s.", profile, strings.TrimSuffix(httpx.Unaddressed(err).Error(), "."))
 		}
 		r.mu.Unlock()
 		opened.close()
 	}()
+}
+
+// accepting runs server on taken until it closes. A panic in the accept loop ends the listener with a *transport.CrashError instead of
+// ending icebath; net/http itself recovers a panic inside a single request.
+func accepting(server *http.Server, taken net.Listener) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = transport.Crashed("serving relay requests", p)
+		}
+	}()
+	return server.Serve(taken)
 }
 
 // close gracefully shuts down the HTTP server and releases the listener lock.

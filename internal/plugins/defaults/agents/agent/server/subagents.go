@@ -23,9 +23,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -329,7 +331,7 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 		return false, rpcerr.Reason(ctx, err)
 	}
 	if id == "" {
-		if !a.steerAll(ctx, r, text, false, "", "", byline{author: authorOf(ctx)}) {
+		if !a.steerAll(ctx, r, text, false, "", "", byline{author: tools.AuthorOf(ctx)}) {
 			return false, "No reply is running, so there is nothing to steer. Send the text as a message instead."
 		}
 		return true, ""
@@ -753,6 +755,7 @@ func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptReque
 
 // Steer sends steering guidance to the active reply, rejecting the call when another process owns the session.
 func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*agentv1.SteerResponse, error) {
+	request.Text = pasted.Sanitize(request.GetText())
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 	"runtime/pprof"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -24,14 +25,18 @@ type cpuProfile struct {
 	path string
 	// Releases the file lock preventing concurrent writes by other processes.
 	release func()
-	// Active capture buffer and cumulative merged profile.
-	part   bytes.Buffer
+	// When profiling began
+	began time.Time
+	// Active capture buffer, only touched by the rotating goroutine
+	part bytes.Buffer
+	// Guards the cumulative merged profile, which on-demand summaries read while rotation folds chunks into it
+	mu     sync.Mutex
 	merged *merger
 }
 
 // startProfile acquires an exclusive lock (falling back to a PID-suffixed filename if locked by another process) and starts CPU profiling.
 func startProfile(path string) (*cpuProfile, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	release, ok, err := fsx.TryLock(path + ".lock")
@@ -45,7 +50,7 @@ func startProfile(path string) (*cpuProfile, error) {
 			return nil, errors.Join(err, errors.New("profile file is locked by another process"))
 		}
 	}
-	p := &cpuProfile{path: path, release: release, merged: newMerger()}
+	p := &cpuProfile{path: path, release: release, began: time.Now(), merged: newMerger()}
 	if err := pprof.StartCPUProfile(&p.part); err != nil {
 		release()
 		return nil, err
@@ -63,6 +68,10 @@ func (p *cpuProfile) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			p.rotate(false)
+			// The text summary is written once at the end, like the profile it describes.
+			if _, err := p.summary(); err != nil {
+				log.Warn().Str("file", p.path).Err(err).Msg("Failed to write CPU profile summary")
+			}
 			return
 		case <-tick.C:
 			if !p.rotate(true) {
@@ -95,6 +104,8 @@ func (p *cpuProfile) rotate(again bool) bool {
 
 // fold merges a completed profile chunk into the cumulative profile and writes it to disk.
 func (p *cpuProfile) fold(part []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if err := p.merged.add(part); err != nil {
 		return err
 	}
@@ -102,5 +113,23 @@ func (p *cpuProfile) fold(part []byte) error {
 	if err != nil {
 		return err
 	}
-	return fsx.Write(p.path, data, 0o644)
+	return fsx.Write(p.path, data, 0o600)
+}
+
+// summary writes the text summary of the cumulative profile beside it and returns what it holds. Samples taken since the last rotation
+// are left for the next one.
+func (p *cpuProfile) summary() (Profiled, error) {
+	p.mu.Lock()
+	data, err := p.merged.encode()
+	p.mu.Unlock()
+	if err != nil {
+		return Profiled{}, err
+	}
+	var read profile
+	if err := read.readZipped(data); err != nil {
+		return Profiled{}, err
+	}
+	out, err := writeSummary(&read, p.path, time.Since(p.began))
+	out.Continuous = true
+	return out, err
 }

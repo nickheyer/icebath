@@ -26,6 +26,8 @@ const (
 const (
 	// LoopsServiceListProcedure is the procedure name of the LoopsService's List RPC.
 	LoopsServiceListProcedure = "/icebath.plugins.loops.v1.LoopsService/List"
+	// LoopsServiceStatusProcedure is the procedure name of the LoopsService's Status RPC.
+	LoopsServiceStatusProcedure = "/icebath.plugins.loops.v1.LoopsService/Status"
 	// LoopsServiceSetLoopProcedure is the procedure name of the LoopsService's SetLoop RPC.
 	LoopsServiceSetLoopProcedure = "/icebath.plugins.loops.v1.LoopsService/SetLoop"
 	// LoopsServiceSetHeartbeatProcedure is the procedure name of the LoopsService's SetHeartbeat RPC.
@@ -44,6 +46,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("List"),
 			Procedure:  LoopsServiceListProcedure,
+		}
+	})
+	loopsServiceStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_loops_v1_loops_proto.Services().ByName("LoopsService").Methods().ByName("Status"),
+			Procedure:  LoopsServiceStatusProcedure,
 		}
 	})
 	loopsServiceSetLoopSpec = sync.OnceValue(func() connect.Spec {
@@ -87,13 +96,15 @@ var (
 type LoopsServiceClient interface {
 	// Lists active and past loops and heartbeats across profile sessions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Describes a session's loop, heartbeat, or both in plain text, with their entries.
+	Status(context.Context, *v1.LoopRequest) (*v1.StatusResponse, error)
 	// Configures a recurring loop on a session, replacing any existing loop.
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
 	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
 	// Pauses a session's loop or heartbeat.
 	Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
-	// Resumes a paused loop or heartbeat.
+	// Resumes a paused or ended loop or heartbeat.
 	Resume(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
 	// Stops a session's loop or heartbeat and cancels any active wakeup.
 	Stop(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
@@ -109,13 +120,15 @@ func NewLoopsServiceClient(client *connect.Client) LoopsServiceClient {
 type LoopsServiceHandler interface {
 	// Lists active and past loops and heartbeats across profile sessions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
+	// Describes a session's loop, heartbeat, or both in plain text, with their entries.
+	Status(context.Context, *v1.LoopRequest) (*v1.StatusResponse, error)
 	// Configures a recurring loop on a session, replacing any existing loop.
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
 	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
 	// Pauses a session's loop or heartbeat.
 	Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
-	// Resumes a paused loop or heartbeat.
+	// Resumes a paused or ended loop or heartbeat.
 	Resume(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
 	// Stops a session's loop or heartbeat and cancels any active wakeup.
 	Stop(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
@@ -127,6 +140,7 @@ func RegisterLoopsServiceHandler(server *connect.Server, svc LoopsServiceHandler
 	adapter := loopsServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: loopsServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: loopsServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: loopsServiceSetLoopSpec(), Handler: adapter.setLoop},
 		connect.Method{Spec: loopsServiceSetHeartbeatSpec(), Handler: adapter.setHeartbeat},
 		connect.Method{Spec: loopsServicePauseSpec(), Handler: adapter.pause},
@@ -140,6 +154,10 @@ type UnimplementedLoopsServiceHandler struct{}
 
 func (UnimplementedLoopsServiceHandler) List(context.Context, *v1.ListRequest) (*v1.ListResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.loops.v1.LoopsService.List is not implemented")
+}
+
+func (UnimplementedLoopsServiceHandler) Status(context.Context, *v1.LoopRequest) (*v1.StatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.loops.v1.LoopsService.Status is not implemented")
 }
 
 func (UnimplementedLoopsServiceHandler) SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error) {
@@ -169,6 +187,14 @@ type loopsServiceClient struct {
 func (c *loopsServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v1.ListResponse, error) {
 	var res v1.ListResponse
 	if err := c.client.CallUnary(ctx, loopsServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *loopsServiceClient) Status(ctx context.Context, req *v1.LoopRequest) (*v1.StatusResponse, error) {
+	var res v1.StatusResponse
+	if err := c.client.CallUnary(ctx, loopsServiceStatusSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -222,6 +248,18 @@ func (h loopsServiceHandler) list(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h loopsServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LoopRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Status(ctx, &req)
 	if err != nil {
 		return err
 	}

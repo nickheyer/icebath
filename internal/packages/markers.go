@@ -171,6 +171,10 @@ func (p *markerParser) expr() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Extra names compare normalized (PEP 685), so extra == "foo_bar" selects the feature foo-bar.
+	if leftVar == "extra" || rightVar == "extra" {
+		left, right = normalName(left), normalName(right)
+	}
 	version := slices.Contains([]string{"python_version", "python_full_version", "implementation_version"}, leftVar) ||
 		slices.Contains([]string{"python_version", "python_full_version", "implementation_version"}, rightVar)
 	switch op {

@@ -29,12 +29,13 @@ func main() {
 		if !signal.Ignored(syscall.SIGHUP) {
 			signals = append(signals, syscall.SIGHUP)
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), signals...)
-		// Forward a Windows service stop request to the signal context.
+		signaled, stop := signal.NotifyContext(context.Background(), signals...)
+		ctx, end := context.WithCancelCause(signaled)
+		// Forward a Windows service stop request to the stop context, naming it as the cause the shutdown forensics record.
 		go func() {
 			select {
 			case <-proc.Stopping():
-				stop()
+				end(errServiceStop)
 			case <-ctx.Done():
 			}
 		}()
@@ -57,6 +58,9 @@ func main() {
 		}
 	})
 }
+
+// errServiceStop is the stop cause when the Windows service manager asks icebath to stop.
+var errServiceStop = errors.New("the Windows service manager asked icebath to stop")
 
 func handleSecondSignal(signals []os.Signal) {
 	second := make(chan os.Signal, 1)

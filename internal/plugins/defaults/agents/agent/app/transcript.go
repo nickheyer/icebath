@@ -86,6 +86,9 @@ type transcript struct {
 	questions *agentv1.Questions
 	state     *agentv1.State
 	busy      bool
+	// turn is the ID of the turn running now as the session named it, empty when idle or before the turn started, so a stop reaches
+	// only the reply the window showed.
+	turn string
 	// latency (seconds/call) and rate (tokens/s) come from the last finished reply (0 until known).
 	latency, rate float64
 	// progress maps active tool call IDs to their latest progress updates.
@@ -154,11 +157,20 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 		}
 	case *agentv1.WatchResponse_Notice:
 		t.add(entry{notice: event.Notice})
+	case *agentv1.WatchResponse_Stopped:
+		t.add(entry{notice: event.Stopped.GetNotice()})
+	case *agentv1.WatchResponse_TurnStarted:
+		t.turn = event.TurnStarted.GetTurnId()
+	case *agentv1.WatchResponse_Turn:
+		// A summary or the next turn's setup that runs after it is stopped without naming a turn.
+		if event.Turn.GetTurnId() == t.turn {
+			t.turn = ""
+		}
 	case *agentv1.WatchResponse_Busy:
 		was := t.busy
 		if t.busy = event.Busy; !t.busy {
 			t.settle()
-			t.progress, t.activity = nil, ""
+			t.progress, t.activity, t.turn = nil, "", ""
 		}
 		if was != t.busy {
 			// Redraw the latest reply's tool calls and last entry to update status and closing summary (summary.go).

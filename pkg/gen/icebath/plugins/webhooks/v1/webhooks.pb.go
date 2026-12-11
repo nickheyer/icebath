@@ -66,7 +66,8 @@ type Hook struct {
 	ResourceData bool     `protobuf:"varint,24,opt,name=resource_data,json=resourceData,proto3" json:"resource_data,omitempty"`
 	// Kind-specific status lines such as active subscription IDs and expiration times.
 	Details []string `protobuf:"bytes,25,rep,name=details,proto3" json:"details,omitempty"`
-	// Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme.
+	// Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme. Left empty on a save, an existing webhook
+	// keeps its scheme and a new signed webhook is pinned to "generic".
 	Scheme string `protobuf:"bytes,26,opt,name=scheme,proto3" json:"scheme,omitempty"`
 	// Expiration timestamp of the previous secret during rotation overlap; unset otherwise.
 	PreviousUntil *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=previous_until,json=previousUntil,proto3" json:"previous_until,omitempty"`
@@ -76,11 +77,19 @@ type Hook struct {
 	Declared bool `protobuf:"varint,29,opt,name=declared,proto3" json:"declared,omitempty"`
 	// Human-readable reason an admin-declared webhook cannot be modified; empty when editable.
 	Managed string `protobuf:"bytes,30,opt,name=managed,proto3" json:"managed,omitempty"`
-	// Configuration error for a declared route (referencing its setting key); inactive until resolved.
+	// Configuration error that keeps the route from accepting events until resolved: an invalid declared route (referencing its setting
+	// key), or a saved route whose delivery destination no longer exists.
 	Problem string `protobuf:"bytes,31,opt,name=problem,proto3" json:"problem,omitempty"`
 	Setting string `protobuf:"bytes,32,opt,name=setting,proto3" json:"setting,omitempty"`
 	// Additional writable directories beyond the session working directory.
-	Writable      []string `protobuf:"bytes,33,rep,name=writable,proto3" json:"writable,omitempty"`
+	Writable []string `protobuf:"bytes,33,rep,name=writable,proto3" json:"writable,omitempty"`
+	// Also adds each delivered message to the receiving chat's conversation, so a reply there continues from it.
+	Mirror bool `protobuf:"varint,34,opt,name=mirror,proto3" json:"mirror,omitempty"`
+	// Version of the stored route; pass it back in SaveRequest.revision so a save made from a stale copy is refused.
+	Revision string `protobuf:"bytes,35,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Session of the agent that created the webhook with its webhook tool; empty when a person or a plugin made it. The agent may change,
+	// test, or remove only the webhooks an agent made, and they deliver only to the session that made them.
+	Agent         string `protobuf:"bytes,36,opt,name=agent,proto3" json:"agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -344,6 +353,27 @@ func (x *Hook) GetWritable() []string {
 		return x.Writable
 	}
 	return nil
+}
+
+func (x *Hook) GetMirror() bool {
+	if x != nil {
+		return x.Mirror
+	}
+	return false
+}
+
+func (x *Hook) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *Hook) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
 }
 
 // Supported webhook signature scheme.
@@ -783,7 +813,10 @@ type SaveRequest struct {
 	Original string `protobuf:"bytes,2,opt,name=original,proto3" json:"original,omitempty"`
 	Hook     *Hook  `protobuf:"bytes,3,opt,name=hook,proto3" json:"hook,omitempty"`
 	// Initial secret for a new webhook (auto-generated when empty); ignored on updates.
-	Secret        string `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`
+	Secret string `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`
+	// Revision of the route the caller edited (Hook.revision); when set and the stored route has changed since, the save is refused with
+	// ABORTED so a stale edit cannot recreate, re-enable, or overwrite a route someone else changed.
+	Revision      string `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -842,6 +875,13 @@ func (x *SaveRequest) GetHook() *Hook {
 func (x *SaveRequest) GetSecret() string {
 	if x != nil {
 		return x.Secret
+	}
+	return ""
+}
+
+func (x *SaveRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
 	}
 	return ""
 }
@@ -1392,7 +1432,7 @@ var File_icebath_plugins_webhooks_v1_webhooks_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/webhooks/v1/webhooks.proto\x12\x1bicebath.plugins.webhooks.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe3\a\n" +
+	"*icebath/plugins/webhooks/v1/webhooks.proto\x12\x1bicebath.plugins.webhooks.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xad\b\n" +
 	"\x04Hook\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x16\n" +
@@ -1430,7 +1470,10 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\amanaged\x18\x1e \x01(\tR\amanaged\x12\x18\n" +
 	"\aproblem\x18\x1f \x01(\tR\aproblem\x12\x18\n" +
 	"\asetting\x18  \x01(\tR\asetting\x12\x1a\n" +
-	"\bwritable\x18! \x03(\tR\bwritable\"\x82\x01\n" +
+	"\bwritable\x18! \x03(\tR\bwritable\x12\x16\n" +
+	"\x06mirror\x18\" \x01(\bR\x06mirror\x12\x1a\n" +
+	"\brevision\x18# \x01(\tR\brevision\x12\x14\n" +
+	"\x05agent\x18$ \x01(\tR\x05agent\"\x82\x01\n" +
 	"\x06Scheme\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -1463,12 +1506,13 @@ const file_icebath_plugins_webhooks_v1_webhooks_proto_rawDesc = "" +
 	"\blistener\x18\x02 \x01(\v2%.icebath.plugins.webhooks.v1.ListenerR\blistener\x124\n" +
 	"\x04jobs\x18\x03 \x03(\v2 .icebath.plugins.webhooks.v1.JobR\x04jobs\x127\n" +
 	"\x05kinds\x18\x04 \x03(\v2!.icebath.plugins.webhooks.v1.KindR\x05kinds\x12=\n" +
-	"\aschemes\x18\x05 \x03(\v2#.icebath.plugins.webhooks.v1.SchemeR\aschemes\"\x92\x01\n" +
+	"\aschemes\x18\x05 \x03(\v2#.icebath.plugins.webhooks.v1.SchemeR\aschemes\"\xae\x01\n" +
 	"\vSaveRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\boriginal\x18\x02 \x01(\tR\boriginal\x125\n" +
 	"\x04hook\x18\x03 \x01(\v2!.icebath.plugins.webhooks.v1.HookR\x04hook\x12\x16\n" +
-	"\x06secret\x18\x04 \x01(\tR\x06secret\"]\n" +
+	"\x06secret\x18\x04 \x01(\tR\x06secret\x12\x1a\n" +
+	"\brevision\x18\x05 \x01(\tR\brevision\"]\n" +
 	"\fSaveResponse\x125\n" +
 	"\x04hook\x18\x01 \x01(\v2!.icebath.plugins.webhooks.v1.HookR\x04hook\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\tR\x06secret\";\n" +

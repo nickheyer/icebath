@@ -23,5 +23,6 @@ func ReadMemory() (Memory, bool) {
 	if inactive, err := unix.SysctlUint32("vm.stats.vm.v_inactive_count"); err == nil {
 		pages += int64(inactive)
 	}
-	return Memory{Total: int64(total), Available: min(pages*int64(unix.Getpagesize()), int64(total))}, true
+	// No cheap swap counter exists here.
+	return Memory{Total: int64(total), Available: min(pages*int64(unix.Getpagesize()), int64(total)), Swap: -1}, true
 }

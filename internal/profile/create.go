@@ -2,6 +2,7 @@ package profile
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,6 +37,9 @@ var runtimeFiles = []string{"gateway.pid", "gateway_state.json", "jobs", "bot-de
 // Marker file indicating a profile opts out of optional bundled skills.
 const noSkillsMarker = ".no-bundled-skills"
 
+// StarterSoul is the persona written to SOUL.md in a new profile that is given none.
+const StarterSoul = provider.Persona + "\n"
+
 // Request specifies options for creating or cloning a profile.
 type Request struct {
 	Name string
@@ -53,10 +57,14 @@ type Request struct {
 	Soul     string
 	// Skip copying API keys, sign-ins, and model settings from Launch or From.
 	NoCredentials bool
+	// Copy the launch profile's sign-ins into the new profile instead of borrowing the default profile's.
+	Isolated bool
 	// Originating profile for the request (defaults to the active startup profile).
 	Launch string
 	// Default model and provider to configure on the new profile.
 	Model, Provider string
+	// User-written description of what the profile is good at.
+	Description string
 }
 
 // Made describes the created profile and any warnings or notes produced during setup.
@@ -102,6 +110,8 @@ func refuseRequest(r Request) error {
 		return &ValueError{"Syncing imports requires cloning from an existing profile."}
 	case r.Channels && !cloning:
 		return &ValueError{"Chat app channels can only be copied when cloning a profile."}
+	case r.Isolated && r.NoCredentials:
+		return &ValueError{"A profile created without credentials has no sign-ins to copy. Choose one of the two."}
 	}
 	return nil
 }
@@ -125,7 +135,7 @@ func (p *Profiles) Create(r Request) (Made, error) {
 		}
 		return nil
 	}
-	_, err = p.act(actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
+	_, err = p.act(context.Background(), actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
 		made, err = p.create(canon, r)
 		return true, err
 	})
@@ -149,7 +159,8 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 			return Made{}, err
 		}
 	}
-	making := Making{Profile: canon, All: r.All, Launch: r.Launch, Bare: r.NoCredentials, Channels: r.Channels, Model: r.Model, Provider: r.Provider}
+	making := Making{Profile: canon, All: r.All, Launch: r.Launch, Bare: r.NoCredentials, Isolated: r.Isolated, Channels: r.Channels,
+		Model: r.Model, Provider: r.Provider}
 	if cloning {
 		making.Source = label
 	}
@@ -171,9 +182,9 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	bare := cloning && r.NoCredentials
 	madeMode := h.Made
 	if r.All {
-		err = cloneAll(sourceDir, staging, bare, madeMode)
+		err = cloneAll(storesOf(p.config), sourceDir, staging, bare, madeMode)
 	} else {
-		err = bootstrap(sourceDir, staging, r.SyncImports, bare, madeMode)
+		err = bootstrap(storesOf(p.config), sourceDir, staging, r.SyncImports, bare, madeMode)
 	}
 	if err != nil {
 		return Made{}, err
@@ -201,7 +212,8 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	seeded, err := p.Seed(making)
 	made.Seeded = seeded
 	made.Warnings = append(made.Warnings, warnings(err)...)
-	if !r.NoCredentials {
+	// A launch profile a plugin runs elsewhere lends no keys: this host reads nothing from its .env.
+	if !r.NoCredentials && AwayAt(p.Dir(r.Launch)) == nil {
 		copied, err := mirrorKeys(p.Dir(r.Launch), dir, variables(left))
 		if err != nil {
 			made.Warnings = append(made.Warnings, "Could not copy API keys from "+r.Launch+" into .env: "+failure(err)+".")
@@ -214,6 +226,12 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 	}
 	made.Notes = notes
 	made.Warnings = append(made.Warnings, warnings(err)...)
+	if cloning && r.Channels {
+		// Chat apps copied with their credentials leave two profiles holding one bot, unless the chat app lets profiles share it.
+		if shared := p.Shares(canon, label); len(shared) > 0 {
+			made.Warnings = append(made.Warnings, SharedWarning(canon, label, shared))
+		}
+	}
 	return made, nil
 }
 
@@ -320,9 +338,9 @@ func warnings(err error) []string {
 }
 
 // cloneAll copies all profile files from source to dest except runtime history and (if bare) credential stores.
-func cloneAll(source, dest string, bare bool, dirMode fs.FileMode) error {
+func cloneAll(kept stores, source, dest string, bare bool, dirMode fs.FileMode) error {
 	if err := copyTree(source, dest, func(rel string, entry fs.DirEntry) bool {
-		return !strings.Contains(rel, "/") && history[rel] || unexportable(entry) || bare && credentialStore(rel)
+		return !strings.Contains(rel, "/") && history[rel] || unexportable(entry) || bare && kept.store(rel)
 	}); err != nil {
 		return err
 	}
@@ -356,7 +374,7 @@ func cloneAll(source, dest string, bare bool, dirMode fs.FileMode) error {
 }
 
 // bootstrap creates the layout directories in dest and copies core config, memory, skill, and extension files from source if provided.
-func bootstrap(source, dest string, syncImports, bare bool, dirMode fs.FileMode) error {
+func bootstrap(kept stores, source, dest string, syncImports, bare bool, dirMode fs.FileMode) error {
 	for _, dir := range layout {
 		if err := os.MkdirAll(filepath.Join(dest, dir), dirMode); err != nil {
 			return err
@@ -370,7 +388,7 @@ func bootstrap(source, dest string, syncImports, bare bool, dirMode fs.FileMode)
 		files = append(files, ImportRecord)
 	}
 	for _, rel := range files {
-		if bare && credentialStore(rel) {
+		if bare && kept.store(rel) {
 			continue
 		}
 		if err := copyFile(source, dest, rel); err != nil {
@@ -380,7 +398,7 @@ func bootstrap(source, dest string, syncImports, bare bool, dirMode fs.FileMode)
 	for _, tree := range []string{"skills", "extensions"} {
 		if fsx.IsDir(filepath.Join(source, tree)) {
 			if err := copyTree(filepath.Join(source, tree), filepath.Join(dest, tree), func(rel string, entry fs.DirEntry) bool {
-				return unexportable(entry) || bare && credentialStore(tree+"/"+rel)
+				return unexportable(entry) || bare && kept.store(tree+"/"+rel)
 			}); err != nil {
 				return err
 			}
@@ -423,13 +441,19 @@ func finish(dir string, r Request) error {
 			return err
 		}
 	}
+	if described := strings.TrimSpace(r.Description); described != "" {
+		generated := false
+		if err := WriteMeta(dir, MetaUpdate{Description: &described, Generated: &generated}); err != nil {
+			return err
+		}
+	}
 	if err := seedFile(filepath.Join(dir, ".env"), "", 0o600); err != nil {
 		return err
 	}
 	if fsx.IsFile(filepath.Join(dir, "config.yaml")) {
 		os.Chmod(filepath.Join(dir, "config.yaml"), 0o600)
 	}
-	if err := seedFile(filepath.Join(dir, "SOUL.md"), provider.Persona+"\n", 0o644); err != nil {
+	if err := seedFile(filepath.Join(dir, personaFile), StarterSoul, 0o644); err != nil {
 		return err
 	}
 	if r.NoSkills {

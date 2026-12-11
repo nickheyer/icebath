@@ -17,6 +17,8 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 const (
@@ -31,15 +33,6 @@ const (
 	minBudgetW    = 64
 	minBudgetH    = 32
 )
-
-// diacritics is the number of unique row/column diacritics supported by kitty.Diacritic.
-var diacritics = func() int {
-	n := 1
-	for kitty.Diacritic(n) != kitty.Diacritic(0) {
-		n++
-	}
-	return n
-}()
 
 // Stats holds surface performance metrics for status reporting.
 type Stats struct {
@@ -91,8 +84,8 @@ type Surface struct {
 	pack sync.Mutex
 	zw   *zlib.Writer
 	comp bytes.Buffer
-	six  sixelEncoder
-	png  pngEncoder
+	six  pictures.SixelEncoder
+	png  pictures.PNGEncoder
 
 	mu                    sync.Mutex
 	rate                  int
@@ -399,7 +392,7 @@ func deleteImage(id uint32) string {
 func (s *Surface) emitCursorLocked(p *Packet, x, y int) string {
 	n := 64
 	for _, tl := range p.tiles {
-		n += len(tl.data) + 16
+		n += len(tl.Data) + 16
 	}
 	var b strings.Builder
 	b.Grow(n)
@@ -408,8 +401,8 @@ func (s *Surface) emitCursorLocked(p *Packet, x, y int) string {
 		b.WriteString("\x1b[?8452h")
 	}
 	for _, tl := range p.tiles {
-		b.WriteString(ansi.CursorPosition(x+tl.col+1, y+tl.row+1))
-		b.Write(tl.data)
+		b.WriteString(ansi.CursorPosition(x+tl.Col+1, y+tl.Row+1))
+		b.Write(tl.Data)
 	}
 	if s.proto == Sixel {
 		b.WriteString("\x1b[?8452l")
@@ -552,7 +545,7 @@ func (s *Surface) gridLocked(cols, rows int, msb uint32) [][]string {
 			var sb strings.Builder
 			sb.WriteRune(kitty.Placeholder)
 			sb.WriteRune(kitty.Diacritic(r))
-			if c < diacritics {
+			if c < pictures.Diacritics() {
 				sb.WriteRune(kitty.Diacritic(c))
 				if msb != 0 {
 					sb.WriteRune(kitty.Diacritic(int(msb)))

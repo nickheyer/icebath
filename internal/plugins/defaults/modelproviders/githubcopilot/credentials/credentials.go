@@ -91,6 +91,9 @@ type source struct {
 }
 
 func Register(registry *credentials.Registry, cfg *config.Config) {
+	// The Copilot editor plugins keep their GitHub sign-in in these home folders.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: tokenCache}},
+		Home: []string{".config/github-copilot", "AppData/Local/github-copilot"}})
 	registry.Register(&source{config: cfg, tokens: map[string]exchanged{}, failures: map[string]time.Time{}, lastErr: map[string]string{},
 		locks: map[string]*sync.Mutex{}, warned: map[string]bool{}})
 	registry.Register(acp{})
@@ -101,9 +104,12 @@ func (s *source) id(account credentials.Account, githubToken string) string {
 	return account.Fields.Profile() + "/" + fingerprint(githubToken)
 }
 
+// tokenCache is the profile file, relative to the profile folder, caching exchanged Copilot tokens.
+const tokenCache = "cache/copilot_jwt.json"
+
 // file returns the per-profile cache file path for exchanged Copilot tokens.
 func (s *source) file(profile string) string {
-	return filepath.Join(s.config.ProfileDir(profile), "cache", "copilot_jwt.json")
+	return filepath.Join(s.config.ProfileDir(profile), filepath.FromSlash(tokenCache))
 }
 
 // acp resolves GitHub token credentials from environment variables for the copilot-acp CLI provider.

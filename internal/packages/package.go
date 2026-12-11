@@ -31,6 +31,12 @@ type Package struct {
 	TargetDeps map[string][]string
 	// Installed only on demand or when explicitly requested.
 	Optional bool
+	// Targets where an otherwise required package is installed only on demand, with the reason.
+	OnDemand map[string]string
+	// Build-stage tool that container images ship without, so it is optional inside an image.
+	BuildOnly bool
+	// Oldest host glibc version (major, minor) able to run the build for each Linux target.
+	MinimumGlibc map[string][2]int
 	// Installed automatically with required packages unless removed by the profile.
 	Default bool
 	// Internal icebath tool hidden from /programs and omitted from user PATH.
@@ -325,6 +331,36 @@ func (p *Package) Missing(target string) string {
 		return "unsupported on " + target
 	}
 	return ""
+}
+
+// optionalOn reports whether p stays out of the required set on target: declared optional, installed on demand there, or a
+// build-only tool inside a container image.
+func (p *Package) optionalOn(target string) bool {
+	return p.Optional || p.OnDemand[target] != "" || p.BuildOnly && InImage()
+}
+
+// abiReason returns why this machine cannot run p's build for target, judged by the host glibc version, or "" when it can.
+func (p *Package) abiReason(target string) string {
+	floor, ok := p.MinimumGlibc[target]
+	if !ok || target != CurrentTarget() {
+		return ""
+	}
+	host, err := glibc()
+	if err != nil {
+		return "cannot determine the host glibc version: " + err.Error()
+	}
+	if host[0] > floor[0] || host[0] == floor[0] && host[1] >= floor[1] {
+		return ""
+	}
+	return fmt.Sprintf("%s requires glibc %d.%d or newer on %s, and this machine has glibc %d.%d", p.Name, floor[0], floor[1], target, host[0], host[1])
+}
+
+// unavailable returns why p cannot be installed and run on target, from its declared gaps or the host ABI, or "".
+func (p *Package) unavailable(target string) string {
+	if reason := p.Missing(target); reason != "" {
+		return reason
+	}
+	return p.abiReason(target)
 }
 
 func (p *Package) onPath() bool { return !p.OffPath }

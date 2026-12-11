@@ -18,9 +18,12 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
+	profiles "github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -36,6 +39,9 @@ type Dispatcher struct {
 	host   *runner.Runner
 	plans  *triage.Triage
 	skills *skills.Registry
+	// Provider types and model catalogs used to tell, before a worker starts, whether its turn would have a model.
+	providers *provider.Registry
+	catalog   *models.Registry
 
 	mu sync.Mutex
 	// Active attempts keyed by board slug and task ID.
@@ -59,10 +65,11 @@ type Dispatcher struct {
 	pressure map[string]string
 }
 
-func New(cfg *config.Config, boards *board.Boards, host *runner.Runner, plans *triage.Triage, skillset *skills.Registry) *Dispatcher {
-	return &Dispatcher{config: cfg, boards: boards, host: host, plans: plans, skills: skillset, attempts: map[string]*attempt{},
-		broken: map[string]fileState{}, stuck: map[string]int{}, withheld: map[string]string{}, warned: map[string]time.Time{},
-		tidied: map[string]time.Time{}, settled: map[string]*tally{}, crashes: map[string][]crash{}}
+func New(cfg *config.Config, boards *board.Boards, host *runner.Runner, plans *triage.Triage, skillset *skills.Registry,
+	providers *provider.Registry, catalog *models.Registry) *Dispatcher {
+	return &Dispatcher{config: cfg, boards: boards, host: host, plans: plans, skills: skillset, providers: providers, catalog: catalog,
+		attempts: map[string]*attempt{}, broken: map[string]fileState{}, stuck: map[string]int{}, withheld: map[string]string{},
+		warned: map[string]time.Time{}, tidied: map[string]time.Time{}, settled: map[string]*tally{}, crashes: map[string][]crash{}}
 }
 
 // Sources returns the runner source metadata for board tasks.
@@ -139,7 +146,7 @@ func (d *Dispatcher) tick(ctx context.Context) error {
 		if store == nil {
 			continue
 		}
-		if _, err := d.over(ctx, store, false, 0); err != nil && ctx.Err() == nil {
+		if _, err := d.over(ctx, store, false, 0, 0); err != nil && ctx.Err() == nil {
 			log.Warn().Str("board", listed.Slug).Err(err).Msg("Dispatch pass failed for board")
 		}
 	}
@@ -250,6 +257,9 @@ func (d *Dispatcher) Presence(profile string) string {
 	}
 	if why := d.unusable(profile, named); why != "" {
 		return why
+	}
+	if away := profiles.AwayAt(d.config.ProfileDir(profile)); away != nil {
+		return away.Error()
 	}
 	if !d.host.Served(profile) {
 		return fmt.Sprintf(unservedWait, named)

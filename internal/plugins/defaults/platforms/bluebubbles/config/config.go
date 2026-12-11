@@ -18,3 +18,9 @@ const (
 	// Whether to mark incoming messages as read on the Mac.
 	ReadReceipts = Key + ".send_read_receipts"
 )
+
+// wakeWords returns the mention patterns iMessage uses until others are configured: iMessage has no bot mention of its own, so a
+// group message or a spoken voice memo names the bot by these words.
+func wakeWords() []string {
+	return []string{`(^|[^\w@])@?icebath\s+agent\b[,:\-]?`, `(^|[^\w@])@?icebath\b[,:\-]?`}
+}

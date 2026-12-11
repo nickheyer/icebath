@@ -269,7 +269,8 @@ func (s *service) Install(ctx context.Context, request *extensionsv1.InstallRequ
 	if err != nil {
 		return nil, failed(err)
 	}
-	return &extensionsv1.InstallResponse{Extension: s.extension(cfg, e, s.host.Updates(cfg))}, nil
+	return &extensionsv1.InstallResponse{Extension: s.extension(cfg, e, s.host.Updates(cfg)), Activation: activation(s.host.Activate(ctx, cfg,
+		e.Name))}, nil
 }
 
 func (s *service) Cancel(ctx context.Context, request *extensionsv1.CancelRequest) (*extensionsv1.CancelResponse, error) {
@@ -289,7 +290,13 @@ func (s *service) Turn(ctx context.Context, request *extensionsv1.TurnRequest) (
 	if _, ok := s.host.Extension(cfg, request.GetName()); !ok {
 		return nil, connect.NewError(connect.CodeNotFound, "Extension "+request.GetName()+" not found.")
 	}
-	return &extensionsv1.TurnResponse{}, failed(s.host.Turn(cfg, request.GetName(), request.GetOn()))
+	if err := s.host.Turn(cfg, request.GetName(), request.GetOn()); err != nil {
+		return nil, failed(err)
+	}
+	if !request.GetOn() {
+		return &extensionsv1.TurnResponse{}, nil
+	}
+	return &extensionsv1.TurnResponse{Activation: activation(s.host.Activate(ctx, cfg, request.GetName()))}, nil
 }
 
 func (s *service) Remove(ctx context.Context, request *extensionsv1.RemoveRequest) (*extensionsv1.RemoveResponse, error) {

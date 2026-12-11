@@ -171,6 +171,7 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 		add(ManifestFile, 0, manifests.Noted, "%s", strs.Full(note))
 	}
 	builds := h.codeFindings(dir, m, add)
+	oauthFindings(dir, m, add)
 	h.scanFindings(ctx, cfg, dir, m, add)
 	h.takenFindings(cfg, m, nil, add)
 	if m.Code() && !r.Refused() {

@@ -93,6 +93,8 @@ func New(cfg *config.Config, host *terminal.Terminal, b *browser.Browser) *Deskt
 		watched: map[string]*config.Config{}, seen: map[string]mark{}, told: map[string]telling{},
 		listeners: map[int]func(*config.Config, Event){}}
 	d.Registry.host = d
+	// GUI programs that commands on this computer start open on the running desktop instead of the user's own display.
+	host.Register(routing{desktop: d})
 	return d
 }
 

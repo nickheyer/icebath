@@ -164,7 +164,7 @@ func (c *Client) attempt(ctx context.Context, task Task, s settings, next candid
 			call.Reasoning.Effort = effort
 		}
 	}
-	if forwards(task, spec, next.route) {
+	if forwards(task, spec, next.route, c.Providers) {
 		call.MaxTokens = request.MaxTokens
 	}
 	if call.Format != nil && (slices.Contains(spec.UnsupportedResponseFormats, "json_schema") || facts.Structured == provider.No) {
@@ -421,10 +421,13 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// forwards reports whether MaxTokens should be sent on this route.
-func forwards(task Task, spec provider.Spec, route provider.Route) bool {
-	return task.Capped || spec.ForwardMaxTokens || route.Mode == provider.ModeAnthropicMessages ||
-		strings.Contains(strings.ToLower(route.BaseURL), "/anthropic") || route.Mode == provider.ModeGeminiNative
+// forwards reports whether MaxTokens should be sent on this route: the task caps its output, the kind asks for it, or the route speaks,
+// or a registered kind declares its address to require, a format whose requests always carry an output cap.
+func forwards(task Task, spec provider.Spec, route provider.Route, kinds *provider.Registry) bool {
+	capped := func(mode provider.APIMode) bool {
+		return mode == provider.ModeAnthropicMessages || mode == provider.ModeGeminiNative
+	}
+	return task.Capped || spec.ForwardMaxTokens || capped(route.Mode) || kinds != nil && capped(kinds.Claim(route.BaseURL).Mode)
 }
 
 // transientError reports whether err is a temporary failure worth retrying on the same route.

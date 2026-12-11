@@ -101,6 +101,8 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		r.params.MemoryMiB = resources.Memory
 	}
 	r.shell = terminal.NewShell(spec, r, terminal.ShellOptions{
+		// The askpass prologue checks sudo inside each command, so no probe has to run and be cancelled in the sandbox.
+		AskpassChecked:  true,
 		Backend:         "modal",
 		Cwd:             cmp.Or(spec.Cwd, "/root"),
 		Timeout:         spec.Timeout,

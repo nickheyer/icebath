@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 )
@@ -22,7 +23,30 @@ func toLimits(limits Limits) *roomsv1.CapabilitiesResponse {
 	return &roomsv1.CapabilitiesResponse{Authority: limits.Authority, LeastMembers: int32(limits.LeastMembers),
 		MostMembers: int32(limits.MostMembers), MaxRounds: int32(limits.Rounds), MaxMessages: int32(limits.Messages),
 		MaxContinues: room.MaxContinues, PageLimit: room.PageLimit, FileBytes: room.MaxFileBytes, MessageFiles: room.MaxMessageFiles,
-		MessageBytes: room.MaxMessageBytes, Profiles: limits.Profiles, NameChars: room.MaxName}
+		MessageBytes: room.MaxMessageBytes, Profiles: limits.Profiles, NameChars: room.MaxName,
+		Routing: []string{room.RoutingEveryone, room.RoutingLead, room.RoutingAuto}, Driver: limits.Driver, Peers: limits.Peers,
+		Link: toLink(limits.Link)}
+}
+
+// toLink converts the caller profile's seating catalog into the proto answer.
+func toLink(catalog link.Catalog) *roomsv1.RoomLink {
+	return &roomsv1.RoomLink{Enabled: catalog.URL != "", Profile: catalog.Policy.Profile, Url: catalog.URL, Security: catalog.Security,
+		Reason: catalog.Reason, Advice: advice(catalog)}
+}
+
+// advice names what to change so rooms on other icebaths can seat the catalog's profile, or returns "" when they already can.
+func advice(catalog link.Catalog) string {
+	switch {
+	case catalog.URL != "":
+		return ""
+	case catalog.Reason == link.NoApprovals:
+		return "Profile " + catalog.Policy.Profile + " runs commands without approval, so rooms on other icebaths cannot seat it. " +
+			"Turn approvals back on in /settings approvals."
+	case catalog.Reason == link.BadAddress:
+		return "The public address of this icebath cannot be used by other icebaths. It must use https, or http on loopback. " +
+			"Change Public address in /settings server."
+	}
+	return "Other icebaths cannot add your profiles until Public address is set in /settings server."
 }
 
 // toMember converts a room.Member and optional remote link state into a proto Member.
@@ -140,7 +164,11 @@ func toStatus(state State, whole bool) *roomsv1.Status {
 		return status
 	}
 	for _, task := range state.Tasks {
-		status.Tasks = append(status.Tasks, toTask(task))
+		out := toTask(task)
+		if now, ok := state.Activity[task.Task]; ok {
+			out.Tool, out.Progressed = now.Tool, stamp(now.Progressed)
+		}
+		status.Tasks = append(status.Tasks, out)
 	}
 	for _, ask := range state.Asks {
 		status.Approvals = append(status.Approvals, toApproval(ask))
@@ -156,7 +184,8 @@ func toStatus(state State, whole bool) *roomsv1.Status {
 func toTask(task room.Task) *roomsv1.Task {
 	out := &roomsv1.Task{Id: task.Task, Room: task.Room, Thread: task.Thread, Turn: task.Turn, Member: task.Work.Member, Status: task.Status,
 		Generation: task.Generation, Cancels: task.Cancels, Source: task.Work.Source, Created: stamp(task.Created),
-		Updated: stamp(task.Updated), Started: stamp(task.Started), Ended: stamp(task.Finished), Lost: stamp(task.Lost)}
+		Updated: stamp(task.Updated), Started: stamp(task.Started), Ended: stamp(task.Finished), Lost: stamp(task.Lost),
+		Round: int32(task.Work.Round)}
 	if task.Result != nil {
 		out.Reason, out.Error, out.Retryable = task.Result.Reason, task.Result.Error, task.Result.Retryable
 	}
@@ -240,6 +269,13 @@ func toEvent(event room.Event) *roomsv1.Event {
 	case room.Assignment:
 		out.Payload = &roomsv1.Event_Assignment{Assignment: &roomsv1.Assignment{Discussion: said.Discussion, Thread: said.Thread,
 			Task: said.Task, Lead: said.Lead, Members: said.Members, Fallback: said.Fallback}}
+	case room.Tools:
+		uses := make([]*roomsv1.ToolUse, len(said.Tools))
+		for i, use := range said.Tools {
+			uses[i] = &roomsv1.ToolUse{Name: use.Name, Failed: use.Failed, Seconds: use.Seconds}
+		}
+		out.Payload = &roomsv1.Event_Tools{Tools: &roomsv1.Tools{Member: said.Member, Reply: said.Reply, Tools: uses,
+			Omitted: int32(said.Omitted)}}
 	}
 	return out
 }

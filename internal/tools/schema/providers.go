@@ -300,7 +300,7 @@ func inlineRefs(node any, root map[string]any, budget *int, stack []string) (any
 	return node, nil
 }
 
-// Keywords that llama.cpp grammars and xAI's Responses API can fail to compile.
+// Keywords that grammar-constrained servers and strict Responses endpoints can fail to compile.
 var ungrammatical = map[string]bool{"pattern": true, "format": true, "patternProperties": true}
 
 // Keywords mapping property or definition names to subschemas.

@@ -70,6 +70,7 @@ func Register(registry *speech.Registry) {
 			},
 			Language:   func(job *speech.Job) string { return job.Text(config.STTLanguage, "") },
 			Transcribe: transcribe,
+			Direct:     direct,
 			Setup:      setup,
 			Choices: []speech.Choices{speech.Offered(config.STTModel, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 				return job.Rows(ctx, modelList(job, config.DefaultBase), false)

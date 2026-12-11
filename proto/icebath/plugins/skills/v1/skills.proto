@@ -64,6 +64,12 @@ service SkillsService {
   rpc Answer(AnswerRequest) returns (AnswerResponse);
   // Replaces the operations JSON of a queued skill write before approval.
   rpc Revise(ReviseRequest) returns (ReviseResponse);
+  // Adds the taps and installs the skills a snapshot lists, streaming progress lines.
+  rpc Import(ImportRequest) returns (stream ImportResponse);
+  // Streams pending and incoming skill secret prompts for the profile until the client disconnects, marking settled prompts.
+  rpc Secrets(SecretsRequest) returns (stream SecretsResponse);
+  // Answers a pending skill secret prompt with a value, or an empty value to skip it.
+  rpc AnswerSecret(AnswerSecretRequest) returns (AnswerSecretResponse);
 }
 
 // Queued skill write operation awaiting approval because the originating context lacked interactive approval.
@@ -759,4 +765,77 @@ message PythonSet {
   bool installed = 3;
   // Host incompatibility reason, or empty if installable.
   string unsupported = 4;
+}
+
+message ImportRequest {
+  Scope scope = 1;
+  // Snapshot JSON text in the format Export returns.
+  string snapshot = 2;
+  // If true, installs even when the scan advises caution (dangerous verdicts still fail).
+  bool force = 3;
+  // If true, installs without stopping for confirmation; otherwise installs needing confirmation are staged and returned as pending.
+  bool yes = 4;
+}
+
+message ImportResponse {
+  Line line = 1;
+  // True on the final message.
+  bool done = 2;
+  // True when no listed skill failed to install.
+  bool ok = 3;
+  // Names of the listed skills that failed to install.
+  repeated string failed = 4;
+  // Installs staged for confirmation, finished with Commit or dropped with Discard.
+  repeated Pending pending = 5;
+  // Number of skill taps the snapshot added.
+  int32 taps = 6;
+  // Number of listed skills installed.
+  int32 installed = 7;
+}
+
+// Masked prompt for a secret that a skill being loaded needs, broadcast to listening clients of the profile.
+message SecretAsk {
+  string id = 1;
+  string profile = 2;
+  // Session whose skill load is waiting, or empty outside a session.
+  string session = 3;
+  // Skill that declared the variable.
+  string skill = 4;
+  // Environment variable name the answer is stored under.
+  string variable = 5;
+  // Prompt text declared by the skill.
+  string prompt = 6;
+  // Where to get the value, or empty.
+  string help = 7;
+  // What the skill needs the value for, or empty.
+  string required_for = 8;
+  // Unix milliseconds when the prompt opened and when it expires unanswered.
+  int64 at = 9;
+  int64 expires = 10;
+}
+
+message SecretsRequest {
+  Scope scope = 1;
+  // Prompt IDs the client is still showing, so prompts settled while it was away are dismissed.
+  repeated string shown = 2;
+}
+
+message SecretsResponse {
+  oneof event {
+    SecretAsk ask = 1;
+    // ID of a prompt that was answered, skipped, or expired.
+    string settled = 2;
+  }
+}
+
+message AnswerSecretRequest {
+  Scope scope = 1;
+  string id = 2;
+  // Secret value, or empty to skip the prompt.
+  string value = 3;
+}
+
+message AnswerSecretResponse {
+  // True if the prompt was already settled or does not exist.
+  bool gone = 1;
 }

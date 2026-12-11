@@ -331,8 +331,8 @@ func TestA2ATokens(t *testing.T) {
 	if string(body) != `{"a":"x","b":1}` || signature != hex.EncodeToString(mac.Sum(nil)) {
 		t.Errorf("signature = %q over %q", signature, body)
 	}
-	if safeCallback("http://127.0.0.1:9/x", false) || safeCallback("http://10.0.0.8/x", true) || safeCallback("ftp://example.com", true) ||
-		!safeCallback("http://localhost:9/x", true) || !safeCallback("https://example.com/hook", false) {
+	if safeCallback(a.link.Config, "http://127.0.0.1:9/x", false) || safeCallback(a.link.Config, "http://10.0.0.8/x", true) || safeCallback(a.link.Config, "ftp://example.com", true) ||
+		!safeCallback(a.link.Config, "http://localhost:9/x", true) || !safeCallback(a.link.Config, "https://example.com/hook", false) {
 		t.Error("safeCallback validation failed")
 	}
 }

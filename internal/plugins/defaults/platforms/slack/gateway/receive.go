@@ -74,8 +74,11 @@ type posted struct {
 	UserProfile *struct {
 		Bot bool `json:"is_bot"`
 	} `json:"user_profile"`
-	AppID    string     `json:"app_id"`
-	ClientID string     `json:"client_msg_id"`
+	AppID    string `json:"app_id"`
+	ClientID string `json:"client_msg_id"`
+	// Team of the author, which differs from the workspace for people from another organization.
+	UserTeam string     `json:"user_team"`
+	Team     string     `json:"team"`
 	Files    []attached `json:"files"`
 	// Rich layout blocks and link/forward attachments accompanying the text.
 	Blocks      []any `json:"blocks"`
@@ -231,6 +234,12 @@ func (a *app) message(w workspace, e envelope) {
 	if m.ThreadTS != "" && m.ThreadTS != m.TS {
 		place.Thread = m.ThreadTS
 	}
+	// A direct message from someone outside every installed workspace, such as a Slack Connect guest, is not answered.
+	if (place.Kind == gateway.Direct || m.ChannelType == "im" || strings.HasPrefix(m.Channel, "D")) && a.foreign(m, w.team) {
+		a.link.Log().Info().Str("user", a.link.Hashed(m.User)).Str("team", strs.Filled(m.UserTeam, m.Team)).Msg("Ignored a Slack direct message from " +
+			"another organization")
+		return
+	}
 	from := a.writer(w, m)
 	// Mark messages inside threads originally started by this app as Joined.
 	out := gateway.Message{ID: m.TS, Chat: place, From: from, Mentioned: place.Kind == gateway.Direct || m.Type == "app_mention",
@@ -240,14 +249,14 @@ func (a *app) message(w workspace, e envelope) {
 	out.Mentioned = out.Mentioned || mentions(m.Blocks, w.user)
 	command := strings.HasPrefix(out.Text, "/")
 	// Include extra block text and link previews unless the message is a slash-style command.
-	if whole := said(m, w.user); !command && whole != m.Text {
+	if whole := said(m, w.user, a.own()); !command && whole != m.Text {
 		out.Text = a.written(w, whole, nil)
 	}
 	if m.SubType == "me_message" && out.Text != "" {
 		out.Text = "*" + strs.Filled(from.Name, from.ID) + " " + out.Text + "*"
 	}
 	out.Others = out.Others && !out.Mentioned
-	for _, f := range m.Files {
+	for _, f := range withForwarded(m.Files, m.Attachments) {
 		if file, ok := a.file(w, f); ok {
 			out.Files = append(out.Files, file)
 		}
@@ -258,6 +267,13 @@ func (a *app) message(w workspace, e envelope) {
 	if place.Kind == gateway.Direct && place.Thread != "" && !command && !edited {
 		a.firstNamed(place, out.Text)
 	}
+	// A reply in a direct message thread carries the thread messages it missed while the app was offline. A command is left as typed so
+	// command routing still sees it.
+	if place.Kind == gateway.Direct && !edited {
+		if earlier := a.caughtUp(w, place, m.TS); earlier != "" && !command {
+			out.Text = earlier + out.Text
+		}
+	}
 	a.rooted(w, &out)
 	// Prepend the channel currently viewed beside an assistant DM when available.
 	if looking := a.beside(w, from.ID, e); place.Kind == gateway.Direct && looking != "" && looking != place.ID && !command {
@@ -265,6 +281,7 @@ func (a *app) message(w workspace, e envelope) {
 		out.Text = fmt.Sprintf("[User is viewing %s in Slack alongside this chat]\n\n%s", strs.Filled(at.Title, "#"+looking), out.Text)
 	}
 	a.asked(place, m.TS, from.ID)
+	a.expect(w, out, m.Text, command)
 	a.link.Receive(out)
 }
 
@@ -276,10 +293,7 @@ func (a *app) banged(text string) string {
 		return text
 	}
 	word, _, _ := strings.Cut(fields[0], "@")
-	a.mu.Lock()
-	known := a.commands[strings.ToLower(word)]
-	a.mu.Unlock()
-	if !known {
+	if menu := a.menu.Load(); menu == nil || !menu.known[strings.ToLower(word)] {
 		return text
 	}
 	return "/" + rest
@@ -324,6 +338,11 @@ func (a *app) reacted(w workspace, e envelope) {
 		return
 	}
 	place := a.place(w, event.Item.Channel, "")
+	// A reaction in a direct message from someone outside every installed workspace is not answered, like their messages.
+	if (place.Kind == gateway.Direct || strings.HasPrefix(event.Item.Channel, "D")) && a.foreignUser(w, event.User) {
+		a.link.Log().Info().Str("user", a.link.Hashed(event.User)).Msg("Ignored a Slack reaction in a direct message from another organization")
+		return
+	}
 	ctx, cancel := context.WithTimeout(a.link.Context(), 15*time.Second)
 	defer cancel()
 	// Fetch the target message via inclusive replies query to resolve its thread_ts and content.
@@ -357,7 +376,7 @@ func (a *app) reacted(w workspace, e envelope) {
 	}
 	if item != nil {
 		out.Reply.From, out.Reply.Own = a.writer(w, *item), a.ours(item.User, item.BotID)
-		out.Reply.Text = a.written(w, recounted(*item, w.user), nil)
+		out.Reply.Text = a.written(w, recounted(*item, w.user, a.own()), nil)
 	}
 	if target := strings.TrimSpace(a.link.Config.GetString(slackconfig.TriggerTarget)); target != "" {
 		channel, thread, _ := strings.Cut(target, ":")
@@ -402,6 +421,11 @@ func (a *app) filed(w workspace, e envelope) {
 	}
 	user := strs.Filled(event.UserID, file.User)
 	if !strings.HasPrefix(file.Mimetype, "video/") || user == "" || a.ours(user, "") {
+		return
+	}
+	// A file shared in a direct message by someone outside every installed workspace is not answered, like their messages.
+	if strings.HasPrefix(channel, "D") && a.foreignUser(w, user) {
+		a.link.Log().Info().Str("user", a.link.Hashed(user)).Msg("Ignored a Slack file shared in a direct message from another organization")
 		return
 	}
 	ts, thread := shareOf(file.Shares, channel)
@@ -676,7 +700,8 @@ func (a *app) rooted(w workspace, out *gateway.Message) {
 		return
 	}
 	var images []gateway.File
-	for _, f := range told(found[0]).Files {
+	root := told(found[0])
+	for _, f := range withForwarded(root.Files, root.Attachments) {
 		if image, ok := a.file(w, f); ok && image.Kind == gateway.Image && len(images) < rootImages {
 			images = append(images, image)
 		}
@@ -714,14 +739,7 @@ func (a *app) placed(w workspace, channel, kind string) (gateway.Chat, bool) {
 	if err != nil {
 		// Fall back to channel ID prefix conventions without caching when info lookup fails.
 		if place.Kind == "" {
-			switch channel[:min(len(channel), 1)] {
-			case "D":
-				place.Kind = gateway.Direct
-			case "G":
-				place.Kind = gateway.Group
-			default:
-				place.Kind = gateway.Channel
-			}
+			place.Kind = prefixKind(channel)
 		}
 		return place, false
 	}
@@ -760,6 +778,9 @@ func (a *app) person(w workspace, id string) gateway.Person {
 	ctx, cancel := context.WithTimeout(a.link.Context(), 15*time.Second)
 	defer cancel()
 	if info, err := w.api.GetUserInfoContext(ctx, id); err == nil {
+		a.mu.Lock()
+		a.teams.put(key, info.TeamID, homesKept)
+		a.mu.Unlock()
 		person.Name = strs.Filled(info.Profile.DisplayName, info.RealName, info.Name)
 		// Mark workflow bots and app-backed user accounts as bots.
 		person.Bot = info.IsBot || info.IsWorkflowBot || info.Profile.BotID != ""
@@ -798,6 +819,10 @@ func (a *app) pressed(payload json.RawMessage) {
 			return
 		}
 		action := press.ActionCallback.BlockActions[0]
+		if action.ActionID == codeOpen {
+			a.codeOpened(w, press, action.Value)
+			return
+		}
 		if action.Type == "feedback_buttons" {
 			if emoji, ok := feedback[action.Value]; ok && message != "" && place.ID != "" {
 				a.link.Receive(gateway.Message{Chat: a.pressedIn(w, press, message), From: a.person(w, press.User.ID),
@@ -921,7 +946,17 @@ func (a *app) commandOf(id string) bool {
 	return ok
 }
 
-// Menu records gateway command names and aliases locally to distinguish slash-command subcommands from plain prompts.
+// commandMenu is the gateway's command menu as Slack reaches it. It is built whole and never changed, so it is shared without a lock.
+type commandMenu struct {
+	// known holds every lowercase command name and alias on the menu, to tell a subcommand of /icebath or a !command from a prompt.
+	known map[string]bool
+	// offer is what the app manifest the plugin serves offers for this menu (manifest.go).
+	offer offer
+}
+
+// Menu records the gateway's command menu: its names and aliases, and what the app manifest offers for it with the commands the
+// profile keeps under /icebath, the same inputs ManifestFor reads. A change of that setting reconnects Slack, so the connection holds
+// it from here on.
 func (a *app) Menu(_ context.Context, commands []gateway.Command) error {
 	known := map[string]bool{}
 	for _, command := range commands {
@@ -930,20 +965,65 @@ func (a *app) Menu(_ context.Context, commands []gateway.Command) error {
 			known[strings.ToLower(alias)] = true
 		}
 	}
-	a.mu.Lock()
-	a.commands = known
-	a.mu.Unlock()
+	a.menu.Store(&commandMenu{known: known, offer: slashes(commands, a.link.Config.GetStringSlice(slackconfig.ViaIcebath))})
 	return nil
 }
 
-// running builds the immediate ephemeral acknowledgement for a Slack slash command, or nil if invalid.
-func running(payload json.RawMessage) map[string]any {
+// Spelled returns how a person types command in Slack (gateway.Spelling): /<name> when it is one of the native slash commands of the
+// app manifest the plugin serves, else /icebath <name>, so a notice never names a slash command Slack refuses. Before the gateway
+// hands over its menu, every command is spelled through /icebath, which reaches them all.
+func (a *app) Spelled(command string) string {
+	if menu := a.menu.Load(); menu != nil {
+		return menu.offer.spelled(command)
+	}
+	return (*offer)(nil).spelled(command)
+}
+
+// prefixKind guesses a conversation's kind from Slack's ID prefix conventions: D for a direct message, G for a group, C for a channel.
+func prefixKind(channel string) string {
+	switch channel[:min(len(channel), 1)] {
+	case "D":
+		return gateway.Direct
+	case "G":
+		return gateway.Group
+	}
+	return gateway.Channel
+}
+
+// ranNote is the immediate private acknowledgement of a slash command.
+type ranNote struct {
+	Kind string `json:"response_type"`
+	Text string `json:"text"`
+}
+
+// running builds the immediate private acknowledgement for a Slack slash command, or nil for a bare acknowledgement. Slack wants the
+// acknowledgement within 3 seconds, so the access rules are checked on what is known without asking Slack: the cached conversation
+// and person, else the IDs and the handle the command carries. A command they turn away gets no "Running" promise that the full check
+// before dispatch would then break.
+func (a *app) running(payload json.RawMessage) *ranNote {
 	var typed slack.SlashCommand
-	if json.Unmarshal(payload, &typed) != nil || typed.Command == "" {
+	if json.Unmarshal(payload, &typed) != nil || typed.Command == "" || typed.ChannelID == "" || typed.UserID == "" {
+		return nil
+	}
+	w := a.in(typed.TeamID)
+	place := gateway.Chat{ID: typed.ChannelID, Scope: w.team, Kind: prefixKind(typed.ChannelID)}
+	person := gateway.Person{ID: typed.UserID}
+	if typed.UserName != "" {
+		person.Aliases = []string{"@" + typed.UserName}
+	}
+	a.mu.Lock()
+	if found, ok := a.channels[w.team+"\x00"+typed.ChannelID]; ok {
+		place = found.value
+	}
+	if found, ok := a.people[w.team+"\x00"+typed.UserID]; ok {
+		person = found.value
+	}
+	a.mu.Unlock()
+	if !a.link.Lets(place, person) {
 		return nil
 	}
 	shown := strings.ReplaceAll(strs.Line(typed.Command+" "+typed.Text), "`", "'")
-	return map[string]any{"response_type": "ephemeral", "text": "Running `" + shown + "`..."}
+	return &ranNote{Kind: "ephemeral", Text: "Running `" + shown + "`..."}
 }
 
 // slashed dispatches a Slack slash command to the gateway and retains response_url metadata for private replies.
@@ -964,6 +1044,14 @@ func (a *app) slashed(payload json.RawMessage) {
 	w := a.in(typed.TeamID)
 	place := a.place(w, typed.ChannelID, "")
 	place.Thread = strs.Filled(where.Thread, where.Container.Thread, where.Message, where.Container.Message)
+	from := a.person(w, typed.UserID)
+	// A command from someone the access rules turn away runs nothing in a channel. In a direct message the host still sees it, so a
+	// stranger gets a pairing code or the configured refusal privately.
+	if !a.link.Lets(place, from) && place.Kind != gateway.Direct {
+		a.link.Log().Info().Str("user", a.link.Hashed(typed.UserID)).Str("channel", a.link.Hashed(typed.ChannelID)).Str("command", typed.Command).
+			Msg("Ignored a Slack slash command from someone the access rules do not allow here")
+		return
+	}
 	id := strs.Filled(typed.TriggerID, strs.Random(12))
 	a.mu.Lock()
 	if a.privates == nil {
@@ -977,14 +1065,21 @@ func (a *app) slashed(payload json.RawMessage) {
 		a.mu.Unlock()
 	})
 	a.asked(place, "", typed.UserID)
-	a.link.Receive(gateway.Message{ID: id, Chat: place, From: a.person(w, typed.UserID), Text: a.commanded(typed.Command, typed.Text, w.name),
+	a.link.Receive(gateway.Message{ID: id, Chat: place, From: from, Text: a.commanded(typed.Command, typed.Text, w.name),
 		Mentioned: true, Private: true})
 }
 
-// commanded normalizes an incoming slash command and its arguments for gateway routing.
+// commanded normalizes an incoming slash command and its arguments for gateway routing. A native slash command runs the command name
+// or alias the manifest made it for, which Slack's naming rules may have changed; /icebath and /<bot name> run their first word.
 func (a *app) commanded(command, text, name string) string {
 	text = strings.TrimSpace(text)
-	if word := strings.ToLower(strings.TrimPrefix(command, "/")); word != "icebath" && word != strings.ToLower(name) {
+	menu := a.menu.Load()
+	if word := strings.ToLower(strings.TrimPrefix(command, "/")); word != parent && word != strings.ToLower(name) {
+		if menu != nil {
+			if runs, ok := menu.offer.runs[word]; ok {
+				command = "/" + runs
+			}
+		}
 		return strings.TrimSpace(command + " " + text)
 	}
 	if text == "" {
@@ -992,11 +1087,8 @@ func (a *app) commanded(command, text, name string) string {
 	}
 	first, rest, _ := strings.Cut(text, " ")
 	first = strings.TrimPrefix(first, "/")
-	a.mu.Lock()
-	known := a.commands
-	a.mu.Unlock()
 	// Before the host supplies Menu commands, treat the first word as a subcommand.
-	if known == nil || known[strings.ToLower(first)] {
+	if menu == nil || menu.known[strings.ToLower(first)] {
 		return strings.TrimSpace("/" + first + " " + strings.TrimSpace(rest))
 	}
 	return text

@@ -92,6 +92,11 @@ type attempt struct {
 	opened string
 	// Accumulated data-use tags attached to emitted hook events.
 	uses []string
+	// Tool a remote member's run reports it is in now and the time of its latest step, read from the peer's status.
+	far   string
+	farAt time.Time
+	// tally collects a local reply's tool calls and the tool it is in now.
+	tally room.Tally
 }
 
 // finish closes a.done once to unblock callers waiting on attempt teardown.
@@ -332,11 +337,7 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		w.remote(ctx, a)
 		return
 	}
-	media, lines, err := files.Hand(ctx, r.store, r.shells, a.settings, a.task)
-	if err != nil {
-		w.unstarted(ctx, a, err)
-		return
-	}
+	// The member check comes before staging, so no file is written into a profile that is gone, moving, or no longer seated.
 	guard, allowed, err := r.allowed(ctx, a.found, a.member, &a.task.Identity, a.try.Generation, room.GuardExecute)
 	switch {
 	case err != nil:
@@ -351,6 +352,11 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		return
 	case !allowed:
 		w.unstarted(ctx, a, errors.New(refusedWhy))
+		return
+	}
+	media, lines, err := files.Hand(ctx, r.store, r.shells, a.settings, a.task)
+	if err != nil {
+		w.unstarted(ctx, a, err)
 		return
 	}
 	title := sessions.FitTitle("Room: " + a.found.Name)
@@ -370,8 +376,8 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 	a.observed = r.fire.Has(a.settings, hooks.RoomMemberActivity)
 	request := runner.Request{Profile: a.member.Profile, Source: room.Source, Origin: a.origin, Title: title,
 		Session: a.seated, Text: a.task.Work.Prompt + lines, Media: media, Instructions: policy.Instructions(a.found, a.member), Hidden: true,
-		Watch: a.watch, Principal: authority.Principal(guard.Owner), RequestID: hostedRequest(a.task.Identity, a.try.Generation),
-		Hosted: r.store.Guarded(guard, a.found.Epoch)}
+		Settings: policy.Overrides(a.settings), Watch: a.watch, Principal: authority.Principal(guard.Owner),
+		RequestID: hostedRequest(a.task.Identity, a.try.Generation), Hosted: r.store.Guarded(guard, a.found.Epoch)}
 	// Register the attempt before dispatching so profile/shutdown stops catch it immediately.
 	r.enter(a)
 	// Record this process as a candidate host before admitting the message.
@@ -416,7 +422,9 @@ func (w *worker) unstarted(ctx context.Context, a *attempt, cause error) {
 		_, err := r.store.DeferRunning(ctx, a.try, why)
 		return err
 	}
-	if errors.Is(cause, runner.ErrStopping) || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, room.ErrBusy) {
+	// A start that failed before anything ran (shutdown, a busy writer, or reply files a later try may stage) is queued again.
+	if errors.Is(cause, runner.ErrStopping) || errors.Is(cause, runner.ErrBusy) || errors.Is(cause, room.ErrBusy) ||
+		errors.Is(cause, files.ErrUnstaged) {
 		move = func() error {
 			_, err := r.store.RequeueRunning(ctx, a.try)
 			return err
@@ -450,7 +458,9 @@ func (w *worker) land(ctx context.Context, move func() error) bool {
 			return false
 		}
 		r.troubled(ctx, err, "Failed to write reply outcome, retrying")
-		time.Sleep(wait)
+		if !rest(ctx, wait) {
+			return false
+		}
 		wait = min(wait*2, routeBackoffMost)
 		if !w.renew(ctx) {
 			return false
@@ -458,17 +468,33 @@ func (w *worker) land(ctx context.Context, move func() error) bool {
 	}
 }
 
-// follow polls the running attempt until completion, renewing the lease and propagating stops and approvals.
+// follow watches the running attempt until completion, renewing the lease and propagating stops and approvals. It wakes when the
+// attempt reports a session or prompt change, on every change to the rooms database (a stop, an approval answer, or another process
+// taking the room), when the lease is due for renewal, and after activePoll while a renewal or a prompt update waits to be retried.
 func (w *worker) follow(ctx context.Context, a *attempt) {
-	tick := time.NewTicker(activePoll)
-	defer tick.Stop()
 	for {
+		changes := w.runtime.store.Changes()
+		wait := time.Until(w.lease.Expires.Add(-room.LeaseTTL / 2))
+		a.mu.Lock()
+		retry := a.prompted
+		a.mu.Unlock()
+		switch {
+		case wait <= 0:
+			// The last renewal failed, so try again after a short wait.
+			wait = activePoll
+		case retry:
+			wait = min(wait, activePoll)
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-a.over:
+			timer.Stop()
 			return
 		case <-a.changed:
-		case <-tick.C:
+		case <-changes:
+		case <-timer.C:
 		}
+		timer.Stop()
 		if w.renew(ctx) {
 			w.look(ctx, a)
 		}
@@ -621,6 +647,9 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 		if !judged {
 			if ruled, err = r.judge(ctx, a.found, a.member, a.task, reply, cmp.Or(reply.Session, a.seated)); err != nil {
 				return err
+			}
+			if ruled.outcome == room.Settled {
+				ruled.result.Tools, ruled.result.Omitted = a.tally.Uses()
 			}
 			judged = true
 		}

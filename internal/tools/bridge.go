@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
@@ -157,11 +158,18 @@ func (r *Registry) searchTool(_ context.Context, call *Call) string {
 	return encoded(jsonx.NewObject("queries", asked, "total_available", catalog.Len(), "results", results, "tools", records))
 }
 
-// record builds the search summary entry for a matched tool.
+// Most required argument names a search record lists, and the longest name it keeps whole.
+const (
+	recordRequired     = 32
+	recordRequiredName = 64
+)
+
+// record builds the search summary entry for a matched tool. Its required names let the model attempt a trivial call without loading
+// the schema, bounded so a malformed server schema cannot flood the result.
 func record(entry toolsearch.Entry) *jsonx.Object {
 	required := []any{}
-	for _, name := range entry.Required {
-		required = append(required, name)
+	for _, name := range entry.Required[:min(len(entry.Required), recordRequired)] {
+		required = append(required, strs.Head(name, recordRequiredName))
 	}
 	return jsonx.NewObject("source", entry.Source, "source_name", entry.SourceName, "description", clipped(entry.Description, 500),
 		"required", required)
@@ -293,7 +301,12 @@ func (r *Registry) Bridged(env *Env, arguments string) ([]Bridged, string) {
 			out[i].Refusal, refused = ErrorResult(err), refused+1
 			continue
 		}
-		if probe := toolsearch.Validate(c.Name, parameters, inner.Args); probe != "" {
+		// A built-in tool's own maximums and list-length limits stay with its handler, as on a direct call.
+		var own map[string]any
+		if def.builtin() {
+			own, _ = def.Schema["parameters"].(map[string]any)
+		}
+		if probe := toolsearch.ValidateOwn(c.Name, parameters, own, inner.Args); probe != "" {
 			out[i].Refusal, refused = probe, refused+1
 			continue
 		}
@@ -326,6 +339,7 @@ func (r *Registry) bridged(call *Call, run func(def Def, inner *Call) string) st
 			Env: call.Env, Progress: call.Progress}
 		results[i] = run(entry.Def, inner)
 		call.Media = append(call.Media, inner.Media...)
+		call.Made, call.Voice = append(call.Made, inner.Made...), call.Voice || inner.Voice
 		call.Uses(inner.DataUse...)
 		if inner.Display != "" {
 			shown = append(shown, inner.Display)
@@ -442,6 +456,8 @@ func (r *Registry) lacked(env *Env, def Def) string {
 			"task needs it, ask the user to turn it on with /tools enable %s, otherwise continue without it.", def.Name, def.Name)
 	case def.Profile != "" && def.Profile != env.Config.Profile():
 		return unavailable(def.Name)
+	case env.Hosted() && !def.Sandboxed:
+		return r.hostedRefusal(def.Name)
 	}
 	if why := Lacking(def, env.Fresh()); why != "" {
 		return fmt.Sprintf("'%s' needs setup before it can run (toolset '%s'). The tool was NOT invoked. %s Ask the user to set it up, then retry.",

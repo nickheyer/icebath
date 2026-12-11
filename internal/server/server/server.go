@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -15,14 +17,14 @@ type service struct {
 	server *server.Server
 }
 
-// Register mounts the Connect ServerService health endpoint on host.
+// Register mounts the Connect ServerService on host: health, liveness, capability negotiation, hello, presence, viewers and hosting.
 func Register(host *server.Server) {
 	host.Register(&service{server: host})
 }
 
-// Ping checks server readiness over an existing Connect client connection.
+// Ping checks server liveness over an existing Connect client connection with the cheapest probe.
 func Ping(ctx context.Context, conn *connect.Client) error {
-	_, err := serverv1connect.NewServerServiceClient(conn).Health(ctx, &serverv1.HealthRequest{})
+	_, err := serverv1connect.NewServerServiceClient(conn).Ping(ctx, &serverv1.PingRequest{})
 	return err
 }
 
@@ -31,6 +33,11 @@ func (s *service) Mount(services *connect.Server) {
 }
 
 func (s *service) Health(ctx context.Context, _ *serverv1.HealthRequest) (*serverv1.HealthResponse, error) {
+	return s.health(ctx), nil
+}
+
+// health converts the server's health to its message.
+func (s *service) health(ctx context.Context) *serverv1.HealthResponse {
 	health := s.server.Health(ctx)
 	response := &serverv1.HealthResponse{Well: health.Well(), Address: health.At}
 	if !health.Since.IsZero() {
@@ -39,5 +46,136 @@ func (s *service) Health(ctx context.Context, _ *serverv1.HealthRequest) (*serve
 	for _, problem := range health.Problems {
 		response.Problems = append(response.Problems, &serverv1.Problem{Name: problem.Name, Title: problem.Title, Why: problem.Why})
 	}
+	return response
+}
+
+func (s *service) Ping(context.Context, *serverv1.PingRequest) (*serverv1.PingResponse, error) {
+	return &serverv1.PingResponse{Pong: true}, nil
+}
+
+func (s *service) Capabilities(ctx context.Context, _ *serverv1.CapabilitiesRequest) (*serverv1.CapabilitiesResponse, error) {
+	return capabilities(s.server.Capabilities(ctx)), nil
+}
+
+// capabilities converts what the server offers to its message.
+func capabilities(offered server.Declared) *serverv1.CapabilitiesResponse {
+	return &serverv1.CapabilitiesResponse{Features: offered.Features, ResumedHandshake: true, Requests: offered.Requests,
+		ClientActivity: offered.ClientActivity}
+}
+
+func (s *service) Declare(ctx context.Context, request *serverv1.DeclareRequest) (*serverv1.DeclareResponse, error) {
+	declared, err := s.server.Declare(ctx, declaration(request))
+	if err != nil {
+		return nil, refused(err)
+	}
+	return answer(declared), nil
+}
+
+// declaration converts a declare request to the server's declaration.
+func declaration(request *serverv1.DeclareRequest) server.Declaration {
+	d := server.Declaration{ServerRequests: request.ServerRequests, DesktopLocal: request.DesktopLocal}
+	if c := request.GetClient(); c != nil {
+		d.Client = &server.Client{Name: c.GetName(), Version: c.GetVersion(), Kind: c.GetKind()}
+	}
+	if device := request.GetDevice(); device != nil {
+		d.Device = &server.Device{ID: device.GetDeviceId(), Mode: device.GetMode(), OS: device.GetOs(), OSVersion: device.GetOsVersion(),
+			Arch: device.GetArch(), Hostname: device.GetHostname(), Username: device.GetUsername(), Home: device.GetHome(),
+			Shell: device.GetShell(), ShellAvailable: device.GetShellAvailable(), Cwd: device.GetCwd(), TempDir: device.GetTempDir(),
+			ComputerUse: device.GetComputerUse(), AppVersion: device.GetAppVersion()}
+	}
+	return d
+}
+
+// answer converts a declaration's answer to its message.
+func answer(declared server.Declared) *serverv1.DeclareResponse {
+	return &serverv1.DeclareResponse{Requests: declared.Requests, Features: declared.Features, ClientActivity: declared.ClientActivity,
+		DesktopLocal: declared.DesktopLocal}
+}
+
+// refused maps a malformed declaration to an invalid-argument error.
+func refused(err error) error {
+	if declaration, ok := errors.AsType[*server.RefusedDeclaration](err); ok {
+		return server.Refuse(connect.CodeInvalidArgument, declaration)
+	}
+	return err
+}
+
+func (s *service) Hello(ctx context.Context, request *serverv1.HelloRequest) (*serverv1.HelloResponse, error) {
+	declare := request.GetDeclare()
+	if declare == nil {
+		declare = &serverv1.DeclareRequest{}
+	}
+	said, err := s.server.SayHello(ctx, declaration(declare), server.Hello{Watermarks: request.GetWatermarks(), Epochs: request.GetEpochs(),
+		Profiles: request.GetProfiles()})
+	if err != nil {
+		return nil, refused(err)
+	}
+	response := &serverv1.HelloResponse{Declared: answer(said.Declared), Capabilities: capabilities(said.Declared), Health: s.health(ctx)}
+	for _, part := range said.Parts {
+		packed, err := anypb.New(part.Message)
+		if err != nil {
+			response.Refused = append(response.Refused, &serverv1.Refusal{Part: part.Part, Why: "The " + part.Part + " part could not be encoded."})
+			continue
+		}
+		response.Parts = append(response.Parts, packed)
+	}
+	for _, refusal := range said.Refused {
+		response.Refused = append(response.Refused, &serverv1.Refusal{Part: refusal.Part, Why: refusal.Why})
+	}
 	return response, nil
+}
+
+func (s *service) Activity(ctx context.Context, request *serverv1.ActivityRequest) (*serverv1.ActivityResponse, error) {
+	err := s.server.Report(ctx, server.Activity{Sessions: request.GetSessions(), Idle: request.GetIdleSeconds(), Basis: request.GetBasis(),
+		CanAlert: request.CanAlert, Away: request.GetAway()})
+	if err != nil {
+		return nil, err
+	}
+	return &serverv1.ActivityResponse{}, nil
+}
+
+func (s *service) Viewers(ctx context.Context, request *serverv1.ViewersRequest) (*serverv1.ViewersResponse, error) {
+	if request.GetSessionId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the session whose viewers to list.")
+	}
+	cfg, err := server.Profile(ctx, s.server.Config(), request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	response := &serverv1.ViewersResponse{}
+	for _, viewer := range s.server.Windows.Viewers(cfg.Profile(), request.GetSessionId()) {
+		entry := &serverv1.Viewer{Name: viewer.Name, Kind: viewer.Kind, Basis: viewer.Basis, CanAlert: viewer.CanAlert}
+		if viewer.Basis != "" {
+			idle := viewer.Idle
+			entry.IdleSeconds = &idle
+		}
+		response.Viewers = append(response.Viewers, entry)
+	}
+	return response, nil
+}
+
+// Hosting streams the process that hosts the settings folder this connection reaches, then a last event once it stops hosting it. The
+// stream stays open after that last event until the terminal closes it, so a window that stops hosting waits for the terminals attached
+// to it to move on before it closes its listener.
+func (s *service) Hosting(ctx context.Context, _ *serverv1.HostingRequest, stream serverv1connect.ServerServiceHostingServerStream) error {
+	tenure := s.server.Tenure()
+	if tenure == nil {
+		return connect.NewError(connect.CodeFailedPrecondition, "This process does not host its settings folder for other terminals.")
+	}
+	defer tenure.Follow()()
+	event := &serverv1.HostingEvent{Window: tenure.Window, Pid: int64(tenure.PID)}
+	if err := stream.Send(event); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-tenure.Gone():
+	}
+	event.Leaving, event.Replaced = true, tenure.Replaced()
+	if err := stream.Send(event); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
 }

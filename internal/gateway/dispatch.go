@@ -57,7 +57,7 @@ func (g *Gateway) dispatched(ctx context.Context, link *Link, message Message) (
 		if message.Spoken {
 			discard(message.Files)
 		}
-		link.Log().Info().Str("chat", message.Chat.ID).Str("reason", said.Reason).Msg("Hook dropped incoming chat message")
+		link.Log().Info().Str("chat", link.Hashed(message.Chat.ID)).Str("reason", said.Reason).Msg("Hook dropped incoming chat message")
 		return message, false
 	case said.Rewritten:
 		message.Text = said.Text

@@ -8,6 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Credential reads an active credential of kind, adopting or renewing when needed.
@@ -65,18 +66,18 @@ func carried(providers *provider.Registry, creds *credentials.Registry, cfg *con
 	return credential, ok && strings.TrimSpace(credential.APIKey) != ""
 }
 
-// RenewXAI refreshes the profile's xAI OAuth credential after a rejected request.
-func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config) error {
-	route, ok := creds.KindViewAuth(providers, cfg, XAIOAuth, provider.AuthOAuth)
+// RenewBorrowed refreshes the profile's sign-in for kind after a request with its borrowed credential was rejected.
+func RenewBorrowed(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string) error {
+	route, ok := creds.KindViewAuth(providers, cfg, kind, provider.AuthOAuth)
 	if !ok {
-		route, ok = creds.KindAuth(ctx, providers, cfg, XAIOAuth, provider.AuthOAuth)
+		route, ok = creds.KindAuth(ctx, providers, cfg, kind, provider.AuthOAuth)
 		if !ok {
 			return credentials.ErrNotRenewable
 		}
 	}
 	instance, ok := providers.Instance(cfg, route.Provider)
 	if !ok {
-		instance, ok = providers.First(cfg, XAIOAuth)
+		instance, ok = providers.First(cfg, kind)
 		if !ok {
 			return credentials.ErrNotRenewable
 		}
@@ -84,17 +85,8 @@ func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credenti
 	return creds.Refresh(ctx, creds.Carried(instance, route), true)
 }
 
-// Default xAI API base URL.
-const xaiBase = "https://api.x.ai/v1"
-
-// Provider kind name for xAI (both API key and OAuth account modes live under xai).
-const (
-	xaiKey   = "xai"
-	XAIOAuth = "xai"
-)
-
-// XAI stores the resolved xAI bearer token and origin-validated base URL.
-type XAI struct {
+// Bearer is a credential borrowed from a provider kind, with the address it may be sent to.
+type Bearer struct {
 	Key     string
 	BaseURL string
 	// Shown is the address with env variable placeholders preserved for logs and notices.
@@ -103,78 +95,62 @@ type XAI struct {
 	OAuth  bool
 }
 
-// XAIBearer returns an xAI credential and base URL, renewing OAuth tokens if needed.
-func XAIBearer(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
-	return selectXAIBearer(cfg, preferKey, func(auth provider.AuthKind) (credentials.Credential, bool) {
-		return CredentialAuth(ctx, providers, creds, cfg, xaiKey, auth)
+// Borrow returns the credential of kind and the address it may be sent to, renewing a sign-in when needed. A sign-in comes first unless
+// preferKey asks for an API key first.
+func Borrow(ctx context.Context, providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string,
+	preferKey bool) (Bearer, bool) {
+	return borrow(providers, cfg, kind, preferKey, func(auth provider.AuthKind) (credentials.Credential, bool) {
+		return CredentialAuth(ctx, providers, creds, cfg, kind, auth)
 	})
 }
 
-// ViewXAIBearer returns an xAI credential and base URL without renewing or mutating state.
-func ViewXAIBearer(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, preferKey bool) (XAI, bool) {
-	return selectXAIBearer(cfg, preferKey, func(auth provider.AuthKind) (credentials.Credential, bool) {
-		return ViewCredentialAuth(providers, creds, cfg, xaiKey, auth)
+// ViewBorrowed returns the credential of kind and the address it may be sent to without renewing or mutating state.
+func ViewBorrowed(providers *provider.Registry, creds *credentials.Registry, cfg *config.Config, kind string, preferKey bool) (Bearer, bool) {
+	return borrow(providers, cfg, kind, preferKey, func(auth provider.AuthKind) (credentials.Credential, bool) {
+		return ViewCredentialAuth(providers, creds, cfg, kind, auth)
 	})
 }
 
-func selectXAIBearer(cfg *config.Config, preferKey bool, byAuth func(provider.AuthKind) (credentials.Credential, bool)) (XAI, bool) {
+// borrow tries the sign-in and the API key of kind in the order preferKey picks.
+func borrow(providers *provider.Registry, cfg *config.Config, kind string, preferKey bool,
+	byAuth func(provider.AuthKind) (credentials.Credential, bool)) (Bearer, bool) {
 	order := []provider.AuthKind{provider.AuthOAuth, provider.AuthAPIKey}
 	if preferKey {
 		order = []provider.AuthKind{provider.AuthAPIKey, provider.AuthOAuth}
 	}
 	for _, auth := range order {
-		if bearer, ok := buildXAIBearer(cfg, byAuth, auth); ok {
-			return bearer, true
+		if credential, ok := byAuth(auth); ok {
+			return bearer(providers, cfg, kind, credential), true
 		}
 	}
-	return XAI{}, false
+	return Bearer{}, false
 }
 
-// XAIBearerFrom selects the xAI credential and origin-safe base URL.
-func XAIBearerFrom(cfg *config.Config, _ bool, find func(kind string) (credentials.Credential, bool)) (XAI, bool) {
-	return buildXAIBearer(cfg, func(provider.AuthKind) (credentials.Credential, bool) {
-		return find(xaiKey)
-	}, "")
-}
-
-func buildXAIBearer[K any](cfg *config.Config, find func(K) (credentials.Credential, bool), arg K) (XAI, bool) {
-	credential, ok := find(arg)
-	if !ok {
-		return XAI{}, false
+// bearer pairs credential with the address the Lending of kind allows: the credential's own address when it lies inside the lending
+// domain, else the kind's base URL, and an override variable's address over either when it lies inside the domain too.
+func bearer(providers *provider.Registry, cfg *config.Config, kind string, credential credentials.Credential) Bearer {
+	spec, _ := providers.Spec(kind)
+	lending := provider.Lending{}
+	if spec.Lending != nil {
+		lending = *spec.Lending
+	}
+	inside := func(raw string) bool {
+		u, err := url.Parse(raw)
+		return err == nil && u.Scheme == "https" && lending.Domain != "" && httpx.BaseHostMatches(raw, lending.Domain)
 	}
 	base := strings.TrimRight(strings.TrimSpace(credential.BaseURL), "/")
 	shown := credential.Address.Put(base)
-	if base == "" || !xaiOrigin(base) {
-		base, shown = xaiBase, xaiBase
+	if base == "" || !inside(base) {
+		base = strings.TrimRight(spec.BaseURL, "/")
+		shown = base
 	}
-	if override := xaiOverride(cfg); override != "" && xaiOrigin(override) {
-		base, shown = override, override
-	}
-	return XAI{
-		Key:     strings.TrimSpace(credential.APIKey),
-		BaseURL: base,
-		Shown:   shown,
-		Source:  xaiKey,
-		OAuth:   credential.Auth == provider.AuthOAuth,
-	}, true
-}
-
-// xaiOverride returns an xAI base URL override from environment variables, or empty if unset.
-func xaiOverride(cfg *config.Config) string {
-	for _, name := range []string{"ICEBATH_XAI_BASE_URL", "XAI_BASE_URL"} {
+	for _, name := range lending.Overrides {
 		if value := strings.TrimRight(strings.TrimSpace(cfg.Getenv(name)), "/"); value != "" {
-			return value
+			if inside(value) {
+				base, shown = value, value
+			}
+			break
 		}
 	}
-	return ""
-}
-
-// xaiOrigin reports whether raw is an HTTPS URL on x.ai or a subdomain.
-func xaiOrigin(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return u.Scheme == "https" && (host == "x.ai" || strings.HasSuffix(host, ".x.ai"))
+	return Bearer{Key: strings.TrimSpace(credential.APIKey), BaseURL: base, Shown: shown, Source: kind, OAuth: credential.Auth == provider.AuthOAuth}
 }

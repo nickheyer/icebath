@@ -58,3 +58,8 @@ func (s *service) Answer(ctx context.Context, request *terminalv1.AnswerSudoRequ
 	}
 	return &terminalv1.AnswerSudoResponse{Gone: !s.terminal.AnswerSudo(cfg.Profile(), request.GetId(), request.GetPassword())}, nil
 }
+
+// Offers names the prompt the terminal adds to capability negotiation: a sudo password asked of the windows that stream Asks.
+func (s *service) Offers() server.Offers {
+	return server.Offers{Requests: []string{"sudo"}}
+}

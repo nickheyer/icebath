@@ -232,9 +232,19 @@ func (j *Job) uploadLimit(ctx context.Context, recognizer Recognizer, model stri
 	return limit
 }
 
-// Recording transcribes a voice recording, normalizing empty or silence-filtered results to NoSpeech/Filtered.
+// Recording transcribes a voice recording, normalizing empty, silence-filtered, and hallucinated results to NoSpeech/Filtered.
 func (j *Job) Recording(ctx context.Context, path string) Transcript {
-	return j.Settle(j.Transcribe(ctx, path, "", "voice_mode"))
+	return j.Spoken(j.Transcribe(ctx, path, "", "voice_mode"))
+}
+
+// Spoken settles a transcript of live speech, also treating a known silence hallucination as filtered. A configured stop phrase always
+// survives, because short stop phrases such as "bye" overlap the hallucination list.
+func (j *Job) Spoken(t Transcript) Transcript {
+	if t.Success && strings.TrimSpace(t.Text) != "" && Hallucinated(t.Text) && !StopPhrase(StopPhrases(j.Config), t.Text) {
+		log.Info().Msgf("Filtered silence hallucination: %q", t.Text)
+		t.Filtered = true
+	}
+	return j.Settle(t)
 }
 
 // Settle normalizes empty or silence-filtered transcripts.
@@ -639,7 +649,7 @@ func (j *Job) oversized(ctx context.Context, path string, limit Limit, transcrib
 		if !result.Success {
 			return Transcript{Error: fmt.Sprintf("Segment %d/%d failed: %s", i+1, len(parts), cmp.Or(result.Error, "unknown error")), Provider: provider}
 		}
-		if text := strings.TrimSpace(result.Text); text != "" && !result.Filtered {
+		if text := strings.TrimSpace(result.Text); text != "" && !result.Filtered && !Hallucinated(text) {
 			texts = append(texts, text)
 		}
 	}

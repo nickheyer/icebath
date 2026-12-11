@@ -8,7 +8,7 @@ type Recognizer struct {
 	Name  string
 	Title string
 	About string
-	// Short display label shown in voice requirements (for example, Groq or "command: name"); defaults to Title.
+	// Short display label shown in voice requirements (for example, a service name or "command: name"); defaults to Title.
 	Label string
 	// Label logged when auto-selecting a cloud fallback because no local engine is installed.
 	Detected string
@@ -39,8 +39,15 @@ type Recognizer struct {
 	Transcribe func(ctx context.Context, job *Job, path string, hints Hints) Transcript
 	// Live opens a streaming transcription session, or nil for file-only recognizers.
 	Live func(ctx context.Context, job *Job, hints Hints, partial func(string)) (Live, error)
+	// Warm loads the recognizer's resident engine into the slot Transcribe reads and reports whether it was already loaded; nil when the
+	// recognizer keeps nothing loaded between recordings.
+	Warm func(ctx context.Context, job *Job, hints Hints) (Warmth, error)
+	// Direct resolves the route a client may call itself with the profile's credentials, or nil when the recognizer only runs here.
+	Direct func(ctx context.Context, job *Job) Route
 	// Setup defines required keys, sign-in, packages, and system tools.
 	Setup Setup
+	// Settings lists further setting keys shown on the service's own page besides its section, such as a shared setting it reads.
+	Settings []string
 	// Choices defines selectable settings rendered on the Voice settings page.
 	Choices []Choices
 }

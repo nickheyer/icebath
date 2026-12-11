@@ -664,12 +664,24 @@ func (a *Agent) tickAutoResume(ctx context.Context) []string {
 	var resumed []string
 	var next time.Time
 	for _, profile := range a.config.Profiles() {
-		got, due := a.tickProfile(ctx, profile)
+		got, due := a.tickGuarded(ctx, profile)
 		resumed = append(resumed, got...)
 		next = earliest(next, due)
 	}
 	a.async.auto.planned(next)
 	return resumed
+}
+
+// tickGuarded runs one profile's pass so that a panic in it is logged and retried shortly instead of ending the scheduler or
+// skipping the other profiles.
+func (a *Agent) tickGuarded(ctx context.Context, profile string) (resumed []string, next time.Time) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error().Str("profile", profile).Str("error", fmt.Sprint(p)).Msg("Subagent auto-resume pass failed for the profile, retrying shortly")
+			resumed, next = nil, time.Now().Add(autoStagger)
+		}
+	}()
+	return a.tickProfile(ctx, profile)
 }
 
 // autoKind classifies the scheduler action for a subagent record.
@@ -975,7 +987,9 @@ func (a *Agent) startAuto(ctx context.Context, profile string, doc *jsonx.Object
 	if err != nil {
 		return standInFailed + ": " + err.Error()
 	}
-	env, done, err := a.Bind(ctx, a.settings(r), parent, "", "")
+	// The parent's next reply runs on the session's own settings (its /model, /fast and effort), never on a one-reply override of a
+	// reply that happens to be running now.
+	env, done, err := a.Bind(ctx, a.ownSettings(r), parent, "", "")
 	if err != nil {
 		return standInFailed + ": " + err.Error()
 	}

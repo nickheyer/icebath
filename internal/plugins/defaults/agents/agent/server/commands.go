@@ -111,6 +111,8 @@ func (a *Agent) Retry(ctx context.Context, id string) error {
 	again := resent(last).admitted(admission)
 	again.seq = r.next()
 	again.author, again.asker, again.viewer = by.author, by.asker, by.window && len(r.life.clients) > 0
+	// A window that only displays the session cannot answer a prompt (greeting.go).
+	again.viewer = again.viewer && a.answerable(r)
 	r.queue = slices.Insert(r.queue, 0, again)
 	r.release()
 	r.publishQueue()
@@ -196,27 +198,41 @@ func (a *Agent) spanStart(r *run, target *sessionsv1.Message) time.Time {
 
 // undoHint returns a /rollback hint listing files modified since since, or "" if unavailable or unchanged.
 func (a *Agent) undoHint(r *run, since time.Time) string {
+	return a.undoFiles(r, since).GetText()
+}
+
+// undoFiles returns the files the replies from since onward changed with the line that points at /rollback, or nil when checkpoints
+// are off or refused for the session's folder, the span is unknown, or nothing changed.
+func (a *Agent) undoFiles(r *run, since time.Time) *agentv1.UndoHint {
 	if since.IsZero() {
-		return ""
+		return nil
 	}
 	store, err := a.store()
 	if err != nil {
-		return ""
+		return nil
 	}
 	session, err := store.Get(a.ctx, r.sessionID())
 	if err != nil {
-		return ""
+		return nil
 	}
 	scope := checkpoints.For(a.settings(r), session.GetDirectory(), a.terminal)
 	if scope.Refusal != "" {
-		return ""
+		return nil
 	}
 	files := scope.Changed(scope.Directory, since)
 	if len(files) == 0 {
-		return ""
+		return nil
 	}
-	return "Your files still have the changes from those replies: " + strs.And(files) + ". Run /rollback to restore a checkpoint."
+	named := strs.And(files)
+	if len(files) > undoNamed {
+		named = strings.Join(files[:undoNamed], ", ") + ", and " + strs.Count(len(files)-undoNamed, "more file")
+	}
+	return &agentv1.UndoHint{Files: files,
+		Text: "Your files still have the changes from those replies: " + named + ". Run /rollback to restore a checkpoint."}
 }
+
+// undoNamed is how many changed files the undo hint names before it counts the rest.
+const undoNamed = 8
 
 // sent returns the model-visible history and the active user turns eligible for rewind (outside r.mu).
 func (a *Agent) sent(r *run) (history, sent []*sessionsv1.Message, err error) {
@@ -263,14 +279,19 @@ func (a *Agent) takeBack(r *run, history []*sessionsv1.Message, ordinal int, tar
 	if err != nil {
 		return sessions.TurnRewind{}, err
 	}
+	// A message an outage holds belongs to the span taken back, so it must not land after it (outage.go).
+	a.forgetHeld(r)
 	keep, err := store.Shown(a.ctx, r.sessionID())
 	if err != nil {
 		return sessions.TurnRewind{}, err
 	}
+	// The turn taken back may have written the task list, so it is read again for the watchers (shown.go).
+	listed, read := a.todosStored(a.ctx, store, r.sessionID())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.forget(target - 1)
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Rewind{Rewind: &agentv1.Rewind{Messages: uint32(keep)}}})
+	r.relist(listed, read)
 	return rewound, nil
 }
 
@@ -319,12 +340,78 @@ func (a *Agent) ApproveCard(id string, answer approvals.Answer, may func(approva
 	return count, nil
 }
 
-// Yolo toggles session-wide approval skipping and returns its status message.
-func (a *Agent) Yolo(id string) (string, error) {
+// AnswerCards answers the chat approval prompts ids names with answer when may allows every one of them, or none of them, and returns
+// the IDs it answered.
+func (a *Agent) AnswerCards(id string, ids []string, answer approvals.Answer, may func(string, approvals.Authority) bool) ([]string, error) {
+	if _, err := a.run(id); err != nil {
+		return nil, err
+	}
+	if approvals.Canonical(answer.Choice) == approvals.Deny {
+		answer.Choice, answer.Reason = approvals.Deny, strings.TrimSpace(answer.Reason)
+	}
+	resolved, allowed := a.approvals.ResolveCards(id, ids, answer, may)
+	switch {
+	case !allowed:
+		return nil, errors.New("You cannot answer every one of these prompts, so none was answered.")
+	case len(resolved) == 0 && answer.Choice == approvals.Deny:
+		return nil, errors.New("No command is waiting for your answer.")
+	case len(resolved) == 0:
+		return nil, errors.New("No command is waiting for your approval.")
+	}
+	return resolved, nil
+}
+
+// AnswerCards answers several chat approval prompts at once, all of them or none, as a typed /approve all or /deny all does.
+func (c Chats) AnswerCards(_ context.Context, session string, ids []string, answer approvals.Answer,
+	may func(string, approvals.Authority) bool) ([]string, error) {
+	return c.Agent.AnswerCards(session, ids, answer, may)
+}
+
+// Yolo toggles session-wide approval skipping and returns its status message. Turning approvals off is refused to a chat sender who
+// may not lower a protection of the whole session; turning them back on never is.
+func (a *Agent) Yolo(ctx context.Context, id string) (string, error) {
 	if _, err := a.run(id); err != nil {
 		return "", err
 	}
-	return a.approvals.Skip(id, !a.approvals.Skips(id))
+	skip := !a.approvals.Skips(id)
+	if skip {
+		if err := heldBack(ctx); err != nil {
+			return "", err
+		}
+	}
+	return a.approvals.Skip(id, skip)
+}
+
+// scheduledGuard refuses a protection-lowering command that a run a chat sender scheduled would run later.
+const scheduledGuard = "A run scheduled from a chat cannot turn a protection off for everyone the session answers. Turn it off yourself " +
+	"where you may."
+
+// heldBack refuses a change that lowers a protection for everyone the session answers when the chat sender who asked for it may not
+// lower it (writing.guarded). The gateway refuses such a command when it reads it in a message; this holds the change itself to the
+// same rule however it was reached, such as through a command of the profile's own or a pre_command hook that rewrote the command.
+func heldBack(ctx context.Context) error {
+	if by, _ := ctx.Value(sentByKey{}).(sentBy); by.stand.guarded != "" {
+		return errors.New(by.stand.guarded)
+	}
+	return nil
+}
+
+// errGateAdmins refuses a goal gate asked for by a chat sender who is no admin of the chat: a gate runs a shell command at every turn
+// boundary without an approval, so in a chat only its admins may add one. The person at a local session may.
+var errGateAdmins = errors.New("Only command admins can add a goal gate here, because a gate runs a shell command.")
+
+// gateAdmits refuses a gate asked for by a chat sender who is no admin there (errGateAdmins).
+func gateAdmits(ctx context.Context) error {
+	if chatMember(ctx) {
+		return errGateAdmins
+	}
+	return nil
+}
+
+// chatMember reports whether the command running in ctx was sent by a chat sender who is no admin of that chat.
+func chatMember(ctx context.Context) bool {
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	return by.stand.chat && !by.stand.admin
 }
 
 // skipped notifies watchers when approval-skipping changes for a locally owned session.
@@ -460,7 +547,9 @@ func (a *Agent) shownFallback(settings *config.Config, route provider.Route) str
 	return route.Model
 }
 
-func (a *Agent) Status(id string) (string, error) {
+// Status handles /status. local is false for a chat sender, who is not shown the session's folder or project on the host, which
+// upstream's chat /status never names.
+func (a *Agent) Status(id string, local bool) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
@@ -486,8 +575,10 @@ func (a *Agent) Status(id string) (string, error) {
 	if title := session.GetTitle(); title != "" {
 		fmt.Fprintf(&out, "- **Title** %s\n", title)
 	}
-	fmt.Fprintf(&out, "- **Folder** `%s`\n", session.GetDirectory())
-	if a.projects != nil {
+	if local {
+		fmt.Fprintf(&out, "- **Folder** `%s`\n", session.GetDirectory())
+	}
+	if a.projects != nil && local {
 		if project, ok := a.projects.Of(session.GetDirectory()); ok {
 			fmt.Fprintf(&out, "- **Project** %s (`%s`)\n", project.Title(), project.Slug)
 		}
@@ -535,15 +626,20 @@ func (a *Agent) Status(id string) (string, error) {
 	}
 	if busy {
 		fmt.Fprintf(&out, "- **Replying** Yes, %s queued\n", strs.Count(waiting, "message"))
+	} else if waiting > 0 {
+		fmt.Fprintf(&out, "- **Queued** %s\n", strs.Count(waiting, "message"))
 	}
 	if why := a.paused(r); why != "" {
 		fmt.Fprintf(&out, "- **Emergency stop** %s\n", why)
 	}
+	// When the session started and was last active, where a chat session lives, and the chat apps linked now (statuslines.go).
+	out.WriteString(a.statusTail(r, session))
 	return out.String(), nil
 }
 
-// Approvals handles /approvals by displaying status, toggling session skip, or updating the profile approval mode.
-func (a *Agent) Approvals(id, argument string) (string, error) {
+// Approvals handles /approvals by displaying status, toggling session skip, or updating the profile approval mode. A change that asks
+// less than before is refused to a chat sender who may not lower a protection of the whole session (heldBack).
+func (a *Agent) Approvals(ctx context.Context, id, argument string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return "", err
@@ -559,11 +655,20 @@ func (a *Agent) Approvals(id, argument string) (string, error) {
 			return "", errors.New("Usage: /approvals [manual|smart|off] [--session]")
 		}
 	}
+	skip := !a.approvals.Skips(id)
+	if chat && mode != "" {
+		skip = mode == approvalsconfig.Off
+	}
+	stopsAsking := chat && skip && !a.approvals.Skips(id)
+	asksLess := !chat && mode != "" && asking[mode] < asking[approvals.Mode(a.config.In(r.profileName()))]
+	if stopsAsking || asksLess {
+		if err := heldBack(ctx); err != nil {
+			return "", err
+		}
+	}
 	switch {
-	case chat && mode == "":
-		return a.approvals.Skip(id, !a.approvals.Skips(id))
 	case chat:
-		return a.approvals.Skip(id, mode == approvalsconfig.Off)
+		return a.approvals.Skip(id, skip)
 	case mode == "":
 		return a.approvals.Standing(a.settings(r), id), nil
 	}

@@ -16,6 +16,10 @@ func captures() []config.Option {
 }
 
 func Register(cfg *config.Config) {
+	// What a Langfuse public key looks like. Its secret keys have the shape of a generic sk- key.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Pattern: `pk-lf-[A-Za-z0-9\-]{8,}`},
+	}})
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Langfuse",

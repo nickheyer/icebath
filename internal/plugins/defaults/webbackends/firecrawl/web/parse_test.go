@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
@@ -34,6 +35,10 @@ func settings(t *testing.T, private bool, values map[string]any) *config.Config 
 		{Key: webconfig.FakeIPRanges, Title: "Fake IP ranges", Default: []string{}},
 	}}})
 	firecrawlconfig.Register(cfg)
+	// The masker learns what this service's keys look like the way the kernel hands the declaration over.
+	masks := redact.New()
+	masks.Declaring(cfg.CredentialShapes)
+	masks.Refresh()
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}

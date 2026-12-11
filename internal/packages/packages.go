@@ -24,6 +24,8 @@ const (
 	NPM    = "npm"
 	Git    = "git"
 	GH     = "gh"
+	PNPM   = "pnpm"
+	Just   = "just"
 )
 
 // RuntimeDirEnv overrides the default tool store directory.
@@ -132,6 +134,8 @@ type Packages struct {
 	sudoing atomic.Pointer[func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)]
 	// Latest link upkeep errors.
 	linked linking
+	// Touches this installation's record in the store once per process, so its pins stay claimed while it runs.
+	claimed sync.Once
 }
 
 func New(cfg *config.Config) *Packages {
@@ -315,9 +319,14 @@ func (h *Packages) uvCache() string {
 	return filepath.Join(h.dir(), "cache", "uv")
 }
 
+// buildToolsRoot returns the directory holding native build tools (vcpkg, OpenSSL), downloaded installers, and the native build log.
+func (h *Packages) buildToolsRoot() string {
+	return filepath.Join(h.dir(), "build-tools")
+}
+
 // Fetched returns cache and store directories that can be safely cleared and re-fetched.
 func (h *Packages) Fetched() []string {
-	return []string{h.storeRoot(), h.partials(), h.uvCache(), h.termuxCache(), h.extrasRoot()}
+	return []string{h.storeRoot(), h.partials(), h.uvCache(), h.termuxCache(), h.extrasRoot(), h.buildToolsRoot()}
 }
 
 // stateDir returns the shared packages state directory across all profiles.

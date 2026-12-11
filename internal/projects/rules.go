@@ -211,6 +211,18 @@ func mark(text string) (string, error) {
 	return text, nil
 }
 
+// colorOf normalizes and validates a project accent color, such as #4f8cff or teal.
+func colorOf(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	switch {
+	case utf8.RuneCountInString(text) > 32:
+		return "", errors.New("Project color must be at most 32 characters, such as #4f8cff.")
+	case controls(text, false):
+		return "", errors.New("Project color cannot contain control characters.")
+	}
+	return text, nil
+}
+
 // labelOf normalizes and validates a folder label.
 func labelOf(text string) (string, error) {
 	label := strings.Join(strings.Fields(text), " ")

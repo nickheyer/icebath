@@ -46,7 +46,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	p.subscription = claims && subscription(c.route, p.where, owner)
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, Kind: c.r.providers.Spec,
 		Facts: known.Facts, Fresh: true, DataUse: sent.DataUse}
-	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Sent: body, Known: known}
+	p.refused = transport.Refused{Route: c.route, Model: model, Spec: spec, Kinds: c.r.providers, Sent: body, Known: known}
 	address, payload, err := p.replayed(sent)
 	if err != nil {
 		return nil, err

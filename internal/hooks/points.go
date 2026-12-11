@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -209,15 +210,98 @@ func (h *Hooks) PreVerify(ctx context.Context, cfg *config.Config, verify Verify
 	return ""
 }
 
-// Finalize runs on_session_finalize hooks and returns non-empty trimmed user messages.
+// endBound caps how long one session's on_session_finalize or on_session_reset callbacks hold the caller. Those callbacks are a plugin's
+// last chance to flush the session, so each one runs to completion instead of being cut off by the callback timeout, but the session
+// close, the reset, or the process stop waiting on them moves on after this bound.
+const endBound = 10 * time.Second
+
+// Finalize runs on_session_finalize hooks and returns non-empty trimmed user messages. It waits at most endBound, or until ctx ends: the
+// callbacks still running then finish in the background, their messages are dropped, and the caller moves on, so a slow plugin cannot
+// hold a session close or the process stop past the shutdown watchdog.
 func (h *Hooks) Finalize(ctx context.Context, cfg *config.Config, finalized Finalized) []string {
+	results, ok := h.within(ctx, cfg, finalized)
+	if !ok {
+		log.Warn().Str("session", finalized.Session).Str("reason", finalized.Reason).
+			Msgf("Session close hooks ran longer than %gs, so icebath moved on and lets them finish in the background", endBound.Seconds())
+		return nil
+	}
 	var out []string
-	for _, r := range h.Fire(ctx, cfg, finalized) {
+	for _, r := range results {
 		if message := strings.TrimSpace(r.Message); message != "" {
 			out = append(out, message)
 		}
 	}
 	return out
+}
+
+// Reset runs on_session_reset hooks under the same bound as Finalize.
+func (h *Hooks) Reset(ctx context.Context, cfg *config.Config, reset Reset) {
+	if _, ok := h.within(ctx, cfg, reset); !ok {
+		log.Warn().Str("session", strs.Deref(reset.Old)).Str("reason", reset.Reason).
+			Msgf("Session reset hooks ran longer than %gs, so icebath moved on and lets them finish in the background", endBound.Seconds())
+	}
+}
+
+// within fires event in the background and waits up to endBound or until ctx ends, reporting false when callbacks are still running then.
+// The callbacks keep running without ctx's cancellation, so a flush already under way is not cut short by the caller leaving, until
+// Settle stops them at shutdown. Once Settle ran nothing fires: the stores a callback may use are closing.
+func (h *Hooks) within(ctx context.Context, cfg *config.Config, event Event) ([]Result, bool) {
+	if !h.Has(cfg, event.Point()) {
+		return nil, true
+	}
+	h.mu.Lock()
+	if h.settled {
+		h.mu.Unlock()
+		log.Warn().Str("point", event.Point()).Msg("Session hooks did not run because icebath is shutting down and has already stopped its hooks")
+		return nil, true
+	}
+	h.late.Add(1)
+	h.mu.Unlock()
+	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(h.life, cancel)
+	done := make(chan []Result, 1)
+	go func() {
+		defer h.late.Done()
+		defer cancel()
+		defer stop()
+		done <- h.Fire(run, cfg, event)
+	}()
+	timer := time.NewTimer(endBound)
+	defer timer.Stop()
+	select {
+	case results := <-done:
+		return results, true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return nil, false
+}
+
+// Settle ends the session close and reset callbacks still running in the background, so none outlives the stores it may use. It lets
+// them finish for up to endBound, then cancels their context and waits until they return; the shutdown watchdog bounds a callback that
+// ignores its context. Call it at shutdown once every session was closed and before the stores close.
+func (h *Hooks) Settle() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.settled = true
+	h.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		h.late.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(endBound)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return
+	case <-timer.C:
+	}
+	log.Warn().Msgf("Session close hooks were still running %gs after the sessions closed, so icebath stopped them", endBound.Seconds())
+	h.end()
+	<-done
 }
 
 // Classify runs transform_api_error_classification hooks and returns the first classification accepted by known, or nil.

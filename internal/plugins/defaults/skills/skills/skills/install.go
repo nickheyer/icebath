@@ -599,6 +599,9 @@ func (r *run) quarantineBundle(b *Bundle, id string) (string, error) {
 	if err != nil {
 		return "", &refused{err.Error()}
 	}
+	if why := oversized(len(b.Files), b.size()); why != "" {
+		return "", refuse("%s cannot be installed because %s.", name, why)
+	}
 	rels := make([]string, len(b.Files))
 	for i, f := range b.Files {
 		if rels[i], err = bundlePath(f.Path); err != nil {
@@ -686,7 +689,7 @@ func (r *run) place(ctx context.Context, st *staged, category string) (string, e
 		return "", refuse("Skill contains symlinks, which are not allowed: %s.", linked)
 	}
 	if fsx.Exists(dir) {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := fsx.RemoveTree(dir); err != nil {
 			return "", err
 		}
 	}

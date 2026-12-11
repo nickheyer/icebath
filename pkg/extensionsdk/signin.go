@@ -381,6 +381,11 @@ type PasswordManager struct {
 	Logins   func(ctx context.Context, session string) ([]Login, error)
 	Password func(ctx context.Context, session, id string) (string, error)
 	Code     func(ctx context.Context, session, id string) (string, error)
+	// FillBegin opens the manager's fill window for one fill (a lock, a frozen listing, or a manager session), so the items, passwords,
+	// and codes icebath reads until FillEnd come from one snapshot. It returns a window handle, or ErrManagerLocked. FillEnd closes it.
+	// Both are set together or not at all.
+	FillBegin func(ctx context.Context, session string) (string, error)
+	FillEnd   func(ctx context.Context, window string) error
 }
 
 func secretOf(value string, err error) (proto.Message, error) {
@@ -401,7 +406,11 @@ func (p PasswordManager) bind() (*binding, error) {
 	if p.Logins == nil || p.Password == nil {
 		return nil, fmt.Errorf("password manager %s requires both Logins and Password functions", name)
 	}
-	spec := &protocolv1.PasswordManager{Name: name, Title: p.Title, About: p.About, Needs: variables(p.Needs), Unlocks: p.Unlock != nil}
+	if (p.FillBegin == nil) != (p.FillEnd == nil) {
+		return nil, fmt.Errorf("password manager %s must set both FillBegin and FillEnd, or neither", name)
+	}
+	spec := &protocolv1.PasswordManager{Name: name, Title: p.Title, About: p.About, Needs: variables(p.Needs), Unlocks: p.Unlock != nil,
+		Fills: p.FillBegin != nil}
 	return &binding{noun: "password manager", key: name, spec: spec, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
 		switch asked := request.(type) {
 		case *protocolv1.LoginsUnlock:
@@ -431,6 +440,20 @@ func (p PasswordManager) bind() (*binding, error) {
 				return &protocolv1.LoginsSecret{None: true}, nil
 			}
 			return secretOf(p.Code(ctx, asked.GetSession(), asked.GetId()))
+		case *protocolv1.LoginsFillBegin:
+			if p.FillBegin == nil {
+				return &protocolv1.LoginsFillBegun{}, nil
+			}
+			window, err := p.FillBegin(ctx, asked.GetSession())
+			if errors.Is(err, ErrManagerLocked) {
+				return &protocolv1.LoginsFillBegun{Locked: true}, nil
+			}
+			return &protocolv1.LoginsFillBegun{Window: window}, err
+		case *protocolv1.LoginsFillEnd:
+			if p.FillEnd == nil {
+				return &protocolv1.LoginsFillEnded{}, nil
+			}
+			return &protocolv1.LoginsFillEnded{}, p.FillEnd(ctx, asked.GetWindow())
 		}
 		return nil, unserved("password manager", name, request)
 	}}, nil

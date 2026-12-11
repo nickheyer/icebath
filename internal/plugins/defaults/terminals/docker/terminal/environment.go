@@ -108,6 +108,8 @@ func (r *registrant) create(ctx context.Context, spec *terminal.Spec) (terminal.
 	}
 	needs, _ := spec.Skills(r.skills)
 	files, folders := terminal.Handed(cfg, terminal.SandboxProfile, needs)
+	// A bind mount follows symlinks, so skill folders holding one are mounted from a symlink-free copy.
+	folders = spec.Terminal.SafeSkills(folders)
 	volumes = append(volumes, readonly(files, folders, o.said)...)
 	proxy, err := egressOf(spec.Terminal.Proxy(cfg))
 	if err != nil {
@@ -540,7 +542,8 @@ func (c *container) Run(_ context.Context, script string, login bool, _ time.Dur
 	if login {
 		argv = append(argv, "-l")
 	}
-	argv = append(argv, "-c", terminal.Unset(script, unset))
+	pidfile := terminal.ExecPidfile(c.shell.TempDir())
+	argv = append(argv, "-c", terminal.RecordExecGroup(terminal.Unset(script, unset), pidfile))
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = c.docker.environ(values)
 	terminal.NewSession(cmd)
@@ -548,8 +551,35 @@ func (c *container) Run(_ context.Context, script string, login bool, _ time.Dur
 	if err != nil {
 		return nil, err
 	}
+	p.Recorded(pidfile)
 	p.Own(c.spec.Terminal.Supervisor)
 	return p, nil
+}
+
+// Kill stops the command's process group inside the container, then the host-side client: killing only the docker exec client does
+// not signal the process it started, so a timed-out or interrupted command would keep running in the shared container. It never waits
+// for the round trip.
+func (c *container) Kill(p terminal.Proc) {
+	c.killInside(p)
+	c.HostProcs.Kill(p)
+}
+
+// ForceKill stops the command inside the container and kills the client without grace, since icebath exits next.
+func (c *container) ForceKill(p terminal.Proc) {
+	c.killInside(p)
+	c.HostProcs.ForceKill(p)
+}
+
+// killInside launches the kill of a command's recorded process group inside the container.
+func (c *container) killInside(p terminal.Proc) {
+	host, ok := p.(*terminal.HostProc)
+	if !ok || host.Pidfile() == "" {
+		return
+	}
+	if id := c.current(); id != "" {
+		argv := []string{c.docker.program, "exec", id, "bash", "-c", terminal.ExecGroupKill(host.Pidfile())}
+		terminal.LaunchRemoteKill(argv, c.docker.environ(nil), 10*time.Second, "docker-exec-kill")
+	}
 }
 
 // background runs cleanup work asynchronously and tracks completion for WaitCleanup.

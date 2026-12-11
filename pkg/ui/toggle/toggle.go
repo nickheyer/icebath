@@ -1,8 +1,9 @@
-// Package toggle parses slash-command arguments for UI display switches and returns spinner frames.
+// Package toggle parses slash-command arguments for UI display switches, words the focus view, and returns spinner frames.
 package toggle
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/pkg/display"
@@ -140,4 +141,105 @@ func Spinner(indicator string) []string {
 		return []string{"|", "/", "-", `\`}
 	}
 	return nil
+}
+
+// FocusAction is what a /verbose focus argument asks for.
+type FocusAction int
+
+const (
+	// FocusUsage means the argument was not understood.
+	FocusUsage FocusAction = iota
+	// FocusSet turns focus view on or off.
+	FocusSet
+	// FocusStatus reports focus view without changing it.
+	FocusStatus
+)
+
+// FocusWord is the /verbose argument that introduces the focus view switch.
+const FocusWord = "focus"
+
+// FocusWords lists the accepted /verbose focus argument completions.
+var FocusWords = []string{"on", "off", "status"}
+
+// FocusProgress is the tool line mode focus view pins, the same mode /verbose off uses, so both hide tool lines the same way.
+const FocusProgress = display.ProgressOff
+
+// FocusBadge is the status bar segment shown while focus view is on; it is short because the bar is narrow.
+const FocusBadge = "◉ focus"
+
+// focusWords maps /verbose focus arguments to their action and target state.
+var focusWords = map[string]struct {
+	action FocusAction
+	on     bool
+}{
+	"status": {FocusStatus, false}, "show": {FocusStatus, false}, "?": {FocusStatus, false},
+	"on": {FocusSet, true}, "enable": {FocusSet, true}, "enabled": {FocusSet, true}, "true": {FocusSet, true}, "yes": {FocusSet, true},
+	"1":   {FocusSet, true},
+	"off": {FocusSet, false}, "disable": {FocusSet, false}, "disabled": {FocusSet, false}, "false": {FocusSet, false},
+	"no": {FocusSet, false}, "0": {FocusSet, false},
+}
+
+// Focus parses a /verbose focus argument given whether focus view is on now: empty or "toggle" flips it, on and off words set it,
+// status words report it, and anything else asks for usage.
+func Focus(word string, now bool) (FocusAction, bool) {
+	word = strings.ToLower(strings.TrimSpace(word))
+	if word == "" || word == "toggle" {
+		return FocusSet, !now
+	}
+	if found, ok := focusWords[word]; ok {
+		return found.action, found.on
+	}
+	return FocusUsage, false
+}
+
+// ProgressOf returns mode when it is a known tool line mode and fallback otherwise.
+func ProgressOf(mode, fallback string) string {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if slices.Contains(display.Progresses, mode) {
+		return mode
+	}
+	return fallback
+}
+
+// Shows reports whether a tool call to tool would get a line in tool line mode, given the tool of the previous line. It mirrors the
+// renderer so focus view counts only the lines it really hid: off shows none, and new skips a repeat of the same tool.
+func Shows(mode, tool, last string) bool {
+	if tool == "" {
+		return false
+	}
+	switch ProgressOf(mode, display.ProgressAll) {
+	case display.ProgressNew:
+		return tool != last
+	case display.ProgressAll, display.ProgressVerbose:
+		return true
+	}
+	return false
+}
+
+// Hidden returns the dim line shown after a reply in focus view that says how many tool lines it hid, or "" when it hid none.
+func Hidden(count int) string {
+	switch {
+	case count <= 0:
+		return ""
+	case count == 1:
+		return "1 tool line hidden. Use /verbose focus off to show tool lines."
+	}
+	return strconv.Itoa(count) + " tool lines hidden. Use /verbose focus off to show tool lines."
+}
+
+// FocusSaid describes focus view for /verbose focus status, given the tool line mode turning it off restores.
+func FocusSaid(on bool, mode string) string {
+	mode = ProgressOf(mode, display.ProgressAll)
+	if on {
+		return "Focus view is on: only your prompt and the final reply show. /verbose focus off restores tool lines: " + mode + "."
+	}
+	return "Focus view is off. Tool lines: " + mode + "."
+}
+
+// FocusToggled confirms focus view turning on, or off with the tool line mode it restored.
+func FocusToggled(on bool, mode string) string {
+	if on {
+		return "Focus view is on: only your prompt and the final reply show."
+	}
+	return "Focus view is off. Tool lines: " + ProgressOf(mode, display.ProgressAll) + "."
 }

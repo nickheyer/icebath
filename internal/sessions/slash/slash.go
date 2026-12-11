@@ -12,16 +12,20 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type commands struct {
 	config   *config.Config
 	sessions *sessions.Sessions
+	// tools names the files each tool call touched for /recap.
+	tools *tools.Registry
 }
 
-func Register(registry *slash.Slash, cfg *config.Config, s *sessions.Sessions) {
-	registry.Register(commands{config: cfg, sessions: s})
+func Register(registry *slash.Slash, cfg *config.Config, s *sessions.Sessions, toolset *tools.Registry) {
+	registry.Register(commands{config: cfg, sessions: s, tools: toolset})
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
@@ -29,6 +33,9 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		{Name: "autoprune", Usage: "[on|off|later|status]", Help: "Delete old sessions at server startup", Run: c.autoprune},
 		{Name: "discard", Usage: "[id...]", Help: "Clear interrupted turns blocking a session", Run: c.discard},
 		{Name: "insights", Usage: insightsUsage, Help: "Summarize recent session usage and activity", Run: c.insights},
+		{Name: "recap", Help: "Summarize this session's recent turns, tools, and touched files", Run: c.recap},
+		{Name: "repair", Usage: repairUsage, Help: "Find chat sessions that lost their routing or titles named after a skill, and fix them",
+			Run: c.repair},
 	}
 }
 
@@ -125,4 +132,76 @@ func (c commands) discard(ctx context.Context, call *slash.Call) (string, error)
 		lost = "those inputs"
 	}
 	return fmt.Sprintf("Discarded %s. The session is unblocked and will not retry %s.", strs.And(discarded), lost), nil
+}
+
+// recap handles /recap: a summary of the session's recent turns, tool use, and touched files read from the stored transcript, with no
+// model call.
+func (c commands) recap(ctx context.Context, call *slash.Call) (string, error) {
+	if strings.TrimSpace(call.SessionID) == "" {
+		return "", errors.New("Open a session first: /recap summarizes the session it is typed in.")
+	}
+	if strings.TrimSpace(call.Argument) != "" {
+		return "", errors.New("Usage: /recap")
+	}
+	store, err := c.sessions.Current()
+	if err != nil {
+		return "", err
+	}
+	session, err := store.Get(ctx, call.SessionID)
+	if err != nil {
+		return "", err
+	}
+	cfg := call.Config
+	if cfg == nil {
+		cfg = c.config.In(session.GetProfile())
+	}
+	recap, err := sessionsserver.Recap(ctx, cfg, store, c.tools, session)
+	if err != nil {
+		return "", err
+	}
+	return recap.Text(session.GetId()), nil
+}
+
+// repairUsage lists the /repair jobs; each reports what it would change unless apply is given.
+const repairUsage = "routing|titles [apply]"
+
+// repair handles /repair: "routing" restores the chat identity of continuation sessions that lost it, and "titles" re-derives the
+// titles of sessions titled after the skill they opened with. Both only report until apply is given.
+func (c commands) repair(ctx context.Context, call *slash.Call) (string, error) {
+	words := strings.Fields(strings.ToLower(call.Argument))
+	if len(words) == 0 || len(words) > 2 || len(words) == 2 && words[1] != "apply" {
+		return "", errors.New("Usage: /repair " + repairUsage)
+	}
+	var task sessionsv1.Task
+	switch words[0] {
+	case "routing":
+		task = sessionsv1.Task_TASK_ORPHANS
+	case "titles":
+		task = sessionsv1.Task_TASK_RETITLE_SKILLS
+	default:
+		return "", errors.New("Usage: /repair " + repairUsage)
+	}
+	cfg := call.Config
+	if cfg == nil {
+		cfg = c.config
+	}
+	store, err := c.sessions.Current()
+	if err != nil {
+		return "", err
+	}
+	apply := len(words) == 2
+	var lines []string
+	err = store.Maintain(ctx, &sessionsv1.MaintainRequest{Task: task, DryRun: !apply, Profile: cfg.Profile()}, func(line string, _ sessions.Tone) {
+		lines = append(lines, line)
+	})
+	if unneeded, ok := errors.AsType[*sessions.Unneeded](err); ok {
+		return unneeded.Text, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !apply {
+		lines = append(lines, "Nothing was changed. Run /repair "+words[0]+" apply to make these changes.")
+	}
+	return strings.Join(lines, "\n"), nil
 }

@@ -124,6 +124,12 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, activity map[string]a
 		ID string `json:"id"`
 	}
 	if err := b.call(ctx, b.token, http.MethodPost, service+"v3/conversations/"+url.PathEscape(id)+"/activities", activity, &posted); err != nil {
+		// A conversation that refuses the bot (it was removed or the app uninstalled) or no longer exists is lost for good, so scheduled
+		// deliveries stop trying it until it is reached again. A missing reply thread loses only that thread.
+		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden ||
+			failed.Status == http.StatusNotFound && chat.Thread == "") {
+			return "", gateway.RefuseGone(err)
+		}
 		return "", settled(err)
 	}
 	b.mu.Lock()
@@ -491,3 +497,7 @@ func (b *bot) Typing(ctx context.Context, chat gateway.Chat) error {
 	}
 	return b.call(ctx, b.token, http.MethodPost, service+"v3/conversations/"+url.PathEscape(id)+"/activities", map[string]any{"type": "typing"}, nil)
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a personal chat with one person), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

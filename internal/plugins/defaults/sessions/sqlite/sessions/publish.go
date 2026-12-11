@@ -531,7 +531,8 @@ func (s *store) publishReset(ctx context.Context, tx *sql.Tx, receipt authority.
 	} else if n != 1 {
 		return 0, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "conversation receipt target session is missing")
 	}
-	if _, err := endAndBump(ctx, tx, `UPDATE sessions SET ended_at = ?, end_reason = ?, owner = '', owner_since = NULL WHERE id = ?`,
+	if _, err := endAndBump(ctx, tx, `UPDATE sessions SET ended_at = ?, end_reason = ?, owner = '', owner_since = NULL, abandoned_by = ''
+		WHERE id = ?`,
 		[]any{at, sessions.EndReset, parent}, parent, sessions.EndReset); err != nil {
 		return 0, err
 	}

@@ -5,13 +5,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
+	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -47,35 +51,118 @@ type Queued struct {
 	Created, Updated time.Time
 }
 
-// enqueue persists all batch parcels to the profile delivery queue and creates initial ledger attempt rows for active deliveries.
+// enqueue persists all batch parcels to the profile delivery queue as waiting rows. A row this process tries at once is reserved for it,
+// so no other process's keeper takes it before the first try here, and a row never claimed for sending is never mistaken for one whose
+// send was cut off: if this process exits first, the reservation dies with it and a keeper sends the row as an ordinary waiting one.
 func (r *Runner) enqueue(cfg *config.Config, call *batch) error {
 	if err := r.presence(); err != nil {
 		return err
 	}
 	now := time.Now()
-	return r.write(cfg.Profile(), func(tx *sql.Tx) error {
+	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
 		for _, p := range call.parcels {
 			payload, err := json.Marshal(p.delivery)
 			if err != nil {
 				return err
 			}
-			state, owner, pid, next := DeliverySending, r.services.id, os.Getpid(), any(nil)
+			owner, pid := r.services.id, os.Getpid()
 			if p.sending.Held != "" {
-				state, owner, pid, next = DeliveryWaiting, "", 0, stamp(now)
+				owner, pid = "", 0
 			}
 			if _, err := tx.Exec(`INSERT INTO deliveries (id, batch, run, source, origin, title, address, failure, payload, keyed, state, next_at,
 				created_at, updated_at, owner, pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.id, p.batch, p.run, p.source, p.origin,
-				p.title, p.address, p.delivery.Failure, string(payload), p.keyed, state, next, stamp(now), stamp(now), owner, pid); err != nil {
+				p.title, p.address, p.delivery.Failure, string(payload), p.keyed, DeliveryWaiting, stamp(now), stamp(now), stamp(now), owner,
+				pid); err != nil {
 				return err
-			}
-			if state == DeliverySending {
-				if p.attempt, err = r.trying(tx, p, now); err != nil {
-					return err
-				}
 			}
 		}
 		return summarize(tx, call.parcels[0].run)
 	})
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	for _, p := range call.parcels {
+		if p.sending.Held == "" {
+			r.reserved[p.id] = struct{}{}
+		}
+	}
+	r.mu.Unlock()
+	return nil
+}
+
+// claimOwn claims for sending a row this process reserved when it queued it, recording the delivery try in the ledger, and reports whether
+// the row is now this process's to send. A row dropped before its first try gives the parcel its settled state instead. A claim the
+// ledger refused leaves the row to this process's keeper, which sends it once the ledger takes writes again.
+func (r *Runner) claimOwn(cfg *config.Config, p *parcel) bool {
+	defer func() {
+		r.mu.Lock()
+		delete(r.reserved, p.id)
+		r.mu.Unlock()
+	}()
+	now := time.Now()
+	claimed := false
+	var state, why string
+	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
+		result, err := tx.Exec("UPDATE deliveries SET state = ?, updated_at = ? WHERE id = ? AND state = ? AND owner = ?", DeliverySending,
+			stamp(now), p.id, DeliveryWaiting, r.services.id)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return tx.QueryRow("SELECT state, error FROM deliveries WHERE id = ?", p.id).Scan(&state, &why)
+		}
+		if p.attempt, err = r.trying(tx, p, now); err != nil {
+			return err
+		}
+		claimed = true
+		return nil
+	})
+	if claimed {
+		return true
+	}
+	if err != nil {
+		log.Warn().Str("profile", cfg.Profile()).Str("delivery", p.id).Err(err).Msg("Failed to claim a queued delivery, so the keeper sends it")
+		r.nudge()
+	}
+	r.mu.Lock()
+	switch {
+	case err != nil, state == DeliveryWaiting, state == DeliverySending:
+		// The row is still to be sent, by the keeper here or by the process that took it, so the batch waits for its outcome.
+		p.sending.Next = now
+	case state == DeliveryDelivered:
+		p.sending.Delivered, p.sending.Next, p.sending.Held, p.sending.Err = true, time.Time{}, "", why
+	default:
+		// A reserved row turns failed only when someone drops it before its first try.
+		p.sending.Next, p.sending.Held, p.sending.Err = time.Time{}, "", why
+		p.sending.Unknown, p.sending.Dropped = state == DeliveryUnknown, state == DeliveryFailed
+	}
+	r.mu.Unlock()
+	return false
+}
+
+// pendingOwner reports whether a row reserved or claimed by owner still waits on that owner: this process while its first try is pending,
+// or another icebath process that is still running. gone caches the owners found gone in one pass.
+func (r *Runner) pendingOwner(id, owner string, gone map[string]bool) bool {
+	switch {
+	case owner == "":
+		return false
+	case owner == r.services.id:
+		r.mu.Lock()
+		_, mine := r.reserved[id]
+		r.mu.Unlock()
+		return mine
+	}
+	exited, known := gone[owner]
+	if !known {
+		exited = r.ownerGone(owner)
+		gone[owner] = exited
+	}
+	return !exited
 }
 
 // trying inserts a claimed delivery attempt into the ledger and returns its attempt ID.
@@ -108,48 +195,92 @@ func summarize(tx *sql.Tx, run string) error {
 		total++
 	}
 	rows.Close()
-	outcome := ""
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var outcome string
 	switch {
 	case total == 0:
+		// A run without deliveries keeps the outcome its source recorded with Unsent.
+		return nil
 	case counts[DeliveryWaiting]+counts[DeliverySending] > 0:
-		outcome = "waiting"
+		outcome = OutcomeWaiting
 	case counts[DeliveryUnknown] > 0:
-		outcome = "unknown"
+		outcome = OutcomeUnknown
 	case counts[DeliveryDelivered] == total:
-		outcome = "delivered"
+		outcome = OutcomeDelivered
 	case counts[DeliveryDelivered] > 0:
-		outcome = "partly delivered"
+		outcome = OutcomePartly
 	default:
-		outcome = "given up"
+		outcome = OutcomeGivenUp
 	}
 	_, err = tx.Exec(`UPDATE attempts SET outcome = ? WHERE id = (SELECT id FROM attempts WHERE run = ? AND kind = ? ORDER BY attempt DESC,
 		claimed_at DESC LIMIT 1)`, outcome, run, KindRun)
 	return err
 }
 
-// claimDue atomically claims up to takenAtOnce due, unpaused deliveries for active services.
+// Unsent records on the run's ledger attempt why the run sent nothing (OutcomeSilent, OutcomeWithheld or OutcomeLocal). A run that
+// queued deliveries keeps the summary of their states instead.
+func (r *Runner) Unsent(run *Run, outcome string) {
+	if run == nil || outcome == "" {
+		return
+	}
+	r.ledgered(run.Profile, "run outcome", func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE attempts SET outcome = ? WHERE id = (SELECT id FROM attempts WHERE run = ? AND kind = ? ORDER BY attempt DESC,
+			claimed_at DESC LIMIT 1) AND NOT EXISTS (SELECT 1 FROM deliveries WHERE run = ?)`, outcome, run.ID, KindRun, run.ID)
+		return err
+	})
+}
+
+// quietOutcomes are run outcomes whose run produced no message for anyone: nothing to send, a withheld failure notice, a result kept
+// only locally, or no outcome recorded.
+var quietOutcomes = []any{"", OutcomeSilent, OutcomeWithheld, OutcomeLocal}
+
+// LastOutcome returns the delivery outcome of the newest run of origin from source that produced a message for someone, reading the
+// whole retained ledger so a long quiet stretch cannot hide an unseen result. It returns empty when no such run is in the ledger.
+func (r *Runner) LastOutcome(cfg *config.Config, source, origin string) (string, error) {
+	db, ok, err := r.existing(cfg.Profile())
+	if !ok {
+		return "", err
+	}
+	var outcome string
+	err = db.QueryRow(`SELECT outcome FROM attempts WHERE kind = ? AND source = ? AND origin = ? AND status <> ? AND outcome NOT IN (?, ?, ?, ?)
+		ORDER BY claimed_at DESC, id DESC LIMIT 1`, append([]any{KindRun, source, origin, AttemptMissed}, quietOutcomes...)...).Scan(&outcome)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return outcome, err
+}
+
+// claimDue atomically claims up to takenAtOnce due deliveries whose targets can send from this process. Waiting rows held by a stopped
+// service or an unready target are passed over, so they never crowd out deliverable rows behind them; a row whose target stayed unready
+// for the whole retry window is given up.
 func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 	if err := r.presence(); err != nil {
 		return nil, err
 	}
 	now := time.Now()
+	giveUp := cfg.GetDuration(runnerconfig.DeliveryGiveUp)
 	var out []*parcel
+	var expired []*parcel
 	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
-		rows, err := tx.Query(`SELECT id, batch, run, source, origin, title, address, payload, keyed, tries, created_at FROM deliveries
-			WHERE state = ? AND (next_at IS NULL OR next_at <= ?) ORDER BY next_at, created_at LIMIT ?`, DeliveryWaiting, stamp(now), takenAtOnce)
+		rows, err := tx.Query(`SELECT id, batch, run, source, origin, title, address, payload, keyed, tries, created_at, owner FROM deliveries
+			WHERE state = ? AND (next_at IS NULL OR next_at <= ?) ORDER BY next_at, created_at`, DeliveryWaiting, stamp(now))
 		if err != nil {
 			return err
 		}
 		var due []*parcel
+		owners := map[string]string{}
 		for rows.Next() {
 			p := &parcel{}
-			var payload string
+			var payload, owner string
 			var created sql.NullString
 			if err := rows.Scan(&p.id, &p.batch, &p.run, &p.source, &p.origin, &p.title, &p.address, &payload, &p.keyed, &p.tries,
-				&created); err != nil {
+				&created, &owner); err != nil {
 				rows.Close()
 				return err
 			}
+			owners[p.id] = owner
 			p.created = unstamp(created)
 			if json.Unmarshal([]byte(payload), &p.delivery) != nil {
 				p.delivery = Delivery{Title: p.title, Source: p.source, Origin: p.origin}
@@ -158,8 +289,45 @@ func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 			due = append(due, p)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Readiness is asked once per target kind in this pass, because every waiting row is walked while the ledger is held for writing.
+		type readiness struct {
+			why     string
+			unready bool
+		}
+		kinds := map[string]readiness{}
+		gone := map[string]bool{}
 		for _, p := range due {
-			if r.downed(cfg, p.address) != "" {
+			if len(out) >= takenAtOnce {
+				break
+			}
+			// A row reserved for a first try that is still pending, here or in a running process, is that process's to send.
+			if r.pendingOwner(p.id, owners[p.id], gone) {
+				continue
+			}
+			kind, _, _ := strings.Cut(p.address, ":")
+			kind = strings.ToLower(kind)
+			known, ok := kinds[kind]
+			if !ok {
+				known.why = r.downed(cfg, p.address)
+				known.unready = known.why != "" && r.unready(cfg, p.address)
+				kinds[kind] = known
+			}
+			if why := known.why; why != "" {
+				if giveUp > 0 && !p.created.IsZero() && now.Sub(p.created) > giveUp && known.unready {
+					why = strs.Full(why) + " Abandoned after it stayed unavailable for the whole " + strs.Span(giveUp) + " retry window."
+					if _, err := tx.Exec(`UPDATE deliveries SET state = ?, next_at = NULL, error = ?, updated_at = ? WHERE id = ? AND state = ?`,
+						DeliveryFailed, why, stamp(now), p.id, DeliveryWaiting); err != nil {
+						return err
+					}
+					if err := summarize(tx, p.run); err != nil {
+						return err
+					}
+					p.sending = &Sending{ID: p.id, Address: p.address, Tries: p.tries, Err: why, Failure: p.delivery.Failure}
+					expired = append(expired, p)
+				}
 				continue
 			}
 			result, err := tx.Exec("UPDATE deliveries SET state = ?, owner = ?, pid = ?, updated_at = ? WHERE id = ? AND state = ?", DeliverySending,
@@ -177,7 +345,32 @@ func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		for _, p := range expired {
+			sending := *p.sending
+			r.followed(func(follower Follower) { follower.Delivered(p.source, sending) })
+			r.Tell(cfg, "Delivery failed for "+strs.Filled(p.title, "a run")+". "+Problem(p.address, sending.Err))
+			r.settleWaiting(p.batch, p.id, sending)
+		}
+	}
 	return out, err
+}
+
+// settleWaiting updates an in-process batch waiting on parcel id with its final sending state.
+func (r *Runner) settleWaiting(batch, id string, sending Sending) {
+	r.mu.Lock()
+	call := r.batches[batch]
+	if call != nil {
+		for _, mine := range call.parcels {
+			if mine.id == id && mine.sending != nil {
+				*mine.sending = sending
+			}
+		}
+	}
+	r.mu.Unlock()
+	if call != nil {
+		r.settleBatch(call)
+	}
 }
 
 // sendDue claims and delivers all due queued items for cfg, updating any waiting in-memory batch.
@@ -233,13 +426,16 @@ func (r *Runner) orphaned(cfg *config.Config) {
 		}
 	}
 	rows.Close()
+	if rows.Err() != nil {
+		return
+	}
 	for _, l := range found {
 		now := time.Now()
-		state, status, outcome := DeliveryWaiting, AttemptFailed, "waiting"
+		state, status, outcome := DeliveryWaiting, AttemptFailed, OutcomeWaiting
 		why := "icebath exited during delivery; retrying because the target deduplicates deliveries."
 		next := stamp(now)
 		if !l.keyed {
-			state, status, outcome, next = DeliveryUnknown, AttemptUnknown, "unknown", nil
+			state, status, outcome, next = DeliveryUnknown, AttemptUnknown, OutcomeUnknown, nil
 			why = "icebath exited during delivery, so arrival is unknown. It was not retried to avoid duplicates."
 		}
 		changed := false
@@ -290,6 +486,9 @@ func (r *Runner) stranded(cfg *config.Config) {
 		}
 	}
 	rows.Close()
+	if rows.Err() != nil {
+		return
+	}
 	for _, l := range found {
 		r.ledgered(cfg.Profile(), "stranded run", func(tx *sql.Tx) error {
 			_, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status IN (?, ?) AND owner = ?`,
@@ -306,7 +505,7 @@ func (r *Runner) queued(cfg *config.Config) (int, time.Time) {
 	if err != nil {
 		return 0, time.Time{}
 	}
-	rows, err := db.Query("SELECT state, address, next_at FROM deliveries WHERE state IN (?, ?) ORDER BY next_at", DeliveryWaiting,
+	rows, err := db.Query("SELECT id, state, address, next_at, owner FROM deliveries WHERE state IN (?, ?) ORDER BY next_at", DeliveryWaiting,
 		DeliverySending)
 	if err != nil {
 		return 0, time.Time{}
@@ -315,19 +514,24 @@ func (r *Runner) queued(cfg *config.Config) (int, time.Time) {
 	held := r.Held(cfg.Profile()) != ""
 	count := 0
 	var due time.Time
+	gone := map[string]bool{}
 	for rows.Next() {
-		var state, address string
+		var id, state, address, owner string
 		var next sql.NullString
-		if rows.Scan(&state, &address, &next) != nil {
+		if rows.Scan(&id, &state, &address, &next, &owner) != nil {
 			continue
 		}
 		count++
-		if state == DeliveryWaiting && due.IsZero() && !held && r.downed(cfg, address) == "" {
+		// A row whose first try is pending in a running process is not due for the keeper, which would otherwise wake every second.
+		if state == DeliveryWaiting && due.IsZero() && !held && !r.pendingOwner(id, owner, gone) && r.downed(cfg, address) == "" {
 			due = unstamp(next)
 			if due.IsZero() {
 				due = time.Now()
 			}
 		}
+	}
+	if rows.Err() != nil {
+		return 0, time.Time{}
 	}
 	return count, due
 }
@@ -384,6 +588,7 @@ func (r *Runner) Deliveries(cfg *config.Config, run string, limit int, states ..
 func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	now := time.Now()
 	changed := false
+	var address string
 	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
 		result, err := tx.Exec(`UPDATE deliveries SET state = ?, tries = 0, next_at = ?, error = '', created_at = ?, updated_at = ?
 			WHERE id = ? AND state IN (?, ?)`, DeliveryWaiting, stamp(now), stamp(now), stamp(now), id, DeliveryFailed, DeliveryUnknown)
@@ -391,14 +596,22 @@ func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 			return err
 		}
 		n, err := result.RowsAffected()
-		changed = n == 1
-		return err
+		if changed = n == 1; !changed || err != nil {
+			return err
+		}
+		return tx.QueryRow("SELECT address FROM deliveries WHERE id = ?", id).Scan(&address)
 	})
 	switch {
 	case err != nil:
 		return "", err
 	case !changed:
 		return "", fmt.Errorf("No failed or unconfirmed delivery %s was found. Reopen the delivery list to refresh.", id)
+	}
+	// Asking to send again to a destination marked gone is asking to try it again.
+	kind, rest, _ := strings.Cut(address, ":")
+	if target := r.target(cfg, kind); target != nil {
+		key, _ := deadKey(cfg, target, rest)
+		r.unbury(cfg, key)
 	}
 	r.nudge()
 	if r.Held(cfg.Profile()) != "" {
@@ -409,32 +622,91 @@ func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 
 // Drop cancels a pending delivery so it will not be sent.
 func (r *Runner) Drop(cfg *config.Config, id string) (string, error) {
-	now := time.Now()
-	changed := false
-	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
-		result, err := tx.Exec(`UPDATE deliveries SET state = ?, next_at = NULL, error = ?, updated_at = ? WHERE id = ? AND state = ?`,
-			DeliveryFailed, "Dropped by user before delivery.", stamp(now), id, DeliveryWaiting)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		changed = n == 1
-		if changed {
-			var run string
-			if err := tx.QueryRow("SELECT run FROM deliveries WHERE id = ?", id).Scan(&run); err != nil {
-				return err
-			}
-			return summarize(tx, run)
-		}
-		return err
-	})
+	dropped, err := r.drop(cfg, "Dropped by user before delivery.", "id = ?", id)
 	switch {
 	case err != nil:
 		return "", err
-	case !changed:
+	case dropped == 0:
 		return "", fmt.Errorf("No pending delivery %s was found. Reopen the delivery list to refresh.", id)
 	}
 	return "Delivery dropped.", nil
+}
+
+// DropOf drops the deliveries of the newest run of origin from source that still wait for a try, so a run stopped while it delivers
+// sends nothing more, and returns how many it dropped. A delivery being sent at that moment cannot be called back, and the deliveries of
+// earlier runs are left alone.
+func (r *Runner) DropOf(cfg *config.Config, source, origin, why string) int {
+	if !fsx.IsFile(filepath.Join(r.folder(cfg.Profile()), ledgerFile)) {
+		return 0
+	}
+	why = "Not sent, because the run was stopped: " + strs.Full(cmp.Or(strings.TrimSpace(why), stopAsked))
+	dropped, err := r.drop(cfg, why, `run <> '' AND run = (SELECT run FROM attempts WHERE kind = ? AND source = ? AND origin = ? AND run <> ''
+		ORDER BY claimed_at DESC, id DESC LIMIT 1)`, KindRun, source, origin)
+	if err != nil {
+		log.Warn().Str("profile", cfg.Profile()).Str("origin", origin).Err(err).Msg("Failed to drop the deliveries of a stopped run")
+	}
+	return dropped
+}
+
+// drop settles as failed with why every waiting delivery that matches where, and tells this process's batches and followers, so a
+// caller waiting on a dropped delivery hears that it settled. It returns how many it dropped.
+func (r *Runner) drop(cfg *config.Config, why, where string, args ...any) (int, error) {
+	type dropped struct {
+		id, batch, run, source, address string
+		failure                         bool
+		tries                           int
+	}
+	now := time.Now()
+	var found []dropped
+	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
+		rows, err := tx.Query("SELECT id, batch, run, source, address, failure, tries FROM deliveries WHERE state = ? AND "+where,
+			append([]any{DeliveryWaiting}, args...)...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var d dropped
+			if err := rows.Scan(&d.id, &d.batch, &d.run, &d.source, &d.address, &d.failure, &d.tries); err != nil {
+				rows.Close()
+				return err
+			}
+			found = append(found, d)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		runs := map[string]bool{}
+		kept := found[:0]
+		for _, d := range found {
+			result, err := tx.Exec("UPDATE deliveries SET state = ?, next_at = NULL, error = ?, updated_at = ?, owner = '', pid = 0 WHERE id = ? "+
+				"AND state = ?", DeliveryFailed, why, stamp(now), d.id, DeliveryWaiting)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				continue
+			}
+			kept = append(kept, d)
+			runs[d.run] = true
+		}
+		found = kept
+		for run := range runs {
+			if err := summarize(tx, run); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, d := range found {
+		sending := Sending{ID: d.id, Address: d.address, Tries: d.tries, Err: why, Failure: d.failure, Dropped: true}
+		r.followed(func(follower Follower) { follower.Delivered(d.source, sending) })
+		r.settleWaiting(d.batch, d.id, sending)
+	}
+	return len(found), nil
 }
 
 // overlay refreshes Sent on records from the delivery queue so stale snapshots reflect subsequent retries or drops.
@@ -468,7 +740,8 @@ func (r *Runner) overlay(profile string, records []Record) {
 		}
 		switch state {
 		case DeliveryDelivered:
-			s.Delivered, s.Err = true, ""
+			// A delivered row keeps only the note of a part that did not arrive.
+			s.Delivered = true
 		case DeliveryUnknown:
 			s.Unknown = true
 		case DeliveryWaiting:
@@ -480,6 +753,9 @@ func (r *Runner) overlay(profile string, records []Record) {
 			s.Next = time.Now()
 		}
 		byRun[run] = append(byRun[run], s)
+	}
+	if rows.Err() != nil {
+		return
 	}
 	for i := range records {
 		if sent, ok := byRun[records[i].ID]; ok {

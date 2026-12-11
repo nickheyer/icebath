@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -28,10 +29,12 @@ const (
 
 // receipt persists a finished job's output and exit state for session resumption.
 type receipt struct {
-	ID       string    `json:"id"`
-	Command  string    `json:"command"`
-	Cwd      string    `json:"cwd,omitempty"`
-	Session  string    `json:"session"`
+	ID      string `json:"id"`
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
+	Session string `json:"session"`
+	// Conversation the owning session belonged to (the parent session of a subagent), whose sessions may read the result too.
+	Root     string    `json:"conversation,omitempty"`
 	Started  time.Time `json:"started_at"`
 	Ended    time.Time `json:"exited_at"`
 	ExitCode *int      `json:"exit_code"`
@@ -47,13 +50,16 @@ func receiptsDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", "process-results")
 }
 
-// saveReceipt writes a redacted receipt JSON file for j.
+// saveReceipt writes a redacted receipt JSON file for j. A hosted profile's job records stay off this computer, and a deleted profile's
+// folder is never recreated for one.
 func (r *Jobs) saveReceipt(j *Job) {
-	if j.Config == nil {
+	if _, hosted := Hosted(j.Config); j.Config == nil || hosted || j.sandbox != "" || !profileLive(j.Config) {
 		return
 	}
 	j.mu.Lock()
-	record := receipt{ID: j.ID, Command: RedactCommand(j.Config, j.Command, true), Cwd: j.Cwd, Session: j.Session, Started: j.StartedAt,
+	// The caller holds r.mu, which guards the owner fields, and keeps the job tracked until its receipt is written, so a parent never sees
+	// the completion before the result is durable.
+	record := receipt{ID: j.ID, Command: RedactCommand(j.Config, j.Command, true), Cwd: j.Cwd, Session: j.Session, Root: j.root, Started: j.StartedAt,
 		Ended: j.exitedAt, ExitCode: j.code, Reason: j.reason, Source: j.source, Notify: j.notify, Output: term.StripANSI(j.output)}
 	j.mu.Unlock()
 	record.Output = Redact(j.Config, record.Output, j.Command, true)
@@ -107,10 +113,17 @@ func receiptPaths(dir string) []string {
 	return out
 }
 
-// receiptList loads saved receipts for session matching id prefix, newest first.
+// receiptList loads saved receipts matching id prefix that belong to session, newest first: its own and, when it is the newest
+// continuation of a compression chain, those of the chain's earlier sessions. A hosted profile reads and prunes none here.
 func (r *Jobs) receiptList(cfg *config.Config, session, prefix string) []*Job {
-	if session == "" {
+	if _, hosted := Hosted(cfg); session == "" || hosted {
 		return nil
+	}
+	// A result belongs to whoever may act on its process: the session that started it, another session of its conversation, or the newest
+	// continuation of either after compression.
+	a := r.accessFor(cfg, session)
+	owns := func(record receipt) bool {
+		return record.Session != "" && a.allows(record.Session, record.Root)
 	}
 	var jobs []*Job
 	for _, path := range receiptPaths(receiptsDir(cfg)) {
@@ -123,13 +136,13 @@ func (r *Jobs) receiptList(cfg *config.Config, session, prefix string) []*Job {
 			continue
 		}
 		var record receipt
-		if err := json.Unmarshal(data, &record); err != nil || record.ID != id || record.Session != session {
+		if err := json.Unmarshal(data, &record); err != nil || record.ID != id || !owns(record) {
 			continue
 		}
 		j := newJob(id, record.Command, cfg.Profile())
-		j.Cwd, j.Session, j.Config, j.StartedAt = record.Cwd, record.Session, cfg, record.Started
+		j.Cwd, j.Session, j.root, j.Config, j.StartedAt = record.Cwd, record.Session, record.Root, cfg, record.Started
 		j.exited, j.exitedAt, j.code, j.reason, j.source = true, record.Ended, record.ExitCode, record.Reason, record.Source
-		j.notify, j.output = record.Notify, record.Output
+		j.notify, j.output, j.total = record.Notify, record.Output, utf8.RuneCountInString(record.Output)
 		j.completed.set()
 		jobs = append(jobs, j)
 	}
@@ -160,6 +173,9 @@ type checkpointEntry struct {
 	Heartbeat int       `json:"heartbeat_seconds,omitempty"`
 	Persist   bool      `json:"persist_on_release,omitempty"`
 	Unit      string    `json:"systemd_unit,omitempty"`
+	// Conversation the owning session belonged to, and the output log the process writes to, if any.
+	Root string `json:"conversation,omitempty"`
+	Log  string `json:"output_log,omitempty"`
 }
 
 // checkpointsDir returns the profile directory storing per-process job checkpoints.
@@ -174,7 +190,7 @@ func checkpointPath(cfg *config.Config, key string) string {
 
 // checkpoint writes this process's active jobs for cfg's profile to its own checkpoint file; no-op without a process record.
 func (r *Jobs) checkpoint(cfg *config.Config) {
-	if cfg == nil {
+	if _, hosted := Hosted(cfg); cfg == nil || hosted {
 		return
 	}
 	key := self.Load().Key()
@@ -186,14 +202,17 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 	var entries []checkpointEntry
 	r.mu.Lock()
 	for _, j := range ordered(r.running, func(j *Job) int64 { return j.runSeq }) {
-		if j.Config == nil || j.Config.Profile() != cfg.Profile() {
+		// A hosted agent's process is not this computer's to persist: its record stays in memory.
+		if j.Config == nil || j.Config.Profile() != cfg.Profile() || j.sandbox != "" {
 			continue
 		}
 		j.mu.Lock()
 		if !j.exited {
-			entries = append(entries, checkpointEntry{ID: j.ID, Command: j.Command, Pid: j.Pid, Host: j.hostPid, Start: j.start, Cwd: j.Cwd,
+			// Recovery shows the command and never runs it again, so masking its inline credentials loses nothing.
+			entries = append(entries, checkpointEntry{ID: j.ID, Command: RedactCommand(j.Config, j.Command, true), Pid: j.Pid, Host: j.hostPid,
+				Start: j.start, Cwd: j.Cwd,
 				Started: j.StartedAt, Session: j.Session, Notify: j.notify, Chars: j.completionChars, Patterns: j.patterns,
-				Heartbeat: j.heartbeat, Persist: j.Persist, Unit: j.unit})
+				Heartbeat: j.heartbeat, Persist: j.Persist, Unit: j.unit, Root: j.root, Log: j.outputLog})
 		}
 		j.mu.Unlock()
 	}
@@ -204,6 +223,9 @@ func (r *Jobs) checkpoint(cfg *config.Config) {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			log.Debug().Err(err).Msg("Failed to remove empty checkpoint file")
 		}
+		return
+	}
+	if !profileLive(cfg) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -285,7 +307,14 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 			log.Info().Msgf("Skipping recovery for non-host process: %s (pid=%d, scope=sandbox)", strs.Head(command, 60), entry.Pid)
 			continue
 		}
-		switch fate(entry.Pid, entry.Start) {
+		// A job's output log and recorded exit outlive both its spawner and its PID, so its log reader decides the outcome; a recycled
+		// PID is never signalled, since the reader only reads.
+		logPath := adoptable(cfg, entry.Log)
+		standing := fate(entry.Pid, entry.Start)
+		if logPath != "" {
+			standing = "running"
+		}
+		switch standing {
 		case "reused":
 			log.Info().Msgf("Skipping recovery for session %s: pid %d is alive with a mismatched start time (PID reused); neither adopting nor signaling.", entry.ID, entry.Pid)
 			continue
@@ -298,15 +327,25 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 		}
 		j := newJob(entry.ID, command, cfg.Profile())
 		j.Pid, j.hostPid, j.start, j.Cwd, j.StartedAt, j.unit = entry.Pid, true, entry.Start, entry.Cwd, entry.Started, entry.Unit
-		j.Session, j.Config, j.Detached, j.Persist = entry.Session, cfg, true, entry.Persist
+		j.Session, j.Config, j.Detached, j.Persist, j.root = entry.Session, cfg, true, entry.Persist, entry.Root
 		j.notify, j.completionChars, j.patterns, j.heartbeat = entry.Notify, entry.Chars, entry.Patterns, entry.Heartbeat
 		if j.StartedAt.IsZero() {
 			j.StartedAt = time.Now()
 		}
+		log.Info().Msgf("Recovered detached process: %s (pid=%d)", strs.Head(command, 60), entry.Pid)
+		if logPath != "" {
+			// Tail the log from its start: the startup marker in it drops the shell's startup noise again.
+			j.outputLog, j.marker = logPath, startPrefix+j.ID+"__"
+			r.track(j, func() { r.tailLog(j) })
+			if j.heartbeat > 0 {
+				// The log keeps the job's output flowing, so its heartbeat resumes too.
+				r.Heartbeat(j, j.heartbeat)
+			}
+			continue
+		}
 		r.mu.Lock()
 		r.insertRunning(j)
 		r.mu.Unlock()
-		log.Info().Msgf("Recovered detached process: %s (pid=%d)", strs.Head(command, 60), entry.Pid)
 	}
 	r.mu.Lock()
 	r.unresolved[cfg.Profile()] = append(r.unresolved[cfg.Profile()], unresolved...)

@@ -115,8 +115,15 @@ var (
 	envFlagOptions  = map[string]bool{"-i": true, "--ignore-environment": true, "-0": true, "--null": true, "-v": true, "--debug": true}
 )
 
-// RewriteSudo rewrites sudo invocations to read passwords from stdin (-S -p ”) and returns the rewrite count.
+// RewriteSudo rewrites sudo invocations to read passwords from stdin (-S with an empty prompt) and returns the rewrite count.
 func RewriteSudo(command string) (string, int) {
+	return rewriteSudo(command, false)
+}
+
+// rewriteSudo rewrites literal sudo executable words, preserving their spelling and arguments, following ordinary env options and
+// assignments. Each counted sudo gets -S with an empty prompt appended, or with askpass is prefixed with the askpass helper variable and gets the
+// option word the askpass prologue sets.
+func rewriteSudo(command string, askpass bool) (string, int) {
 	var out []string
 	count := 0
 	inEnv, operand, options := false, false, false
@@ -161,7 +168,11 @@ func RewriteSudo(command string) (string, int) {
 		executable := word[strings.LastIndex(word, "/")+1:]
 		inEnv, options = executable == "env", executable == "env"
 		if executable == "sudo" {
-			out[len(out)-1] += " -S -p ''"
+			if askpass {
+				out[len(out)-1] = askpassPrefix + out[len(out)-1] + askpassSuffix
+			} else {
+				out[len(out)-1] += " -S -p ''"
+			}
 			count++
 		}
 	}

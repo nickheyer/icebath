@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"strings"
 	"unicode"
@@ -24,6 +25,24 @@ type Author struct {
 	Bot  bool   `json:"bot,omitempty"`
 	// Consecutive bot-to-bot message hops preceding this message (0 for non-bot origins).
 	Hops int `json:"hops,omitempty"`
+}
+
+// authorKey carries the external sender of the current turn or command in a context.
+type authorKey struct{}
+
+// WithAuthor returns ctx carrying the external sender of the current turn or command, or ctx unchanged for a zero author (the local
+// user or a client).
+func WithAuthor(ctx context.Context, author Author) context.Context {
+	if author == (Author{}) {
+		return ctx
+	}
+	return context.WithValue(ctx, authorKey{}, author)
+}
+
+// AuthorOf returns the external sender carried by ctx, or a zero Author.
+func AuthorOf(ctx context.Context) Author {
+	author, _ := ctx.Value(authorKey{}).(Author)
+	return author
 }
 
 // CleanAuthor sanitizes an untrusted author record, clamping hops to [1, MaxHops] and qualifying bare bot:<profile> IDs with origin.

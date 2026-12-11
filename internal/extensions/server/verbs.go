@@ -40,7 +40,8 @@ type waiting struct {
 const waitLife = 30 * time.Minute
 
 // Usage summarizes the /extensions subcommand syntax.
-const Usage = "[list] | show <extension> | catalog | install <source> [yes] | updates | update <extension> [yes] | on|off <extension> | " +
+const Usage = "[list] | show <extension> | catalog | install <source> [yes] | updates | update <extension>|all [yes] | on|off <extension> | " +
+	"idle [extension] [pause|resume <task>] | signins [extension] | signin|signout|refresh <extension>:<client> | presence [name ...] | " +
 	"remove <extension> [--purge] | verify|restart <extension> | pack show|install|export|list|remove ... | validate <folder or pack> | " +
 	"doctor [fix] [live] | project [show|allow|on|off|forget <name> | set <name> <setting> [value]] | help"
 
@@ -53,6 +54,12 @@ const guide = "**/extensions**: find, install, and manage this profile's extensi
 	"  `/extensions install <source>`    Preview an install (append yes to install, or --anyway to override scan findings)\n" +
 	"  `/extensions updates`             Check for updates\n" +
 	"  `/extensions update <extension>`  Preview an update (append yes to apply it)\n" +
+	"  `/extensions update all`          List every available update (append yes to apply those that need no review)\n" +
+	"  `/extensions idle [extension]`    List idle tasks (pause|resume <task> after the extension name to pause or resume one)\n" +
+	"  `/extensions signins [extension]` List the OAuth sign-ins extensions declare\n" +
+	"  `/extensions signin <extension>:<client>`   Sign in to an extension's OAuth client in the browser\n" +
+	"  `/extensions signout|refresh <extension>:<client>`  Remove or refresh a stored extension sign-in\n" +
+	"  `/extensions presence [name ...]` Check whether the programs catalog extensions drive are installed (no names: picks for new users)\n" +
 	"  `/extensions on|off <extension>`  Enable or disable an extension\n" +
 	"  `/extensions remove <extension>`  Remove an extension (--purge also deletes its data and settings)\n" +
 	"  `/extensions verify <extension>`  Compare files with the installed version\n" +
@@ -103,6 +110,14 @@ func (v *Verbs) Run(ctx context.Context, cfg *config.Config, folder, line string
 		return v.catalog(ctx, cfg)
 	case verb == "updates":
 		return v.updates(ctx, cfg)
+	case verb == "idle":
+		return v.idle(cfg, words)
+	case verb == "signins":
+		return v.signIns(cfg, words)
+	case verb == "signin" || verb == "signout" || verb == "refresh":
+		return v.signIn(ctx, cfg, verb, words)
+	case verb == "presence":
+		return v.presence(ctx, cfg, words), nil
 	}
 	given, err := parse(slash.Options{Flags: "yes anyway purge", Values: "ref"})
 	if err != nil {
@@ -386,7 +401,7 @@ func (v *Verbs) install(ctx context.Context, cfg *config.Config, given slash.Giv
 			if err != nil {
 				return "", err
 			}
-			return installed(e, false), nil
+			return installed(e, false) + hint(host.Activate(ctx, cfg, e.Name)), nil
 		}
 	}
 	r, err := host.Inspect(ctx, cfg, source, ref)
@@ -456,13 +471,16 @@ func (v *Verbs) update(ctx context.Context, cfg *config.Config, given slash.Give
 	}
 	name := words[0]
 	host := v.service.host
+	if strings.EqualFold(name, "all") {
+		return v.updateAll(ctx, cfg, yes), nil
+	}
 	if yes {
 		if token := v.taken(cfg, "update", name); token != "" {
 			e, err := host.Install(ctx, cfg, token, nil, given.Has("anyway"))
 			if err != nil {
 				return "", err
 			}
-			return installed(e, true), nil
+			return installed(e, true) + hint(host.Activate(ctx, cfg, e.Name)), nil
 		}
 	}
 	r, err := host.Update(ctx, cfg, name)
@@ -474,7 +492,7 @@ func (v *Verbs) update(ctx context.Context, cfg *config.Config, given slash.Give
 }
 
 // one executes single-extension actions: show, on, off, remove, verify, or restart.
-func (v *Verbs) one(_ context.Context, cfg *config.Config, verb, name string, given slash.Given) (string, error) {
+func (v *Verbs) one(ctx context.Context, cfg *config.Config, verb, name string, given slash.Given) (string, error) {
 	host := v.service.host
 	e, ok := host.Extension(cfg, name)
 	if !ok {
@@ -489,7 +507,7 @@ func (v *Verbs) one(_ context.Context, cfg *config.Config, verb, name string, gi
 			return "", err
 		}
 		if verb == "on" {
-			return "Enabled " + title + ". New additions apply on the next session reply.", nil
+			return "Enabled " + title + ". New additions apply on the next session reply." + hint(host.Activate(ctx, cfg, name)), nil
 		}
 		return "Disabled " + title + ". Active sessions will stop using it.", nil
 	case "remove":

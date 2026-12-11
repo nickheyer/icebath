@@ -31,6 +31,8 @@ const (
 	Deprecated = "deprecated"
 	// Switch flags switching to a new model in a session with many cached tokens.
 	Switch = "switch"
+	// Training flags a model whose vendor may train on the prompts and responses sent to it.
+	Training = "training"
 )
 
 // Pick describes a candidate model selection evaluated by model guards.
@@ -55,7 +57,7 @@ type Warning struct {
 	Lasting bool
 	// Never blocks the model unconditionally via configuration.
 	Never bool
-	// Unasked allows unattended runs to proceed despite the warning.
+	// Unasked refuses the pick in unattended runs, where nobody can be asked to confirm the warning.
 	Unasked bool
 }
 
@@ -205,6 +207,8 @@ func (m *Models) Unattended(ctx context.Context, cfg *config.Config, route provi
 		m.Answered(g, AnsweredRefused)
 		return errors.New(g.Refusal(stopping, true))
 	}
+	log.Warn().Str("provider", route.Provider).Str("model", route.Model).Strs("warnings", g.Kinds()).
+		Msgf("An unattended run uses %s despite Model safeguards: %s", g.Picked(), g.Text())
 	m.Answered(g, AnsweredOnce)
 	return nil
 }
@@ -345,6 +349,9 @@ func (ownGuards) Guard(ctx context.Context, env *Env, pick Pick) []Warning {
 	if w, ok := env.Host.deprecated(ctx, env.Config, pick); ok {
 		out = append(out, w)
 	}
+	if w, ok := env.Host.training(ctx, env.Config, pick); ok {
+		out = append(out, w)
+	}
 	if w, ok := env.Host.switched(ctx, env.Config, pick); ok {
 		out = append(out, w)
 	}
@@ -464,6 +471,37 @@ func Retiring(model string, facts provider.Facts) (Warning, bool) {
 	}
 	text := fmt.Sprintf("%s is marked as deprecated by its provider or models.dev and may be retired soon. Confirm to use this model.", model)
 	return Warning{Kind: Deprecated, Title: "Deprecated model", Text: text, Lasting: true}, true
+}
+
+// training returns a warning if the route's provider listing says the vendor may train on what is sent to the model. It fires for any
+// provider, relay or custom server whose listing carries the notice.
+func (m *Models) training(ctx context.Context, cfg *config.Config, pick Pick) (Warning, bool) {
+	if !cfg.GetBool(modelsconfig.GuardTraining) || pick.Route.Model == "" {
+		return Warning{}, false
+	}
+	label := m.Spec(pick.Route).Label()
+	if instance, ok := m.providers.Instance(cfg, pick.Route.Provider); ok {
+		label = instance.Label()
+	}
+	w, ok := Trains(pick.Route.Model, label, m.Facts(ctx, cfg, pick.Route))
+	// Unattended runs (schedules, subagents, mixtures, fallbacks with nobody present) refuse the model unless the setting allows it.
+	w.Unasked = ok && !cfg.GetBool(modelsconfig.GuardTrainingUnattended)
+	return w, ok
+}
+
+// Trains returns a warning if facts say the vendor may train on prompts and responses sent to model on the provider named label.
+func Trains(model, label string, facts provider.Facts) (Warning, bool) {
+	model = strings.TrimSpace(model)
+	if model == "" || !facts.Trains {
+		return Warning{}, false
+	}
+	source := "The provider's model list"
+	if label = strings.TrimSpace(label); label != "" {
+		source = label + "'s model list"
+	}
+	text := fmt.Sprintf("%s says prompts sent to %s and its responses may be used to train future models. Do not send confidential, "+
+		"proprietary, personal, or other sensitive data to it. Confirm only if training on what you send is acceptable.", source, model)
+	return Warning{Kind: Training, Title: "Data-training model", Text: text, Lasting: true}, true
 }
 
 // switched warns when switching models in a large session and estimates the uncached input cost.

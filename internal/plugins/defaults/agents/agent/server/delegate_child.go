@@ -36,6 +36,7 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	runs "github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -447,6 +448,8 @@ func (c *child) notice(notice tools.Notice) error {
 func (c *child) asks(asking *approvals.Context) {
 	top := c.root()
 	asking.Session, asking.Source, asking.Finite, asking.Launched = top.sessionID(), c.platform, top.finite.Load(), top.launched.Load()
+	// A subagent of an unattended single query has its prompts approved as the query's own are (finite.go).
+	asking.Config = top.unattending(asking.Config)
 	asking.Started, asking.Asker = c.origin.now()
 	asking.Viewer, asking.Viewing = false, nil
 	if !c.approve && c.lease != nil {
@@ -591,7 +594,7 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	if b.cfg.GetBool(delegationconfig.WorktreeIsolation) && a.worktrees != nil {
 		if backend, err := a.terminal.Configured(b.cfg); err != nil || backend.Name != "local" {
 			log.Debug().Msg("worktree isolation skipped: non-local terminal backend")
-		} else if c.tree = a.worktrees.Subagent(ctx, workspace, id); c.tree != nil {
+		} else if c.tree = a.worktrees.SubagentFor(ctx, b.cfg, workspace, id); c.tree != nil {
 			directory = c.tree.Path
 			c.goal += c.tree.SubagentNote()
 		}
@@ -729,7 +732,7 @@ func (a *Agent) spawn(ctx context.Context, b *batch, t *task, p *placement, writ
 	c.publish(c.event("spawn_requested"))
 	a.hooks.Fire(context.WithoutCancel(ctx), b.cfg, hooks.SubagentStarted{Parent: hooks.Optional(parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,
 		ParentAgent: hooks.Optional(parentID), ChildSession: hooks.Optional(made), ChildAgent: id, Role: role, Goal: t.goal,
-		DataUse: hooks.TurnOf(ctx).DataUse})
+		Index: c.index, Count: c.count, Delegation: c.delegation, DataUse: hooks.TurnOf(ctx).DataUse})
 	return c, nil
 }
 
@@ -1013,6 +1016,8 @@ func (c *child) collect(ctx context.Context, err error, stopped bool) turned {
 
 // execute runs the subagent task lifecycle: checking pre-start stops, awaiting the turn, validating output, and releasing resources.
 func (c *child) execute(ctx context.Context) (e *entry) {
+	// A subagent is not the unattended run its parent serves: its hooks, tools and extensions read no run identity.
+	ctx = runs.Outside(ctx)
 	a := c.a
 	c.mu.Lock()
 	c.status, c.started, c.last = "running", time.Now(), time.Now()
@@ -1198,6 +1203,7 @@ func (c *child) heartbeat(ctx context.Context) (func(), <-chan struct{}) {
 	done, givenUp, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
+		defer c.a.sparedFor(c.r, c.r.profileName(), "watching a subagent's progress")
 		ticker := time.NewTicker(heartbeatEvery)
 		defer ticker.Stop()
 		last, stale := c.fingerprint(), 0
@@ -1276,10 +1282,12 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 		buf := make([]byte, 64<<10)
 		stack <- string(buf[:runtime.Stack(buf, false)])
 		var err error
+		profile, session := c.r.profileName(), c.r.sessionID()
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
-					err = fmt.Errorf("%v", p)
+					// The stack goes to the profile's error log; the parent reads the failure (crash.go).
+					err = crashed(profile, session, "running a subagent", p)
 				}
 			}()
 			err = c.turn(runCtx, text, media)
@@ -1439,6 +1447,7 @@ func (c *child) diagnose(timeout time.Duration, duration float64, worker string)
 		fmt.Sprintf("  _delegate_depth: %d", c.depth), "", "## Toolsets", fmt.Sprintf("  enabled_toolsets:  %q", c.toolsets)}
 	// Resolves the tools available to this subagent.
 	env := &tools.Env{Cwd: c.cwd(), Config: settings, Platform: c.platform, Peer: c.peer, Delegated: c.delegated()}
+	env.Device = c.a.tools.Device(env, c.session())
 	var loaded []tools.Def
 	var names []string
 	for _, def := range c.a.tools.Offered(env) {
@@ -1768,17 +1777,17 @@ func (c *child) processes(e *entry) {
 	if c.a.terminal == nil {
 		return
 	}
-	settings := c.a.settings(c.r)
 	jobs := c.a.terminal.Jobs
 	for _, view := range jobs.Views(c.session()) {
-		command := strs.Head(childText(c.cfg, view.Command, false), processCommandChars)
 		if view.Status == "running" {
+			command := strs.Head(childText(c.cfg, view.Command, false), processCommandChars)
 			e.Orphaned = append(e.Orphaned, orphan{Process: view.ID, Command: command, Runtime: int(math.RoundToEven(time.Since(view.Started).Seconds()))})
-			continue
 		}
-		if j := jobs.Get(settings, c.session(), view.ID); j != nil && j.Notifies() && !jobs.Consumed(view.ID) {
-			e.Unread = append(e.Unread, unread{Process: view.ID, Command: command, Code: view.Code, Tail: unreadTail(childText(c.cfg, view.Tail, false))})
-		}
+	}
+	// Finished jobs with an exit code whose completion nobody read: no wait, log, kill or acknowledged poll, and no poll that saw it exit.
+	for _, view := range jobs.Unread(c.session()) {
+		command := strs.Head(childText(c.cfg, view.Command, false), processCommandChars)
+		e.Unread = append(e.Unread, unread{Process: view.ID, Command: command, Code: view.Code, Tail: unreadTail(childText(c.cfg, view.Tail, false))})
 	}
 }
 

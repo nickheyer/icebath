@@ -37,7 +37,6 @@ func (p *picker) guard(row *offer, values map[string]string, hand func(values ma
 			case err != nil || len(response.GetWarnings()) == 0:
 				// Proceed if the guard check fails or emits no warnings; guards re-check when applied.
 				return hand(values)
-				return hand(values)
 			case response.GetNever():
 				return p.hub.Fail(response.GetText())
 			}

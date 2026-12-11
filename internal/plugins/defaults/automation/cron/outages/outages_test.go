@@ -118,7 +118,7 @@ func TestQuotaHoldUnderTheFakeClock(t *testing.T) {
 			t.Fatal("hold lost across Read/Bytes round-trip")
 		}
 		// Holds remain active until exact expiry time.
-		time.Sleep(later.Sub(time.Now()) - time.Second)
+		time.Sleep(time.Until(later) - time.Second)
 		if book.Holding("openai", time.Now()) == nil {
 			t.Fatal("hold expired early")
 		}

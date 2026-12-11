@@ -68,6 +68,9 @@ type ScheduledJob struct {
 type JobFire struct {
 	Job           string
 	Manual, Force bool
+	// At is the occurrence the scheduler armed this trigger for, zero when unknown. A redelivery of a past occurrence that a run already
+	// took is refused instead of running the job twice.
+	At time.Time
 }
 
 // JobFired reports whether a job fire was claimed and started, or why it was skipped.
@@ -244,7 +247,11 @@ func (c *clockRuns) poll(ctx context.Context, handle string, told []*protocolv1.
 	defer r.mu.Unlock()
 	out := &protocolv1.ClockFires{Wait: durationpb.New(0)}
 	for _, pending := range r.queued {
-		out.Fires = append(out.Fires, &protocolv1.ClockFire{Job: pending.fire.Job, Manual: pending.fire.Manual, Force: pending.fire.Force})
+		fire := &protocolv1.ClockFire{Job: pending.fire.Job, Manual: pending.fire.Manual, Force: pending.fire.Force}
+		if !pending.fire.At.IsZero() {
+			fire.At = pending.fire.At.UnixMilli()
+		}
+		out.Fires = append(out.Fires, fire)
 	}
 	r.sent, r.queued = r.queued, nil
 	if r.ended && len(out.Fires) == 0 {

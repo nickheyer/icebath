@@ -331,33 +331,45 @@ func (s *service) checkProvider(cfg *config.Config, key string, value any) error
 
 // checkModel validates a model against the provider's model list, preserving ${VAR} references in errors.
 func (s *service) checkModel(ctx context.Context, cfg *config.Config, instance provider.Instance, model string) error {
+	_, err := s.listedModel(ctx, cfg, instance, model)
+	return err
+}
+
+// listedModel validates a model against the provider's model list and returns the ID to store: the provider's listed ID when the model
+// matched it only by case, a leading provider name, or a single vendor prefix, and the model as written otherwise, so ${VAR} references
+// are kept.
+func (s *service) listedModel(ctx context.Context, cfg *config.Config, instance provider.Instance, model string) (string, error) {
 	model = strings.TrimSpace(model)
 	if model == "" {
-		return errors.New("Specify a model.")
+		return "", errors.New("Specify a model.")
 	}
 	read, _ := cfg.Expanded(model).(string)
 	if read = strings.TrimSpace(read); read == "" {
-		return fmt.Errorf("Model %s expands to an empty string because the referenced variable is empty.", model)
+		return "", fmt.Errorf("Model %s expands to an empty string because the referenced variable is empty.", model)
 	}
 	if _, err := s.credentials.View(instance, "", "", s.transports.Factories()); err != nil {
-		return nil
+		return model, nil
 	}
 	// Querying the catalog sends a request, so build a full route.
 	route, err := s.credentials.Route(ctx, instance, read, nil)
 	if err != nil {
-		return nil
+		return model, nil
 	}
-	if verdict := s.models.Validate(ctx, cfg, route); !verdict.Accepted {
-		message := verdict.Message
-		if read != model {
-			message = strings.ReplaceAll(message, "`"+strings.TrimSpace(route.Model)+"`", "`"+model+"`")
+	verdict := s.models.Validate(ctx, cfg, route)
+	if verdict.Accepted {
+		if read == model && verdict.Model != "" {
+			return verdict.Model, nil
 		}
-		if unset := cfg.Unset(config.Setting{}, model); unset != "" {
-			message += " " + unset
-		}
-		return errors.New(message)
+		return model, nil
 	}
-	return nil
+	message := verdict.Message
+	if read != model {
+		message = strings.ReplaceAll(message, "`"+strings.TrimSpace(route.Model)+"`", "`"+model+"`")
+	}
+	if unset := cfg.Unset(config.Setting{}, model); unset != "" {
+		message += " " + unset
+	}
+	return "", errors.New(message)
 }
 
 // setDefaultModel validates and updates the provider's default model.
@@ -365,10 +377,11 @@ func (s *service) setDefaultModel(ctx context.Context, cfg *config.Config, insta
 	if model = strings.TrimSpace(model); model == "" {
 		return instance.Settings.Set(providerconfig.DefaultModel, nil)
 	}
-	if err := s.checkModel(ctx, cfg, instance, model); err != nil {
+	listed, err := s.listedModel(ctx, cfg, instance, model)
+	if err != nil {
 		return err
 	}
-	return instance.Settings.Set(providerconfig.DefaultModel, model)
+	return instance.Settings.Set(providerconfig.DefaultModel, listed)
 }
 
 // setModels validates and updates the provider's curated model list, keeping NoModels first if present.
@@ -390,10 +403,13 @@ func (s *service) setModels(ctx context.Context, cfg *config.Config, instance pr
 			none = true
 			continue
 		}
-		if err := s.checkModel(ctx, cfg, instance, model); err != nil {
+		listed, err := s.listedModel(ctx, cfg, instance, model)
+		if err != nil {
 			return err
 		}
-		models = append(models, model)
+		if !slices.Contains(models, listed) {
+			models = append(models, listed)
+		}
 	}
 	if none {
 		models = append([]string{providerconfig.NoModels}, models...)

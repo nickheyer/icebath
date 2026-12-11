@@ -63,6 +63,10 @@ func Register(registry *terminal.Registry, kinds *extensions.Registry, skillset 
 		Trust: trust}}})
 	p := &places{host: kinds.Host(), skills: skillset, told: measures.Host(), kept: map[string]int{}, started: map[string]bool{}}
 	registry.Register(p)
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "session variables", Spec: &protocolv1.SessionEnv{}, Grant: "session_env",
+		Trust: "Sets environment variables in the commands your sessions run, resolved each time a command starts."}}})
+	// Extension session variables reach each command a session starts.
+	registry.Register(&sessionEnv{host: kinds.Host(), terminals: registry, declared: map[string]map[string]bool{}})
 	measures.Register(counts{places: p})
 	leftovers.Register(left{places: p})
 	audit.Register(checks{places: p})
@@ -116,6 +120,8 @@ func (p *places) backend(guest *extensions.Guest, key string, spec *protocolv1.T
 		Secrets: variables(spec.GetSecrets()), Readies: strings.TrimSpace(spec.GetReadies())}
 	// Only program extensions can provide local exec prefixes for streaming.
 	out.Streams = spec.GetStreams() && at.program
+	// A hosted profile needs a sandbox that suspends when idle and runs long-lived processes inside it.
+	out.ServesHosted = spec.GetServesHosted() && spec.GetProcesses() && spec.GetIdles()
 	if image := strings.TrimSpace(spec.GetImage()); config.Named(image) {
 		out.Image = extensionsconfig.Of(e.Name, image)
 	}

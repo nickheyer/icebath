@@ -41,6 +41,8 @@ const (
 	AtRecognition = "recognition"
 	// AtSpeech opens the Text to speech page.
 	AtSpeech = "speech"
+	// AtLive opens the Live voice page.
+	AtLive = "live"
 	// AtWake opens the Wake word page.
 	AtWake = "wake"
 	// AtWakeOn opens the Wake word page focused on the first missing setup step.

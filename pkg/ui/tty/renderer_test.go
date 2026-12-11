@@ -26,7 +26,8 @@ func viewOf(grid [][]drawn) string {
 			return
 		}
 		for _, part := range []string{lead, strconv.Itoa(int(c >> 16 & 0xff)), strconv.Itoa(int(c >> 8 & 0xff)), strconv.Itoa(int(c & 0xff))} {
-			b.WriteString(";" + part)
+			b.WriteByte(';')
+			b.WriteString(part)
 		}
 	}
 	for y, row := range grid {
@@ -37,7 +38,8 @@ func viewOf(grid [][]drawn) string {
 			b.WriteString("\x1b[0")
 			rgb("38;2", c.fg)
 			rgb("48;2", c.bg)
-			b.WriteString("m" + c.text)
+			b.WriteByte('m')
+			b.WriteString(c.text)
 		}
 		b.WriteString("\x1b[m")
 	}

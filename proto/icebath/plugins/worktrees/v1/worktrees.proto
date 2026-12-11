@@ -153,6 +153,8 @@ message RestoreRequest {
   string name = 2;
   // Destination directory override; defaults to the original worktree path when empty.
   string path = 3;
+  // Profile whose worktree records the restored tree joins; defaults to the active profile when empty.
+  string profile = 4;
 }
 
 message RestoreResponse {

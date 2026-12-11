@@ -64,19 +64,25 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if exit.Crashed {
 				said += " (crash details in crash.log)"
 			}
-			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said})
+			gone := status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said}
+			if exit.Memory != nil {
+				gone.Notes = append(gone.Notes, exit.Memory.Words()+".")
+			}
+			row.Rows = append(row.Rows, gone)
 		}
 		rows = append(rows, row)
 	}
 	if len(stopped) > 0 {
 		row := status.Row{Label: "Recorded exits", Value: strs.Count(len(stopped), "process") + " in the last week",
-			Mark: status.Warn, Notes: []string{"Each process recorded an exit reason shown below. Check startup-watchdog.log in the logs " +
-				"folder for stalled start stacks."}}
+			Mark: status.Warn, Notes: []string{"Each process recorded why it exited, shown below with where to look next."}}
 		for _, exit := range stopped {
 			said := "started " + exit.Started.Local().Format(time.DateTime) + ", exited " +
 				cmp.Or(exit.Exited, exit.Found).Local().Format(time.DateTime)
-			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said,
-				Notes: []string{exit.Why() + "."}})
+			notes := []string{exit.Why() + "."}
+			if exit.Class == logs.ExitMemoryStarved {
+				notes = append(notes, "Host memory was critical when it ended, so it was starved of memory rather than stuck.")
+			}
+			row.Rows = append(row.Rows, status.Row{Label: "icebath " + exit.Kind() + " " + exit.Version, Value: said, Notes: notes})
 		}
 		rows = append(rows, row)
 	}

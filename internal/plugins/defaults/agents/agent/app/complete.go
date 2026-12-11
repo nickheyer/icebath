@@ -194,3 +194,73 @@ func (c *chat) answers(name string) bool {
 		return slices.Contains(screen.Slash, name) || slices.Contains(screen.Aliases, name)
 	})
 }
+
+// suggestNext finds the one continuation of the prompt and shows it dimmed after the cursor: the rest of the shortest command name
+// for a command being named, else the server's suggestion for the line (the next word the command takes, the next stacked skill, or
+// an earlier message of the session that starts with the line). An answer for a prompt that changed meanwhile is dropped.
+func (c *chat) suggestNext() tea.Cmd {
+	asked := c.suggested.Add(1)
+	value := c.composer.Value()
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	typed, slashed := strings.CutPrefix(value, "/")
+	request := &slashv1.SuggestRequest{Profile: c.on(), Line: value, Session: c.id, Folder: cmp.Or(c.folder, c.kit.Env.WorkDir()), Surface: "tui"}
+	if slashed && !strings.Contains(typed, "\n") {
+		name, _, spaced := strings.Cut(typed, " ")
+		if !spaced {
+			// The catalog holds the app's own commands beside the server's, so the name is completed here.
+			c.composer.SetSuggestion(c.shortestName(name))
+			return nil
+		}
+		if command, known := c.command(value); known && c.answers(command.GetName()) {
+			if command.GetUsage() == "" {
+				return nil
+			}
+			request.Usage = command.GetUsage()
+			if named := command.GetName(); named != name {
+				request.Line = "/" + named + strings.TrimPrefix(typed, name)
+			}
+		}
+	}
+	ctx := c.kit.Env.Ctx
+	return tui.Reread(c, func() func() bool {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(completeWait):
+		}
+		if c.suggested.Load() != asked {
+			return nil
+		}
+		response, err := c.desk.slash.Suggest(ctx, request)
+		if err != nil {
+			return nil
+		}
+		suffix := response.GetSuffix()
+		return func() bool {
+			if c.suggested.Load() != asked || c.composer.Value() != value {
+				return false
+			}
+			c.composer.SetSuggestion(suffix)
+			return true
+		}
+	})
+}
+
+// shortestName returns what the shortest command name or alias in the catalog that starts with typed adds to it, so "/he" suggests
+// "lp" before any longer name.
+func (c *chat) shortestName(typed string) string {
+	best := ""
+	for _, command := range c.catalog() {
+		for _, name := range append([]string{command.GetName()}, command.GetAliases()...) {
+			if len(name) > len(typed) && strings.EqualFold(name[:len(typed)], typed) && (best == "" || len(name) < len(best)) {
+				best = name
+			}
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	return best[len(typed):]
+}

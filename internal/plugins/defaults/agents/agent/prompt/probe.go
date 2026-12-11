@@ -3,11 +3,15 @@ package prompt
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os/exec"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
@@ -38,7 +42,8 @@ func newProbes(host *terminal.Terminal) *probes {
 
 // Returns the Python toolchain note if EnvironmentProbe is enabled and issues are detected, or empty while pending or healthy.
 func (p *probes) line(ctx context.Context, env *prompt.Env) string {
-	if !env.Config.GetBool(agentconfig.EnvironmentProbe) {
+	// A hosted profile's commands run in its sandbox, so this machine's toolchain says nothing about it.
+	if !env.Config.GetBool(agentconfig.EnvironmentProbe) || hosted(env.Config) {
 		return ""
 	}
 	vars := p.terminal.SessionEnv(env.Config, env.SessionID)
@@ -89,11 +94,18 @@ func (p *probe) line(ctx context.Context, env *prompt.Env, vars map[string]strin
 	if !p.started {
 		p.started, p.done = true, make(chan struct{})
 		go func() {
-			text := toolchain(vars)
-			p.mu.Lock()
-			p.text = text
-			p.mu.Unlock()
-			close(p.done)
+			var text string
+			// A panic while probing leaves the line out instead of ending the process, and whoever waits is still released.
+			defer func() {
+				if failure := recover(); failure != nil {
+					log.Error().Str("panic", fmt.Sprint(failure)).Bytes("stack", debug.Stack()).Msg("Recovered a panic while probing the toolchain")
+				}
+				p.mu.Lock()
+				p.text = text
+				p.mu.Unlock()
+				close(p.done)
+			}()
+			text = toolchain(vars)
 		}()
 	}
 	done, wait := p.done, probeWait

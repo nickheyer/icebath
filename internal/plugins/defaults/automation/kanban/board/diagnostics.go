@@ -699,9 +699,14 @@ func (f symptoms) lost() []Diagnosis {
 	}
 	seen := f.task.Heartbeat
 	for _, run := range f.runs {
-		if run.ID == f.task.Run {
-			seen = latestOf(seen, run.Heartbeat, run.Started)
+		if run.ID != f.task.Run {
+			continue
 		}
+		// A hand claim belongs to its holder until its lease runs out, heartbeat or not.
+		if run.Lease > 0 && f.now.Before(run.Expires) {
+			return nil
+		}
+		seen = latestOf(seen, run.Heartbeat, run.Started)
 	}
 	seen = cmp.Or(latestOf(seen, f.task.Started), f.task.Created)
 	age, limit := f.now.Sub(seen), f.health.Lost

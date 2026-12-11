@@ -2,7 +2,7 @@ package profile
 
 import (
 	"cmp"
-	"errors"
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -28,7 +28,8 @@ type Done struct {
 	Windows int
 }
 
-// removeTree deletes dir without following a root symlink, granting owner write permissions if permission errors occur.
+// removeTree deletes dir without following a root symlink. fsx.RemoveTree gives folders owner permissions when a removal is refused,
+// so read-only module caches go too.
 func removeTree(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -37,16 +38,7 @@ func removeTree(dir string) error {
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return os.Remove(dir)
 	}
-	if err := os.RemoveAll(dir); err == nil || !errors.Is(err, fs.ErrPermission) {
-		return err
-	}
-	filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.IsDir() {
-			os.Chmod(at, 0o700)
-		}
-		return nil
-	})
-	return os.RemoveAll(dir)
+	return fsx.RemoveTree(dir)
 }
 
 // Delete stops work on profile name across all processes, cleans up feature data, and removes the profile directory.
@@ -78,7 +70,7 @@ func (p *Profiles) Delete(name string, by Asking) (Done, error) {
 		}
 		return nil
 	}
-	windows, err := p.act(actDelete, []string{canon}, "", by, check, func() (bool, error) {
+	windows, err := p.act(context.Background(), actDelete, []string{canon}, "", by, check, func() (bool, error) {
 		if canon == p.Start() {
 			if err := p.config.Use(Default); err != nil {
 				return false, err
@@ -153,7 +145,7 @@ func (p *Profiles) Rename(old, renamed string, by Asking) (Done, error) {
 		}
 		return nil
 	}
-	windows, err := p.act(actRename, []string{oldCanon}, newCanon, by, check, func() (bool, error) {
+	windows, err := p.act(context.Background(), actRename, []string{oldCanon}, newCanon, by, check, func() (bool, error) {
 		p.config.Forget(oldCanon)
 		if err := os.Rename(oldDir, newDir); err != nil {
 			return false, err

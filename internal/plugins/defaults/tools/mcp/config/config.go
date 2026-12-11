@@ -19,6 +19,9 @@ const (
 	Key = toolsconfig.Key + ".mcp"
 	// Configured MCP servers keyed by name.
 	Servers = Key + ".servers"
+	// The profile's changes to MCP servers extensions bring, keyed by extension and then server name: each holds only the fields the person
+	// changed, laid over the package's settings, so the server keeps following the extension.
+	Bundled = Key + ".bundled"
 	// Session config key referencing transient servers lent by an external host (e.g., an editor).
 	Lent = Key + ".lent"
 	// Named secret and environment values referenced as ${NAME} in server settings.

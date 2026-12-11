@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -171,6 +172,10 @@ func (p *pool) launched(ctx context.Context, s *spec, handed *tools.Handed) {
 			reason = unchecked
 		}
 		*handed = tools.Handed{Name: s.Name, Enabled: s.Enabled, Kept: reason}
+	}
+	if refused := profile.RunsElsewhere(p.cfg); refused != "" {
+		kept(refused)
+		return
 	}
 	env, command, err := p.launchEnv(ctx, s)
 	if err != nil {

@@ -24,6 +24,9 @@ func Register(cfg *config.Config, picks string) {
 				Default: true},
 			{Key: DevURL, Title: "Details address", About: "URL for model limits and pricing.",
 				Default: DefaultDevURL, Starts: []string{"http://", "https://"}, Advanced: true},
+			{Key: CatalogURL, Title: "Catalog address", About: "URL of a model catalog that orders and describes provider model lists.",
+				Help:    "A JSON catalog of recommended models per provider. A provider's own catalog address takes precedence over this one.",
+				Default: "", Empty: true, Starts: []string{"http://", "https://"}, Advanced: true},
 		},
 	}})
 }
@@ -45,6 +48,11 @@ func Guards(cfg *config.Config, model string) {
 				Default: DefaultOutputLimit, Counts: "dollars", Least: config.Num(0), Advanced: true},
 			{Key: GuardDeprecated, Title: "Deprecation confirmation", About: "Ask before using a model marked as deprecated.",
 				Help: "Uses the provider's model list or models.dev.", Default: true},
+			{Key: GuardTraining, Title: "Training confirmation", About: "Ask before using a model whose vendor may train on what you send.",
+				Help: "Uses training notices in the provider's model list.", Default: true},
+			{Key: GuardTrainingUnattended, Title: "Unattended training models",
+				About: "Let unattended runs use models whose vendor may train on what you send.",
+				Help:  "Scheduled and background runs log the warning and continue instead of stopping.", Default: false, Advanced: true},
 			{Key: GuardSwitch, Title: "Model switch threshold", About: "Ask before switching models when a session reaches this token count.",
 				Help:    "The new model has to process the session again. It can't reuse the previous model's cache.",
 				Default: DefaultSwitch, Counts: "tokens", Empty: true, Least: config.Num(1)},

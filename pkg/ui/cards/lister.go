@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -268,10 +269,12 @@ type viewShot struct {
 
 // lister implements a filterable table with detail pane, inline editing, key capture, and confirmations.
 type lister struct {
-	env   *Env
-	title string
-	glyph string
-	id    string
+	env *Env
+	// ranked filters by fuzzy subsequence and orders matches best first, for pick lists; tables keep substring filtering in order.
+	ranked bool
+	title  string
+	glyph  string
+	id     string
 	// ctx is the primary keymap context; empty for read-only lists.
 	ctx string
 	// shared lists keymap contexts active on every row, including typed rows.
@@ -751,25 +754,29 @@ func (l *lister) sift(terms []string) bool {
 		l.wordedSaid, l.wordedCols, l.wordedOK = l.said, l.colsRev, true
 	}
 	shown := make([]int, 0, len(rows))
-	for i := range rows {
-		if len(terms) == 0 {
-			shown = append(shown, i)
-			continue
-		}
-		// Match each space-free term within either cell text or extra words.
-		text, words := l.lower[i], ""
-		if l.words != nil {
-			words = l.worded[i]
-		}
-		held := true
-		for _, term := range terms {
-			if !strings.Contains(text, term) && !strings.Contains(words, term) {
-				held = false
-				break
+	if l.ranked && len(terms) > 0 {
+		shown = l.rank(rows, terms)
+	} else {
+		for i := range rows {
+			if len(terms) == 0 {
+				shown = append(shown, i)
+				continue
 			}
-		}
-		if held {
-			shown = append(shown, i)
+			// Match each space-free term within either cell text or extra words.
+			text, words := l.lower[i], ""
+			if l.words != nil {
+				words = l.worded[i]
+			}
+			held := true
+			for _, term := range terms {
+				if !strings.Contains(text, term) && !strings.Contains(words, term) {
+					held = false
+					break
+				}
+			}
+			if held {
+				shown = append(shown, i)
+			}
 		}
 	}
 	l.siftOK = true
@@ -782,6 +789,34 @@ func (l *lister) sift(terms []string) bool {
 	moved = moved || !slices.Equal(flowed, l.flowed)
 	l.flowed, l.flowLay = flowed, l.layRev
 	return moved
+}
+
+// rank returns the rows every term fuzzily matches, best match first; equal scores keep row order. A term may match any cell or the
+// row's extra words.
+func (l *lister) rank(rows [][]string, terms []string) []int {
+	type scored struct {
+		row   int
+		score float64
+	}
+	var hits []scored
+	f := newFuzzy(terms)
+	for i, r := range rows {
+		for _, cell := range r {
+			f.add(ansi.Strip(cell))
+		}
+		if l.words != nil {
+			f.add(l.worded[i])
+		}
+		if score, ok := f.score(); ok {
+			hits = append(hits, scored{row: i, score: score})
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b scored) int { return cmp.Compare(b.score, a.score) })
+	shown := make([]int, len(hits))
+	for i, hit := range hits {
+		shown[i] = hit.row
+	}
+	return shown
 }
 
 // reflow rebuilds flow lines when wrapping width or column layout changes.

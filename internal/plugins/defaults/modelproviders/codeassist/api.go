@@ -6,17 +6,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Timeout for a single Code Assist setup or quota API request.
 const callWait = 30 * time.Second
+
+// assistVersion matches a Code Assist API version segment such as v1internal or v1alpha.
+var assistVersion = regexp.MustCompile(`(?i)^v\d+(?:alpha|beta|internal)?\d*$`)
+
+// Base normalizes a Code Assist base URL, using Google's Code Assist host when address is empty and appending /v1internal when the
+// address names no API version.
+func Base(address string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(address), "/")
+	if trimmed == "" {
+		trimmed = "https://cloudcode-pa.googleapis.com"
+	}
+	if assistVersion.MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
+		return trimmed
+	}
+	return trimmed + "/v1internal"
+}
 
 // API configures requests to Google's Code Assist API for a specific client program.
 type API struct {
@@ -62,7 +78,7 @@ func (r *Refusal) Error() string {
 func (a API) call(ctx context.Context, env httpx.Env, token, method string, body any) (map[string]any, error) {
 	header := requestHeaders(ctx, env, a.RequestHeaders, a.Headers)
 	header["Authorization"] = "Bearer " + token
-	base := provider.AssistBase(a.Base)
+	base := Base(a.Base)
 	var reply *credentials.Reply
 	var err error
 	if strings.HasPrefix(method, "/") {

@@ -35,8 +35,8 @@ type service struct {
 
 // Register mounts KanbanService on the server registry and returns the Verbs handler for slash commands and HTTP API routes.
 func Register(registry *server.Registry, cfg *config.Config, boards *board.Boards, host *runner.Runner, dispatcher *dispatch.Dispatcher,
-	plans *triage.Triage) *Verbs {
-	verbs := &Verbs{config: cfg, boards: boards, host: host, dispatcher: dispatcher, plans: plans}
+	plans *triage.Triage, helpers Helpers) *Verbs {
+	verbs := &Verbs{config: cfg, boards: boards, host: host, dispatcher: dispatcher, plans: plans, helpers: helpers}
 	registry.Register(&service{config: cfg, boards: boards, dispatcher: dispatcher, verbs: verbs})
 	return verbs
 }
@@ -479,16 +479,7 @@ func (s *service) Events(ctx context.Context, request *kanbanv1.EventsRequest) (
 	if err != nil {
 		return nil, invalid(err)
 	}
-	response := &kanbanv1.EventsResponse{Cursor: cursor}
-	for _, event := range events {
-		payload := ""
-		if len(event.Payload) > 0 {
-			payload = jsonOf(event.Payload)
-		}
-		response.Events = append(response.Events, &kanbanv1.Event{Id: event.ID, Task: event.Task, Title: event.Title, Kind: event.Kind,
-			Payload: payload, At: stamp(event.At), Assignee: event.Assignee, Run: event.Run})
-	}
-	return response, nil
+	return eventsOf(events, cursor), nil
 }
 
 func (s *service) Command(ctx context.Context, request *kanbanv1.CommandRequest) (*kanbanv1.CommandResponse, error) {

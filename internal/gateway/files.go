@@ -28,10 +28,10 @@ var sendable = strings.Fields("png jpg jpeg gif webp bmp tiff svg mp4 mov avi mk
 	"odt rtf txt md epub xlsx xls ods csv tsv json xml yaml yml kmz kml geojson gpx pptx ppt odp key zip tar gz tgz bz2 xz 7z rar apk ipa " +
 	"html htm")
 
-// keptBack lists sensitive stores in icebath and profile directories that cannot be sent to chats.
-var keptBack = []string{"credentials", "config.yaml", "google_token.json", "google_oauth_pending.json", "pairing", "mcp-tokens", "webapp",
-	"browser-profile", "vault", "proxy", "sessions", "sessions.db", "sessions.db-wal", "sessions.db-shm", "sessions.db-journal", "state.db",
-	"state.db-wal", "state.db-shm", "state.db-journal"}
+// keptBack lists the stores in icebath and profile directories beyond their credential stores (config.Secrets) that cannot be sent to
+// chats: settings, the egress proxy's folder, and session history with its database sidecars.
+var keptBack = []string{"config.yaml", "proxy", "sessions", "sessions.db", "sessions.db-wal", "sessions.db-shm", "sessions.db-journal",
+	"state.db", "state.db-wal", "state.db-shm", "state.db-journal"}
 
 // mediaCaches lists profile subdirectories allowed even when strict sending is enabled.
 var mediaCaches = []string{mediacache.Images, mediacache.Sounds, mediacache.Videos, mediacache.Documents, mediacache.Screenshots,
@@ -503,7 +503,7 @@ func (g *Gateway) placeBarred(cfg *config.Config, resolved string) string {
 		return "it is in another profile's directory."
 	}
 	roots := sendableRoots(cfg)
-	homes := homesOf(cfg)
+	homes := terminal.Homes(cfg)
 	lifting := slices.Concat(roots, homes, []string{fsx.Resolved(cfg.Dir())})
 	for _, denied := range deniedHere(cfg, homes) {
 		if fsx.Within(resolved, denied) && !slices.ContainsFunc(lifting, func(root string) bool {
@@ -554,37 +554,23 @@ func sendableRoots(cfg *config.Config) []string {
 	return out
 }
 
-// homesOf returns the local home folders with symlinks resolved. Files in their key folders are never sent to a chat. The folders are the
-// user's home, the home folder used by the profile's commands, and the profile's home folder when it exists.
-func homesOf(cfg *config.Config) []string {
-	user, _ := os.UserHomeDir()
-	var out []string
-	for _, home := range []string{user, terminal.RealHome(cfg, nil), filepath.Join(cfg.ProfileDir(cfg.Profile()), "home")} {
-		if home == "" || !fsx.IsDir(home) {
-			continue
-		}
-		if resolved := fsx.Resolved(home); !slices.Contains(out, resolved) {
-			out = append(out, resolved)
-		}
-	}
-	return out
-}
-
-// deniedHere returns the paths with symlinks resolved that are blocked as sources for files sent to a chat: system folders, key and
-// password folders in home directories, and stores in the shared icebath and profile folders that contain keys, sign-ins, settings,
-// and sessions.
+// deniedHere returns the paths with symlinks resolved that are blocked as sources for files sent to a chat: system folders, the credential
+// locations and settings folders of homes, the credential stores of the shared icebath and profile folders, and their settings and
+// sessions.
 func deniedHere(cfg *config.Config, homes []string) []string {
 	var out []string
 	for _, folder := range terminal.KeptFolders {
 		out = append(out, fsx.Resolved(folder))
 	}
+	folders := []string{cfg.Dir(), cfg.ProfileDir(cfg.Profile())}
+	out = append(out, cfg.Secrets().Places(homes, folders)...)
 	for _, home := range homes {
-		for _, kept := range terminal.KeyFolders {
+		for _, kept := range terminal.KeptHome {
 			out = append(out, fsx.Resolved(filepath.Join(home, filepath.FromSlash(kept))))
 		}
 	}
-	for _, dir := range []string{cfg.Dir(), cfg.ProfileDir(cfg.Profile())} {
-		for _, store := range slices.Concat(terminal.CredentialStores, keptBack) {
+	for _, dir := range folders {
+		for _, store := range keptBack {
 			out = append(out, fsx.Resolved(filepath.Join(dir, filepath.FromSlash(store))))
 		}
 	}

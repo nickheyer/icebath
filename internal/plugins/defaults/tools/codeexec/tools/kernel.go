@@ -18,9 +18,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	codeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/codeexec/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -99,6 +101,9 @@ type reply struct {
 	Traceback      string `json:"traceback"`
 	ExecutionCount int    `json:"execution_count"`
 	Spill          string `json:"stdout_spill_path"`
+	// Project modules edited on disk after the kernel imported them, and the directory the cell started in.
+	Stale []string `json:"stale_modules"`
+	Cwd   string   `json:"cwd"`
 }
 
 // bounded captures stream output up to a byte cap.
@@ -335,7 +340,15 @@ func readSome(f *os.File, n int) []byte {
 	}
 }
 
-// readStdout demultiplexes sentinel-framed cell replies from raw stdout bytes.
+// Frame limits for cell replies: the digits of a length field, and the largest reply body. A reply carries capped stdout, stderr
+// and a traceback, so a frame past maxReply can only come from the cell's own output posing as one, and is read as plain output.
+const (
+	maxFrameDigits = 12
+	maxReply       = 8 << 20
+)
+
+// readStdout demultiplexes sentinel-framed cell replies from raw stdout bytes. Memory stays bounded whatever the cell prints: a marker
+// whose length field is not a number of bounded size, or that announces a body over maxReply, is treated as plain output.
 func (k *localKernel) readStdout(f *os.File) {
 	defer f.Close()
 	marker := []byte("\n" + k.sentinel + " ")
@@ -344,7 +357,7 @@ func (k *localKernel) readStdout(f *os.File) {
 		chunk := readSome(f, 4096)
 		if chunk == nil {
 			k.raw.write(buf)
-			k.replies <- reply{Status: "kernel-eof"}
+			k.deliver(reply{Status: "kernel-eof"})
 			return
 		}
 		buf = append(buf, chunk...)
@@ -359,13 +372,18 @@ func (k *localKernel) readStdout(f *os.File) {
 			}
 			k.raw.write(buf[:index])
 			rest := buf[index+len(marker):]
-			newline := bytes.IndexByte(rest, '\n')
+			newline := bytes.IndexByte(rest[:min(len(rest), maxFrameDigits+1)], '\n')
 			if newline < 0 {
-				buf = buf[index:]
-				break
+				if len(rest) <= maxFrameDigits {
+					buf = slices.Clone(buf[index:])
+					break
+				}
+				k.raw.write(marker)
+				buf = slices.Clone(rest)
+				continue
 			}
 			length, err := strconv.Atoi(strings.TrimSpace(string(rest[:newline])))
-			if err != nil || length < 0 {
+			if err != nil || length < 0 || length > maxReply {
 				k.raw.write(marker)
 				buf = slices.Clone(rest)
 				continue
@@ -374,19 +392,31 @@ func (k *localKernel) readStdout(f *os.File) {
 			for len(body) < length {
 				more := readSome(f, min(length-len(body), 1<<20))
 				if more == nil {
-					k.replies <- reply{Status: "kernel-eof"}
+					k.deliver(reply{Status: "kernel-eof"})
 					return
 				}
 				body = append(body, more...)
 			}
 			var r reply
-			if json.Unmarshal([]byte(strings.ToValidUTF8(string(body[:length]), "�")), &r) == nil && r.Status != "" {
-				k.replies <- r
-			} else {
-				k.replies <- reply{Status: "protocol-error"}
+			if json.Unmarshal([]byte(strings.ToValidUTF8(string(body[:length]), "�")), &r) != nil || r.Status == "" {
+				r = reply{Status: "protocol-error"}
 			}
-			buf = body[length:]
+			if !k.deliver(r) {
+				return
+			}
+			buf = slices.Clone(body[length:])
 		}
+	}
+}
+
+// deliver hands a reply to the waiting cell, reporting false once the kernel is torn down, so the reader never blocks on a reply no
+// cell will take.
+func (k *localKernel) deliver(r reply) bool {
+	select {
+	case k.replies <- r:
+		return true
+	case <-k.stop:
+		return false
 	}
 }
 
@@ -564,10 +594,12 @@ func (k *localKernel) fresh(now time.Time) {
 // cellRun configures a single script execution.
 type cellRun struct {
 	python, cwd string
-	set         []string
-	timeout     time.Duration
-	maxCalls    int
-	reset       bool
+	// Directory the session expected the script to run in, set only when it no longer exists.
+	missing  string
+	set      []string
+	timeout  time.Duration
+	maxCalls int
+	reset    bool
 }
 
 // local runs code in a persistent local kernel for the session.
@@ -637,12 +669,16 @@ func (r *registrant) cell(ctx context.Context, call *tools.Call, kernel *localKe
 func (r *registrant) settle(ctx context.Context, call *tools.Call, kernel *localKernel, status string, got reply, c cellRun, set []string,
 	start time.Time, reused, reseted bool) result {
 	cfg := call.Env.Config
+	// Read the staging folder before a timeout tears the kernel down.
+	kernel.mu.Lock()
+	staging := kernel.dir
+	kernel.mu.Unlock()
 	if status == "timeout" || status == "interrupted" {
 		r.kernels.discard(kernel)
 	}
 	kernel.count = cmp.Or(got.ExecutionCount, kernel.count+1)
 	stderrRaw := kernel.stderr.drain()
-	text, meta := r.truncate(cfg, call.Env, clean(cfg, got.Stdout+kernel.raw.drain()))
+	text, meta := r.truncate(ctx, cfg, call.Env, clean(cfg, got.Stdout+kernel.raw.drain()))
 	cellStderr := clean(cfg, got.Stderr+stderrRaw)
 	info := &kernelInfo{Mode: "session", Reused: reused, ExecutionCount: kernel.count, StateReset: reseted}
 	res := result{Status: status, Output: text, ToolCallsMade: kernel.budget.count(), Duration: rounded(time.Since(start).Seconds()), Kernel: info,
@@ -659,6 +695,8 @@ func (r *registrant) settle(ctx context.Context, call *tools.Call, kernel *local
 		res.Warning = fmt.Sprintf("Cell stdout exceeded the inline cap, so only its head is shown. FULL output saved to %s. Page it with read_file(path=\"%s\", "+
 			"offset=...) instead of re-running. (Kernel state persists: printing a narrower slice next call is often cheaper.)", spilled, spilled)
 	}
+	res.Warning = joined(res.Warning, staleWarning(cfg, got.Stale))
+	res.Fallback = cwdFallback(c.missing, got.Cwd, c.cwd, staging)
 	switch {
 	case status == "timeout":
 		message := fmt.Sprintf("Cell timed out after %ss, so the session kernel was killed and its state was lost. The next execute_code call "+
@@ -690,6 +728,74 @@ func (r *registrant) settle(ctx context.Context, call *tools.Call, kernel *local
 		res.Output = withStderr(text, cellStderr)
 	}
 	return res
+}
+
+// staleWarning tells the model which modules the kernel imported before they were edited on disk, or "" when none were. The names
+// come from the cell process, so only dotted identifiers are kept, and they are redacted like the cell's output.
+func staleWarning(cfg *config.Config, reported []string) string {
+	var names []string
+	for _, name := range reported {
+		if len(name) <= 200 && dotted(name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	shown := clean(cfg, strings.Join(names[:min(len(names), 8)], ", "))
+	if len(names) > 8 {
+		shown += fmt.Sprintf(" and %d more", len(names)-8)
+	}
+	return "Edited on disk after this kernel imported it: " + shown + ". If this cell used it without reloading, it ran the OLD code. Run " +
+		"importlib.reload(<module>) (and re-import any names taken from it), or call again with reset=true to start from fresh imports."
+}
+
+// dotted reports whether name is a dotted sequence of Python identifiers.
+func dotted(name string) bool {
+	for part := range strings.SplitSeq(name, ".") {
+		if part == "" {
+			return false
+		}
+		for i, r := range part {
+			if r != '_' && !unicode.IsLetter(r) && (i == 0 || !unicode.IsDigit(r)) {
+				return false
+			}
+		}
+	}
+	return name != ""
+}
+
+// joined joins two warnings with a space, skipping empty ones.
+func joined(first, second string) string {
+	switch {
+	case first == "":
+		return second
+	case second == "":
+		return first
+	}
+	return first + " " + second
+}
+
+// cwdFallback tells the model its script ran somewhere other than the directory the session expected, which no longer exists, naming
+// the first known directory it ran in: the one the runner reported for this cell, else where the kernel started. It returns "" when
+// the script ran where expected.
+func cwdFallback(missing string, ranIn ...string) string {
+	if missing == "" {
+		return ""
+	}
+	used := ""
+	for _, dir := range ranIn {
+		if dir != "" {
+			used = dir
+			break
+		}
+	}
+	if used == "" {
+		return ""
+	}
+	return fmt.Sprintf("Working directory %s no longer exists or is not accessible; this script ran in %s instead, so relative paths resolved "+
+		"there. Check where you are before anything destructive and use absolute paths, or `os.chdir()` to the intended directory in the "+
+		"script.", missing, used)
 }
 
 // seconds formats a duration in seconds without trailing zeros.

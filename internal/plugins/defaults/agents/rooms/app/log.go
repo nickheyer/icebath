@@ -29,6 +29,7 @@ const (
 	kindMembers      = "room.members_changed"
 	kindRouted       = "room.routed"
 	kindAssignment   = "room.assignment"
+	kindTools        = "turn.tools"
 	kindHalt         = "room.stop_requested"
 	kindActivity     = "room.activity"
 	kindContinuation = "room.continued"
@@ -289,6 +290,20 @@ func (r *room) said(e *roomsv1.Event, w int) []string {
 			names[i] = r.who(id)
 		}
 		return note("Lead "+lead+" assigned the message to "+strs.And(names), render.Dim)
+	case kindTools:
+		used := e.GetTools()
+		calls := make([]string, 0, len(used.GetTools())+1)
+		for _, use := range used.GetTools() {
+			call := use.GetName()
+			if use.GetFailed() {
+				call += " (failed)"
+			}
+			calls = append(calls, call)
+		}
+		if more := int(used.GetOmitted()); more > 0 {
+			calls = append(calls, strs.Count(more, "more tool call"))
+		}
+		return note(r.who(used.GetMember())+" used "+strs.And(calls), render.Dim)
 	case kindHalt:
 		return note("Work in the room was stopped", render.Dim)
 	case kindActivity:

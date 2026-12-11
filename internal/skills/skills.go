@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -94,6 +95,8 @@ type state struct {
 	told map[string]bool
 	// Environment variables and credential files required by skills loaded per session.
 	needs map[string]*needs
+	// Open prompts for skill secrets and the clients listening for them, created on first use.
+	secrets *secretAsks
 	// Agent tool registry used for conditional visibility and Basic tool hints.
 	tools *tools.Registry
 	// Package manager used to install declared skill dependencies.
@@ -104,6 +107,8 @@ type state struct {
 	tell func(profile, text string)
 	// Optional callback returning model provider key names withheld from skill child environments.
 	providerKeys func(cfg *config.Config) []string
+	// Carrier the skills change signal goes out on, nil until compose hands it over.
+	changes atomic.Pointer[hooks.Changes]
 }
 
 func (r *Registry) shared() *state {
@@ -113,6 +118,16 @@ func (r *Registry) shared() *state {
 		}
 	})
 	return r.state
+}
+
+// Changing hands the skills host the carrier it raises a skills change on whenever a profile's skill set or a skill's content moves.
+func (r *Registry) Changing(changes *hooks.Changes) {
+	r.shared().changes.Store(changes)
+}
+
+// changed raises a skills change for profile, or for every profile when profile is empty, naming the skills that moved when known.
+func (r *Registry) changed(profile string, names ...string) {
+	r.shared().changes.Load().Raise(hooks.Change{Topic: hooks.ChangedSkills, Profile: profile, IDs: names})
 }
 
 // first returns true once per process for key, deduplicating repeated warnings.

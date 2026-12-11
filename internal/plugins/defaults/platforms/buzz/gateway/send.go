@@ -36,7 +36,7 @@ type published struct {
 // settled marks non-transient CLI errors as permanent gateway refusals.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*refusal](err); ok && !failed.later {
-		return gateway.Refuse(err)
+		return gateway.RefuseReason(err)
 	}
 	return err
 }
@@ -51,7 +51,7 @@ func receipt(result ran, hide string) (string, error) {
 		return "", errors.New("buzz CLI did not report acceptance status")
 	}
 	if !*told.Accepted || strings.TrimSpace(told.Event) == "" {
-		return "", gateway.Refuse(errors.New("Buzz rejected message: " + strs.Filled(told.Message, "no reason given")))
+		return "", gateway.RefuseReason(errors.New("Buzz rejected message: " + strs.Filled(told.Message, "no reason given")))
 	}
 	return strings.TrimSpace(told.Event), nil
 }
@@ -400,3 +400,7 @@ func (a *account) Chats(context.Context) ([]gateway.Chat, error) {
 	}
 	return out, nil
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (an encrypted direct message to one key), so /login may post a sign-in link and code
+// there.
+func (a *account) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

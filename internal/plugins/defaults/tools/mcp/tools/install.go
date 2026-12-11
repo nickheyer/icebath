@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -32,6 +33,23 @@ func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 	out := map[string]any{}
 	if entry.Trust != "" {
 		out["trust"] = entry.Trust
+	}
+	// A package's call policy becomes the server's defaults, which a profile entry for the same server replaces.
+	if entry.Timeout > 0 {
+		out["timeout"] = entry.Timeout.Seconds()
+	}
+	if len(entry.Costs) > 0 {
+		costs := make(map[string]any, len(entry.Costs))
+		for tool, amount := range entry.Costs {
+			costs[tool] = amount
+		}
+		out["tool_costs"] = costs
+	}
+	if entry.SpendLimit > 0 {
+		out["spend_limit"] = entry.SpendLimit
+	}
+	if entry.CostUnit != "" {
+		out["cost_unit"] = entry.CostUnit
 	}
 	switch entry.Launch.Type {
 	case "stdio":
@@ -50,6 +68,9 @@ func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 			}
 			out["env"] = env
 		}
+		if entry.Cwd != "" {
+			out["cwd"] = expand(entry.Cwd)
+		}
 	case "http":
 		out["url"] = entry.Launch.URL
 		headers := map[string]any{}
@@ -63,7 +84,7 @@ func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 				out["oauth"] = maps.Clone(entry.Auth.OAuth)
 			}
 		case "api_key":
-			maps.Copy(headers, BearerHeaders(entry.Name))
+			maps.Copy(headers, bearer(mcp.ExtensionKeyEnv(entry.Name, entry.Extension)))
 		}
 		if len(headers) > 0 {
 			out["headers"] = headers
@@ -74,7 +95,12 @@ func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 
 // BearerHeaders returns an Authorization header map referencing the server's key variable.
 func BearerHeaders(name string) map[string]any {
-	return map[string]any{"Authorization": "Bearer ${" + mcp.KeyEnv(name) + "}"}
+	return bearer(mcp.KeyEnv(name))
+}
+
+// bearer returns an Authorization header map sending the value of variable as a bearer token.
+func bearer(variable string) map[string]any {
+	return map[string]any{"Authorization": "Bearer ${" + variable + "}"}
 }
 
 // StripBearer trims whitespace and any leading "Bearer " prefix from token.
@@ -112,6 +138,10 @@ func (m *Manager) Check(name string, settings map[string]any) []string {
 func (m *Manager) Save(cfg *config.Config, name string, settings map[string]any) ([]string, error) {
 	if !config.Named(name) {
 		return nil, fmt.Errorf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)
+	}
+	// A profile marked as running elsewhere takes no new server, since it could not start it here.
+	if refused := profile.RunsElsewhere(cfg); refused != "" && m.base(cfg, name) == nil {
+		return nil, errors.New(refused)
 	}
 	own := cfg.In(cfg.Profile())
 	_, servers, _ := own.Setting(mcpconfig.Servers)
@@ -168,10 +198,9 @@ func (m *Manager) base(cfg *config.Config, name string) map[string]any {
 	if stored := m.Stored(cfg, name); stored != nil {
 		return cloneDeep(stored)
 	}
-	for _, entry := range m.catalog.Bundled(m.config.In(cfg.Profile())) {
-		if entry.Name == name {
-			return cloneDeep(entryConfig(entry, ""))
-		}
+	// A server an extension brings is the package's settings with the person's own changes laid over them.
+	if entry, ok := m.bundled(cfg, name); ok {
+		return overlaid(entryConfig(entry, ""), overlay(cfg, entry.Extension, name))
 	}
 	return nil
 }
@@ -194,8 +223,9 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 		return false, nil
 	}
 	if m.Stored(cfg, name) == nil {
-		if m.base(cfg, name) != nil {
-			return false, nil
+		// A server an extension brings goes only with the extension; removing it drops the person's changes to its settings.
+		if bundle, ok := m.bundled(cfg, name); ok {
+			return false, m.writeOverlay(cfg, bundle.Extension, name, nil)
 		}
 		p := m.pool(cfg)
 		p.forgetProvider(name)
@@ -215,7 +245,7 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 	return true, p.store(name).Remove(false)
 }
 
-// Enable updates a server's enabled state, materializing a bundled extension server into profile config if needed.
+// Enable updates a server's enabled state, kept with the person's other changes for a server an extension brings.
 func (m *Manager) Enable(cfg *config.Config, name string, enabled bool) error {
 	return m.keepFields(cfg, name, map[string]any{mcpconfig.Enabled: enabled})
 }

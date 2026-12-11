@@ -73,14 +73,7 @@ var guidance = []struct {
 			"for bounded jobs, then run health checks and tests in follow-up terminal calls.",
 	},
 	{
-		func(s string) bool {
-			for _, pattern := range longLived {
-				if pattern.MatchString(s) {
-					return true
-				}
-			}
-			return false
-		},
+		startsServer,
 		"This foreground command appears to start a long-lived server/watch process. Run it with background=true, verify readiness (health " +
 			"endpoint/log signal), then execute tests in a separate command.",
 	},

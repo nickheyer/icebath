@@ -35,6 +35,8 @@ type compactJob struct {
 	aggressive bool
 	// Trailing exchanges to preserve verbatim; 0 compacts the entire session.
 	keep int
+	// True for the background summary of a session left idle, which runs only when the idle gates admit it (idle.go).
+	idle bool
 }
 
 // compressArgs parses /compress flags (--preview, --aggressive, --keep/-k, "up to here") and focus text.
@@ -168,6 +170,9 @@ func (a *Agent) uncheckpointed(settings *config.Config, route provider.Route) er
 
 // compactNow executes a manual compaction under the session turn and reports the result.
 func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
+	if job.idle {
+		return a.compactIdle(ctx, r)
+	}
 	store, err := a.store()
 	if err != nil {
 		return err
@@ -268,7 +273,7 @@ func (a *Agent) weigher(ctx context.Context, r *run, store sessions.Store, setti
 		if text, err := store.SystemPrompt(ctx, r.sessionID()); err == nil {
 			head.text = text
 		}
-		head.prefill, _ = agentprompt.Prefill(settings, r.shell())
+		head.prefill, _ = a.examples.of(r.sessionID(), r.bareSettings(), settings, r.shell())
 		head.overlay = agentprompt.Overlay(settings, r.shell())
 		if c := r.subagent(); c != nil {
 			head.overlay = c.prompt

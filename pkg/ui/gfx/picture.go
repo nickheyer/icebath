@@ -16,7 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	"github.com/nickheyer/icebath/v2/pkg/ui/mosaic"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
@@ -207,11 +207,11 @@ func (t *Terminal) interned(key pictureKey, fill func(p *Picture)) *Picture {
 func (t *Terminal) Frames(frames [][]byte, w, h int) *Picture {
 	p := &Picture{t: t, frames: frames, fw: w, fh: h, w: w, h: h, sized: true, layouts: map[layoutKey]*layout{}}
 	if len(frames) == 0 || w <= 0 || h <= 0 {
-		p.err = errEmpty
+		p.err = pictures.ErrEmpty
 	}
 	for _, frame := range frames {
 		if len(frame) < w*h*4 {
-			p.err = errEmpty
+			p.err = pictures.ErrEmpty
 		}
 	}
 	return p
@@ -289,12 +289,12 @@ func (p *Picture) sizeLocked() {
 	head := p.data
 	if p.data == nil {
 		if p.text == "" {
-			p.err = errEmpty
+			p.err = pictures.ErrEmpty
 			return
 		}
 		head, _ = io.ReadAll(io.LimitReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(p.text)), headRead))
 	}
-	w, h, err := Dimensions(head)
+	w, h, err := pictures.Dimensions(head)
 	switch {
 	case err == nil:
 		p.w, p.h, p.sized = w, h, true
@@ -327,10 +327,10 @@ func (p *Picture) Rows(cols, rows int, surface color.Color) ([]string, bool) {
 	cw, ch, _ := t.cellLocked()
 	key := layoutKey{cols: cols, rows: 1, proto: pick.Protocol, cw: cw, ch: ch}
 	if p.sized {
-		key.cols, key.rows = fitBox(p.w, p.h, cols, rows, cw, ch)
+		key.cols, key.rows = pictures.Fit(p.w, p.h, cols, rows, cw, ch)
 	}
 	if pick.Protocol == KittyCells {
-		key.cols, key.rows = min(key.cols, diacritics), min(key.rows, diacritics)
+		key.cols, key.rows = min(key.cols, pictures.Diacritics()), min(key.rows, pictures.Diacritics())
 	}
 	if pick.Protocol == None || pick.Protocol == Sixel || pick.Protocol == ITerm {
 		key.surface = rgbaOf(surface)
@@ -352,7 +352,7 @@ func (p *Picture) Rows(cols, rows int, surface color.Color) ([]string, bool) {
 	}
 	frame := mod(p.frame, p.Count())
 	// Kitty cells always reference frame 0; frame swaps update foreground colors in Pictures.
-	cells := func() []string { return imageCells(l.ids[0], key.cols, key.rows) }
+	cells := func() []string { return pictures.KittyCells(l.ids[0], key.cols, key.rows) }
 	marked := func() []string { return l.marked }
 	if !l.ready {
 		switch {
@@ -388,7 +388,7 @@ func (l *layout) lying(surface color.Color, rows func() []string) []string {
 	made := rows()
 	out := make([]string, len(made))
 	for i, row := range made {
-		out[i] = "\x1b[48;2;" + channels(bg) + "m" + row + "\x1b[49m"
+		out[i] = "\x1b[48;2;" + pictures.Channels(bg) + "m" + row + "\x1b[49m"
 	}
 	l.over.surface, l.over.rows = bg, out
 	return out
@@ -412,15 +412,6 @@ func placed(p Protocol) bool { return p == KittyPlaced || p == Sixel || p == ITe
 
 // blank returns cols by rows space-filled rows.
 func blank(cols, rows int) []string { return slices.Repeat([]string{strings.Repeat(" ", cols)}, rows) }
-
-// fitBox scales (w, h) pixels to fit within cols by rows cells without upscaling.
-func fitBox(w, h, cols, rows, cw, ch int) (int, int) {
-	cw, ch = max(cw, 1), max(ch, 1)
-	f := math.Min(1, math.Min(float64(cols*cw)/float64(max(w, 1)), float64(rows*ch)/float64(max(h, 1))))
-	c := int(math.Ceil(float64(w) * f / float64(cw)))
-	r := int(math.Ceil(float64(h) * f / float64(ch)))
-	return min(max(c, 1), cols), min(max(r, 1), rows)
-}
 
 // rgbaOf converts c to opaque RGBA, defaulting to opaque black if nil.
 func rgbaOf(c color.Color) color.RGBA {
@@ -657,12 +648,12 @@ func (t *Terminal) build(l *layout, sized bool) made {
 	if p.frames == nil && data == nil {
 		decoded, err := base64.StdEncoding.DecodeString(p.text)
 		if err != nil {
-			return made{err: errFormat}
+			return made{err: pictures.ErrFormat}
 		}
 		data = decoded
 	}
 	if !sized {
-		w, h, err := Dimensions(data)
+		w, h, err := pictures.Dimensions(data)
 		return made{w: w, h: h, sized: err == nil, err: err}
 	}
 	bw, bh := key.cols*key.cw, key.rows*key.ch
@@ -674,7 +665,7 @@ func (t *Terminal) build(l *layout, sized bool) made {
 			frames = append(frames, within(img, tw, th))
 		}
 	} else {
-		img, err := Decode(data, tw, th)
+		img, err := pictures.Decode(data, tw, th)
 		if err != nil {
 			return made{err: err}
 		}
@@ -683,17 +674,17 @@ func (t *Terminal) build(l *layout, sized bool) made {
 	if key.proto == None {
 		var m made
 		for _, img := range frames {
-			m.blocks = append(m.blocks, blocksOf(img, key.cols, key.rows, key.cw, key.ch, key.surface))
+			m.blocks = append(m.blocks, pictures.BlockRows(img, key.cols, key.rows, key.cw, key.ch, key.surface))
 		}
 		return m
 	}
 	pixels := make([][]byte, len(frames))
 	for i, img := range frames {
-		pixels[i] = canvas(img, tw, th, key.proto, key.surface)
+		pixels[i] = pictures.Canvas(img, tw, th, key.proto == Sixel || key.proto == ITerm, key.surface)
 	}
 	reel := t.reel(key.proto, pixels, tw, th, key.cols, key.rows, l.ids)
 	if reel == nil {
-		return made{err: errEmpty}
+		return made{err: pictures.ErrEmpty}
 	}
 	m := made{reel: reel}
 	if key.proto != KittyCells {
@@ -702,7 +693,7 @@ func (t *Terminal) build(l *layout, sized bool) made {
 	return m
 }
 
-// target computes scaled pixel dimensions for proto, aligning Sixel height to sixelBand.
+// target computes scaled pixel dimensions for proto, aligning Sixel height to pictures.SixelBand.
 func target(w, h int, proto Protocol) (int, int) {
 	w, h = max(w, 1), max(h, 1)
 	limit := 0.0
@@ -712,8 +703,8 @@ func target(w, h int, proto Protocol) (int, int) {
 	case ITerm:
 		limit = pixelsITerm
 	case Sixel:
-		if h >= sixelBand {
-			h -= h % sixelBand
+		if h >= pictures.SixelBand {
+			h -= h % pictures.SixelBand
 		}
 	}
 	if limit == 0 || float64(w)*float64(h) <= limit {
@@ -730,73 +721,7 @@ func within(img *image.NRGBA, w, h int) *image.NRGBA {
 		return img
 	}
 	f := math.Min(float64(w)/float64(iw), float64(h)/float64(ih))
-	return resampled(img, max(int(math.Round(float64(iw)*f)), 1), max(int(math.Round(float64(ih)*f)), 1))
-}
-
-// canvas composites img onto a w by h RGBA buffer (transparent for Kitty, opaque surface-blended for Sixel/iTerm2).
-func canvas(img *image.NRGBA, w, h int, proto Protocol, surface color.RGBA) []byte {
-	out := make([]byte, w*h*4)
-	opaque := proto == Sixel || proto == ITerm
-	if opaque {
-		for i := 0; i < len(out); i += 4 {
-			out[i], out[i+1], out[i+2], out[i+3] = surface.R, surface.G, surface.B, 0xff
-		}
-	}
-	iw, ih := min(img.Rect.Dx(), w), min(img.Rect.Dy(), h)
-	for y := range ih {
-		src := img.Pix[y*img.Stride : y*img.Stride+iw*4]
-		dst := out[y*w*4 : y*w*4+iw*4]
-		if !opaque {
-			copy(dst, src)
-			continue
-		}
-		for x := 0; x < iw*4; x += 4 {
-			a := int(src[x+3])
-			for k := range 3 {
-				dst[x+k] = uint8((int(src[x+k])*a + int(dst[x+k])*(255-a) + 127) / 255)
-			}
-		}
-	}
-	return out
-}
-
-// blocksOf renders img into mosaic block-glyph rows over surface.
-func blocksOf(img *image.NRGBA, cols, rows, cw, ch int, surface color.RGBA) []string {
-	c := mosaic.New(cols, rows)
-	sw := max(int(math.Round(float64(img.Rect.Dx())*mosaic.Sub/float64(max(cw, 1)))), 1)
-	sh := max(int(math.Round(float64(img.Rect.Dy())*mosaic.Sub/float64(max(ch, 1)))), 1)
-	c.Draw(img, img.Rect, 0, 0, min(sw, cols*mosaic.Sub), min(sh, rows*mosaic.Sub))
-	cells := c.Cells(surface)
-	out := make([]string, len(cells))
-	for y, line := range cells {
-		var b strings.Builder
-		for _, cell := range line {
-			if cell.Clear() {
-				b.WriteString("\x1b[m ")
-				continue
-			}
-			b.WriteString("\x1b[")
-			if cell.Fg.A > 0 {
-				b.WriteString("38;2;" + channels(cell.Fg))
-			} else {
-				b.WriteString("39")
-			}
-			if cell.Bg.A > 0 {
-				b.WriteString(";48;2;" + channels(cell.Bg))
-			} else {
-				b.WriteString(";49")
-			}
-			b.WriteString("m" + cell.Glyph)
-		}
-		b.WriteString("\x1b[m")
-		out[y] = b.String()
-	}
-	return out
-}
-
-// channels formats c as semicolon-separated RGB SGR parameters.
-func channels(c color.RGBA) string {
-	return strconv.Itoa(int(c.R)) + ";" + strconv.Itoa(int(c.G)) + ";" + strconv.Itoa(int(c.B))
+	return pictures.Resampled(img, max(int(math.Round(float64(iw)*f)), 1), max(int(math.Round(float64(ih)*f)), 1))
 }
 
 // markedRows generates placeholder rows with 24-bit underline color marks encoding row and edge position.
@@ -804,7 +729,7 @@ func markedRows(mark uint32, cols, rows int, surface color.RGBA, filled bool) []
 	open := func(m uint32) string {
 		seq := "\x1b[58;2;" + strconv.Itoa(int(m>>16&0xff)) + ";" + strconv.Itoa(int(m>>8&0xff)) + ";" + strconv.Itoa(int(m&0xff))
 		if filled {
-			seq += ";48;2;" + channels(surface)
+			seq += ";48;2;" + pictures.Channels(surface)
 		}
 		return seq + "m"
 	}

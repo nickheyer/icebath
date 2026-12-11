@@ -163,6 +163,8 @@ type bot struct {
 	used map[string]bool
 	// Active streaming replies keyed by stream ID.
 	streams map[string]*stream
+	// Streams opened empty by Typing, keyed by the request ID they answer, which the request's first growing send adopts.
+	seeded map[string]string
 	// Multi-part messages awaiting debounce flush, keyed by chat and sender.
 	gathering map[string]*gathered
 	stop      context.CancelFunc
@@ -174,7 +176,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	cfg := link.Config
 	b := &bot{link: link, client: link.Client(0), device: "icebath-" + strs.Random(12), pending: map[string]chan frame{},
 		requests: map[string]string{}, last: map[string]string{}, used: map[string]bool{}, streams: map[string]*stream{},
-		gathering: map[string]*gathered{}, done: make(chan struct{})}
+		seeded: map[string]string{}, gathering: map[string]*gathered{}, done: make(chan struct{})}
 	b.address = strings.TrimSpace(cfg.GetString(wecomconfig.SocketURL))
 	b.textWait, b.longWait = cfg.GetDuration(wecomconfig.TextWait), cfg.GetDuration(wecomconfig.LongTextWait)
 	b.id, b.secret = strings.TrimSpace(cfg.GetString(wecomconfig.BotID)), strings.TrimSpace(cfg.GetString(wecomconfig.Secret))
@@ -463,7 +465,8 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 			json.Unmarshal(f.Body, &event)
 			// Only one active WebSocket connection is allowed per bot; abort on displacement to avoid reconnect loops.
 			if event.Kind == "disconnected_event" {
-				return &wire.Fatal{Err: errors.New("Another client connected as this WeCom bot (only one active connection is allowed). Stop the other client.")}
+				return &wire.Fatal{Err: gateway.Contend(errors.New("Another client connected as this WeCom bot (only one active connection is " +
+					"allowed). Stop the other client."))}
 			}
 		case ping:
 		default:

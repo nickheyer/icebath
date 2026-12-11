@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -25,17 +26,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Profile credential stores excluded from exports, archives, and distributions.
-var credentialStores = []string{"auth.json", ".env", "auth/google_oauth.json", ".op.env", "npmrc", ".anthropic_oauth.json", "google_token.json",
-	"google_oauth_pending.json", "google_client_secret.json", "google_chat_user_tokens", "google_chat_user_client_secret.json",
-	"google_chat_user_oauth_pending.json", "google_chat_user_token.json", "google_chat_user_oauth_pending", "slack_tokens.json",
-	"webhook_subscriptions.json", "webhooks", "teams_pipeline_store.json", "mcp-tokens", "vault", "browser-profile", "browser_auth", "bot-desktop", "webapp",
-	"browser-profiles", "browser_profiles", "pairing", "platforms/pairing", "feishu_comment_pairing.json", "whatsapp/session",
-	"platforms/whatsapp/session", "matrix/store", "platforms/matrix/store", "workspace/meetings/node_token.json", "weixin/accounts",
-	".copilot_jwt.json", "proxy", "chrome-debug", "home", "backups", "state-snapshots", "server.bin",
-	"bws_cache.json", "bws_cache.enc.json", "op_cache.json", "photon-sidecar.json", "cache/bws_cache.json", "cache/bws_cache.enc.json",
-	"cache/op_cache.json", "runtime/photon-sidecar.json",
-	".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud", ".envrc"}
+// localTrees lists icebath's host-local trees in a profile folder, excluded from exports, archives and distributions with the credential
+// stores (config.Secrets): the npm token file, webhook state, browser sign-in profiles, the desktop and debugging browsers' data, the
+// egress proxy, the commands' home folder, backups and state snapshots.
+var localTrees = []string{"npmrc", "webhooks", "browser_auth", "bot-desktop", "browser-profiles", "browser_profiles", "proxy", "chrome-debug",
+	"home", "backups", "state-snapshots"}
+
+// stores holds what a profile keeps back from exports, copies and distributions: its credential stores and host-local trees as
+// slash-separated paths relative to the profile folder, and the credential locations that mark an entry wherever it sits.
+type stores struct {
+	paths   []string
+	secrets config.Secrets
+}
+
+// storesOf returns icebath's host-local trees and every credential store core and the plugins know.
+func storesOf(cfg *config.Config) stores {
+	secrets := cfg.Secrets()
+	return stores{paths: slices.Concat(localTrees, secrets.Stores()), secrets: secrets}
+}
 
 // Backup copies of credential stores at the profile root.
 var storeCopy = regexp.MustCompile(`^(?:auth\.json\..+|\.env\.bak.*|config\.yaml\.(?:bak-\d{8}t\d{6}z(?:\.\d+)?|bak\.\d+|corrupt\..*|bak-pre-migrate-.*))$`)
@@ -57,12 +65,12 @@ func folded(parts []string) []string {
 }
 
 // private reports whether parts points to or inside a credential store or a root credential backup.
-func private(parts []string) bool {
+func (s stores) private(parts []string) bool {
 	parts = folded(parts)
 	if len(parts) == 1 && storeCopy.MatchString(parts[0]) {
 		return true
 	}
-	for _, store := range credentialStores {
+	for _, store := range s.paths {
 		storeParts := strings.Split(strings.ToLower(store), "/")
 		if len(storeParts) <= len(parts) && slices.Equal(storeParts, parts[:len(storeParts)]) {
 			return true
@@ -71,30 +79,16 @@ func private(parts []string) bool {
 	return false
 }
 
-// credentialStore reports whether rel (slash-separated) is a credential store or backup excluded from exports.
-func credentialStore(rel string) bool {
-	return private(parts(rel)) || buried(parts(rel))
+// store reports whether rel (slash-separated) is a credential store, host-local tree or backup excluded from exports, or names a
+// credential location or the desktop browser's data wherever it sits.
+func (s stores) store(rel string) bool {
+	return s.private(parts(rel)) || s.secrets.Marked(rel) || slices.Contains(folded(parts(rel)), "bot-desktop")
 }
 
-// buriedStores lists credential stores excluded from exports at any depth in a profile.
-var buriedStores = []string{"auth.json", ".env", "bot-desktop", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud",
-	".envrc"}
-
-// buried reports whether parts ends with any entry in buriedStores.
-func buried(parts []string) bool {
-	for _, store := range buriedStores {
-		storeParts := strings.Split(store, "/")
-		if len(storeParts) <= len(parts) && slices.Equal(parts[len(parts)-len(storeParts):], storeParts) {
-			return true
-		}
-	}
-	return false
-}
-
-// holdsStore reports whether a credential store exists below parts.
-func holdsStore(parts []string) bool {
+// holds reports whether a credential store exists below parts.
+func (s stores) holds(parts []string) bool {
 	parts = folded(parts)
-	for _, store := range credentialStores {
+	for _, store := range s.paths {
 		storeParts := strings.Split(strings.ToLower(store), "/")
 		if len(storeParts) > len(parts) && slices.Equal(parts, storeParts[:len(parts)]) {
 			return true
@@ -234,6 +228,7 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 		return nil, "", unknown(canon)
 	}
 	dir, settings := p.Dir(canon), p.config.In(canon)
+	kept := storesOf(settings)
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
@@ -246,7 +241,7 @@ func (p *Profiles) Export(name string) ([]byte, string, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if unexportable(entry) || credentialStore(rel) || !strings.Contains(rel, "/") && runtimeTrees[rel] {
+		if unexportable(entry) || kept.store(rel) || !strings.Contains(rel, "/") && runtimeTrees[rel] {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -558,7 +553,7 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 		}
 		return nil
 	}
-	_, err = p.act(actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
+	_, err = p.act(context.Background(), actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
 		return true, os.Rename(extracted, dir)
 	})
 	if err != nil {

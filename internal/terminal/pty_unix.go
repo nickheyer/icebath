@@ -33,6 +33,8 @@ type ptyProc struct {
 	mu     sync.Mutex
 	closed bool
 	eof    byte
+	// What was typed into the PTY, replayed through its line discipline to know how many end-of-file characters end the input.
+	input ptyInput
 }
 
 // startPty launches argv in a new session attached to a PTY with the given dimensions.
@@ -60,7 +62,7 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 		return nil, err
 	}
 	slave.Close()
-	p := &ptyProc{cmd: cmd, master: master, done: make(chan struct{}), eof: eof}
+	p := &ptyProc{cmd: cmd, master: master, done: make(chan struct{}), eof: eof, input: ptyInput{known: true}}
 	go func() {
 		cmd.Wait()
 		if state := cmd.ProcessState; state != nil && signalOf(state) == 0 {
@@ -83,9 +85,15 @@ func (p *ptyProc) Read(buf []byte) (int, error) {
 	return n, err
 }
 
+// Write sends data to the PTY and replays it through the line discipline, so a later end-of-file knows whether a line is pending.
 func (p *ptyProc) Write(data []byte) error {
-	_, err := p.master.Write(data)
-	return err
+	p.input.mu.Lock()
+	defer p.input.mu.Unlock()
+	if _, err := p.master.Write(data); err != nil {
+		return err
+	}
+	p.record(data)
+	return nil
 }
 
 func (p *ptyProc) Alive() bool {
@@ -139,9 +147,21 @@ func (p *ptyProc) Terminate(force bool) bool {
 	return false
 }
 
-// SendEOF writes the PTY's EOF byte to signal end of input.
+// SendEOF ends the reader's input with as many EOF characters as the pending edit buffer needs. In raw mode the EOF character is plain
+// data and is sent once.
 func (p *ptyProc) SendEOF() error {
-	return p.Write([]byte{p.eof})
+	p.input.mu.Lock()
+	defer p.input.mu.Unlock()
+	for range p.eofsNeeded() {
+		if _, err := p.master.Write([]byte{p.eof}); err != nil {
+			return err
+		}
+	}
+	if p.input.known {
+		// The end-of-file characters handed everything over.
+		p.input.line, p.input.lnext = p.input.line[:0], false
+	}
+	return nil
 }
 
 // Close closes the PTY master and terminates the process if still running.

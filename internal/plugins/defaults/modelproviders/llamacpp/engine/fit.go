@@ -21,10 +21,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Approximate memory bandwidth in GB/s for discrete GPU, unified memory, and spilled system RAM.
+// Approximate memory bandwidth in GB/s for discrete GPU, unified memory, the CPU engine, and spilled system RAM. The CPU engine decodes at
+// roughly half the unified-memory rate on workstation and desktop processors.
 const (
 	discreteBandwidth = 1000.0
 	sharedBandwidth   = 210.0
+	cpuBandwidth      = 105.0
 	hostBandwidth     = 80.0
 )
 
@@ -227,6 +229,8 @@ func estimated(p Profile, size int64, b Budget, spilled bool) float64 {
 	switch {
 	case spilled:
 		bandwidth = hostBandwidth
+	case b.GPU == "":
+		bandwidth = cpuBandwidth
 	case b.Shared:
 		bandwidth = sharedBandwidth
 	}

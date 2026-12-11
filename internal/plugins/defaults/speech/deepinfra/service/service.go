@@ -29,6 +29,7 @@ func Register(registry *speech.Registry) {
 			Ready:      func(job *speech.Job) bool { return key(job) != "" },
 			Limit:      limit,
 			Synthesize: synthesize,
+			Direct:     voiced,
 			Setup:      setup,
 			Choices: []speech.Choices{
 				speech.Offered(config.TTSModel, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
@@ -57,7 +58,13 @@ func Register(registry *speech.Registry) {
 				return speech.Limit{Prompt: published(ctx, job, config.STTBaseURL, model).Prompt}
 			},
 			Transcribe: transcribe,
-			Setup:      setup,
+			Direct: func(ctx context.Context, job *speech.Job) speech.Route {
+				if key(job) == "" {
+					return speech.Relay("DeepInfra needs an API key.")
+				}
+				return openaiservice.Hearing(ctx, job, catalog(job, config.STTBaseURL), transcriber)
+			},
+			Setup: setup,
 			Choices: []speech.Choices{speech.Offered(config.STTModel, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 				return catalog(job, config.STTBaseURL).Offer(ctx, job, speech.KindTranscription)
 			}, nil)},
@@ -375,6 +382,21 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 		})
 	})
 	return request.Path, err
+}
+
+// voiced resolves DeepInfra speech for a client calling the service itself.
+func voiced(ctx context.Context, job *speech.Job) speech.Route {
+	if key(job) == "" {
+		return speech.Relay("DeepInfra needs an API key.")
+	}
+	c := catalog(job, config.TTSBaseURL)
+	model, err := c.Choose(ctx, job, speechModel)
+	if err != nil {
+		return speech.Relay(err.Error())
+	}
+	chosen, _ := voice(ctx, job, c, model)
+	speed, _ := job.Speed(speech.Request{}, config.Speed)
+	return openaiservice.Voicing(c, model, chosen, speed, openaiservice.Extra(job))
 }
 
 func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.Hints) speech.Transcript {

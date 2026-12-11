@@ -46,6 +46,13 @@ const (
 	UpdateServiceSettleProcedure = "/icebath.update.v1.UpdateService/Settle"
 	// UpdateServiceCommandProcedure is the procedure name of the UpdateService's Command RPC.
 	UpdateServiceCommandProcedure = "/icebath.update.v1.UpdateService/Command"
+	// UpdateServiceFleetProcedure is the procedure name of the UpdateService's Fleet RPC.
+	UpdateServiceFleetProcedure = "/icebath.update.v1.UpdateService/Fleet"
+	// UpdateServiceRestartProcedure is the procedure name of the UpdateService's Restart RPC.
+	UpdateServiceRestartProcedure = "/icebath.update.v1.UpdateService/Restart"
+	// UpdateServiceRestartServerProcedure is the procedure name of the UpdateService's RestartServer
+	// RPC.
+	UpdateServiceRestartServerProcedure = "/icebath.update.v1.UpdateService/RestartServer"
 )
 
 var (
@@ -126,6 +133,27 @@ var (
 			Procedure:  UpdateServiceCommandProcedure,
 		}
 	})
+	updateServiceFleetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Fleet"),
+			Procedure:  UpdateServiceFleetProcedure,
+		}
+	})
+	updateServiceRestartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("Restart"),
+			Procedure:  UpdateServiceRestartProcedure,
+		}
+	})
+	updateServiceRestartServerSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_update_v1_update_proto.Services().ByName("UpdateService").Methods().ByName("RestartServer"),
+			Procedure:  UpdateServiceRestartServerProcedure,
+		}
+	})
 )
 
 // UpdateServiceClient is a client for the icebath.update.v1.UpdateService service.
@@ -152,6 +180,13 @@ type UpdateServiceClient interface {
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
 	// Executes a /update slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Lists every live icebath process and whether it runs the build installed on disk.
+	Fleet(context.Context, *v1.FleetRequest) (*v1.FleetResponse, error)
+	// Restarts service-managed servers that still run an older build than the one installed on disk, and names the servers to restart by hand.
+	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
+	// Restarts this server through the service manager that runs it once the work in progress finishes, restarts it now and stops that
+	// work, or cancels a restart that is still waiting.
+	RestartServer(context.Context, *v1.RestartServerRequest) (*v1.RestartServerResponse, error)
 }
 
 // NewUpdateServiceClient constructs a client for the icebath.update.v1.UpdateService service.
@@ -224,6 +259,13 @@ type UpdateServiceHandler interface {
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
 	// Executes a /update slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
+	// Lists every live icebath process and whether it runs the build installed on disk.
+	Fleet(context.Context, *v1.FleetRequest) (*v1.FleetResponse, error)
+	// Restarts service-managed servers that still run an older build than the one installed on disk, and names the servers to restart by hand.
+	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
+	// Restarts this server through the service manager that runs it once the work in progress finishes, restarts it now and stops that
+	// work, or cancels a restart that is still waiting.
+	RestartServer(context.Context, *v1.RestartServerRequest) (*v1.RestartServerResponse, error)
 }
 
 // RegisterUpdateServiceHandler registers svc as the icebath.update.v1.UpdateService implementation
@@ -242,6 +284,9 @@ func RegisterUpdateServiceHandler(server *connect.Server, svc UpdateServiceHandl
 		connect.Method{Spec: updateServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: updateServiceSettleSpec(), Handler: adapter.settle},
 		connect.Method{Spec: updateServiceCommandSpec(), Handler: adapter.command},
+		connect.Method{Spec: updateServiceFleetSpec(), Handler: adapter.fleet},
+		connect.Method{Spec: updateServiceRestartSpec(), Handler: adapter.restart},
+		connect.Method{Spec: updateServiceRestartServerSpec(), Handler: adapter.restartServer},
 	)
 }
 
@@ -320,6 +365,18 @@ func (UnimplementedUpdateServiceHandler) Settle(context.Context, *v1.SettleReque
 
 func (UnimplementedUpdateServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.update.v1.UpdateService.Command is not implemented")
+}
+
+func (UnimplementedUpdateServiceHandler) Fleet(context.Context, *v1.FleetRequest) (*v1.FleetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.update.v1.UpdateService.Fleet is not implemented")
+}
+
+func (UnimplementedUpdateServiceHandler) Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.update.v1.UpdateService.Restart is not implemented")
+}
+
+func (UnimplementedUpdateServiceHandler) RestartServer(context.Context, *v1.RestartServerRequest) (*v1.RestartServerResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.update.v1.UpdateService.RestartServer is not implemented")
 }
 
 type updateServiceClient struct {
@@ -409,6 +466,30 @@ func (c *updateServiceClient) Settle(ctx context.Context, req *v1.SettleRequest)
 func (c *updateServiceClient) Command(ctx context.Context, req *v1.CommandRequest) (*v1.CommandResponse, error) {
 	var res v1.CommandResponse
 	if err := c.client.CallUnary(ctx, updateServiceCommandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *updateServiceClient) Fleet(ctx context.Context, req *v1.FleetRequest) (*v1.FleetResponse, error) {
+	var res v1.FleetResponse
+	if err := c.client.CallUnary(ctx, updateServiceFleetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *updateServiceClient) Restart(ctx context.Context, req *v1.RestartRequest) (*v1.RestartResponse, error) {
+	var res v1.RestartResponse
+	if err := c.client.CallUnary(ctx, updateServiceRestartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *updateServiceClient) RestartServer(ctx context.Context, req *v1.RestartServerRequest) (*v1.RestartServerResponse, error) {
+	var res v1.RestartServerResponse
+	if err := c.client.CallUnary(ctx, updateServiceRestartServerSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -534,6 +615,42 @@ func (h updateServiceHandler) command(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.Command(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h updateServiceHandler) fleet(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FleetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Fleet(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h updateServiceHandler) restart(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Restart(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h updateServiceHandler) restartServer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RestartServerRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RestartServer(ctx, &req)
 	if err != nil {
 		return err
 	}

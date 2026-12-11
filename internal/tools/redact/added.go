@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -57,16 +58,19 @@ func (r *Registry) Patterns() []Pattern {
 	return out
 }
 
-// Listed describes a built-in or extension-added pattern evaluated during the last Refresh.
+// Listed describes a built-in, plugin-declared or extension-added pattern evaluated during the last Refresh.
 type Listed struct {
 	Pattern
+	// Builtin is set for a pattern that masks without bounds: a built-in one, or a declared shape the matcher took.
 	Builtin bool
+	// Declared is set for a token shape a plugin declares for the service it speaks to.
+	Declared bool
 	// Rejection reason if inactive, empty when active.
 	Refused string
 }
 
-// Redaction manages built-in and extension-added token patterns.
-// Accepted extension patterns join the vendor prefix matcher and are masked using the same rules
+// Redaction manages built-in, plugin-declared and extension-added token patterns.
+// Declared shapes and accepted extension patterns join the prefix matcher and are masked using the same rules
 // (split across control characters, bound to identifiers when opaque, and labeled by prefix on reads).
 type Redaction struct {
 	Registry
@@ -74,6 +78,8 @@ type Redaction struct {
 	refreshing sync.Mutex
 	mu         sync.Mutex
 	listed     []Listed
+	// declares returns the token shapes plugins declare for the services they speak to, nil until Declaring.
+	declares func() []Shape
 }
 
 // New creates a Redaction host pre-populated with built-in patterns.
@@ -92,28 +98,68 @@ func (r *Redaction) Register(registrant Registrant) {
 	r.Registry.Register(registrant)
 }
 
-// Refresh validates all registered patterns, updates the active token matcher, and records any rejections.
+// Declaring hands over where the token shapes plugins declare come from. Refresh reads them, so the masker knows the keys of every
+// service a plugin speaks to and names none of them itself.
+func (r *Redaction) Declaring(shapes func() []Shape) {
+	r.refreshing.Lock()
+	defer r.refreshing.Unlock()
+	r.declares = shapes
+}
+
+// declaredSource names where a declared token shape comes from in the pattern list.
+const declaredSource = "a plugin of icebath"
+
+// Refresh validates the declared shapes and all registered patterns, updates the active token matcher, and records any rejections.
 // Duplicate expressions are included once.
 func (r *Redaction) Refresh() {
 	r.refreshing.Lock()
 	defer r.refreshing.Unlock()
 	var listed []Listed
+	// Declared shapes passed to the token matcher, in the order they are listed.
+	var declared []Shape
+	if r.declares != nil {
+		for _, shape := range r.declares() {
+			shape.Expr, shape.Address = strings.TrimFunc(shape.Expr, strs.Space), strings.TrimFunc(shape.Address, strs.Space)
+			switch {
+			case shape.Mask != nil:
+				declared = append(declared, shape)
+			case shape.Address != "":
+				if !slices.ContainsFunc(declared, func(kept Shape) bool { return kept.Mask == nil && kept.Address == shape.Address }) {
+					declared = append(declared, shape)
+				}
+			case shape.Expr != "" && !slices.Contains(prefixPatterns, shape.Expr) &&
+				!slices.ContainsFunc(declared, func(kept Shape) bool { return kept.Mask == nil && kept.Expr == shape.Expr }):
+				declared = append(declared, shape)
+			}
+		}
+	}
 	// Added patterns passed to the token matcher and their indices in listed.
 	var joined []string
 	var at []int
 	per := map[string]int{}
 	seen := map[string]bool{}
+	held := func(expr string) bool {
+		return slices.Contains(prefixPatterns, expr) ||
+			slices.ContainsFunc(declared, func(kept Shape) bool { return kept.Mask == nil && kept.Address == "" && kept.Expr == expr })
+	}
+	declaredAt := -1
 	for _, registrant := range r.registrants {
 		if _, ok := registrant.(carried); ok {
 			for _, pattern := range registrant.Patterns() {
 				listed = append(listed, Listed{Pattern: pattern, Builtin: true})
+			}
+			// The declared shapes are listed with the built-in ones, which they join.
+			declaredAt = len(listed)
+			for _, shape := range declared {
+				listed = append(listed, Listed{Pattern: Pattern{Expr: cmp.Or(shape.Expr, shape.Address), Title: shapeTitle(shape),
+					Source: declaredSource}, Builtin: true, Declared: true})
 			}
 			continue
 		}
 		for _, pattern := range registrant.Patterns() {
 			entry := Listed{Pattern: pattern}
 			expr := strings.TrimFunc(pattern.Expr, strs.Space)
-			if !seen[expr] && !slices.Contains(prefixPatterns, expr) {
+			if !seen[expr] && !held(expr) {
 				entry.Refused = judge(expr)
 				switch {
 				case entry.Refused != "":
@@ -131,9 +177,16 @@ func (r *Redaction) Refresh() {
 			listed = append(listed, entry)
 		}
 	}
-	for i, why := range joinPrefixes(joined) {
+	undeclared, refused := joinPrefixes(declared, joined)
+	for i, why := range refused {
 		if why != "" {
 			listed[at[i]].Refused = why
+		}
+	}
+	// A declared shape the matcher cannot take is listed as refused, which /doctor reports: its tokens go unmasked until it is fixed.
+	for i, why := range undeclared {
+		if why != "" && declaredAt >= 0 {
+			listed[declaredAt+i].Builtin, listed[declaredAt+i].Refused = false, why
 		}
 	}
 	r.mu.Lock()
@@ -161,13 +214,29 @@ func judge(expr string) string {
 	return joinable(expr)
 }
 
+// tokenTitle names a prefixed token shape in the pattern list by the prefix it starts with.
+func tokenTitle(expr string) string {
+	return "Token starting with " + literal(expr)
+}
+
+// shapeTitle names a declared shape in the pattern list: a masker by the title it gives, a URL form as one, a token by its prefix.
+func shapeTitle(shape Shape) string {
+	switch {
+	case shape.Mask != nil:
+		return cmp.Or(shape.Title, "Key found by its structure")
+	case shape.Address != "":
+		return "Address that is itself a credential"
+	}
+	return tokenTitle(shape.Expr)
+}
+
 // carried registers the built-in patterns for inspection in Listed.
 type carried struct{}
 
 func (carried) Patterns() []Pattern {
 	var out []Pattern
 	for _, expr := range prefixPatterns {
-		out = append(out, Pattern{Expr: expr, Title: "Known vendor token starting with " + literal(expr), Source: "icebath"})
+		out = append(out, Pattern{Expr: expr, Title: tokenTitle(expr), Source: "icebath"})
 	}
 	for _, kept := range []struct {
 		expr  fmt.Stringer
@@ -177,9 +246,7 @@ func (carried) Patterns() []Pattern {
 		{pgpKey, "PGP private key block"},
 		{puttyKey, "PuTTY private key"},
 		{ageKey, "age secret key"},
-		{zhipu, "Zhipu AI key"},
 		{jwt, "JSON web token"},
-		{telegram, "Telegram bot token"},
 		{envAssign, "Secret environment variable assignment"},
 		{jsonField, "Secret JSON field"},
 		{yamlAssign, "Secret config key assignment"},
@@ -189,7 +256,6 @@ func (carried) Patterns() []Pattern {
 		{cliLogin, "Container registry login password"},
 		{dbConnection, "Database URL password"},
 		{dsnQuery, "Database URL query password"},
-		{webhookURL, "Incoming webhook URL secret"},
 		{urlBareToken, "URL userinfo token"},
 		{networkPath, "Network path password (strict mode)"},
 		{basicPair, "NAME=user:pass credential pair (strict mode)"},

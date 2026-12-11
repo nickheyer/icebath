@@ -294,3 +294,7 @@ func (a *account) quiet(ctx context.Context, chat gateway.Chat) {
 	a.call(ctx, a.base, "ilink/bot/sendtyping", map[string]any{"ilink_user_id": chat.ID, "typing_ticket": held.value, "status": typingOff}, nil,
 		callLimit)
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a chat with one contact), so /login may post a sign-in link and code
+// there.
+func (a *account) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

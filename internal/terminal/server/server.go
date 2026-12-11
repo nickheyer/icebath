@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -41,8 +42,15 @@ func (s *service) List(ctx context.Context, request *terminalv1.ListRequest) (*t
 		}
 		return response, nil
 	}
-	for _, view := range s.terminal.Jobs.Views(request.GetSessionId()) {
-		if view.Profile == cfg.Profile() {
+	if session := request.GetSessionId(); session != "" {
+		// A session's processes include those started before a compression and those of its subagents.
+		for _, view := range s.terminal.Jobs.Family(cfg, session) {
+			response.Processes = append(response.Processes, process(view))
+		}
+		return response, nil
+	}
+	for _, view := range s.terminal.Jobs.Views("") {
+		if view.Of(cfg) {
 			response.Processes = append(response.Processes, process(view))
 		}
 	}
@@ -87,11 +95,44 @@ func (s *service) Kill(ctx context.Context, request *terminalv1.KillRequest) (*t
 	return &terminalv1.KillResponse{Status: report.Status, Error: report.Error}, nil
 }
 
-// Stop terminates all running processes in the given session for the requested profile.
+// Follow streams a background process's output from the requested offset until the process ends, the agent asks clients to stop
+// showing it, or the client disconnects.
+func (s *service) Follow(ctx context.Context, request *terminalv1.FollowRequest, stream terminalv1connect.ProcessServiceFollowServerStream) error {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return err
+	}
+	err = s.terminal.Jobs.Follow(ctx, cfg, request.GetId(), request.GetOffset(), func(event terminal.Streamed) error {
+		response := &terminalv1.FollowResponse{Offset: event.Offset, Truncated: event.Truncated}
+		switch {
+		case event.Closed != nil:
+			response.Event = &terminalv1.FollowResponse_Closed{Closed: process(*event.Closed)}
+		case event.Hidden != nil:
+			response.Event = &terminalv1.FollowResponse_Hidden{Hidden: process(*event.Hidden)}
+		default:
+			response.Event = &terminalv1.FollowResponse_Output{Output: event.Output}
+		}
+		return stream.Send(response)
+	})
+	if missing, ok := errors.AsType[*terminal.NoProcessError](err); ok {
+		return connect.NewError(connect.CodeNotFound, missing.Error())
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+// Stop terminates all running processes of the given session for the requested profile, including those started before a compression
+// and those of its subagents.
 func (s *service) Stop(ctx context.Context, request *terminalv1.StopRequest) (*terminalv1.StopResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	return &terminalv1.StopResponse{Killed: int32(s.terminal.Jobs.KillIn(ctx, cfg.Profile(), request.GetSessionId()))}, nil
+	session := request.GetSessionId()
+	if session == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the session whose background processes should stop.")
+	}
+	return &terminalv1.StopResponse{Killed: int32(s.terminal.Jobs.KillFamily(ctx, cfg, session, "process.stop", false))}, nil
 }

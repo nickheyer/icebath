@@ -12,8 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// removePath deletes a file, symlink (without following it), or directory recursively. Missing paths succeed. On permission errors,
-// directory permissions are updated to 0700 once before retrying.
+// removePath deletes a file, symlink (without following it), or directory recursively. Missing paths succeed. A directory goes
+// through fsx.RemoveTree, which opens up folders nobody can write when the first removal is refused and never follows a link.
 func removePath(path string) error {
 	if err := guarded(path); err != nil {
 		return err
@@ -28,16 +28,7 @@ func removePath(path string) error {
 	if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
 		return fsx.Retry(func() error { return gone(os.Remove(path)) })
 	}
-	if err := os.RemoveAll(path); err == nil || !errors.Is(err, fs.ErrPermission) {
-		return err
-	}
-	filepath.WalkDir(path, func(at string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.IsDir() {
-			os.Chmod(at, 0o700)
-		}
-		return nil
-	})
-	return fsx.Retry(func() error { return os.RemoveAll(path) })
+	return fsx.RemoveTree(path)
 }
 
 // guarded rejects unsafe removal targets: relative paths, filesystem roots, and the user's home directory or its ancestors.

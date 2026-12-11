@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -20,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -55,7 +58,9 @@ const (
 		"phrases, exclude with NOT, or prefix-match with `deploy*`."
 	linkHint = "When referring the user to a session, write its `link` value verbatim inline mid-sentence, where it renders as a titled link. " +
 		"Never write it as markdown, in backticks, on its own line, or next to the title, id or date. To read more around a compact result, " +
-		"scroll: session_search(session_id=..., around_message_id=match_message_id)."
+		"scroll: session_search(session_id=..., around_message_id=match_message_id). " + resumeHint
+	// resumeHint tells the model how the user reopens a found session, which every client and chat app offers as /resume.
+	resumeHint = "To resume one, the user runs /resume <session_id>."
 	scrollHint = "To scroll forward, call again with around_message_id set to the LAST message's id. To scroll backward, use the FIRST " +
 		"message's id. The boundary message repeats as an orientation marker. messages_before or messages_after below window means you reached " +
 		"that end of the session."
@@ -122,6 +127,9 @@ func (r registrant) Tools() []tools.Def {
 					"result, or any id from a prior window."),
 				"window": map[string]any{"type": "integer", "default": 5, "description": "Scroll shape only. Messages to return on each side of the anchor " +
 					"(anchor itself always included). Clamped to [1, 20]. Default 5."},
+				"profile": tools.Property("string", "Optional. Read sessions from another profile (read-only). Use when resolving an "+
+					"`@session:<profile>/<id>` link: pass the profile segment here with session_id as the id segment, or pass the whole link as "+
+					"session_id. Omit to use the current profile."),
 				"role_filter": tools.Property("string", "Optional. Comma-separated roles to include. Discovery defaults to 'user,assistant' (tool output is "+
 					"usually noise). Pass 'user,assistant,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only."),
 			},
@@ -156,22 +164,62 @@ type search struct {
 	zone    *time.Location
 	// Data-use labels collected from returned rows
 	used map[string]bool
+	// Whether the caller may read only its own profile's sessions
+	confined bool
+}
+
+// confined reports whether a session may read only its own profile's sessions: every session of a secondary profile, except the
+// operator's own interactive session (a client created it, and no chat peer or other author speaks in it). The default profile keeps
+// cross-profile reads, which is how its @session:<profile>/<id> links resolve.
+func confined(env *tools.Env) bool {
+	if env.Config.Profile() == profile.Default {
+		return false
+	}
+	return env.Peer != nil || env.Author.ID != "" || env.Client == nil
 }
 
 func (r registrant) handle(ctx context.Context, call *tools.Call) string {
+	// A hosted agent's history is never read from this computer's state database, whichever path reached the handler.
+	if call.Env.Hosted() {
+		return failure("Session search is not available for a hosted profile.", "")
+	}
 	store, err := r.store()
 	if err != nil {
 		return failure("The session history can't be opened right now.", "Sessions will not be saved until this is fixed. The user can check "+
 			"it with Check in /storage.")
 	}
-	// Scope search strictly to the active session's profile
 	cfg := call.Env.Config
 	zone, err := cfg.Zone()
 	if err != nil || zone == nil {
 		zone = time.Local
 	}
-	s := search{store: store, profile: cfg.Profile(), current: call.SessionID, zone: zone, used: map[string]bool{}}
-	answer := s.answer(ctx, call.Args)
+	s := search{store: store, profile: cfg.Profile(), current: call.SessionID, zone: zone, used: map[string]bool{}, confined: confined(call.Env)}
+	// A link names its profile; adopt it only when the call named none.
+	named, id := split(transport.Text(call.Args["session_id"]))
+	target := cmp.Or(strings.TrimSpace(transport.Text(call.Args["profile"])), named)
+	if target != "" {
+		canonical, err := profile.Normalize(target)
+		if err != nil {
+			return failure(fmt.Sprintf("profile '%s': %s", target, err), "")
+		}
+		if canonical != s.profile {
+			if s.confined {
+				return failure("That session belongs to another profile.", fmt.Sprintf("profile '%s': this profile may only search its own sessions, "+
+					"and reading another profile's sessions is limited to the default profile.", canonical))
+			}
+			other, err := cfg.Of(canonical)
+			if err != nil {
+				return failure(fmt.Sprintf("profile '%s' does not exist.", canonical), "")
+			}
+			foreign, err := r.sessions.Of(other)
+			if err != nil {
+				return failure("The other profile's session history can't be opened right now.", "")
+			}
+			// Current-lineage guards key off ids from this profile, so they stay inert in another one.
+			s.store, s.profile, s.current = foreign, canonical, ""
+		}
+	}
+	answer := s.answer(ctx, call.Args, id)
 	// Propagate data-use restrictions from recalled rows to the current call
 	if len(s.used) > 0 {
 		call.DataUse = slices.Sorted(maps.Keys(s.used))
@@ -180,12 +228,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 }
 
 // Dispatches the call to discover, browse, read, or scroll based on arguments
-func (s search) answer(ctx context.Context, args map[string]any) string {
-	id, foreign := s.bare(transport.Text(args["session_id"]))
-	if foreign {
-		return failure("That session belongs to another profile.", fmt.Sprintf("%s belongs to another profile, and a session can only read "+
-			"sessions from its own profile, %s.", id, s.profile))
-	}
+func (s search) answer(ctx context.Context, args map[string]any, id string) string {
 	query := strings.TrimSpace(transport.Text(args["query"]))
 	if id != "" {
 		if anchor, present := args["around_message_id"]; present && anchor != nil {
@@ -232,15 +275,14 @@ func (s search) answer(ctx context.Context, args map[string]any) string {
 	return s.discover(ctx, query, roleFilter, limit, order, detail, after, before, s.excluded(args["exclude_session_ids"]), "")
 }
 
-// Extracts a session ID from a raw ID or @session: link, and reports if it targets another profile
-func (s search) bare(ref string) (string, bool) {
+// split separates a raw session id or @session:<profile>/<id> link into the profile it names ("" when none) and the session id.
+func split(ref string) (string, string) {
 	id := strings.TrimPrefix(strings.TrimSpace(ref), "@session:")
 	named, rest, ok := strings.Cut(id, "/")
 	if !ok || rest == "" {
-		return id, false
+		return "", id
 	}
-	canonical, err := profile.Normalize(named)
-	return rest, err != nil || canonical != s.profile
+	return named, rest
 }
 
 func argOr(args map[string]any, key string, fallback any) any {
@@ -297,7 +339,11 @@ func (s search) excluded(raw any) []string {
 	}
 	out := []string{}
 	for _, item := range items {
-		if id, foreign := s.bare(transport.Text(item)); id != "" && !foreign && !slices.Contains(out, id) {
+		named, id := split(transport.Text(item))
+		if canonical, err := profile.Normalize(named); named != "" && (err != nil || canonical != s.profile) {
+			continue
+		}
+		if id != "" && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 		if len(out) >= excludeCap {
@@ -438,34 +484,84 @@ type call struct {
 
 // Serialized message entry in tool output
 type shaped struct {
-	ID         int64   `json:"id"`
-	Role       string  `json:"role"`
-	Content    string  `json:"content"`
-	Timestamp  float64 `json:"timestamp"`
-	ToolName   string  `json:"tool_name,omitempty"`
-	ToolCalls  []call  `json:"tool_calls,omitempty"`
-	ToolCallID string  `json:"tool_call_id,omitempty"`
-	Anchor     bool    `json:"anchor,omitempty"`
-	Truncated  bool    `json:"content_truncated,omitempty"`
-	Original   int     `json:"original_content_chars,omitempty"`
-	// Data-use labels propagated to call.DataUse without exposing them to the model
+	ID         int64    `json:"id"`
+	Role       string   `json:"role"`
+	Content    string   `json:"content"`
+	Timestamp  float64  `json:"timestamp"`
+	ToolName   string   `json:"tool_name,omitempty"`
+	ToolCalls  []call   `json:"tool_calls,omitempty"`
+	ToolCallID string   `json:"tool_call_id,omitempty"`
+	DataUse    []string `json:"data_use,omitempty"`
+	Anchor     bool     `json:"anchor,omitempty"`
+	Truncated  bool     `json:"content_truncated,omitempty"`
+	Original   int      `json:"original_content_chars,omitempty"`
+	// Data-use labels propagated to call.DataUse
 	use []string
 }
 
-// Converts a stored message to output format, truncating content to limit if positive
-func shape(m *sessionsv1.Message, anchor int64, limit int) shaped {
+// derived shapes rows a discovery query surfaced.
+var derived = shaping{derived: true}
+
+// Caps on tool-call arguments in shaped rows: every row but the anchor, and the anchor of a discovery or in-session search result.
+const argsPreview, anchorArgs = 200, 2000
+
+// Scroll neighbour caps: tool output is most of a window and rarely the answer, while user and assistant text keeps the answer.
+const scrollTool, scrollText = 1500, 8000
+
+// Placeholder for an inline base64 data URL, which is opaque to redaction and never useful in recall output.
+const dataPlaceholder = "[inline data omitted]"
+
+// Matches a stored value that is an inline base64 data URL.
+var dataURL = regexp.MustCompile(`^data:[^\s,]*;base64,`)
+
+// shaping selects how a stored row is shaped: derived rows (surfaced by a discovery query rather than an explicit read) resurface
+// across sessions, so their text and tool-call arguments are strictly redacted; whole keeps the anchor's arguments uncut (scroll).
+type shaping struct {
+	derived, whole bool
+}
+
+// derive strictly redacts text derived from stored conversation data, whatever the profile's redaction setting, and replaces an
+// inline data URL outright.
+func (s search) derive(text string) string {
+	if dataURL.MatchString(text) {
+		return dataPlaceholder
+	}
+	return redact.Text(s.profile, text, redact.Mode{Force: true, URLs: true})
+}
+
+// shape converts a stored message to output format, truncating content to limit if positive and cutting tool-call arguments after
+// redaction, so a cut never splits a secret the redactor would have matched.
+func (s search) shape(m *sessionsv1.Message, anchor int64, limit int, how shaping) shaped {
 	content := m.GetText()
 	if strings.Contains(content, "\x1b") {
 		content = term.StripANSI(content)
 	}
+	if how.derived {
+		content = s.derive(content)
+	}
+	isAnchor := anchor != 0 && m.GetId() == anchor
 	out := shaped{ID: m.GetId(), Role: export.Role(m), Content: content, ToolName: m.GetToolName(), ToolCallID: m.GetToolCallId(),
-		Anchor: anchor != 0 && m.GetId() == anchor, use: m.GetDataUse()}
+		Anchor: isAnchor, use: m.GetDataUse(), DataUse: slices.DeleteFunc(slices.Clone(m.GetDataUse()), func(use string) bool { return use == "" })}
 	if t := m.GetTime(); t != nil {
 		out.Timestamp = float64(t.AsTime().UnixNano()) / 1e9
 	}
+	most := argsPreview
+	switch {
+	case isAnchor && how.whole:
+		most = 0
+	case isAnchor:
+		most = anchorArgs
+	}
 	for _, c := range m.GetToolCalls() {
 		entry := call{ID: c.GetId(), Type: "function"}
-		entry.Function.Name, entry.Function.Arguments = c.GetName(), c.GetArguments()
+		arguments := c.GetArguments()
+		if how.derived {
+			arguments = s.derive(arguments)
+		}
+		if most > 0 && utf8.RuneCountInString(arguments) > most {
+			arguments = string([]rune(arguments)[:most]) + "…"
+		}
+		entry.Function.Name, entry.Function.Arguments = c.GetName(), arguments
 		out.ToolCalls = append(out.ToolCalls, entry)
 	}
 	if limit > 0 {
@@ -476,12 +572,117 @@ func shape(m *sessionsv1.Message, anchor int64, limit int) shaped {
 	return out
 }
 
-func shapeAll(messages []*sessionsv1.Message, anchor int64, limit int) []shaped {
+func (s search) shapeAll(messages []*sessionsv1.Message, anchor int64, limit int, how shaping) []shaped {
 	out := make([]shaped, 0, len(messages))
 	for _, m := range messages {
-		out = append(out, shape(m, anchor, limit))
+		out = append(out, s.shape(m, anchor, limit, how))
 	}
 	return out
+}
+
+// Snippet window around the first highlighted term: characters kept before and after it.
+const snippetBefore, snippetAfter = 100, 200
+
+// Matches an FTS highlight in a snippet.
+var snippetMark = regexp.MustCompile(`(?s)>>>(.*?)<<<`)
+
+// snippet rebuilds a hit snippet from the strictly redacted anchor message. FTS snippet text cannot be redacted after the fact, since
+// a highlight inside a token or the crop breaks the secret patterns, so the FTS row only contributes its highlighted terms and the text
+// comes from the redacted anchor body or tool-call arguments, windowed and highlighted again.
+func (s search) snippet(fts string, anchor *sessionsv1.Message) string {
+	if anchor == nil {
+		return ""
+	}
+	var terms []string
+	for _, match := range snippetMark.FindAllStringSubmatch(fts, -1) {
+		if term := match[1]; strings.TrimSpace(term) != "" && !slices.Contains(terms, term) {
+			terms = append(terms, term)
+		}
+	}
+	sources := []string{s.derive(anchor.GetText())}
+	if calls := anchor.GetToolCalls(); len(calls) > 0 {
+		var listed []call
+		for _, c := range calls {
+			entry := call{ID: c.GetId(), Type: "function"}
+			entry.Function.Name, entry.Function.Arguments = c.GetName(), s.derive(c.GetArguments())
+			listed = append(listed, entry)
+		}
+		sources = append(sources, tools.JSON(listed))
+	}
+	probes := terms
+	if len(probes) == 0 {
+		probes = []string{strs.Head(strings.Trim(strings.TrimSpace(fts), ". "), 20)}
+	}
+	text, at := []rune(sources[0]), -1
+	for _, candidate := range sources {
+		runes := []rune(candidate)
+		lowered := []rune(strings.ToLower(candidate))
+		for _, probe := range probes {
+			if probe == "" || len(lowered) != len(runes) {
+				continue
+			}
+			if i := runeIndex(lowered, []rune(strings.ToLower(probe))); i >= 0 && (at < 0 || i < at) {
+				at = i
+			}
+		}
+		if at >= 0 {
+			text = runes
+			break
+		}
+	}
+	start := 0
+	if at >= 0 {
+		start = max(0, at-snippetBefore)
+	}
+	end := min(len(text), max(at, 0)+snippetAfter)
+	window := string(text[start:end])
+	if len(terms) > 0 {
+		sorted := slices.Clone(terms)
+		slices.SortStableFunc(sorted, func(a, b string) int { return len(b) - len(a) })
+		quoted := make([]string, len(sorted))
+		for i, term := range sorted {
+			quoted[i] = regexp.QuoteMeta(term)
+		}
+		window = regexp.MustCompile(`(?i)`+strings.Join(quoted, "|")).ReplaceAllString(window, ">>>$0<<<")
+	}
+	if start > 0 {
+		window = "..." + window
+	}
+	if end < len(text) {
+		window += "..."
+	}
+	return window
+}
+
+// runeIndex returns the rune offset of needle in haystack, or -1.
+func runeIndex(haystack, needle []rune) int {
+	if len(needle) == 0 {
+		return -1
+	}
+	for i := 0; i+len(needle) <= len(haystack); i++ {
+		if slices.Equal(haystack[i:i+len(needle)], needle) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Longest browse preview the store returns before it appends "...".
+const previewChars = 200
+
+// preview strictly redacts a browse preview, first dropping the word the store's crop cut, since a fixed-length key cut short no
+// longer matches its pattern.
+func (s search) preview(text string) string {
+	if utf8.RuneCountInString(text) == previewChars+3 && strings.HasSuffix(text, "...") {
+		trimmed := strings.TrimSuffix(text, "...")
+		if at := strings.LastIndexFunc(trimmed, unicode.IsSpace); at >= 0 {
+			trimmed = trimmed[:at+1]
+		} else {
+			trimmed = ""
+		}
+		text = trimmed + "..."
+	}
+	return redact.Text(s.profile, text, redact.Mode{Force: true, URLs: true})
 }
 
 // Records data-use labels from all included message slices
@@ -729,12 +930,12 @@ func (s search) titleMatch(ctx context.Context, query, currentRoot string) *foun
 	if len(window.Messages) == 0 {
 		after = max(len(messages)-5, 0)
 	}
-	shown := cmp.Or(described.GetTitle(), title)
+	shown := s.derive(cmp.Or(described.GetTitle(), title))
 	result := &found{SessionID: id, When: s.when(described.GetCreated()), Source: cmp.Or(described.GetSource(), "unknown"),
 		Model: cmp.Or(described.GetModel(), "unknown"), Title: &shown, MatchedRole: "session_title", MatchMessageID: anchor,
-		Snippet: "Session title matched: " + shown, BookendStart: shapeAll(or(window.Start, messages[:min(3, len(messages))]), 0, 1200),
-		Messages:   shapeAll(or(window.Messages, messages[:min(5, len(messages))]), anchor, 4000),
-		BookendEnd: shapeAll(or(window.End, messages[max(0, len(messages)-3):]), 0, 1200), MessagesBefore: window.Before, MessagesAfter: after,
+		Snippet: "Session title matched: " + shown, BookendStart: s.shapeAll(or(window.Start, messages[:min(3, len(messages))]), 0, 1200, derived),
+		Messages:   s.shapeAll(or(window.Messages, messages[:min(5, len(messages))]), anchor, 4000, derived),
+		BookendEnd: s.shapeAll(or(window.End, messages[max(0, len(messages)-3):]), 0, 1200, derived), MessagesBefore: window.Before, MessagesAfter: after,
 		Detail: "full", root: root}
 	if root != "" && root != id {
 		result.Parent = root
@@ -743,11 +944,11 @@ func (s search) titleMatch(ctx context.Context, query, currentRoot string) *foun
 }
 
 // Shapes bookend messages while omitting compaction summaries
-func bookends(messages []*sessionsv1.Message) []shaped {
+func (s search) bookends(messages []*sessionsv1.Message) []shaped {
 	out := []shaped{}
 	for _, m := range messages {
 		if !sessions.IsSummary(m.GetText()) {
-			out = append(out, shape(m, 0, 1200))
+			out = append(out, s.shape(m, 0, 1200, derived))
 		}
 	}
 	return out
@@ -764,25 +965,33 @@ func (s search) hydrate(ctx context.Context, root string, hit *sessionsv1.Hit, d
 	messages, start, end := []shaped{}, []shaped{}, []shaped{}
 	for _, m := range window.Messages {
 		if full || m.GetId() == hit.GetId() {
-			messages = append(messages, shape(m, hit.GetId(), 4000))
+			messages = append(messages, s.shape(m, hit.GetId(), 4000, derived))
 		}
 	}
 	if full {
-		start, end = bookends(window.Start), bookends(window.End)
+		start, end = s.bookends(window.Start), s.bookends(window.End)
 	}
 	started := described.GetCreated()
 	if started == nil {
 		started = hit.GetSessionStarted()
 	}
+	var anchor *sessionsv1.Message
+	for _, m := range window.Messages {
+		if m.GetId() == hit.GetId() {
+			anchor = m
+		}
+	}
+	if anchor == nil {
+		_, anchor = s.locate(ctx, hit.GetId())
+	}
 	result := &found{SessionID: id, When: s.when(started), Source: cmp.Or(described.GetSource(), cmp.Or(hit.GetSource(), "unknown")),
-		Model: cmp.Or(described.GetModel(), cmp.Or(hit.GetModel(), "unknown")), Title: optional(described.GetTitle()),
-		MatchedRole: export.Role(&sessionsv1.Message{Role: hit.GetRole()}), MatchMessageID: hit.GetId(), Snippet: hit.GetSnippet(), BookendStart: start,
-		Messages: messages, BookendEnd: end, MessagesBefore: window.Before, MessagesAfter: window.After, Detail: detail, root: root}
+		Model: cmp.Or(described.GetModel(), cmp.Or(hit.GetModel(), "unknown")), Title: s.derivedTitle(described.GetTitle()),
+		MatchedRole: export.Role(&sessionsv1.Message{Role: hit.GetRole()}), MatchMessageID: hit.GetId(), Snippet: s.snippet(hit.GetSnippet(), anchor),
+		BookendStart: start, Messages: messages, BookendEnd: end, MessagesBefore: window.Before, MessagesAfter: window.After, Detail: detail, root: root}
 	if root != "" && root != id {
 		result.Parent = root
 	}
 	if !slices.ContainsFunc(messages, func(m shaped) bool { return m.ID == hit.GetId() }) {
-		_, anchor := s.locate(ctx, hit.GetId())
 		result.use = anchor.GetDataUse()
 	}
 	return result
@@ -1065,13 +1274,17 @@ type read struct {
 func (s search) read(ctx context.Context, id string) (string, bool) {
 	session := s.session(ctx, id)
 	if session.GetId() == "" {
-		return failure("This profile has no such session.", "session_id not found in this profile: "+id), false
+		hint := "session_id not found in this profile: " + id
+		if !s.confined {
+			hint += ". If it belongs to another profile, pass profile=<name> (or the @session:<profile>/<id> link)."
+		}
+		return failure("This profile has no such session.", hint), false
 	}
 	messages, err := s.store.Messages(ctx, id, sessions.Model)
 	if err != nil {
 		return failure("The session could not be read: "+err.Error(), ""), true
 	}
-	all := shapeAll(messages, 0, readChars)
+	all := s.shapeAll(messages, 0, readChars, shaping{})
 	total := len(all)
 	out := read{Success: true, Mode: "read", ID: id, Link: s.link(id), Meta: s.metaOf(session), Count: total, Cut: total > ReadHead+ReadTail,
 		Messages: all}
@@ -1123,9 +1336,9 @@ func (s search) browse(ctx context.Context, limit int) string {
 		if len(results) >= limit {
 			break
 		}
-		results = append(results, recent{ID: session.GetId(), Link: s.link(session.GetId()), Title: optional(session.GetTitle()),
+		results = append(results, recent{ID: session.GetId(), Link: s.link(session.GetId()), Title: s.derivedTitle(session.GetTitle()),
 			Source: session.GetSource(), Started: unix(session.GetCreated()), Active: unix(cmpTime(session.GetUpdated(), session.GetCreated())),
-			Messages: session.GetMessages(), Preview: session.GetPreview()})
+			Messages: session.GetMessages(), Preview: s.preview(session.GetPreview())})
 	}
 	return tools.JSON(struct {
 		Success bool     `json:"success"`
@@ -1134,7 +1347,7 @@ func (s search) browse(ctx context.Context, limit int) string {
 		Count   int      `json:"count"`
 		Message string   `json:"message"`
 	}{true, "browse", results, len(results), fmt.Sprintf("Showing %d most recent sessions. Pass a query= to search, or session_id+around_message_id "+
-		"to scroll.", len(results))})
+		"to scroll. %s", len(results), resumeHint)})
 }
 
 func cmpTime(a, b *timestamppb.Timestamp) *timestamppb.Timestamp {
@@ -1156,6 +1369,42 @@ type scrolled struct {
 	After    int      `json:"messages_after"`
 	Hint     string   `json:"hint"`
 	Warning  string   `json:"warning,omitempty"`
+}
+
+// nearest finds the message of session id closest after anchor (else its latest message) and the window around it. Message ids are
+// global and increasing, so a guessed id between two of this session's ids still names a position: scroll there instead of failing
+// and inviting another guess. The snapped message passes the same live-context guard as any anchor.
+func (s search) nearest(ctx context.Context, id string, anchor int64, width int) (int64, sessions.Window, bool) {
+	messages, err := s.store.Messages(ctx, id, sessions.All)
+	if err != nil || len(messages) == 0 {
+		return 0, sessions.Window{}, false
+	}
+	nearest := messages[len(messages)-1].GetId()
+	for _, m := range messages {
+		if m.GetId() > anchor {
+			nearest = m.GetId()
+			break
+		}
+	}
+	if s.current != "" {
+		owner, message := s.locate(ctx, nearest)
+		if refusal, _ := s.refused(ctx, message, cmp.Or(owner, id)); refusal != "" {
+			return 0, sessions.Window{}, false
+		}
+	}
+	window, err := s.store.Around(ctx, id, nearest, width, 0, nil)
+	if err != nil || len(window.Messages) == 0 {
+		return 0, sessions.Window{}, false
+	}
+	return nearest, window, true
+}
+
+// derivedTitle returns a strictly redacted session title, or nil when the session has none.
+func (s search) derivedTitle(title string) *string {
+	if title == "" {
+		return nil
+	}
+	return optional(s.derive(title))
 }
 
 // Rejects scroll anchors that were removed or remain in the caller's active context
@@ -1205,9 +1454,25 @@ func (s search) scroll(ctx context.Context, id string, raw any, size any) string
 		}
 	}
 	if len(window.Messages) == 0 {
+		if nearest, snapped, ok := s.nearest(ctx, id, anchor, width); ok {
+			warning = fmt.Sprintf("around_message_id %d is not in %s, so the window is centered on its nearest message, %d.", anchor, id, nearest)
+			anchor, window = nearest, snapped
+		}
+	}
+	if len(window.Messages) == 0 {
 		return failure("That message is not in the session.", fmt.Sprintf("around_message_id %d not in session_id %s", anchor, id))
 	}
-	messages := shapeAll(window.Messages, anchor, 0)
+	messages := make([]shaped, 0, len(window.Messages))
+	for _, m := range window.Messages {
+		limit := scrollText
+		switch {
+		case m.GetId() == anchor:
+			limit = 0
+		case m.GetRole() == sessionsv1.Role_ROLE_TOOL:
+			limit = scrollTool
+		}
+		messages = append(messages, s.shape(m, anchor, limit, shaping{whole: true}))
+	}
 	s.record(messages)
 	return tools.JSON(scrolled{Success: true, Mode: "scroll", ID: id, Anchor: anchor, Meta: s.metaOf(session), Window: width,
 		Messages: messages, Before: window.Before, After: window.After, Hint: scrollHint, Warning: warning})

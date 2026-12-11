@@ -3,6 +3,7 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -80,23 +82,23 @@ func rested(cfg *config.Config, last, now time.Time) (reason, said string) {
 	return "", ""
 }
 
-// cutTurn reports whether session has an interrupted turn in the ledger, and whether a retry attempt also failed.
-func cutTurn(ctx context.Context, store sessions.Store, session string) (bool, bool, error) {
+// cutTurn reports whether session has an interrupted turn in the ledger, and how often the most retried one was attempted.
+func cutTurn(ctx context.Context, store sessions.Store, session string) (bool, int, error) {
 	pending, err := store.Ledger().List(ctx, session, true)
 	if err != nil {
-		return false, false, err
+		return false, 0, err
 	}
-	cut, again := false, false
+	cut, tries := false, 0
 	for _, admission := range pending {
 		if admission.Attempts > 0 && (admission.Status == authority.AdmissionUnknown || admission.Status == authority.AdmissionStarted) {
-			cut = true
-			again = again || admission.Attempts > 1
+			cut, tries = true, max(tries, admission.Attempts)
 		}
 	}
-	return cut, again, nil
+	return cut, tries, nil
 }
 
-// interrupted records on r when an active turn was interrupted at shutdown, or marks it suspended if a retry also failed.
+// interrupted records on r when an active turn was interrupted at shutdown, or marks it suspended once the turn was attempted as often
+// as interrupted replies are resumed automatically, after which no further resume follows.
 func (g *Gateway) interrupted(ctx context.Context, link *Link, r *route) {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -105,10 +107,11 @@ func (g *Gateway) interrupted(ctx context.Context, link *Link, r *route) {
 	r.mu.Lock()
 	id, pending := r.Session, r.ResumePending
 	r.mu.Unlock()
-	cut, again, err := cutTurn(ctx, store, id)
+	cut, tries, err := cutTurn(ctx, store, id)
 	if err != nil || !cut {
 		return
 	}
+	again := tries >= max(link.Config.GetInt(sessionsconfig.AutoContinueAttempts), 1)
 	r.mu.Lock()
 	if again && !pending.IsZero() {
 		r.Suspended = true
@@ -118,6 +121,24 @@ func (g *Gateway) interrupted(ctx context.Context, link *Link, r *route) {
 	r.mu.Unlock()
 	if err := g.save(ctx, link.Config, r); err != nil {
 		link.Log().Warn().Str("session", id).Err(err).Msg("Failed to save interrupted turn state")
+	}
+}
+
+// uncut clears the record of an interrupted turn on r once a reply there ended without failing or being stopped. The route is an
+// ordinary one again: nothing keeps it from being forgotten once idle, and the next message does not look for a cut turn.
+func (g *Gateway) uncut(ctx context.Context, link *Link, r *route) {
+	r.mu.Lock()
+	marked := !r.ResumePending.IsZero() && !r.Suspended
+	if marked {
+		r.ResumePending = time.Time{}
+	}
+	id := r.Session
+	r.mu.Unlock()
+	if !marked {
+		return
+	}
+	if err := g.save(ctx, link.Config, r); err != nil {
+		link.Log().Debug().Str("session", id).Err(err).Msg("Failed to clear interrupted turn state")
 	}
 }
 
@@ -171,6 +192,13 @@ func (g *Gateway) bind(ctx context.Context, link *Link, r *route, store sessions
 	// Moved sessions continue being followed by their destination profile.
 	if old != session && !moved {
 		g.unfollowSession(old)
+		// The messages that waited for a reply go along into a session that continues the one the chat was on. Any other session
+		// answers none of them, so they lose their working reaction (replyrule.go).
+		if tip, err := store.Tip(ctx, old); err == nil && tip == session {
+			r.ruleCarried(old, session)
+		} else {
+			g.unstrayed(ctx, link, r)
+		}
 	}
 	return g.save(ctx, link.Config, r)
 }
@@ -190,7 +218,103 @@ func (g *Gateway) fresh(ctx context.Context, link *Link, r *route, store session
 		return nil
 	}
 	g.unfollowSession(old)
+	g.unstrayed(ctx, link, r)
 	return g.save(ctx, link.Config, r)
+}
+
+// delegateHops caps how far a subagent session's lineage is followed back to the chat session it was started from.
+const delegateHops = 16
+
+// delegateFrom returns the session a subagent's session was started from: the lineage its settings record, or its parent.
+func delegateFrom(session *sessionsv1.Session) string {
+	var settings map[string]json.RawMessage
+	if json.Unmarshal([]byte(session.GetModelConfig()), &settings) == nil {
+		var from string
+		if json.Unmarshal(settings[sessions.DelegateFromKey], &from) == nil && strings.TrimSpace(from) != "" {
+			return strings.TrimSpace(from)
+		}
+	}
+	if session.GetRelation() == sessions.RelationSubagent {
+		return session.GetParentId()
+	}
+	return ""
+}
+
+// usurped returns the chat session a subagent's session took r's route from, or empty when none is proven. The owner is proven only
+// when the subagent's lineage reaches a session of this same route that is no subagent's, that session is open or was ended by the
+// switch after the subagent started, and the route sat on no other chat session after it: none is open, started after it, or ended
+// after it (a new session or a switch to another one makes that one the chat's). A store failure is returned, so the next message tries
+// the proof again instead of starting the chat over.
+func (g *Gateway) usurped(ctx context.Context, store sessions.Store, r *route, child *sessionsv1.Session) (string, error) {
+	r.mu.Lock()
+	key, profile, platform, chat := r.Key, r.Profile, r.Platform, r.Chat.ID
+	r.mu.Unlock()
+	chain := map[string]bool{child.GetId(): true}
+	owner := child
+	for sessions.DelegateChild(owner) {
+		parent := delegateFrom(owner)
+		if parent == "" || chain[parent] || len(chain) > delegateHops {
+			return "", nil
+		}
+		chain[parent] = true
+		next, err := store.Get(ctx, parent)
+		switch {
+		case errors.Is(err, sessions.ErrNotFound):
+			return "", nil
+		case err != nil:
+			return "", err
+		}
+		owner = next
+	}
+	began := child.GetCreated().AsTime()
+	if owner.GetPeer().GetSessionKey() != key || owner.GetCreated().AsTime().After(began) {
+		return "", nil
+	}
+	if owner.GetEnded() != nil && (owner.GetEndReason() != sessions.EndSwitch || owner.GetEnded().AsTime().Before(began)) {
+		return "", nil
+	}
+	listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: profile, Source: platform, ChatId: chat,
+		IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
+	if err != nil {
+		return "", err
+	}
+	for _, other := range listed {
+		if chain[other.GetId()] || other.GetPeer().GetSessionKey() != key || sessions.DelegateChild(other) {
+			continue
+		}
+		if other.GetEnded() == nil || other.GetCreated().AsTime().After(owner.GetCreated().AsTime()) ||
+			owner.GetEnded() != nil && other.GetEnded().AsTime().After(owner.GetEnded().AsTime()) {
+			return "", nil
+		}
+	}
+	return owner.GetId(), nil
+}
+
+// handBack moves r off a subagent's session no chat owns: back onto the chat session the subagent took the route from when that is
+// proven, reopened first so a store failure leaves the route for another try, and onto a new session otherwise. The route keeps its
+// own settings and none of the subagent's interrupted-reply state.
+func (g *Gateway) handBack(ctx context.Context, link *Link, r *route, store sessions.Store, child *sessionsv1.Session) error {
+	owner, err := g.usurped(ctx, store, r, child)
+	if err != nil {
+		return err
+	}
+	if owner == "" {
+		return g.fresh(ctx, link, r, store, child.GetId())
+	}
+	if err := store.Reopen(ctx, owner); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if r.Session != child.GetId() {
+		// A new session or a switch made meanwhile wins.
+		r.mu.Unlock()
+		return nil
+	}
+	r.ResumePending, r.Suspended = time.Time{}, false
+	r.mu.Unlock()
+	link.Log().Warn().Str("session", owner).Str("subagent", child.GetId()).
+		Msg("A chat's route named a subagent's session, so the chat was handed back to its own session")
+	return g.bind(ctx, link, r, store, owner)
 }
 
 // settle reconciles r with external session changes (deletions, compression continuations, orphan repairs,
@@ -209,6 +333,10 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 		return "", g.fresh(ctx, link, r, store, id)
 	case err != nil:
 		return "", err
+	}
+	// A route left naming a subagent's session, written while a subagent held the thread, hands the chat back to its own session.
+	if sessions.DelegateChild(session) {
+		return "", g.handBack(ctx, link, r, store, session)
 	}
 	// End the session if interrupted reply recovery is suspended or expired.
 	if reason, said := g.cutOff(ctx, link, r, store, now); reason != "" {
@@ -251,13 +379,8 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 	if session.GetMessages() == 0 || session.GetUpdated() == nil {
 		return "", nil
 	}
-	// Treat opening a chat without messaging as recent activity.
-	last := session.GetUpdated().AsTime()
-	r.mu.Lock()
-	if r.Opened.After(last) {
-		last = r.Opened
-	}
-	r.mu.Unlock()
+	// The resets count from what a person last did here, and opening a chat without messaging is recent activity too (active.go).
+	last := r.lastActive(session.GetUpdated().AsTime())
 	reason, said := rested(link.Config, last, now)
 	if reason == "" {
 		return "", nil

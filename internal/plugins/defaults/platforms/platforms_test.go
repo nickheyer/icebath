@@ -7,12 +7,15 @@ import (
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
@@ -31,7 +34,8 @@ func registered(t *testing.T) (*config.Config, *plugins.Registries) {
 	cfg.Register(config.Sections{{Key: gatewayconfig.Key, Title: "Chat apps"}})
 	registries := &plugins.Registries{Config: cfg, Gateway: &gateway.Registry{}, Tools: &tools.Registry{}, Hooks: &hooks.Registry{},
 		Terminal: &terminal.Registry{}, Packages: &packages.Registry{}, Speech: &speech.Registry{},
-		Security: &security.Registry{}, Tokenizers: &tokenizers.Registry{}, Uninstall: &uninstall.Registry{}}
+		Security: &security.Registry{}, Tokenizers: &tokenizers.Registry{}, Uninstall: &uninstall.Registry{},
+		Server: &server.Registry{}, Slash: &slash.Registry{}, Doctor: &doctor.Registry{}}
 	Register(registries)
 	// Clear host environment variables so the test runs against an unconfigured profile.
 	for _, section := range cfg.Sections() {

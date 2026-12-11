@@ -266,8 +266,10 @@ func TestRetrySearchRecoveryTriesOnceWhenTheBackoffAllows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	fresh, _ := openTestStore(t, t.TempDir())
-	if fresh.RetrySearchRecovery(ctx) || fresh.RetrySearchRecovery(ctx) {
-		t.Error("healthy store reported recovery")
+	for range 2 {
+		if fresh.RetrySearchRecovery(ctx) {
+			t.Error("healthy store reported recovery")
+		}
 	}
 	st := staleStore(t)
 	st.retrying.retry = retry{after: time.Now().Add(retryLongest), interval: retryLongest}

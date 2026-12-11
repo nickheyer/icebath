@@ -26,8 +26,9 @@ const toolset = "terminal"
 
 // Tool names registered by the terminal plugin.
 const (
-	Terminal = "terminal"
-	Process  = "process_manage"
+	Terminal  = "terminal"
+	Process   = "process_manage"
+	CloseView = "close_terminal"
 )
 
 // Group heading for terminal tools in the UI.
@@ -53,6 +54,21 @@ func Register(registry *tools.Registry, cfg *config.Config, host *terminal.Termi
 	host.Logging(Process)
 }
 
+// describeCommand is the consent card for a command on the user's computer: what kind of run, where, its first line, and the whole
+// command in the detail.
+func describeCommand(args map[string]any) (string, string) {
+	command, _ := args["command"].(string)
+	verb := "Run a command"
+	if background, _ := args["background"].(bool); background {
+		verb = "Start a background command"
+	}
+	if workdir, _ := args["workdir"].(string); workdir != "" {
+		verb += " in " + workdir
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(command), "\n")
+	return verb + ": " + first, command
+}
+
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{
@@ -66,39 +82,65 @@ func (r *registrant) Tools() []tools.Def {
 			Risks:          append(detect.Kinds(), detect.RemoteKinds()...),
 			Schema:         r.terminalSchema(r.config),
 			Dynamic:        r.sessionSchema,
+			Fit:            fit,
+			Sandboxed:      true,
 			Handler:        r.terminal,
 			Check:          func(env *tools.Env) bool { return r.host.CheckFor(env) == nil },
 			Lacks:          r.lacks,
 			MaxResultChars: 100_000,
 			Effect:         tools.Mutates,
 			Fallible:       true,
+			Exits:          true,
 			Search:         tools.Listed,
 			Basic:          true,
 			Runs:           tools.RunsCommands,
 			Prepare:        r.prepare,
 			Worked:         r.worked,
 			Summary:        commandSummary,
+			// A command can run on the user's own computer, after they approve what it runs.
+			Device: &tools.DeviceUse{Describe: describeCommand},
+			// code is redirected to execute_code by parse; notify_on_complete and watch_patterns are read by parse.
+			Accepts: []string{"code", "notify_on_complete", "watch_patterns"},
 			// Truncate long output inside the JSON envelope while preserving exit code and status fields.
 			Preview: tools.Preview{Long: true, Bodies: []string{"output", "stdout", "stderr"},
 				Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
 		},
 		{
-			Name:     Process,
-			Toolset:  toolset,
-			Title:    "Processes",
-			About:    "Check on, answer or stop commands running in the background",
-			Group:    group,
-			Icon:     tools.IconOutput,
-			Subject:  "session_id",
-			Schema:   processSchema,
-			Handler:  r.process,
-			Effect:   tools.Mutates,
-			Fallible: true,
-			Polls:    true,
-			Search:   tools.Rare,
+			Name:      Process,
+			Toolset:   toolset,
+			Title:     "Processes",
+			About:     "Check on, answer or stop commands running in the background",
+			Group:     group,
+			Icon:      tools.IconOutput,
+			Subject:   "session_id",
+			Schema:    processSchema,
+			Sandboxed: true,
+			Handler:   r.process,
+			Effect:    tools.Mutates,
+			Fallible:  true,
+			Polls:     true,
+			Search:    tools.Rare,
 			// Writes stdin to background processes including shells, so classify alongside code-execution tools.
 			Runs:    tools.RunsCode,
 			Summary: processSummary,
+		},
+		{
+			Name:      CloseView,
+			Toolset:   toolset,
+			Title:     "Close Process View",
+			About:     "Stop showing a background process's live output",
+			Group:     group,
+			Icon:      tools.IconOutput,
+			Subject:   "process_id",
+			Schema:    closeViewSchema,
+			Sandboxed: true,
+			Handler:   r.closeView,
+			// Offered only while a client follows a background process of the profile, since there is no view to close otherwise.
+			Check:  func(env *tools.Env) bool { return r.host.Jobs.Shown(env.Config) },
+			Effect: tools.MayChange,
+			Search: tools.Rare,
+			// closeView answers a missing process_id itself.
+			Guides: []string{"process_id"},
 		},
 	}
 }
@@ -187,6 +229,34 @@ func oneLine(text string) string {
 func (r *registrant) Linger(ctx context.Context, _ *tools.Env, session string, deadline time.Time) (bool, bool) {
 	waited, running := r.host.Jobs.Linger(ctx, session, deadline)
 	return len(waited) > 0, len(running) > 0
+}
+
+// Settled reports whether a queued notice with key no longer needs delivery because the agent already read the results it reports.
+func (r *registrant) Settled(key string) bool {
+	return r.host.Jobs.Settled(key)
+}
+
+// floorGrace lets a tool's own timeout fire before the generic call deadline, so its result carries the partial output it collected.
+const floorGrace = 5 * time.Second
+
+// Floor returns the shortest call deadline a call may get: a process_manage wait blocks for its requested window, clamped by the
+// terminal timeout, or that timeout when none was requested, so the generic tool deadline must clear that window instead of cutting the
+// wait short. It returns 0 for calls that declare no window.
+func (r *registrant) Floor(name string, env *tools.Env, args map[string]any) time.Duration {
+	if name != Process || env == nil || env.Config == nil {
+		return 0
+	}
+	if action, _ := args["action"].(string); action != "wait" {
+		return 0
+	}
+	window := env.Config.GetDuration(terminalconfig.Timeout)
+	if requested := number(args, "timeout"); requested != nil {
+		if *requested <= 0 {
+			return 0
+		}
+		window = min(window, time.Duration(*requested)*time.Second)
+	}
+	return window + floorGrace
 }
 
 // deliver returns the async notification callback for env, or nil if unsupported.

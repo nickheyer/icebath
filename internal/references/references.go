@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
+	"github.com/nickheyer/icebath/v2/internal/references/preview"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -145,6 +146,8 @@ type References struct {
 	// Cumulative expansion counters since startup.
 	mu     sync.Mutex
 	counts Tally
+	// Pull request and issue link previews, shared by @pr, @linear and the preview RPCs.
+	previews *preview.Previews
 }
 
 // Tally stores cumulative @ reference expansion counters since startup.
@@ -166,9 +169,15 @@ func (h *References) Tally() Tally {
 
 func New(cfg *config.Config) *References {
 	referencesconfig.Register(cfg)
-	h := &References{}
+	h := &References{previews: preview.New()}
 	h.Registry.host = h
+	h.Register(links{previews: h.previews})
 	return h
+}
+
+// Previews returns the pull request and issue link previews.
+func (h *References) Previews() *preview.Previews {
+	return h.previews
 }
 
 // Register adds a registrant and links nested registries to this host.

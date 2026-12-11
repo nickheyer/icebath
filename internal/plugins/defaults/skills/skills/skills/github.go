@@ -386,7 +386,8 @@ func (g *github) get(ctx context.Context, raw string, query url.Values, header m
 		switch {
 		case err != nil:
 			log.Debug().Msgf("GitHub GET %s failed (attempt %d/%d): %s", raw, attempt+1, attempts, err)
-			if final {
+			// A hop refused by URL safety or website policy is refused again on every attempt.
+			if final || policyRefusal(err) {
 				return nil
 			}
 		case resp.status == http.StatusOK:
@@ -758,12 +759,26 @@ func (g *github) collect(ctx context.Context, repo, dir string, entries []treeEn
 	if dir != "" {
 		prefix = dir + "/"
 	}
+	files := 0
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Path, prefix) && entry.regular() {
+			files++
+		}
+	}
+	if why := oversized(files, 0); why != "" {
+		log.Warn().Msg("Rejected skill bundle " + repo + "/" + dir + " because " + why)
+		return false, false
+	}
 	linked := map[string]bool{}
 	complete := true
 	for _, entry := range entries {
 		rel, ok := strings.CutPrefix(entry.Path, prefix)
 		if !ok {
 			continue
+		}
+		if why := oversized(len(bundle.Files), bundle.size()); why != "" {
+			log.Warn().Msg("Rejected skill bundle " + repo + "/" + dir + " because " + why)
+			return false, false
 		}
 		if !entry.regular() {
 			linked[rel] = true

@@ -5,6 +5,7 @@ package icebath.extensions.protocol.v1;
 import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
 
 // Single protocol frame exchanged between icebath and an extension. Over stdio each frame is length-prefixed with a varint; in-process modules pass one frame per call. Requests include an id matched by the corresponding reply; notifications omit ids and receive no reply.
 message Frame {
@@ -188,6 +189,9 @@ message Fetch {
   bytes body = 4;
   // Request timeout; defaults to 30 seconds when unset.
   google.protobuf.Duration timeout = 5;
+  // Sign-in whose credential icebath attaches: an id the manifest declares under oauth, or a provider it lists under requires_auth. The
+  // request goes only to that sign-in's hosts, redirects come back unfollowed, and the extension never sees the credential.
+  string sign_in = 6;
 }
 
 message Response {
@@ -632,4 +636,154 @@ message SessionWhere {
   string project_folder = 8;
   // Status lines describing the directory change for SessionCd.
   repeated string lines = 9;
+}
+
+// Posts a display-only card into a conversation of the extension's profile without starting an agent reply (requires "cards" manifest
+// permission). Targets session or place (not both); with neither, targets the session the extension's current call serves. Sent via Ask;
+// returns CardPosted.
+message PostCard {
+  string session = 1;
+  // Chat target as in PlatformAct ("<app>" or "<app>:<chat>[:<thread>]").
+  string place = 2;
+  // Card id (1 to 64 letters, digits, dashes, or underscores) that makes an unchanged retry a duplicate; icebath picks one when empty.
+  string id = 3;
+  // Card text (1 to 2000 characters).
+  string text = 4;
+  // Optional renderer directive that tells clients how to draw the card.
+  CardDirective directive = 5;
+}
+
+// Renderer directive of a card: a lowercase name and up to 16 string attributes (2048 characters in all).
+message CardDirective {
+  string name = 1;
+  map<string, string> attrs = 2;
+}
+
+// Outcome of PostCard. A refusal sets error and leaves ok false.
+message CardPosted {
+  bool ok = 1;
+  string id = 2;
+  // "queued" for a new card, or "duplicate" for an unchanged retry of a card already posted.
+  string status = 3;
+  // Refusal code: consent_required, invalid_target, no_conversation, unavailable, invalid_card, rate_limited, card_conflict,
+  // group_not_allowed, refused, or post_failed.
+  string error = 4;
+  string detail = 5;
+  // False when the card may have landed despite the error, so a retry with the same id and text is safe.
+  bool certain = 6;
+}
+
+// Posts a message into the conversation of the session the extension's current call serves (a tool call, hook, or command run for that
+// session). Sent via Ask; returns MessagePosted.
+message PostMessage {
+  string text = 1;
+}
+
+// Replaces the text of a message PostMessage posted, or posts it anew where the chat cannot edit. Sent via Ask; returns MessagePosted.
+message EditMessage {
+  string handle = 1;
+  string text = 2;
+}
+
+// Outcome of PostMessage or EditMessage. A refusal sets error and leaves ok false.
+message MessagePosted {
+  bool ok = 1;
+  // Handle for later edits, and the id of the message in its chat.
+  string handle = 2;
+  string message = 3;
+  // True when an existing message was replaced in place.
+  bool edited = 4;
+  // True when the chat could not edit, so a new message was posted and the handle follows it.
+  bool fallback = 5;
+  // Refusal code: no_conversation, unavailable, invalid_message, unknown_handle, or send_failed.
+  string error = 6;
+  string detail = 7;
+}
+
+// Pushes the event <extension>.<event> to the clients watching a session, on that session's event stream so a reconnecting client replays
+// it. Sent via Ask; returns Found (on is true when a live client took it).
+message SessionEvent {
+  // Session to reach; empty means the session the extension's current call serves.
+  string session = 1;
+  // Dot-separated segments of letters, digits, dashes, and underscores (at most 128 characters).
+  string event = 2;
+  google.protobuf.Struct payload = 3;
+}
+
+// Pushes the event <extension>.<event> to every client connected to icebath for the extension's profile. Sent via Ask; returns Count.
+message BroadcastEvent {
+  // Dot-separated segments of letters, digits, dashes, and underscores (at most 128 characters).
+  string event = 1;
+  google.protobuf.Struct payload = 2;
+}
+
+// Returns the scheduled job named exactly name, creating it when none exists (requires "jobs" manifest permission). An existing job is
+// returned as stored and its prompt and schedule are not changed. Sent via Ask; returns ScheduledJob.
+message EnsureJob {
+  // Job name without leading or trailing spaces.
+  string name = 1;
+  string prompt = 2;
+  // Schedule in any form the job scheduler accepts ("every 2h", "0 9 * * *", "30m").
+  string schedule = 3;
+  // Number of runs before the job ends, or 0 to repeat without end.
+  int32 repeat = 4;
+  // Delivery target for the job's output, or empty for the scheduler's default.
+  string deliver = 5;
+  // Toolsets the job's runs may use, or empty for the profile's defaults.
+  repeated string toolsets = 6;
+}
+
+// Scheduled job as the job scheduler stores it.
+message ScheduledJob {
+  string id = 1;
+  string name = 2;
+  string prompt = 3;
+  string schedule = 4;
+  bool enabled = 5;
+  string deliver = 6;
+  int32 repeat = 7;
+  repeated string toolsets = 8;
+  // True when EnsureJob created the job.
+  bool created = 9;
+}
+
+// Lists the chat apps a job's output is delivered to right now, lower-cased and in order (requires "jobs" manifest permission). Sent via
+// Ask; returns JobDelivered.
+message JobDeliveries {
+  // Job id; empty means the scheduled run the extension's current call serves, using that run's own delivery settings.
+  string job = 1;
+}
+
+message JobDelivered {
+  // False when no such job exists, or when job is empty and the current call serves no scheduled run.
+  bool found = 1;
+  // Chat app names; empty when the job delivers nowhere.
+  repeated string apps = 2;
+}
+
+// Reports whether the profile lets a scheduled run schedule jobs itself (requires "jobs" manifest permission). Sent via Ask; returns Found.
+message JobScheduling {}
+
+// Reports the unattended run, such as a scheduled job's run, that the extension's current call acts for. A call made for a delegated
+// subagent of the run, or outside any run, acts for none. Sent via Ask; returns RunServed.
+message CurrentRun {}
+
+// Unattended run a call acts for, with its delivery targets as they stood when the run began.
+message RunServed {
+  // False when the current call acts for no run; every other field is then empty.
+  bool found = 1;
+  // Run id, unique per run.
+  string id = 2;
+  // What started the run (such as "cron") and what it runs for (such as the job id).
+  string source = 3;
+  string origin = 4;
+  // User-visible label of the run, such as the job's name.
+  string title = 5;
+  string profile = 6;
+  // Scheduled instant the run serves; unset for a run off the schedule, such as a manual run.
+  google.protobuf.Timestamp scheduled = 7;
+  // When the run began running after its claim; unset while it waits for a slot.
+  google.protobuf.Timestamp started = 8;
+  // Chat apps the run delivers to, lower-cased and once each in target order; local delivery is not listed.
+  repeated string apps = 9;
 }

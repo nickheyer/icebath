@@ -19,9 +19,10 @@ var catalog = []runner.Blueprint{
 		Key: "important-mail", Title: "Mail watch", Category: "email",
 		Description: "Periodically checks your inbox and notifies you only about emails that need attention.",
 		Schedule:    "*/{interval_min} * * * *",
-		Prompt: "Check my inbox for emails that arrived since the last run. Report only messages matching this rule: {criteria}. Score " +
-			"each message from 1 to 10 on how urgently it needs my attention under that rule, and report only those scoring 7 or higher. If none qualify, " +
-			"respond with only " + runner.Silent + ". If no email account is connected, explain how to connect one and stop.",
+		Prompt: "Check my inbox for emails that arrived since the last run. Pass them to the " + TriageTool + " tool as items (subject, " +
+			"sender, a short summary and the message id for each) with this rule: {criteria}, and threshold 7. Report only the messages it " +
+			"keeps, with their scores and reasons. If it keeps none, respond with only " + runner.Silent + ". If no email account is " +
+			"connected, explain how to connect one and stop.",
 		Slots: []runner.Slot{
 			{Name: "interval_min", Kind: runner.SlotChoice, Label: "Interval", Default: "30", Options: []string{"15", "30", "60"},
 				Help: "Minutes between inbox checks.", Strict: true},

@@ -22,6 +22,10 @@ service MemoryService {
   rpc Node(NodeRequest) returns (NodeResponse);
   rpc EditNode(EditNodeRequest) returns (ChangeResponse);
   rpc DeleteNode(NodeRequest) returns (ChangeResponse);
+  // Erases the agent's notes, the notes about the user, or both, or previews what that would erase.
+  rpc Reset(ResetRequest) returns (ResetResponse);
+  // Chooses the external memory service used alongside the built-in notes, installing its program and saving its settings.
+  rpc Setup(SetupRequest) returns (SetupResponse);
 }
 
 message StateRequest {
@@ -75,6 +79,24 @@ message Service {
   repeated string tools = 7;
   // Installable package name, or empty if none.
   string program = 8;
+  // Setup effort: "no setup needed", "local", "requires an API key", or "API key or local".
+  string hint = 9;
+  // Settings a setup form asks for, with whether each has a value.
+  repeated Field fields = 10;
+  // Indicates that this service is the profile's active memory service.
+  bool active = 11;
+  // Indicates that the service's program is installed, or that it needs none.
+  bool installed = 12;
+}
+
+// Memory service this profile cannot use yet: a catalog extension it has not installed, or an installed one that is turned off.
+message Offer {
+  string name = 1;
+  string title = 2;
+  // Indicates that the service is installed but turned off.
+  bool off = 3;
+  // Slash command that installs the service, or turns it on when it is off.
+  string install = 4;
 }
 
 message StateResponse {
@@ -84,6 +106,10 @@ message StateResponse {
   // Active external memory service name, or empty if disabled.
   string service = 4;
   bool approval = 5;
+  // Indicates that the memory tool is offered to the agent in this profile.
+  bool tool = 6;
+  // Memory services the profile could add: catalog extensions to install and installed ones to turn on.
+  repeated Offer offers = 7;
 }
 
 message AddRequest {
@@ -180,4 +206,59 @@ message EditNodeRequest {
   string profile = 1;
   string id = 2;
   string text = 3;
+}
+
+message ResetRequest {
+  string profile = 1;
+  // Note files to erase: "all", "notes" (the agent's notes), or "user" (notes about the user).
+  string target = 2;
+  // Lists what Reset would erase without erasing anything.
+  bool preview = 3;
+}
+
+// Note file that Reset erased, or would erase in a preview.
+message Erased {
+  string target = 1;
+  string title = 2;
+  string path = 3;
+  // File size in bytes and the number of entries it held before erasing.
+  int64 bytes = 4;
+  int64 entries = 5;
+}
+
+message ResetResponse {
+  repeated Erased erased = 1;
+  // Human-readable result summary.
+  string message = 2;
+}
+
+// Setting of an external memory service, as a setup form shows it.
+message Field {
+  string key = 1;
+  string title = 2;
+  string about = 3;
+  bool secret = 4;
+  // Indicates that the setting has a value.
+  bool set = 5;
+  // Current value of a setting that is not secret.
+  string value = 6;
+}
+
+message SetupRequest {
+  string profile = 1;
+  // External memory service to use alongside the built-in notes, or empty to use the built-in notes only.
+  string service = 2;
+  // Values for the service's settings, keyed by setting key. Secret settings are stored as secrets.
+  map<string, string> values = 3;
+}
+
+message SetupResponse {
+  // Active external memory service after the change, or empty for built-in notes only.
+  string service = 1;
+  // Titles of the settings the service still needs before it can run.
+  repeated string missing = 2;
+  // Program installed for the service during this call, or empty.
+  string installed = 3;
+  // Human-readable result summary.
+  string message = 4;
 }

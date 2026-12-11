@@ -41,7 +41,7 @@ var declared = map[string]declaration{
 		answers: []string{`{"action": "block", "message": "why"} rejects the message and prevents the turn from starting.`,
 			`{"context": "extra context"} injects additional context with the user message.`}},
 	PostLLMCall: {example: Answered{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Message: "What is the weather?",
-		Response: "It is sunny and 21 °C.", History: []map[string]any{}, Model: "model-a", Provider: "anthropic", Platform: "cli",
+		Response: "It is sunny and 21 °C.", History: []map[string]any{}, Model: "model-a", Provider: "acme", Platform: "cli",
 		Review: &ReviewSignals{SkillIterations: 4, MemoryTurns: 2, Background: true, SkillEvery: 10, MemoryEvery: 10}}},
 	StreamStart:    {example: Started{Stream: exampleStream()}},
 	StreamDelta:    {example: Delta{Stream: exampleStream(), Text: "It is sunny", Kind: "text"}},
@@ -61,10 +61,11 @@ var declared = map[string]declaration{
 	PreAuxiliaryCall: {example: AuxRequest{Auxiliary: exampleAuxiliary(), Sent: []map[string]any{}, Tokens: 256, Chars: 1024, MaxTokens: sampleInt(64)}},
 	PostAuxiliaryCall: {example: AuxResponse{Auxiliary: exampleAuxiliary(), Finished: exampleAt + 0.42, Duration: 0.42, Finish: Optional("stop"),
 		Answering: Optional("model-b"), Usage: &Usage{Input: 256, Output: 12, Requests: 1, Prompt: 256, Total: 268}, Chars: 40}},
-	TransformAPIErrorClassification: {example: Classify{Provider: "anthropic", Model: "model-a", Status: sampleInt(529),
+	TransformAPIErrorClassification: {example: Classify{Provider: "acme", Model: "model-a", Status: sampleInt(529),
 		Type: "overloaded_error", Message: "Overloaded", Error: "529 Overloaded", Tokens: 2048, Window: 200000, Count: 4}, answers: []string{
 		"A plugin returns how to handle the failed request: failure reason and whether to retry, compress, rotate, or fall back."}},
 	SessionStart: {example: SessionStarted{Session: exampleSession, Model: "model-a", Platform: "cli"}},
+	SessionOpen:  {example: SessionOpened{Session: exampleSession, Platform: "tui", Reason: "resume"}},
 	SessionEnd: {example: TurnEnded{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Completed: true, Reason: "text_response(stop)",
 		Model: "model-a", Platform: "cli"}},
 	SessionFinalize: {example: Finalized{Session: exampleSession, Platform: "cli", Reason: "shutdown"}, answers: []string{
@@ -99,7 +100,7 @@ var declared = map[string]declaration{
 	HumanInputResolved:   {example: HumanAnswered{HumanInput: exampleHumanInput(), Outcome: "once"}},
 	RoomMemberActivity: {example: RoomActivity{Room: "room-1", Thread: "thread-1", Member: "member-2", Turn: exampleTurn, Task: exampleTask, Generation: 1,
 		Kind: "tool.started", Seq: 3, Text: `{"path": "notes/report.txt"}`, Tool: "read_file"}},
-	PreTranscription: {example: Transcription{File: "/home/user/.icebath/cache/audio/voice-01.ogg", Provider: "openai", Model: Optional("model-c"),
+	PreTranscription: {example: Transcription{File: "/home/user/.icebath/cache/audio/voice-01.ogg", Provider: "acme-speech", Model: Optional("model-c"),
 		Source: Optional("gateway")}, answers: []string{
 		`{"model": "model-c", "language": "de", "prompt": "expected terms"} overrides the transcription model, language, and prompt.`}},
 	KanbanTaskClaimed:   {example: BoardTaskClaimed{Board: exampleBoard(), Assignee: "researcher", Run: 12}},
@@ -130,7 +131,7 @@ var declared = map[string]declaration{
 			"token_count_method": "estimate_rough", "messages_before": 240, "messages_after": 120, "context_limit": 200000,
 			"threshold_tokens": 160000, "duration_ms": 8400, "summarizer_model": "model-b", "compression_count": 1,
 			"split_status": "in_place_committed", "in_place": true, "session_rotated": false})}},
-	AccountExhausted: {example: Benched{Provider: "anthropic", Account: Account{ID: "work", Name: "work"}, Resets: new(int64(1780312500)),
+	AccountExhausted: {example: Benched{Provider: "acme", Account: Account{ID: "work", Name: "work"}, Resets: new(int64(1780312500)),
 		Reason: "rate_limit_exceeded", Ready: []Account{{ID: "home", Name: "home"}}}},
 	CronIncident: {example: JobIncident{Profile: "default", Job: "job-3", Name: "Morning digest", ID: "inc-1", State: "detected", Kind: "timeout",
 		Error: "The run did not end within 10 minutes.", Failures: 3, First: exampleAt - 7200, Last: exampleAt}},
@@ -146,17 +147,17 @@ func exampleOutcome() Outcome {
 }
 
 func exampleStream() Stream {
-	return Stream{Turn: exampleTurn, Iteration: 1, Session: exampleSession, Model: "model-a", Provider: "anthropic", Surface: "cli"}
+	return Stream{Turn: exampleTurn, Iteration: 1, Session: exampleSession, Model: "model-a", Provider: "acme", Surface: "cli"}
 }
 
 func exampleRequestOf() Request {
 	return Request{Task: exampleTask, Turn: exampleTurn, ID: exampleRequest, Session: exampleSession, Platform: "cli", Model: "model-a",
-		Provider: "anthropic", BaseURL: "https://api.anthropic.com", Mode: "anthropic_messages", Count: 2, Started: exampleAt}
+		Provider: "acme", BaseURL: "https://api.acme.test/v1", Mode: "anthropic_messages", Count: 2, Started: exampleAt}
 }
 
 func exampleAuxiliary() Auxiliary {
 	return Auxiliary{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Platform: "cli", Job: "title_generation", ID: "aux-0123abcd",
-		Count: 1, Model: "model-b", Provider: "anthropic", BaseURL: "https://api.anthropic.com", Mode: "anthropic_messages", Started: exampleAt,
+		Count: 1, Model: "model-b", Provider: "acme", BaseURL: "https://api.acme.test/v1", Mode: "anthropic_messages", Started: exampleAt,
 		Messages: 2}
 }
 

@@ -139,6 +139,7 @@ func connectApp(ctx context.Context, link *gateway.Link) (gateway.Connection, er
 	if a.address, err = link.Serve(cfg.GetString(wecomconfig.Listen), link.Written(wecomconfig.Listen), mux); err != nil {
 		return nil, err
 	}
+	link.ServedOwn(a.address, path)
 	return a, nil
 }
 
@@ -448,7 +449,8 @@ func (a *app) say(ctx context.Context, one *account, chat gateway.Chat, kind str
 		return "", settled(err)
 	}
 	if sent.Invalid != "" {
-		return "", gateway.Refuse(fmt.Errorf("WeCom user %s is unknown or outside the app's visibility scope.", chat.ID))
+		// A person the app cannot see is lost for good, so scheduled deliveries stop trying them until they are reached again.
+		return "", gateway.RefuseGone(fmt.Errorf("WeCom user %s is unknown or outside the app's visibility scope.", chat.ID))
 	}
 	return sent.ID, nil
 }
@@ -570,3 +572,7 @@ func (a *app) file(ctx context.Context, one *account, chat gateway.Chat, file ga
 	id, err := a.say(ctx, one, chat, kind, map[string]string{"media_id": uploaded.Media})
 	return id, demoted(file, name, kind, size), err
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a message from one member of the corp), so /login may post a sign-in link and code
+// there.
+func (a *app) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

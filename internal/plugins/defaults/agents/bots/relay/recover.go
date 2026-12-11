@@ -87,7 +87,7 @@ func (f *follow) settle(ctx context.Context, reply runner.Reply) {
 		f.mu.Unlock()
 	}
 	began := f.delivery.Status == mail.Running || reply.Text != ""
-	ruled := f.judge(reply, began)
+	ruled := f.reconsider(ctx, f.judge(reply, began), reply)
 	if ruled.again {
 		f.requeue(ctx, ruled.cut)
 		return

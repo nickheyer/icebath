@@ -113,7 +113,8 @@ func pathTokens(text string) string {
 		if host || target {
 			continue
 		}
-		out.WriteString(text[last:at[0]] + "/***")
+		out.WriteString(text[last:at[0]])
+		out.WriteString("/***")
 		last = at[1]
 	}
 	if last == 0 {

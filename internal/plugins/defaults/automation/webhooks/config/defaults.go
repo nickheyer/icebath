@@ -15,6 +15,8 @@ func Register(cfg *config.Config) {
 		Group: config.GroupSessions,
 		Order: 35,
 		Settings: []config.Setting{
+			{Key: Agent, Title: "Agent control", About: "Allow the agent to create, change, test and remove webhook routes.",
+				Help: "When disabled, manage webhooks yourself in /webhooks.", Default: false},
 			{Key: RateLimit, Title: "Rate", About: "Maximum events per webhook per minute. Reject excess events.",
 				Default: 30, Counts: "events", Least: config.Num(1), Advanced: true},
 			{Key: MaxBody, Title: "Size", About: "Maximum event payload size. Reject larger payloads.", Default: 1 << 20,
@@ -70,6 +72,8 @@ func routeFields() []config.Setting {
 			Split: config.SplitLines},
 		{Key: "deliver", Title: "Deliver", About: "Comma-separated result destinations.", Default: "", Empty: true},
 		{Key: "deliver_only", Title: "Relay", About: "Deliver the prompt directly without running the agent.", Default: false},
+		{Key: "mirror_to_session", Title: "Mirror to chat", About: "Also add each delivered message to the receiving chat's history.",
+			Help: "A reply in that chat then continues from the delivered message.", Default: false},
 		{Key: "cron_job", Title: "Job", About: "Scheduled job to trigger for each event.", Default: "", Empty: true},
 		{Key: "script", Title: "Script", About: "Script from the scripts folder that filters or transforms events.", Default: "", Empty: true},
 		{Key: "filters", Title: "Filters", About: "JSON filters each event must match.", Default: "", Empty: true},

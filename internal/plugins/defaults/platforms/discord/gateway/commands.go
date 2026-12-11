@@ -19,10 +19,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Discord limits bots to 100 global commands and 100 characters per description (longer descriptions are truncated with "...").
+// Discord limits bots to 100 global commands, 32 characters per command name and 100 per description (longer descriptions are truncated
+// with "...").
 // argsOption is the string option name for command arguments, and answersFor is how long Discord accepts follow-ups.
 const (
 	mostCommands = 100
+	commandName  = 32
 	commandHelp  = 100
 	argsOption   = "args"
 	answersFor   = 15 * time.Minute
@@ -102,12 +104,39 @@ func (b *bot) menu(commands []gateway.Command) []*discordgo.ApplicationCommand {
 		none := int64(0)
 		hidden = &none
 	}
+	// Skills are picked through /skill, and /thread creates a thread; each keeps one command slot for itself unless a gateway command
+	// already has its name.
+	offered := func(name string) bool {
+		return slices.ContainsFunc(commands, func(command gateway.Command) bool { return strings.EqualFold(strings.TrimSpace(command.Name), name) })
+	}
+	skill, skilled := b.skillMenu(hidden)
+	most := mostCommands
+	if skill != nil && !offered(skillCommand) {
+		most--
+	} else {
+		skill = nil
+	}
+	var thread *discordgo.ApplicationCommand
+	if !offered(threadCommand) {
+		thread = threadMenu(hidden)
+		most--
+	}
 	var out []*discordgo.ApplicationCommand
+	taken := func(name string) bool {
+		return slices.ContainsFunc(out, func(known *discordgo.ApplicationCommand) bool { return known.Name == name })
+	}
+	spelled := map[string]string{}
 	for _, command := range commands {
-		name := strings.ToLower(strings.TrimSpace(command.Name))
-		if len(out) >= mostCommands || !commandShape.MatchString(name) ||
-			slices.ContainsFunc(out, func(known *discordgo.ApplicationCommand) bool { return known.Name == name }) {
+		whole := strings.ToLower(strings.TrimSpace(command.Name))
+		if skill != nil && skilled[whole] {
 			continue
+		}
+		name := clampedName(whole, taken)
+		if len(out) >= most || !commandShape.MatchString(name) || taken(name) {
+			continue
+		}
+		if name != whole {
+			spelled[name] = whole
 		}
 		made := &discordgo.ApplicationCommand{Type: discordgo.ChatApplicationCommand, Name: name, DefaultMemberPermissions: hidden,
 			Description: strs.Fit(strs.Filled(strs.Line(command.Help), "/"+name), commandHelp, "..."),
@@ -118,7 +147,45 @@ func (b *bot) menu(commands []gateway.Command) []*discordgo.ApplicationCommand {
 		}
 		out = append(out, made)
 	}
+	if skill != nil {
+		out = append(out, skill)
+	}
+	if thread != nil {
+		out = append(out, thread)
+	}
+	names := make([]string, len(out))
+	for i, command := range out {
+		names[i] = command.Name
+	}
+	b.mu.Lock()
+	b.synced, b.spelled = names, spelled
+	b.mu.Unlock()
 	return out
+}
+
+// clampedName fits name to Discord's 32-character command names. A longer name is cut to 32 characters, or to its first 31 and a digit
+// when the cut is taken, and is empty when all ten digits are taken too.
+func clampedName(name string, taken func(string) bool) string {
+	runes := []rune(name)
+	if len(runes) <= commandName {
+		return name
+	}
+	if cut := string(runes[:commandName]); !taken(cut) {
+		return cut
+	}
+	for digit := '0'; digit <= '9'; digit++ {
+		if cut := string(runes[:commandName-1]) + string(digit); !taken(cut) {
+			return cut
+		}
+	}
+	return ""
+}
+
+// unspelled returns the command name a clamped Discord command name stands for.
+func (b *bot) unspelled(name string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strs.Filled(b.spelled[name], name)
 }
 
 // same reports whether two application commands match in description, permissions, and options.
@@ -134,15 +201,16 @@ func same(have, want *discordgo.ApplicationCommand) bool {
 	}
 	for i, option := range have.Options {
 		if other := want.Options[i]; option.Name != other.Name || option.Type != other.Type || option.Description != other.Description ||
-			option.Required != other.Required {
+			option.Required != other.Required || option.Autocomplete != other.Autocomplete {
 			return false
 		}
 	}
 	return true
 }
 
-// commanded forwards a slash command interaction to the host. Discord requires an initial response within 3 seconds,
-// so it sends an immediate ephemeral acknowledgment and delivers subsequent replies as follow-ups while the token is valid.
+// commanded forwards a slash command interaction to the host. Discord requires a first response within 3 seconds, before the access
+// check may need Discord for the person's roles, so the command is acknowledged privately at once; the acknowledgment then says what
+// happens, and later replies arrive as private follow-ups while the token is valid.
 func (b *bot) commanded(i *discordgo.Interaction) {
 	if i == nil || i.Type != discordgo.InteractionApplicationCommand {
 		return
@@ -155,7 +223,15 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 		return
 	}
 	data := i.ApplicationCommandData()
-	text := "/" + data.Name
+	// The bot's own /thread always carries its required name option, which no gateway command registered here has, so a menu kept
+	// from an earlier sync still routes it.
+	if data.Name == threadCommand && slices.ContainsFunc(data.Options, func(option *discordgo.ApplicationCommandInteractionDataOption) bool {
+		return option.Name == threadNamed
+	}) {
+		b.threadCommanded(i, user, member, data)
+		return
+	}
+	text := "/" + b.unspelled(data.Name)
 	for _, option := range data.Options {
 		if option.Name == argsOption && option.Type == discordgo.ApplicationCommandOptionString {
 			if args := strings.TrimSpace(option.StringValue()); args != "" {
@@ -163,44 +239,76 @@ func (b *bot) commanded(i *discordgo.Interaction) {
 			}
 		}
 	}
-	// Split long command echoes across ephemeral follow-up messages to stay within Discord's character limit.
-	parts := gateway.Split("Running "+text+"...", messageLimit, plainText, utf8.RuneCountInString)
-	ctx, cancel := context.WithTimeout(b.link.Context(), pressWait)
-	running := &discordgo.InteractionResponseData{Content: parts[0],
-		Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
-	err := b.session.InteractionRespond(i, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: running}, discordgo.WithContext(ctx))
-	if err == nil && len(parts) > 1 {
-		if failed := b.followups(ctx, i, parts[1:]); failed != nil {
-			b.link.Log().Debug().Str("command", data.Name).Err(failed).Msg("Failed to send full slash command echo")
-		}
+	if picked, ok := skillPicked(data); ok {
+		text = picked
 	}
+	ctx, cancel := context.WithTimeout(b.link.Context(), pressWait)
+	err := b.session.InteractionRespond(i, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral}}, discordgo.WithContext(ctx))
 	cancel()
 	if err != nil {
 		// Run the command anyway and post responses in the channel.
 		b.link.Log().Warn().Str("command", data.Name).Err(err).Msg("Failed to acknowledge slash command in time")
-	} else {
-		b.mu.Lock()
-		if b.commands == nil {
-			b.commands = map[string]*discordgo.Interaction{}
-		}
-		b.commands[i.ID] = i
-		b.mu.Unlock()
-		time.AfterFunc(answersFor, func() {
-			b.mu.Lock()
-			delete(b.commands, i.ID)
-			for id, command := range b.privates {
-				if command == i {
-					delete(b.privates, id)
-				}
-			}
-			b.mu.Unlock()
-		})
 	}
+	acked := err == nil
+	// The access rules apply before anything runs, on the person's roles as they are now. Someone they turn away is told privately
+	// and the operators are alerted. In a direct chat the host still sees the command, so a stranger gets a pairing code privately.
 	place := b.place(i.ChannelID, i.GuildID)
-	from := b.person(user, member, place.Kind == gateway.Direct)
+	from := b.person(user, member, place.Kind == gateway.Direct, true)
 	from.Roles = b.roleNames(i.GuildID, from.Roles)
-	b.link.Receive(gateway.Message{ID: i.ID, Chat: place, From: from, Text: text, Mentioned: true, Private: err == nil})
+	if !b.link.Lets(place, from) {
+		b.refuseCommand(i, user, place, text, acked)
+		if acked && place.Kind == gateway.Direct {
+			b.answer(i)
+			b.link.Receive(gateway.Message{ID: i.ID, Chat: place, From: from, Text: text, Mentioned: true, Private: true})
+		}
+		return
+	}
+	if acked {
+		b.answer(i)
+		// Split long command echoes across ephemeral follow-up messages to stay within Discord's character limit.
+		ctx, cancel := context.WithTimeout(b.link.Context(), callLimit)
+		b.acknowledged(ctx, i, gateway.Split("Running "+text+"...", messageLimit, plainText, utf8.RuneCountInString))
+		cancel()
+	}
+	b.link.Receive(gateway.Message{ID: i.ID, Chat: place, From: from, Text: text, Mentioned: true, Private: acked})
+}
+
+// acknowledged fills a deferred slash command acknowledgment with the first of parts and posts the rest as private follow-ups, with
+// no mentions resolved.
+func (b *bot) acknowledged(ctx context.Context, i *discordgo.Interaction, parts []string) {
+	if len(parts) == 0 {
+		return
+	}
+	quiet := &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}
+	if _, err := b.session.InteractionResponseEdit(i, &discordgo.WebhookEdit{Content: &parts[0], AllowedMentions: quiet},
+		discordgo.WithContext(ctx)); err != nil {
+		b.link.Log().Debug().Err(err).Msg("Could not fill a Discord slash command acknowledgment")
+		return
+	}
+	if err := b.followups(ctx, i, parts[1:]); err != nil {
+		b.link.Log().Debug().Err(err).Msg("Failed to send full slash command echo")
+	}
+}
+
+// answer keeps an acknowledged slash command interaction for private follow-up replies while Discord accepts them.
+func (b *bot) answer(i *discordgo.Interaction) {
+	b.mu.Lock()
+	if b.commands == nil {
+		b.commands = map[string]*discordgo.Interaction{}
+	}
+	b.commands[i.ID] = i
+	b.mu.Unlock()
+	time.AfterFunc(answersFor, func() {
+		b.mu.Lock()
+		delete(b.commands, i.ID)
+		for id, command := range b.privates {
+			if command == i {
+				delete(b.privates, id)
+			}
+		}
+		b.mu.Unlock()
+	})
 }
 
 // privately sends an ephemeral follow-up reply to a slash command, returning false if the interaction expired so the caller can post in the channel.

@@ -25,7 +25,8 @@ func (t *Terminal) Alias(cfg *config.Config, session, parent, cwd string) {
 	}
 	t.aliases[sessionKey(cfg, session)] = parent
 	if cwd != "" {
-		t.folders[sessionKey(cfg, session)] = cwd
+		// The folder is one of the parent's environment, so it belongs to the backend the parent's folder was recorded under.
+		t.folders[sessionKey(cfg, session)], t.placed[sessionKey(cfg, session)] = cwd, t.placed[sessionKey(cfg, parent)]
 	}
 	t.mu.Unlock()
 	backend, err := t.Configured(cfg)

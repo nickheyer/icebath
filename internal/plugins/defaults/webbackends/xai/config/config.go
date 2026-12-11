@@ -9,3 +9,6 @@ const (
 	AllowedDomains  = Key + ".allowed_domains"
 	ExcludedDomains = Key + ".excluded_domains"
 )
+
+// Lender is the provider kind whose credential xAI web search borrows.
+const Lender = "xai"

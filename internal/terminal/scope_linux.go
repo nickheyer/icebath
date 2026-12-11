@@ -2,12 +2,14 @@ package terminal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -35,6 +37,8 @@ type scopes struct {
 	probed    time.Time
 	// Whether systemd-run supports --expand-environment to prevent $ expansion.
 	expand bool
+	// warned reports, once per process, that background commands run unscoped
+	warned sync.Once
 }
 
 func newScopes() *scopes {
@@ -51,7 +55,33 @@ func (r *Jobs) scoped(label string) bool {
 	}
 	log.Debug().Msg(label + " background executor not isolated in a systemd scope (systemd-run --user unavailable), so the worker shares " +
 		"the server's cgroup.")
+	r.scopes.warned.Do(func() {
+		log.Warn().Msgf("systemd-run --user --scope is unavailable (usually no reachable user D-Bus session at /run/user/%d/bus), so "+
+			"background commands share the server's cgroup and stop when it restarts. Run sudo loginctl enable-linger %s and restart the "+
+			"server.", os.Getuid(), cmp.Or(os.Getenv("USER"), os.Getenv("LOGNAME"), strconv.Itoa(os.Getuid())))
+	})
 	return false
+}
+
+// lostBus is told about a scoped spawn whose systemd-run ended before the command in it started. When the user bus is gone, which
+// deriving it again from the spawn's runtime folder shows, the cached verdict turns false at once: the next spawn runs unscoped, with
+// the warning, instead of failing on the same dead bus until the cached verdict expires. runtime is the XDG_RUNTIME_DIR the spawn's
+// environment named before the bus was derived, empty when it named none.
+func (s *scopes) lostBus(runtime string) {
+	var env []string
+	if runtime != "" {
+		env = []string{"XDG_RUNTIME_DIR=" + runtime}
+	}
+	for _, entry := range userBus(env) {
+		if strings.HasPrefix(entry, "DBUS_SESSION_BUS_ADDRESS=") {
+			return
+		}
+	}
+	s.mu.Lock()
+	off := false
+	s.available, s.probed = &off, time.Now()
+	s.mu.Unlock()
+	log.Warn().Msg("The user D-Bus session that background command scopes need is gone, so the next background commands run unscoped")
 }
 
 // ready probes whether systemd-run --user --scope can create a cgroup, caching the result for scopeProbeTTL.
@@ -121,13 +151,24 @@ func (r *Jobs) scope(cfg *config.Config, j *Job, command Command, suffix, label 
 	argv := r.scopes.argv(binary, "icebath-worker-"+suffix, scopeMemory(cfg), command.Argv...)
 	r.scopes.mu.Unlock()
 	j.unit = "icebath-worker-" + suffix + ".scope"
+	j.bus = ""
+	for _, entry := range command.Env {
+		if runtime, ok := strings.CutPrefix(entry, "XDG_RUNTIME_DIR="); ok {
+			j.bus = runtime
+		}
+	}
 	command.Argv, command.Env = argv, userBus(command.Env)
 	return command
 }
 
-// scopeMemory returns the scope memory limit in bytes from configuration.
+// scopeMemory returns the memory cap of a background command's scope in bytes: the most the server's own limits allow, its cgroup's
+// memory limit and half of this machine's memory within 4 GiB, tightened by the setting, which never widens it.
 func scopeMemory(cfg *config.Config) int64 {
-	return int64(cfg.GetInt(terminalconfig.LocalMemoryMax)) << 20
+	bound := terminalconfig.MemoryBound()
+	if set := int64(cfg.GetInt(terminalconfig.LocalMemoryMax)) << 20; set >= scopeMemoryMin {
+		bound = min(bound, set)
+	}
+	return bound
 }
 
 // userBus adds XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS so commands reach the user's systemd instance.
@@ -206,4 +247,139 @@ func stopUnit(unit string) bool {
 	}
 	log.Debug().Msgf("systemctl --user stop %s failed: %v", unit, err)
 	return false
+}
+
+// foregroundPrefix names the transient scopes foreground commands run in. The icebath process id follows it, so processes sharing one
+// user manager never stop each other's commands and a dead process's scopes can be found.
+const foregroundPrefix = "icebath-fg"
+
+// foregroundScopes tracks foreground scope use for the process: whether degraded isolation was reported and whether any scope was
+// issued, which gates the stop at exit.
+type foregroundScopes struct {
+	warned sync.Once
+	issued bool
+	mu     sync.Mutex
+}
+
+// ForegroundScope wraps cmd in a transient systemd user scope when icebath runs as a systemd service, so a memory-heavy foreground
+// command cannot push the service's own cgroup past its limit and take the server down with it. It returns the unit name, or "" when
+// cmd runs unwrapped; every fallback leaves the command as it was and is reported once.
+func (t *Terminal) ForegroundScope(cmd *exec.Cmd) string {
+	if !t.Jobs.outlive || os.Getenv("INVOCATION_ID") == "" {
+		return ""
+	}
+	degraded := func(detail string) {
+		t.fg.warned.Do(func() {
+			log.Warn().Msg(detail + ", so foreground commands share the service's cgroup and a memory-heavy one can take the server down " +
+				"with it. Give this user a session bus (loginctl enable-linger) or install systemd-run.")
+		})
+	}
+	binary, err := exec.LookPath("systemd-run")
+	if err != nil || !t.Jobs.scopes.ready() {
+		degraded("systemd-run --user --scope is unavailable")
+		return ""
+	}
+	env := cmd.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	own := ""
+	var bare []string
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "DBUS_SESSION_BUS_ADDRESS="); ok {
+			own = value
+			continue
+		}
+		bare = append(bare, entry)
+	}
+	scoped := userBus(bare)
+	bus := ""
+	for _, entry := range scoped {
+		if value, ok := strings.CutPrefix(entry, "DBUS_SESSION_BUS_ADDRESS="); ok {
+			bus = value
+		}
+	}
+	if bus == "" {
+		degraded("The user D-Bus session is gone")
+		return ""
+	}
+	inner := cmd.Args
+	// systemd-run needs the user bus, while the command keeps the bus its environment chose.
+	if own != "" && own != bus {
+		inner = append([]string{"env", "DBUS_SESSION_BUS_ADDRESS=" + own}, inner...)
+	}
+	unit := fmt.Sprintf("%s-%d-%s", foregroundPrefix, os.Getpid(), strs.Random(4))
+	t.Jobs.scopes.mu.Lock()
+	argv := []string{binary, "--user", "--scope", "--quiet"}
+	if t.Jobs.scopes.expand {
+		argv = append(argv, "--expand-environment=no")
+	}
+	t.Jobs.scopes.mu.Unlock()
+	argv = append(append(argv, "--unit", unit, "--collect", "--"), inner...)
+	cmd.Path, cmd.Args, cmd.Env = binary, argv, scoped
+	t.fg.mu.Lock()
+	t.fg.issued = true
+	t.fg.mu.Unlock()
+	return unit + ".scope"
+}
+
+// stopForegroundScopes enqueues a stop of this process's foreground scopes at exit, once any was issued, so a daemonized descendant a
+// finished command left behind dies with icebath. The stop is not awaited, so an escapee ignoring SIGTERM cannot hold shutdown.
+func (t *Terminal) stopForegroundScopes() {
+	t.fg.mu.Lock()
+	issued := t.fg.issued
+	t.fg.mu.Unlock()
+	if issued {
+		stopUnitAsync(fmt.Sprintf("%s-%d-*.scope", foregroundPrefix, os.Getpid()), "")
+	}
+}
+
+// sweepForegroundScopes stops every loaded foreground scope whose icebath process is gone, the cleanup a crashed process could not do.
+// The process id in each unit name says exactly which process issued it, so a live process keeps its scopes.
+func (t *Terminal) sweepForegroundScopes(ctx context.Context) {
+	binary, err := exec.LookPath("systemctl")
+	if err != nil || os.Getenv("INVOCATION_ID") == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "--user", "list-units", "--type=scope", "--all", "--plain", "--no-legend", "--no-pager",
+		foregroundPrefix+"-*.scope")
+	cmd.Env = systemdEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		unit := fields[0]
+		head, _, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(unit, foregroundPrefix+"-"), ".scope"), "-")
+		pid, err := strconv.Atoi(head)
+		if err != nil || !strings.HasPrefix(unit, foregroundPrefix+"-") || Alive(pid) {
+			continue
+		}
+		stopUnitAsync(unit, "")
+	}
+}
+
+// stopUnitAsync enqueues a stop of unit (a glob is allowed) without waiting for it, or sends signal to the unit's processes when signal
+// is set.
+func stopUnitAsync(unit, signal string) {
+	binary, err := exec.LookPath("systemctl")
+	if err != nil {
+		return
+	}
+	args := []string{"--user", "--no-block", "stop", unit}
+	if signal != "" {
+		args = []string{"--user", "--no-block", "kill", "--signal=" + signal, unit}
+	}
+	cmd := exec.Command(binary, args...)
+	cmd.Env = systemdEnv()
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	go cmd.Wait()
 }

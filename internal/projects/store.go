@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -125,14 +126,23 @@ func (s Snapshot) List(archived bool) []Project {
 	return kept
 }
 
-// Snapshot returns the current projects snapshot, reloading only when projects.json changes.
+// Snapshot returns the current projects snapshot, reloading only when projects.json changes. A reload that finds a version this
+// process neither read nor wrote raises a projects change, so a write by another icebath process reaches this one's clients.
 func (p *Projects) Snapshot() (Snapshot, error) {
+	// The change is raised after the lock is released, so a listener that reads projects again cannot deadlock.
+	moved := false
+	defer func() {
+		if moved {
+			p.changes.Load().Raise(hooks.Change{Topic: hooks.ChangedProjects})
+		}
+	}()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	path := p.path()
 	version, settled := fsx.Settled(path)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		p.kept, p.stamp = Snapshot{}, stamp{}
+		moved = p.saw("")
 		return Snapshot{}, nil
 	} else if err != nil {
 		return Snapshot{}, unreadable(path, reason(err))
@@ -143,6 +153,7 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	projects, err := read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		p.kept, p.stamp = Snapshot{}, stamp{}
+		moved = p.saw("")
 		return Snapshot{}, nil
 	}
 	if err != nil {
@@ -153,7 +164,16 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	if settled {
 		p.stamp = stamp{version: version}
 	}
+	moved = p.saw(version)
 	return p.kept, nil
+}
+
+// saw records version, or "" for no file, as the projects.json this process knows, and reports whether it replaced what this process
+// knew, which only another process's write or removal does (requires p.mu). The first look of the process reports nothing moved.
+func (p *Projects) saw(version string) bool {
+	moved := p.looked && version != p.seen
+	p.seen, p.looked = version, true
+	return moved
 }
 
 // Filed reports whether id belongs to an existing, unarchived project.
@@ -279,9 +299,11 @@ func (p *Projects) save(projects []Project) error {
 		return fmt.Errorf("Cannot write projects file %s: %s. Verify write access in %s and try again.", path, reason(err),
 			filepath.Dir(path))
 	}
+	written, _ := fsx.Settled(path)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.kept, p.stamp = Snapshot{}, stamp{}
+	// This process's own write is announced by the projects registrants, so the reload that follows it raises nothing.
+	p.kept, p.stamp, p.seen, p.looked = Snapshot{}, stamp{}, written, true
 	return nil
 }
 

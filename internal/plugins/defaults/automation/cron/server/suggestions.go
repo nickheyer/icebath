@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -46,25 +48,68 @@ const (
 
 func (s *Store) suggestions() string { return filepath.Join(s.dir, "suggestions.json") }
 
-// Suggestions loads stored suggestions and ensures built-in catalog starters are present.
+// maxPending caps the pending suggestions: past it, new ones wait until some are accepted or dismissed.
+const maxPending = 5
+
+// Suggestions loads stored suggestions. A profile that never stored any is offered the catalog starters; afterwards starters are added only
+// by Catalog, so clearing an accepted one does not bring it back on its own.
 func (s *Store) Suggestions() ([]*Suggestion, error) {
 	data, err := os.ReadFile(s.suggestions())
 	var out []*Suggestion
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		return starters(), nil
 	case err != nil:
 		return nil, err
-	default:
-		if err := json.Unmarshal(data, &out); err != nil {
-			return nil, fmt.Errorf("Failed to parse suggestions file %s: %w.", s.suggestions(), err)
-		}
 	}
-	for _, starter := range starters() {
-		if !slices.ContainsFunc(out, func(g *Suggestion) bool { return g.Key == starter.Key }) {
-			out = append(out, starter)
-		}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("Failed to parse suggestions file %s: %w.", s.suggestions(), err)
 	}
 	return out, nil
+}
+
+// pending counts the pending suggestions in all.
+func pending(all []*Suggestion) int {
+	n := 0
+	for _, g := range all {
+		if g.Status == Pending {
+			n++
+		}
+	}
+	return n
+}
+
+// Catalog adds the catalog starters not yet offered, accepted, or dismissed to the pending suggestions, while fewer than maxPending are
+// pending, and returns the ones added.
+func (s *Store) Catalog(ctx context.Context) ([]*Suggestion, error) {
+	var added []*Suggestion
+	err := s.changeSuggestions(ctx, func(all []*Suggestion) ([]*Suggestion, error) {
+		added = nil
+		for _, starter := range starters() {
+			if pending(all) >= maxPending {
+				break
+			}
+			if slices.ContainsFunc(all, func(g *Suggestion) bool { return g.Key == starter.Key }) {
+				continue
+			}
+			starter.CreatedAt = time.Now()
+			all, added = append(all, starter), append(added, starter)
+		}
+		return all, nil
+	})
+	return added, err
+}
+
+// ClearSuggestions removes accepted suggestion records, whose jobs exist now, and returns how many it removed. Dismissed records stay so
+// they are not offered again.
+func (s *Store) ClearSuggestions(ctx context.Context) (int, error) {
+	cleared := 0
+	err := s.changeSuggestions(ctx, func(all []*Suggestion) ([]*Suggestion, error) {
+		kept := slices.DeleteFunc(all, func(g *Suggestion) bool { return g.Status == Accepted })
+		cleared = len(all) - len(kept)
+		return kept, nil
+	})
+	return cleared, err
 }
 
 // starters builds pending suggestions from default catalog blueprints.
@@ -122,6 +167,10 @@ func (s *Store) Suggest(ctx context.Context, suggestion Suggestion) (*Suggestion
 				return nil, fmt.Errorf("A pending suggestion named %q already exists.", g.Title)
 			}
 		}
+		if pending(all) >= maxPending {
+			return nil, fmt.Errorf("There are already %d pending suggestions. Ask the user to accept or dismiss some before suggesting more.",
+				maxPending)
+		}
 		return append(all, &suggestion), nil
 	})
 	return &suggestion, err
@@ -145,8 +194,11 @@ func (s *Store) Answer(ctx context.Context, id, status, job string) (*Suggestion
 	return out, err
 }
 
-// Accept creates a scheduled job from suggestion id and marks the suggestion accepted.
-func (s *Scheduler) Accept(ctx context.Context, cfg *config.Config, id string) (*Job, error) {
+// Accept creates a scheduled job from suggestion id and marks the suggestion accepted. origin, when set, is the chat that accepted it, so
+// the job delivers its results back there; author, when set, is the chat user who accepted it from the chat app whose tool surface is
+// place, whose limits the job keeps (Job.Author).
+func (s *Scheduler) Accept(ctx context.Context, cfg *config.Config, id string, origin *runner.Origin, author *tools.Author,
+	place string) (*Job, error) {
 	store := storeOf(cfg)
 	all, err := store.Suggestions()
 	if err != nil {
@@ -162,7 +214,7 @@ func (s *Scheduler) Accept(ctx context.Context, cfg *config.Config, id string) (
 	}
 	name, deliver := strs.Filled(g.Name, g.Title), strs.Filled(g.Deliver, runner.FromOrigin)
 	job, err := s.Create(ctx, cfg, Spec{Name: &name, Prompt: &g.Prompt, Schedule: &g.Schedule, Skills: &g.Skills, Deliver: &deliver,
-		FromSuggestion: g.ID})
+		FromSuggestion: g.ID, Origin: origin, Author: author, Place: place})
 	if err != nil {
 		return nil, err
 	}
@@ -170,4 +222,54 @@ func (s *Scheduler) Accept(ctx context.Context, cfg *config.Config, id string) (
 		return job, err
 	}
 	return job, nil
+}
+
+// Pending returns the pending suggestions in the order they are listed.
+func (s *Scheduler) Pending(cfg *config.Config) ([]*Suggestion, error) {
+	all, err := storeOf(cfg).Suggestions()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(g *Suggestion) bool { return g.Status != Pending }), nil
+}
+
+// Suggested resolves ref, a 1-based position in the pending list or a suggestion ID, to the pending suggestion it names.
+func (s *Scheduler) Suggested(cfg *config.Config, ref string) (*Suggestion, error) {
+	listed, err := s.Pending(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ref = strings.TrimSpace(ref)
+	if n, err := strconv.Atoi(ref); err == nil && n >= 1 && n <= len(listed) {
+		return listed[n-1], nil
+	}
+	for _, g := range listed {
+		if g.ID == ref || strings.EqualFold(g.Title, ref) {
+			return g, nil
+		}
+	}
+	return nil, fmt.Errorf("No pending suggestion matches %q. Run /suggestions to list them.", ref)
+}
+
+// TickWords summarizes a manual job check that started started runs.
+func TickWords(started int) string {
+	if started == 0 {
+		return "Checked the jobs; none was due."
+	}
+	return "Checked the jobs and started " + strs.Count(started, "due run") + "."
+}
+
+// Dismiss marks pending suggestion id dismissed, so it is not offered again.
+func (s *Scheduler) Dismiss(ctx context.Context, cfg *config.Config, id string) (*Suggestion, error) {
+	return storeOf(cfg).Answer(ctx, id, Dismissed, "")
+}
+
+// Starters adds the catalog starters not yet offered or answered to cfg's pending suggestions and returns the ones added.
+func (s *Scheduler) Starters(ctx context.Context, cfg *config.Config) ([]*Suggestion, error) {
+	return storeOf(cfg).Catalog(ctx)
+}
+
+// ClearSuggestions removes cfg's accepted suggestion records and returns how many it removed.
+func (s *Scheduler) ClearSuggestions(ctx context.Context, cfg *config.Config) (int, error) {
+	return storeOf(cfg).ClearSuggestions(ctx)
 }

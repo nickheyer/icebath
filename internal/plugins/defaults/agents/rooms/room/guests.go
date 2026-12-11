@@ -236,6 +236,12 @@ type GuestRun struct {
 	Files                      []GuestFile
 	Approvals                  []GuestAsk
 	Created, Updated, Expires  time.Time
+	// Tools lists the first tool calls of a completed run, and Omitted counts the calls past them.
+	Tools   []ToolUse
+	Omitted int
+	// Tool and Progressed report the tool a live run is in now and its latest step; only the running process knows them.
+	Tool       string
+	Progressed time.Time
 }
 
 // GuestAsk represents a pending approval prompt requested during a GuestRun.
@@ -265,16 +271,19 @@ func GuestOver(status string) bool {
 }
 
 const guestRunColumns = "scope, task_id, generation, run_id, origin, profile, room_id, member_id, epoch, digest, status, session, " +
-	"output, error, cause, halt, files, approvals, created_at, updated_at, expires_at"
+	"output, error, cause, halt, files, approvals, created_at, updated_at, expires_at, tools, omitted"
 
 // scanGuestRun scans one GuestRun row matching guestRunColumns.
 func scanGuestRun(row scanner) (GuestRun, error) {
 	var run GuestRun
-	var files, asks string
+	var files, asks, tools string
 	var created, updated, expires int64
 	if err := row.Scan(&run.Scope, &run.Task, &run.Generation, &run.Run, &run.Origin, &run.Profile, &run.Room, &run.Member, &run.Epoch,
 		&run.Digest, &run.Status, &run.Session, &run.Output, &run.Error, &run.Cause, &run.Halt, &files, &asks, &created, &updated,
-		&expires); err != nil {
+		&expires, &tools, &run.Omitted); err != nil {
+		return GuestRun{}, err
+	}
+	if err := json.Unmarshal([]byte(tools), &run.Tools); err != nil {
 		return GuestRun{}, err
 	}
 	if err := json.Unmarshal([]byte(files), &run.Files); err != nil {
@@ -314,7 +323,7 @@ func (s *Store) AdmitGuest(ctx context.Context, run GuestRun) (GuestRun, bool, e
 		}
 		now := t.stamp()
 		if _, err := t.ExecContext(ctx, `INSERT INTO guest_runs (`+guestRunColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', `+
-			`'', '', '[]', '[]', ?, ?, ?)`, run.Scope, run.Task, run.Generation, run.Run, run.Origin, run.Profile, run.Room, run.Member,
+			`'', '', '[]', '[]', ?, ?, ?, '[]', 0)`, run.Scope, run.Task, run.Generation, run.Run, run.Origin, run.Profile, run.Room, run.Member,
 			run.Epoch, run.Digest, GuestQueued, run.Session, now, now, now+GuestKept.Milliseconds()); err != nil {
 			return err
 		}
@@ -349,11 +358,19 @@ func (s *Store) TellGuest(ctx context.Context, run GuestRun) error {
 	if err != nil {
 		return err
 	}
+	if len(run.Tools) > MaxToolRecords {
+		run.Omitted += len(run.Tools) - MaxToolRecords
+		run.Tools = run.Tools[:MaxToolRecords]
+	}
+	tools, err := json.Marshal(nonNil(run.Tools))
+	if err != nil {
+		return err
+	}
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE guest_runs SET status = ?, session = CASE WHEN ? = '' THEN session ELSE ? END, output = ?, `+
-			`error = ?, cause = ?, halt = ?, files = ?, approvals = ?, updated_at = ? WHERE run_id = ? AND status NOT IN ('completed', `+
-			`'failed', 'cancelled')`, run.Status, run.Session, run.Session, run.Output, strs.Clip(run.Error, 4096), run.Cause, run.Halt,
-			string(files), string(asks), t.stamp(), run.Run)
+			`error = ?, cause = ?, halt = ?, files = ?, approvals = ?, tools = ?, omitted = ?, updated_at = ? WHERE run_id = ? AND status `+
+			`NOT IN ('completed', 'failed', 'cancelled')`, run.Status, run.Session, run.Session, run.Output, strs.Clip(run.Error, 4096),
+			run.Cause, run.Halt, string(files), string(asks), string(tools), max(run.Omitted, 0), t.stamp(), run.Run)
 		return err
 	})
 }

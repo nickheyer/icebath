@@ -15,7 +15,7 @@ var live = "sk-proj-" + strings.Repeat("a1B2c3D4", 6)
 var samples = map[string]string{
 	"OPENAI_API_KEY":     live,
 	"TELEGRAM_BOT_TOKEN": "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
-	"SLACK_BOT_TOKEN":    "xo" + "xb-1234567890-1234567890-abcdefghijABCDEFGHIJ",
+	"REGISTRY_TOKEN":     "npm_" + strings.Repeat("abcdefghij", 3) + "abcdef",
 	"GITHUB_TOKEN":       "ghp_" + strings.Repeat("abcdefghij", 3) + "abcdef",
 }
 
@@ -30,11 +30,11 @@ const (
 // shownMasks collects representative masks produced by the redactor and display helpers across .env, YAML, and headers.
 func shownMasks(t *testing.T) []string {
 	t.Helper()
-	shown := []string{"***", "sk-...", "****redacted****", "[REDACTED]", "xoxb-***", "Bearer sk-pro...WXYZ", "********", "sk-****WXYZ",
+	shown := []string{"***", "sk-...", "****redacted****", "[REDACTED]", "zoxb-***", "Bearer sk-pro...WXYZ", "********", "sk-****WXYZ",
 		"Bearer ***", "123456789:***", "*** ***", "*** sk-pro...WXYZ", Hidden, "[REDACTED PRIVATE KEY]", "«redacted-secret»",
 		"«redacted-vault-secret»", "«redacted:secret-source»", "[redacted: nesting limit]", "[redaction-unverified]", `"***"`, " sk-p...7890 ",
 		"'sk-p...7890'", "sk-pro" + ellipsis + "WXYZ", "== REDACTED ==", "##redacted#", "-- redacted --", "__REDACTED__", "Token ***", "basic ***",
-		"DIGEST sk-p...7890", "<REDACTED>", "(redacted)", "redacted", "xoxb-" + Hidden, "١٢٣:***"}
+		"DIGEST sk-p...7890", "<REDACTED>", "(redacted)", "redacted", "zoxb-" + Hidden, "١٢٣:***"}
 	for name, secret := range samples {
 		shown = append(shown, redact.Short(secret), redact.Ends(secret), redact.File(secret, true), redact.Logged(secret),
 			"Bearer "+redact.Ends(secret))
@@ -113,7 +113,7 @@ func TestWithoutShapesOnlyMarkersCount(t *testing.T) {
 			t.Errorf("%q was not recognized as a mask shape", value)
 		}
 	}
-	for _, value := range []string{"[REDACTED]", "«redacted-secret»", "«redacted:sk-...»", "****redacted****", "xoxb-[REDACTED]",
+	for _, value := range []string{"[REDACTED]", "«redacted-secret»", "«redacted:sk-...»", "****redacted****", "zoxb-[REDACTED]",
 		"[REDACTED PRIVATE KEY]", "redacted", "Bearer [redacted]"} {
 		if !Masked(value, false) {
 			t.Errorf("%q was not recognized as a marker", value)

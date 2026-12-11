@@ -90,10 +90,12 @@ func scopes(cfg *config.Config) []scope {
 // files checks that each config file is readable and parses as valid YAML, offering backup restoration if broken.
 func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
+	var missing []scope
 	for _, file := range scopes(cfg) {
 		data, err := os.ReadFile(file.path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
+			missing = append(missing, file)
 			continue
 		case err != nil:
 			fix := "Run the Config files check in /doctor again in a moment; another process may have locked the file."
@@ -119,11 +121,32 @@ func files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		}
 		out = append(out, finding)
 	}
+	if len(out) == 0 && len(missing) == len(scopes(cfg)) && !cfg.Ignored() && cfg.Local() {
+		// No file at all is valid, since every setting has a default, but there is nothing to open and edit until one exists.
+		path := missing[0].path
+		return []doctor.Finding{{Status: doctor.Note, Text: "No settings file yet, so every setting uses its default", Detail: path,
+			Key: "seed", Fix: "Change any setting in /settings to create it, or let /doctor create an empty one to edit.",
+			Repair: func(context.Context) (string, error) {
+				if fsx.Exists(path) {
+					return "The settings file already exists.", nil
+				}
+				if err := fsx.Write(path, []byte(settingsHeader), 0o600); err != nil {
+					return "", err
+				}
+				return "Created " + path + ". Settings you leave out keep their defaults.", nil
+			}}}, nil
+	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All config files are readable and valid"})
 	}
 	return out, nil
 }
+
+// keysHeader is the content of a keys file the doctor creates, a comment line the .env reader skips.
+const keysHeader = "# icebath keys for this profile, one NAME=value line each. Keys saved in /settings are written here.\n"
+
+// settingsHeader is the content of a settings file the doctor creates, a comment that parses as an empty document.
+const settingsHeader = "# icebath settings. Change them in /settings or edit this file; settings left out keep their defaults.\n"
 
 // meanwhile describes which fallback settings icebath uses until a broken config file is repaired.
 func meanwhile(cfg *config.Config, global bool) string {
@@ -830,6 +853,9 @@ func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 					err = cfg.Refused(setting.Key, checked)
 				}
 				if err == nil {
+					if ghost, ok := ghosted(cfg, setting, variable, checked, dotenv); ok {
+						out = append(out, ghost)
+					}
 					continue
 				}
 				detail = doctor.Said(err)
@@ -847,13 +873,17 @@ func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 				}
 			case origin != "":
 				finding.Fix = "Update or unset " + variable + " in " + origin + "."
+			case inDotenv && path != "" && setting.Secret:
+				// The value is a secret the settings file does not hold, so removing the line would lose it.
+				finding.Fix = "Correct " + variable + " in " + path + "."
 			case inDotenv && path != "":
 				finding.Fix = "Update " + variable + " in " + path + ", or let /doctor remove it."
 				finding.Repair = func(context.Context) (string, error) {
-					if _, err := cfg.RemoveEnv(variable); err != nil {
+					copied, err := unset(cfg, variable)
+					if err != nil {
 						return "", err
 					}
-					said := "Removed " + variable + " from " + path
+					said := "Removed " + variable + " from " + path + " after saving a copy as " + copied
 					if source, still := cfg.Source(setting); source == config.FromEnvironment {
 						return said + ", but " + still + " is still set externally and overrides " + setting.Title + ".", nil
 					}
@@ -872,6 +902,79 @@ func variables(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 	return out, nil
 }
 
+// ghosted reports a variable in the profile .env that silently overrides a different value the settings file stores for the same
+// setting. An earlier setup that wrote both, followed by an edit of the settings file alone, leaves the .env value in force while the
+// file reads as if its value applied. A value the settings file takes from the same variable is not a ghost, and neither is a .env line
+// that another source of the variable already outranks.
+func ghosted(cfg *config.Config, setting config.Setting, variable string, value any, dotenv map[string]string) (doctor.Finding, bool) {
+	path := cfg.EnvPath()
+	written, inDotenv := dotenv[variable]
+	stored := cfg.Stored(setting.Key)
+	if !inDotenv || path == "" || stored == nil || cfg.EnvOrigin(variable) != "" ||
+		strings.TrimSpace(cfg.Getenv(variable)) != strings.TrimSpace(written) {
+		return doctor.Finding{}, false
+	}
+	taken, set, _ := setting.Taken(cfg.Expanded(stored))
+	if !set {
+		return doctor.Finding{}, false
+	}
+	kept, err := setting.Check(taken)
+	if err != nil || config.Equal(kept, value) {
+		return doctor.Finding{}, false
+	}
+	where, _ := cfg.Destination(setting.Key)
+	finding := doctor.Finding{Status: doctor.Warn, Text: variable + " in .env overrides " + setting.Title + " in your settings",
+		Key: "ghost:" + variable + ":" + setting.Key}
+	if secret(setting, value) || secret(setting, kept) {
+		// The settings file holds only its own secret, so the .env one is never removed for the person.
+		finding.Fix = "Remove " + variable + " from " + path + " if the value in " + where + " is the right one, or remove " +
+			setting.Key + " from " + where + " if the .env value is."
+		return finding, true
+	}
+	finding.Detail = ".env sets " + strs.Typed(fmt.Sprint(value)) + ", " + where + " sets " + strs.Typed(fmt.Sprint(kept))
+	finding.Fix = "Remove " + variable + " from " + path + " so the value in " + where + " applies, or let /doctor remove it."
+	finding.Repair = func(context.Context) (string, error) {
+		copied, err := unset(cfg, variable)
+		if err != nil {
+			return "", err
+		}
+		said := "Removed " + variable + " from " + path + " after saving a copy as " + copied
+		if source, still := cfg.Source(setting); source == config.FromEnvironment {
+			return said + ", but " + still + " is still set elsewhere and overrides " + setting.Title + ".", nil
+		}
+		return said + ", so " + setting.Title + " uses the value in " + where + ".", nil
+	}
+	return finding, true
+}
+
+// envCopy is the backup reason of a keys file copy the doctor saves before it removes a line.
+const envCopy = "doctor"
+
+// unset removes variable from the profile .env after saving a copy of the file, and returns the copy's path. Nothing is removed when the
+// copy cannot be saved.
+func unset(cfg *config.Config, variable string) (string, error) {
+	path := cfg.EnvPath()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("Could not read %s, so nothing was removed: %w", path, err)
+	}
+	copied := config.Backup(path, envCopy, config.BackupKeep)
+	if saved := config.Backups(path, envCopy); copied == "" && len(saved) > 0 {
+		// An unchanged file keeps its newest copy, and any other empty answer means the copy failed.
+		if held, err := os.ReadFile(saved[0]); err == nil && bytes.Equal(held, data) {
+			copied = saved[0]
+		}
+	}
+	if copied == "" {
+		return "", fmt.Errorf("Could not save a copy of %s in %s, so nothing was removed. Check that the folder is writable.", path,
+			config.BackupsDir(path))
+	}
+	if _, err := cfg.RemoveEnv(variable); err != nil {
+		return "", err
+	}
+	return copied, nil
+}
+
 // env validates that the profile's .env file is readable and flags non-comment lines without valid assignments.
 func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	path := cfg.EnvPath()
@@ -881,7 +984,21 @@ func env(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
+		if !cfg.Local() || cfg.Ignored() || !fsx.IsDir(filepath.Dir(path)) {
+			return nil, nil
+		}
+		return []doctor.Finding{{Status: doctor.Note, Text: "No keys file yet, so keys come only from settings and the environment",
+			Detail: path, Key: "seed", Fix: "Save a key in /settings to create it, or let /doctor create an empty one to edit.",
+			Repair: func(context.Context) (string, error) {
+				if fsx.Exists(path) {
+					return "The keys file already exists.", nil
+				}
+				// Readable by this account alone, since the keys written into it later are secrets.
+				if err := fsx.Write(path, []byte(keysHeader), 0o600); err != nil {
+					return "", err
+				}
+				return "Created " + path + ". Add one NAME=value line per key.", nil
+			}}}, nil
 	case err != nil:
 		fix := "Run the Keys file check in /doctor again in a moment; another process may have locked the file."
 		if errors.Is(err, fs.ErrPermission) {

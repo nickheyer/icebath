@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +51,12 @@ func (h *Packages) located(p *Package, l *lockfile, target string, opts locating
 	if err != nil {
 		return nil, err
 	}
+	var version *string
+	if v, ok := l.version(p.Name); ok {
+		version = &v
+	}
+	// Another installation's selection may be on top; this installation's own pin can still be in the history.
+	f = f.pinned(p.Name, version, l.identity(p.Name, target))
 	got, ok := f.get(p.Name)
 	if !ok || !f.installed(p.Name, s.root, nil, nil) {
 		return nil, nil
@@ -71,10 +78,6 @@ func (h *Packages) located(p *Package, l *lockfile, target string, opts locating
 		return nil, nil
 	}
 	loc := &location{store: s, facts: f}
-	var version *string
-	if v, ok := l.version(p.Name); ok {
-		version = &v
-	}
 	if f.matches(p.Name, version, l.identity(p.Name, target)) && l.planned(p, target) {
 		return loc, nil
 	}
@@ -257,7 +260,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 	if !pinned && !p.termux(target) {
 		return "", Failure(p.Name, "No version is pinned.", "Pin one under its page in /programs.")
 	}
-	if reason := p.Missing(target); reason != "" {
+	if reason := p.unavailable(target); reason != "" {
 		return "", Failure(p.Name, fmt.Sprintf("Unsupported on %s: %s", target, reason), "none")
 	}
 	entryName := p.entryName(version, target)
@@ -284,15 +287,21 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 	if got, ok := f.get(p.Name); ok {
 		previous = &got
 	}
+	// A row another installation keeps for this same entry is judged instead of the selection, and re-selected when it holds.
+	selected := f
+	if i := slices.IndexFunc(f.variants(p.Name), func(row fact) bool { return row.Entry == entryName }); i > 0 {
+		row := f.variants(p.Name)[i]
+		previous, selected = &row, f.view(p.Name, row)
+	}
 	previousEntry := s.entry(".previous-" + entryName)
 	if err := h.settle(p, s, entry, previousEntry, previous, target); err != nil {
 		return "", err
 	}
 	s.reclaim()
 	// Require a pinned closure before treating a Termux package as installed.
-	if previous != nil && (len(artifacts) > 0 || !p.termux(target)) && f.installed(p.Name, s.root, &version, l.identity(p.Name, target)) &&
+	if previous != nil && (len(artifacts) > 0 || !p.termux(target)) && selected.installed(p.Name, s.root, &version, l.identity(p.Name, target)) &&
 		h.verified(p, *previous, s, target) {
-		if err := h.refreshEnv(p, f, s, entry, *previous, target); err != nil {
+		if err := h.reselect(p, f, s, entry, *previous, target); err != nil {
 			return "", err
 		}
 		s.dropDownloads(artifacts)
@@ -310,7 +319,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 	var planned *closure
 	if p.termux(target) {
 		if planned, err = h.plan(ctx, opts.env, p, target, s, scratch, opts.report); err != nil {
-			return "", installFailure(p, err)
+			return "", installFailure(p, s.root, err)
 		}
 		if planned.version != version || !slices.Equal(planned.archives, artifacts) {
 			if err := h.repin(p, l, version, len(artifacts) > 0, planned, target, reporter(opts.report)); err != nil {
@@ -371,7 +380,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 		return nil
 	}()
 	if err != nil {
-		return "", installFailure(p, err)
+		return "", installFailure(p, s.root, err)
 	}
 	if previous != nil && previous.Entry != "" {
 		old := previous.Version + "/?"
@@ -387,12 +396,63 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 	return entry, nil
 }
 
-// installFailure wraps non-InstallError, non-Paused errors as an InstallError for package p.
-func installFailure(p *Package, err error) error {
+// installFailure wraps non-InstallError, non-Paused errors as an InstallError for package p, naming the one step that helps when the
+// failure is a store entry under root this user is locked out of.
+func installFailure(p *Package, root string, err error) error {
 	if _, ok := errors.AsType[*InstallError](err); ok || IsDownload(err, Paused) {
 		return err
 	}
-	return &InstallError{Package: p.Name, Cause: "Installation failed: " + err.Error(), Remedy: usualRemedy, Err: err}
+	remedy := usualRemedy
+	if entry := deniedEntry(err, root); entry != "" {
+		remedy = deniedRemedy(entry)
+	}
+	return &InstallError{Package: p.Name, Cause: "Installation failed: " + err.Error(), Remedy: remedy, Err: err}
+}
+
+// deniedEntry returns the store entry under root that err was refused on when this user cannot even list it, or "". An elevated
+// install can publish an entry whose permissions leave the user out entirely, and every later rename, read, or launch is then refused
+// however often it is retried; a file another process holds open still lists, so this tells the two apart.
+func deniedEntry(err error, root string) string {
+	if !errors.Is(err, fs.ErrPermission) {
+		return ""
+	}
+	var paths []string
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		paths = append(paths, pe.Path)
+	}
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
+		paths = append(paths, le.Old, le.New)
+	}
+	for _, path := range paths {
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		entry := filepath.Join(root, strings.Split(rel, string(filepath.Separator))[0])
+		if _, err := os.ReadDir(entry); errors.Is(err, fs.ErrPermission) {
+			return entry
+		}
+	}
+	return ""
+}
+
+// deniedRemedy returns the one step that gives this user back a store entry they are locked out of.
+func deniedRemedy(entry string) string {
+	if runtime.GOOS == "windows" {
+		// A single-quoted PowerShell literal passes $ and backticks through; any quote-class character inside is doubled.
+		var b strings.Builder
+		b.WriteByte('\'')
+		for _, r := range entry {
+			if strings.ContainsRune("'\u2018\u2019\u201a\u201b", r) {
+				b.WriteRune(r)
+			}
+			b.WriteRune(r)
+		}
+		b.WriteByte('\'')
+		return `Open PowerShell with "Run as administrator" and run icacls ` + b.String() + ` /reset /t /c /q, which gives the entry the ` +
+			"tools folder's permissions back, then try again."
+	}
+	return "Give this user read access to " + entry + " again with chown or chmod, then try again."
 }
 
 // prepare downloads, extracts, merges, and stages all archives for a package build.
@@ -459,6 +519,16 @@ func (h *Packages) prepare(ctx context.Context, p *Package, s *store, scratch st
 	return staged, err
 }
 
+// reselect records an installed row as name's selection when it is not already (claiming it for this installation), and otherwise
+// refreshes its recorded environment.
+func (h *Packages) reselect(p *Package, f *facts, s *store, entry string, row fact, target string) error {
+	if got, ok := f.get(p.Name); ok && got.Entry == row.Entry && slices.Contains(got.Owners, owner(s.root)) {
+		return h.refreshEnv(p, f, s, entry, got, target)
+	}
+	row.Env = p.env(entry, target)
+	return f.record(p.Name, row.row(), s.root)
+}
+
 // refreshEnv updates recorded environment variables in facts.json when a package declaration changes.
 func (h *Packages) refreshEnv(p *Package, f *facts, s *store, entry string, previous fact, target string) error {
 	env := p.env(entry, target)
@@ -466,7 +536,7 @@ func (h *Packages) refreshEnv(p *Package, f *facts, s *store, entry string, prev
 		return nil
 	}
 	previous.Env = env
-	return f.record(p.Name, previous, s.root)
+	return f.record(p.Name, previous.row(), s.root)
 }
 
 // publishEntry atomically replaces entry with staged, rolling back if verification or commit fails.
@@ -555,6 +625,8 @@ type operation struct {
 	store   *store
 	release func()
 	checked map[string]bool
+	// Trusts recorded digests of installed entries instead of re-hashing them.
+	trust bool
 }
 
 func (o *operation) lock(r Reporter) error {
@@ -635,7 +707,7 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 		if checked[key] {
 			continue
 		}
-		loc, err := h.located(p, l, target, locating{verify: opts.Explicit})
+		loc, err := h.located(p, l, target, locating{verify: opts.Explicit && (opts.op == nil || !opts.op.trust)})
 		if err != nil {
 			return nil, err
 		}
@@ -774,6 +846,14 @@ func compose(diffs []Env, base map[string]string) map[string]string {
 	}
 	for _, diff := range diffs {
 		for k, v := range diff.Vars {
+			// Windows names are case-insensitive: a surviving twin in another case would leave the child's pick between the two undefined.
+			if runtime.GOOS == "windows" {
+				for existing := range env {
+					if existing != k && strings.EqualFold(existing, k) {
+						delete(env, existing)
+					}
+				}
+			}
 			env[k] = v
 		}
 	}
@@ -854,11 +934,15 @@ func (h *Packages) storeDirs() []string {
 	return dirs
 }
 
-// Path appends installed store directories after user PATH entries, placing managed Python before any WindowsApps Store alias.
+// Path adds installed store directories to path: after the user's entries (managed Python still before any WindowsApps Store alias),
+// or ahead of them when Managed programs first is on, so pinned programs win over copies that sort earlier.
 func (h *Packages) Path(path string) string {
 	store := h.storeDirs()
 	if len(store) == 0 {
 		return path
+	}
+	if h.config.GetBool(packagesconfig.StoreFirst) {
+		return storeFirst(path, store)
 	}
 	fold := func(dir string) string {
 		if runtime.GOOS == "windows" {
@@ -895,6 +979,27 @@ func (h *Packages) Path(path string) string {
 		}
 	}
 	return strings.Join(strs.Unique(slices.Concat(kept[:cut], early, kept[cut:], late)), string(os.PathListSeparator))
+}
+
+// storeFirst returns path with the store directories moved to its front, each package ahead of its dependencies.
+func storeFirst(path string, store []string) string {
+	fold := func(dir string) string {
+		if runtime.GOOS == "windows" {
+			return strings.ToLower(filepath.Clean(dir))
+		}
+		return dir
+	}
+	ours := map[string]bool{}
+	for _, dir := range store {
+		ours[fold(dir)] = true
+	}
+	out := slices.Clone(store)
+	for _, entry := range filepath.SplitList(path) {
+		if entry != "" && !ours[fold(entry)] {
+			out = append(out, entry)
+		}
+	}
+	return strings.Join(strs.Unique(out), string(os.PathListSeparator))
 }
 
 // storeAlias reports whether dir is the WindowsApps Store stub folder lacking a real python3.N.exe.

@@ -142,8 +142,12 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 	return out, "image/png", nil
 }
 
-// rasterize renders an SVG to PNG via rsvg-convert or Inkscape in the session environment using the profile scratch folder.
+// rasterize renders an SVG to PNG via rsvg-convert or Inkscape in the session environment using the profile scratch folder, or inside
+// the sandbox for a hosted profile.
 func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byte) ([]byte, error) {
+	if call.Env.Hosted() {
+		return r.rasterizeInside(ctx, call, data)
+	}
 	cfg := call.Env.Config
 	dir, err := os.MkdirTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-svg-")
 	if err != nil {

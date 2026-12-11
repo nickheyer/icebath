@@ -143,7 +143,7 @@ func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Con
 			}
 		}
 	}
-	reply := t.run.Reply
+	reply := t.reply()
 	reason, completed := finished(reply)
 	// Send the complete reply text if nothing was streamed incrementally.
 	if text := a.inlined(cfg, reply.Text); !wrote && strings.TrimSpace(text) != "" {

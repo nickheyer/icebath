@@ -196,7 +196,7 @@ func (b *preparing) start(ctx context.Context, c *preparation) {
 	go func() {
 		defer running()
 		defer context.AfterFunc(callCtx, running)()
-		prepared, ok := c.p.def.Prepare(callCtx, call)
+		prepared, ok := preparedSafely(callCtx, c.p.def, call)
 		c.settle(prepared, ok)
 	}()
 }

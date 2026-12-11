@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package icebath.plugins.slack.v1;
+
+// Serves Slack app setup material for the Slack chat app.
+service SlackService {
+  // Returns the slash command portion of the Slack app manifest for the profile's commands.
+  rpc Manifest(ManifestRequest) returns (ManifestResponse);
+  // Returns a complete Slack app manifest (display information, bot user, messaging view, scopes, events, Socket Mode and every slash
+  // command) ready to paste into "Create New App, From an app manifest", optionally saved in the profile folder.
+  rpc App(AppRequest) returns (AppResponse);
+}
+
+message ManifestRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // Request URL written on each command. Socket Mode ignores it; a placeholder is used when empty.
+  string request_url = 2;
+}
+
+// One native Slack slash command.
+message SlashCommand {
+  // Command name without the leading slash.
+  string name = 1;
+  string description = 2;
+  // Usage hint shown after the command name, or empty.
+  string usage = 3;
+}
+
+message ManifestResponse {
+  // The features.slash_commands manifest portion as indented JSON, ready to merge into the app manifest in Slack's app settings.
+  string manifest_json = 1;
+  repeated SlashCommand commands = 2;
+  // Commands past Slack's 50-command cap, left out of the manifest and reachable only as /icebath <command>.
+  repeated string left_out = 3;
+}
+
+// How people talk to the app in Slack.
+enum Experience {
+  // Slack's assistant view: threads in a side panel and direct messages.
+  EXPERIENCE_ASSISTANT_UNSPECIFIED = 0;
+  // Slack's agent view in the Messages tab, with the channel a person is looking at passed along.
+  EXPERIENCE_AGENT = 1;
+  // Plain bot direct messages and mentions only.
+  EXPERIENCE_NONE = 2;
+}
+
+message AppRequest {
+  // Target profile. Defaults to the active profile when empty.
+  string profile = 1;
+  // App and bot display name; defaults to "icebath". Slack shows at most 35 characters of the app name and 80 of the bot name.
+  string name = 2;
+  // Short description; defaults to "Your icebath agent on Slack". Slack keeps at most 140 characters.
+  string description = 3;
+  // Long description for the app directory page, 175 to 4000 characters, or empty to leave it out.
+  string long_description = 4;
+  Experience experience = 5;
+  // Request URL written on each command. Socket Mode ignores it; a placeholder is used when empty.
+  string request_url = 6;
+  // Saves the manifest as slack-manifest.json in the profile folder.
+  bool save = 7;
+}
+
+message AppResponse {
+  // The complete manifest as indented JSON.
+  string manifest_json = 1;
+  repeated SlashCommand commands = 2;
+  // Commands past Slack's 50-command cap, left out of the manifest and reachable only as /icebath <command>.
+  repeated string left_out = 3;
+  // Where the manifest was saved, or empty when save was false.
+  string path = 4;
+  // Steps that install or update the app from the manifest.
+  repeated string steps = 5;
+}

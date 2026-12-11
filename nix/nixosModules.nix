@@ -16,6 +16,9 @@
 
       icebath = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
+      # Package the service runs, carrying services.icebath.extraPythonPackages.
+      package = common.effectivePackage cfg;
+
       icebathHome = "${cfg.stateDir}/icebath";
 
       managedDir = "/run/icebath/managed";
@@ -41,7 +44,7 @@
         builtins.toJSON {
           schema = 1;
           image = cfg.container.image;
-          program = if cfg.container.package then "${cfg.package}" else null;
+          program = if cfg.container.package then "${package}" else null;
           inherit (cfg.container) extraVolumes extraOptions dockerSocket;
           inherit (cfg) stateDir workingDirectory;
         }
@@ -178,7 +181,7 @@
           })
 
           (lib.mkIf cfg.addToSystemPackages {
-            environment.systemPackages = [ cfg.package ];
+            environment.systemPackages = [ package ];
             environment.variables = processEnvironment;
           })
 
@@ -198,6 +201,7 @@
                   services.icebath.documents requires services.icebath.workingDirectory to be set explicitly.
                 '';
               }
+              (common.pythonAssertion { inherit cfg pkgs; })
             ];
 
             systemd.tmpfiles.rules = [
@@ -244,7 +248,7 @@
                 HOME = cfg.stateDir;
               };
               path = [
-                cfg.package
+                package
                 pkgs.bash
                 pkgs.coreutils
                 pkgs.git
@@ -255,7 +259,7 @@
                 User = cfg.user;
                 Group = cfg.group;
                 WorkingDirectory = cfg.workingDirectory;
-                ExecStart = "${cfg.package}/bin/icebath server";
+                ExecStart = "${package}/bin/icebath server";
                 Restart = cfg.restart;
                 RestartSec = cfg.restartSec;
                 # Allow active runs to drain gracefully before systemd kills remaining processes.
@@ -286,7 +290,7 @@
 
               preStart = ''
                 ${lib.optionalString cfg.container.package ''
-                  ${pkgs.nix}/bin/nix-store --add-root ${cfg.stateDir}/.gc-root --indirect -r ${cfg.package} >/dev/null
+                  ${pkgs.nix}/bin/nix-store --add-root ${cfg.stateDir}/.gc-root --indirect -r ${package} >/dev/null
                 ''}
                 create=false
                 if ! ${containerBin} inspect ${containerName} >/dev/null 2>&1; then
@@ -310,7 +314,7 @@
                     --env ICEBATH_UID="$(${pkgs.coreutils}/bin/id -u ${cfg.user})" \
                     --env ICEBATH_GID="$(${pkgs.coreutils}/bin/id -g ${cfg.user})" \
                     --env ICEBATH_MANAGED_DIR=${managedDir} \
-                    ${lib.optionalString cfg.container.package "--entrypoint ${cfg.package}/bin/icebath"} \
+                    ${lib.optionalString cfg.container.package "--entrypoint ${package}/bin/icebath"} \
                     ${lib.escapeShellArgs cfg.container.extraOptions} \
                     ${lib.escapeShellArg cfg.container.image} \
                     server

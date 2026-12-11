@@ -78,7 +78,7 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 	engine.Start(env)
 	defer engine.End(nil)
 	done, err := a.compress(ctx, r, settings, env, engine, compressing{trigger: cleanupTrigger, tokens: limits.Tokens, beside: true,
-		idle: limits.Idle, ceiling: limits.Ceiling})
+		idle: limits.Idle, ceiling: limits.Ceiling, reported: true})
 	out := gateway.Tidied{Stored: done.stored, Messages: len(done.before), Left: len(done.after), Tokens: limits.Tokens, Remaining: limits.Tokens}
 	switch {
 	case ctx.Err() != nil:
@@ -92,6 +92,10 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 		out.Remaining = left.Tokens
 		if held := a.contexts.Engine(env.Session); held != nil {
 			held.Settled(contexts.Outcome{Stored: true, Size: left, Elsewhere: true})
+		}
+		// The configured summary model failed and the main model made the summary: only the chat's owner can fix that setting.
+		if result := done.result; result != nil && result.Failure == "" && result.AuxModel != "" {
+			out.Helper, out.HelperWhy = result.AuxModel, maskedFailure(settings.Profile(), result.AuxFailure)
 		}
 	case done.reason == "timeout":
 		out.Stalled, out.Overran = !done.overran, done.overran

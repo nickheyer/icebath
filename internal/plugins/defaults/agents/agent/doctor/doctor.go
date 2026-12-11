@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -158,24 +157,26 @@ func drop(cfg *config.Config, entry string) error {
 	return cfg.Set(agentconfig.Fallbacks, kept)
 }
 
-// chainAnswers pings each valid fallback model concurrently.
+// chainAnswers sends one short request to each valid fallback model concurrently and checks that the model it names answered.
 func (c checks) chainAnswers(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	chain := slices.DeleteFunc(c.agent.Fallbacks(cfg), func(item server.Fallback) bool { return item.Err != nil })
-	out := make([]doctor.Finding, len(chain))
-	var group sync.WaitGroup
-	for i, item := range chain {
-		group.Go(func() {
-			took, err := c.agent.Ping(ctx, cfg, item.Route)
-			if err != nil {
-				out[i] = doctor.Finding{Status: doctor.Fail, Text: "Fallback " + item.Entry + " did not respond", Detail: doctor.Said(err),
-					Key: "silent:" + item.Entry, Fix: "Check " + item.Route.Provider + "'s key and credit in /providers, or remove " +
-						item.Entry + " from the fallback models."}
-				return
-			}
-			out[i] = doctor.Finding{Status: doctor.Good, Text: "Fallback " + item.Entry + " responded",
-				Detail: "first words in " + strs.Span(took.Round(10*time.Millisecond)), Key: "answers:" + item.Entry}
-		})
+	var out []doctor.Finding
+	for _, check := range c.agent.CheckFallbacks(ctx, cfg, true).GetResults() {
+		entry := check.GetEntry()
+		switch {
+		case check.Answered == nil:
+			// An entry that does not resolve is reported by the agent.fallbacks check.
+		case check.GetErrorClass() == "model_mismatch":
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Fallback " + entry + " answered as another model",
+				Detail: check.GetError(), Key: "swapped:" + entry,
+				Fix: "Check the model name of " + entry + " in the fallback models, or pick another model with /model."})
+		case !check.GetAnswered():
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Fallback " + entry + " did not respond", Detail: check.GetError(),
+				Key: "silent:" + entry, Fix: "Check " + check.GetProvider() + "'s key and credit in /providers, or remove " + entry +
+					" from the fallback models."})
+		default:
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: "Fallback " + entry + " responded",
+				Detail: "answered in " + strs.Span(time.Duration(check.GetLatencyMs())*time.Millisecond), Key: "answers:" + entry})
+		}
 	}
-	group.Wait()
 	return out, nil
 }

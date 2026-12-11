@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,11 @@ func (s *service) record(cfg *config.Config, job *Job) *cronv1.Job {
 		Timezone: job.Timezone, Running: s.scheduler.Running(cfg, job.ID), FailureStreak: int32(job.FailureStreak),
 		PausedReason: job.PausedReason, Effort: job.ReasoningEffort, Created: stamp(job.CreatedAt), Grace: int64(job.Grace / time.Second),
 		CatchUp: job.CatchUpWord(), Attach: job.Attach, Session: job.Session, Limit: int64(job.Limit / time.Second),
-		LastSaid: statusWords(job.LastStatus), Speed: job.Speed, Writable: job.Writable}
+		LastSaid: statusWords(job.LastStatus), Speed: job.Speed, Writable: job.Writable, Wrap: job.WrapWord(), Mirror: job.MirrorWord(), LastFireError: job.LastFireError,
+		LastFireErrorAt: stamp(job.LastFireErrorAt)}
+	if job.Triage != nil {
+		out.Triage = &cronv1.Triage{Criteria: job.Triage.Criteria, Threshold: int32(job.Triage.Threshold), Format: job.Triage.Format}
+	}
 	if job.EnabledToolsets != nil {
 		out.Toolsets, out.Restricted = *job.EnabledToolsets, true
 	}
@@ -104,7 +109,16 @@ func (s *service) List(ctx context.Context, request *cronv1.ListRequest) (*cronv
 	}
 	response.SchedulerProblem = why
 	response.Holds = s.holds(cfg, jobs)
+	report := s.scheduler.StoreHealth(cfg)
+	response.Store = storeRecord(report)
+	response.Notice = s.scheduler.Unscheduled(cfg, jobs)
 	return response, nil
+}
+
+// storeRecord converts a store health report to protobuf.
+func storeRecord(report StoreReport) *cronv1.StoreHealth {
+	return &cronv1.StoreHealth{Writable: report.Writable, Error: report.Error, Since: stamp(report.Since), Fix: report.Fix,
+		Skipped: int32(report.Skipped), Free: max(report.Free, 0), Low: report.Low}
 }
 
 // Monitor classifies text as either a monitor URL or a monitor script path.
@@ -140,7 +154,11 @@ func spec(changes *cronv1.Changes, job *Job) Spec {
 	out := Spec{Name: changes.Name, Prompt: changes.Prompt, Schedule: changes.Schedule, Model: changes.Model, Provider: changes.Provider,
 		Effort: changes.Effort, Script: changes.Script, Interpreter: changes.Interpreter, NoAgent: changes.NoAgent,
 		Deliver: changes.Deliver, FailureDeliver: changes.FailureDeliver, Workdir: changes.Workdir, Timezone: changes.Timezone,
-		CatchUp: changes.CatchUp, Attach: changes.Attach, Pinned: changes.Pinned, Speed: changes.Speed}
+		CatchUp: changes.CatchUp, Attach: changes.Attach, Pinned: changes.Pinned, Speed: changes.Speed, Wrap: changes.Wrap, Mirror: changes.Mirror}
+	if changes.Triage != nil {
+		out.Triage = &Triage{Criteria: changes.GetTriage().GetCriteria(), Threshold: int(changes.GetTriage().GetThreshold()),
+			Format: changes.GetTriage().GetFormat()}
+	}
 	if job == nil {
 		out.Paused, out.PausedReason = changes.Paused, changes.PausedReason
 	}
@@ -212,7 +230,24 @@ func (s *service) Save(ctx context.Context, request *cronv1.SaveRequest) (*cronv
 	if err != nil {
 		return nil, invalid(err)
 	}
-	return &cronv1.SaveResponse{Job: s.record(cfg, job)}, nil
+	return &cronv1.SaveResponse{Job: s.record(cfg, job), Notices: s.scheduler.Notices(cfg, job, changes.GetDeliver(), request.GetId() == "")},
+		nil
+}
+
+// notes returns the job's notepad with each entry's update time.
+func (s *service) notes(ctx context.Context, cfg *config.Config, id string) (*cronv1.NotesResponse, error) {
+	entries, err := storeOf(cfg).Entries(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	response := &cronv1.NotesResponse{Notes: map[string]string{}, Updated: map[string]*timestamppb.Timestamp{}}
+	for key, entry := range entries {
+		response.Notes[key] = entry.Value
+		if !entry.Updated.IsZero() {
+			response.Updated[key] = timestamppb.New(entry.Updated)
+		}
+	}
+	return response, nil
 }
 
 func (s *service) respond(cfg *config.Config, job *Job, err error, message string) (*cronv1.JobResponse, error) {
@@ -231,7 +266,8 @@ func (s *service) Pause(ctx context.Context, request *cronv1.JobRequest) (*cronv
 	if err != nil {
 		return nil, invalid(err)
 	}
-	job, err := s.scheduler.PauseUntil(ctx, cfg, request.GetId(), "Paused by you", until)
+	job, err := s.scheduler.PauseUntil(ctx, cfg, request.GetId(), strs.Filled(strs.Full(strings.TrimSpace(request.GetReason())), "Paused by you"),
+		until)
 	if err == nil && !until.IsZero() {
 		return s.respond(cfg, job, err, "Paused until "+until.Format("Mon 2 Jan 15:04")+".")
 	}
@@ -285,11 +321,26 @@ func (s *service) Run(ctx context.Context, request *cronv1.RunRequest) (*cronv1.
 	if err != nil {
 		return nil, err
 	}
-	if err := s.scheduler.Fire(ctx, cfg, request.GetId(), request.GetContext()); err != nil {
+	message := "Running now. Results will be sent to the job's delivery target."
+	var done Done
+	if request.GetWait() {
+		done, err = s.scheduler.FireWaiting(ctx, cfg, request.GetId(), request.GetContext())
+		message = "Ran now: " + doneWords(done) + "."
+	} else {
+		err = s.scheduler.Fire(ctx, cfg, request.GetId(), request.GetContext())
+	}
+	switch {
+	case errors.Is(err, Queued):
+		message = Queued.Error()
+	case err != nil:
 		return nil, invalid(err)
 	}
 	job, err := s.find(cfg, request.GetId())
-	return s.respond(cfg, job, err, "Running now. Results will be sent to the job's delivery target.")
+	out, err := s.respond(cfg, job, err, message)
+	if out != nil && done.Status != "" {
+		out.Outcome, out.Failure = done.Status, done.Failure
+	}
+	return out, err
 }
 
 func (s *service) Cancel(ctx context.Context, request *cronv1.JobRequest) (*cronv1.JobResponse, error) {
@@ -301,11 +352,11 @@ func (s *service) Cancel(ctx context.Context, request *cronv1.JobRequest) (*cron
 	if err != nil {
 		return nil, err
 	}
-	message := "Job was not running."
-	if s.scheduler.Cancel(cfg, job.ID) > 0 {
-		message = "Stopping active run."
+	stopped, err := s.scheduler.Stop(cfg, job.ID, request.GetReason())
+	if err != nil {
+		return nil, err
 	}
-	return s.respond(cfg, job, nil, message)
+	return s.respond(cfg, job, nil, stopped.Message())
 }
 
 func (s *service) Outputs(ctx context.Context, request *cronv1.JobRequest) (*cronv1.OutputsResponse, error) {
@@ -358,11 +409,7 @@ func (s *service) Notes(ctx context.Context, request *cronv1.JobRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	notes, err := s.scheduler.Notes(ctx, cfg, job.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &cronv1.NotesResponse{Notes: notes}, nil
+	return s.notes(ctx, cfg, job.ID)
 }
 
 func (s *service) Note(ctx context.Context, request *cronv1.NoteRequest) (*cronv1.NotesResponse, error) {
@@ -377,11 +424,7 @@ func (s *service) Note(ctx context.Context, request *cronv1.NoteRequest) (*cronv
 	if err := s.scheduler.Note(ctx, cfg, job.ID, request.GetKey(), request.GetValue()); err != nil {
 		return nil, invalid(err)
 	}
-	notes, err := s.scheduler.Notes(ctx, cfg, job.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &cronv1.NotesResponse{Notes: notes}, nil
+	return s.notes(ctx, cfg, job.ID)
 }
 
 func (s *service) Blueprints(ctx context.Context, request *cronv1.BlueprintsRequest) (*cronv1.BlueprintsResponse, error) {
@@ -411,19 +454,7 @@ func (s *service) Fill(ctx context.Context, request *cronv1.FillRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	b, err := blueprint(s.scheduler.host.Blueprints(cfg), request.GetKey())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	schedule, prompt, err := fill(b, request.GetValues())
-	if err != nil {
-		return nil, invalid(err)
-	}
-	name := strs.Filled(request.GetName(), b.Title)
-	deliver := strs.Filled(request.GetDeliver(), b.Deliver)
-	loaded := b.Skills
-	job, err := s.scheduler.Create(ctx, cfg, Spec{Name: &name, Prompt: &prompt, Schedule: &schedule, Skills: &loaded, Deliver: &deliver,
-		FromSuggestion: "blueprint:" + b.Key})
+	job, err := s.scheduler.Instantiate(ctx, cfg, request.GetKey(), request.GetValues(), request.GetDeliver(), request.GetName(), nil)
 	if err != nil {
 		return nil, invalid(err)
 	}
@@ -442,11 +473,15 @@ func (s *service) Suggestions(ctx context.Context, request *cronv1.SuggestionsRe
 	response := &cronv1.SuggestionsResponse{}
 	for _, g := range all {
 		if g.Status == Pending {
-			response.Suggestions = append(response.Suggestions, &cronv1.Suggestion{Id: g.ID, Title: g.Title, Description: g.Description,
-				Source: g.Source, Schedule: g.Schedule, Prompt: g.Prompt})
+			response.Suggestions = append(response.Suggestions, suggestionRecord(g))
 		}
 	}
 	return response, nil
+}
+
+// suggestionRecord converts a suggestion to protobuf.
+func suggestionRecord(g *Suggestion) *cronv1.Suggestion {
+	return &cronv1.Suggestion{Id: g.ID, Title: g.Title, Description: g.Description, Source: g.Source, Schedule: g.Schedule, Prompt: g.Prompt}
 }
 
 func (s *service) Accept(ctx context.Context, request *cronv1.SuggestionRequest) (*cronv1.SaveResponse, error) {
@@ -454,11 +489,93 @@ func (s *service) Accept(ctx context.Context, request *cronv1.SuggestionRequest)
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.scheduler.Accept(ctx, cfg, request.GetId())
+	job, err := s.scheduler.Accept(ctx, cfg, request.GetId(), nil, nil, "")
 	if err != nil {
 		return nil, invalid(err)
 	}
-	return &cronv1.SaveResponse{Job: s.record(cfg, job)}, nil
+	return &cronv1.SaveResponse{Job: s.record(cfg, job), Notices: s.scheduler.Notices(cfg, job, "", true)}, nil
+}
+
+func (s *service) Catalog(ctx context.Context, request *cronv1.CatalogRequest) (*cronv1.CatalogResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	added, err := storeOf(cfg).Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	response := &cronv1.CatalogResponse{}
+	for _, g := range added {
+		response.Added = append(response.Added, suggestionRecord(g))
+	}
+	return response, nil
+}
+
+func (s *service) ClearSuggestions(ctx context.Context, request *cronv1.ClearSuggestionsRequest) (*cronv1.ClearSuggestionsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	cleared, err := storeOf(cfg).ClearSuggestions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &cronv1.ClearSuggestionsResponse{Cleared: int32(cleared)}, nil
+}
+
+func (s *service) Tick(ctx context.Context, request *cronv1.TickRequest) (*cronv1.TickResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	started, err := s.scheduler.Tick(ctx, cfg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	return &cronv1.TickResponse{Started: int32(started), Said: TickWords(started)}, nil
+}
+
+func (s *service) Status(ctx context.Context, request *cronv1.StatusRequest) (*cronv1.StatusResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	standing, err := s.scheduler.Status(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	response := &cronv1.StatusResponse{Served: standing.Served, Scheduler: standing.Scheduler, SchedulerProblem: standing.Problem,
+		Store: storeRecord(standing.Store), Active: int32(standing.Active), Running: int32(standing.Running),
+		Overdue: int32(standing.Overdue), Lines: standing.Lines}
+	if t := standing.Ticker; t != nil && standing.Inside {
+		response.Ticker = &cronv1.Ticker{Pid: int32(t.PID), Host: t.Host, Beat: stamp(t.Beat), Good: stamp(t.Good), Error: t.Error,
+			Fix: standing.Fix, Alive: standing.Alive, Fresh: standing.Fresh}
+	}
+	if standing.Next != nil {
+		response.Next = s.record(cfg, standing.Next)
+	}
+	return response, nil
+}
+
+func (s *service) Doctor(ctx context.Context, request *cronv1.DoctorRequest) (*cronv1.DoctorResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	found, checked, err := s.scheduler.Diagnose(cfg)
+	if err != nil {
+		return nil, err
+	}
+	response := &cronv1.DoctorResponse{Checked: int32(checked)}
+	for _, i := range found {
+		problem := i.Problem
+		if i.Detail != "" {
+			problem += ": " + i.Detail
+		}
+		response.Issues = append(response.Issues, &cronv1.Issue{Job: i.Job, JobName: i.Name, Problem: problem, Fix: i.Fix, Severe: i.Severe})
+	}
+	return response, nil
 }
 
 func (s *service) Dismiss(ctx context.Context, request *cronv1.SuggestionRequest) (*cronv1.DismissResponse, error) {

@@ -422,7 +422,7 @@ func (g *Gateway) redeliver(ctx context.Context, link *Link, claim authority.Cla
 	}
 	r.mu.Unlock()
 	if err == nil {
-		link.Log().Info().Str("chat", chat.ID).Str("obligation", claim.ID).Int("attempt", claim.Attempts).
+		link.Log().Info().Str("chat", link.Hashed(chat.ID)).Str("obligation", claim.ID).Int("attempt", claim.Attempts).
 			Msg("Redelivered pending chat reply")
 		// Mirror delivered reply into shared group chat context.
 		shown, _ := g.media(link.Config, claim.Content)

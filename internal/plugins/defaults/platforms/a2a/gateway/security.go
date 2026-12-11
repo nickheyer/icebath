@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
@@ -22,6 +23,9 @@ type security struct {
 	// Shared bearer token and named peer [token, name] pairs.
 	bearer string
 	peers  [][2]string
+	// Count of agent token entries that are not name:token pairs. When none parsed at all, the operator still asked for
+	// authentication, so the listener never falls back to unauthenticated local mode: only the shared token, if any, is accepted.
+	skipped int
 	// Trusted peer names and wildcard flag.
 	trusted map[string]bool
 	any     bool
@@ -29,13 +33,24 @@ type security struct {
 	host, pushSecret string
 }
 
-// peerTokens parses name:token entries, keeping the last name if a token appears multiple times.
-func peerTokens(entries []string) [][2]string {
+// peerTokens parses name:token entries, keeping the last name if a token appears multiple times, and counts entries that are not
+// name:token pairs.
+func peerTokens(entries []string) ([][2]string, int) {
 	var out [][2]string
+	skipped := 0
 	for _, entry := range entries {
+		// An entry holding nothing but separators is still a token the operator asked for, so it counts as unusable.
+		if strings.TrimSpace(entry) != "" && strings.TrimSpace(strings.ReplaceAll(entry, ",", "")) == "" {
+			skipped++
+			continue
+		}
 		for _, pair := range strings.Split(entry, ",") {
+			if strings.TrimSpace(pair) == "" {
+				continue
+			}
 			name, token, ok := strings.Cut(pair, ":")
 			if name, token = strings.TrimSpace(name), strings.TrimSpace(token); !ok || name == "" || token == "" {
+				skipped++
 				continue
 			}
 			at := -1
@@ -51,12 +66,23 @@ func peerTokens(entries []string) [][2]string {
 			out = append(out, [2]string{token, name})
 		}
 	}
-	return out
+	return out, skipped
 }
 
-// local reports whether no authentication tokens are configured, restricting access to loopback.
+// unusable reports whether agent tokens are configured but none is a name:token pair.
+func (s security) unusable() bool {
+	return s.skipped > 0 && len(s.peers) == 0
+}
+
+// credentialed reports whether a usable token is configured.
+func (s security) credentialed() bool {
+	return s.bearer != "" || len(s.peers) > 0
+}
+
+// local reports whether no authentication is configured, restricting access to loopback. Unusable agent tokens still count as a
+// request for authentication, so every caller without the shared token is refused rather than served unauthenticated.
 func (s security) local() bool {
-	return s.bearer == "" && len(s.peers) == 0
+	return !s.credentialed() && !s.unusable()
 }
 
 func loopback(host string) bool {
@@ -68,19 +94,19 @@ func loopback(host string) bool {
 	return err == nil && address.Unmap().IsLoopback()
 }
 
-// bind returns the listener host, forcing loopback when no token is configured.
+// bind returns the listener host, forcing loopback when no usable token is configured.
 func (s security) bind() string {
 	host := strings.Trim(strings.TrimSpace(s.host), "[]")
-	if host == "" || strings.EqualFold(host, "localhost") || s.local() && !loopback(host) {
+	if host == "" || strings.EqualFold(host, "localhost") || !s.credentialed() && !loopback(host) {
 		return "127.0.0.1"
 	}
 	return host
 }
 
-// narrowed reports whether a non-loopback host was downgraded to loopback because no token is configured.
+// narrowed reports whether a non-loopback host was downgraded to loopback because no usable token is configured.
 func (s security) narrowed() bool {
 	host := strings.Trim(strings.TrimSpace(s.host), "[]")
-	return host != "" && s.local() && !loopback(host)
+	return host != "" && !s.credentialed() && !loopback(host)
 }
 
 // authenticate validates the Authorization header and returns the caller identity.
@@ -109,15 +135,22 @@ func (s security) closed() bool {
 	return !(s.any || s.local() || len(s.trusted) > 0 || loopback(s.bind()))
 }
 
-// trusts reports whether who is permitted to invoke the agent.
+// trusts reports whether who is permitted to invoke the agent. An externally reachable agent with no trusted peers refuses everyone. A
+// local agent, which has no token and so no named callers, serves every loopback caller, Any agent serves every authenticated caller,
+// and otherwise only the trusted peers are served.
 func (s security) trusts(who string) bool {
 	switch {
 	case s.closed():
 		return false
-	case s.any:
+	case s.any || s.local():
 		return true
 	}
 	return s.trusted[who]
+}
+
+// unlisted reports whether a token is required but no peer can ever be trusted: no trusted peers are listed and Any agent is off.
+func (s security) unlisted() bool {
+	return !s.local() && !s.any && len(s.trusted) == 0
 }
 
 // sign marshals payload and returns its HMAC-SHA256 hex signature when a secret is configured.
@@ -171,8 +204,11 @@ func namesHere(host, public string) bool {
 	return err == nil && parsed.Hostname() != "" && name == strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
 }
 
-// safeCallback validates push callback URLs, blocking private/multicast/CGNAT IPs and allowing loopback only in local mode.
-func safeCallback(address string, local bool) bool {
+// safeCallback validates a push callback URL. Loopback is allowed only in local mode. An address literal goes through the shared
+// private-address policy, which refuses private, shared, reserved and metadata addresses unless private URLs are allowed (never metadata).
+// A host name passes here because the push client judges every address it resolves to when it connects, so a name cannot answer public
+// for this check and private for the socket.
+func safeCallback(cfg *config.Config, address string, local bool) bool {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Hostname() == "" {
 		return false
@@ -181,15 +217,11 @@ func safeCallback(address string, local bool) bool {
 	if loopback(host) {
 		return local
 	}
-	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		ip = ip.Unmap()
-		return !(web.Private(ip) || ip.IsMulticast() || carrier.Contains(ip))
+	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
+		return web.SafeURL(cfg, address)
 	}
 	return true
 }
-
-// carrier is the RFC 6598 CGNAT address range.
-var carrier = netip.MustParsePrefix("100.64.0.0/10")
 
 // injections matches common prompt-injection markers in peer messages.
 var injections = []*regexp.Regexp{

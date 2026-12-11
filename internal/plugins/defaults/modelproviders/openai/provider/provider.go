@@ -13,6 +13,10 @@ import (
 
 type specs struct{}
 
+// endpoints declares the API host and its data-residency regions as Responses addresses, and the Codex backend as the sign-in backend.
+var endpoints = []provider.Endpoint{{Domains: []string{openaiconfig.Host}, Mode: provider.ModeCodexResponses},
+	{Match: openaiconfig.IsCodexBackend, SignIn: true}}
+
 // Register registers the unified OpenAI provider spec.
 func Register(registry *provider.Registry) {
 	registry.Register(specs{})
@@ -22,6 +26,7 @@ func (specs) Specs() []provider.Spec {
 	base := openaiconfig.BaseURL
 	return []provider.Spec{{
 		Name:               openaiconfig.Name,
+		Wording:            wording,
 		Rank:               2,
 		SignIn:             true,
 		DisplayName:        openaiconfig.Title,
@@ -30,6 +35,7 @@ func (specs) Specs() []provider.Spec {
 		BaseURLEnv:         openaiconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base),
 		Mode:               provider.ModeCodexResponses,
+		Endpoints:          endpoints,
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{openaiconfig.APIKeyEnv},
 		Aliases:            []string{"openai-api", "openai-codex", "codex", "openai_codex", "chatgpt", "chatgpt-codex"},
@@ -131,7 +137,7 @@ func resolve(spec provider.Spec, _ config.View) provider.Spec {
 
 // own reports whether address targets OpenAI's API (global or regional) or the ChatGPT Codex backend. Empty defaults to OpenAI.
 func own(address string) bool {
-	return strings.TrimSpace(address) == "" || openaiconfig.IsAPIHost(address) || provider.OfficialCodex(address)
+	return strings.TrimSpace(address) == "" || openaiconfig.IsAPIHost(address) || openaiconfig.IsCodexBackend(address)
 }
 
 // fastTiers lists service tiers only available in OpenAI FastRegions.
@@ -139,7 +145,7 @@ var fastTiers = []string{"priority", "ultrafast"}
 
 // native reports whether address is the Codex backend or an OpenAI data-residency region that supports fast service tiers.
 func native(address string) bool {
-	if provider.OfficialCodex(address) {
+	if openaiconfig.IsCodexBackend(address) {
 		return true
 	}
 	region, ok := openaiconfig.Region(address)
@@ -160,4 +166,20 @@ func adjust(route provider.Route, settings config.View, facts *provider.Facts) {
 	if facts.Compacts == provider.Unknown && (route.Auth == provider.AuthOAuth || own(route.BaseURL)) {
 		facts.Compacts = provider.Yes
 	}
+}
+
+// wording declares the error text OpenAI's servers send: Codex cyber-safety and moderation refusals, the ban relayed for a past policy
+// violation, spend and usage cap codes, the ChatGPT-account model entitlement refusal, the image patch budget, a sign-in token without an
+// account, and the code for an unsupported country.
+var wording = []provider.Wording{
+	{Reason: provider.ReasonContentPolicy, Phrases: []string{"flagged for possible cybersecurity risk", "trusted access for cyber",
+		"violates our usage policies", "violates openai's usage policies"}},
+	{Reason: provider.ReasonPolicyBlocked, Phrases: []string{"blocked for a previous policy violation"}},
+	{Reason: provider.ReasonBilling, Codes: []string{"credit_balance_exhausted", "organization_spend_limit_exceeded",
+		"organization_usage_limit_exceeded", "project_spend_limit_exceeded"}},
+	{Reason: provider.ReasonEntitlement, Phrases: []string{"model is not supported when using codex with a chatgpt account"}},
+	{Reason: provider.ReasonImageTooLarge, Phrases: []string{"patches after processing"}},
+	{Reason: provider.ReasonAuth, Phrases: []string{"failed to extract accountid from token"}},
+	{Reason: provider.ReasonRegionBlocked, Phrases: []string{"unsupported_country_region_territory"},
+		Codes: []string{"unsupported_country_region_territory"}},
 }

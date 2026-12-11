@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package icebath.gateway.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // Manages chat app connections and configuration status for a profile.
@@ -14,6 +15,114 @@ service GatewayService {
   rpc Turn(TurnRequest) returns (TurnResponse);
   // Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
   rpc Chats(ChatsRequest) returns (ChatsResponse);
+  // Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds;
+  // poll HandoffState to follow it.
+  rpc Handoff(HandoffRequest) returns (HandoffResponse);
+  // Reports where a session's latest handoff stands.
+  rpc HandoffState(HandoffStateRequest) returns (HandoffStateResponse);
+  // Fails a handoff no process has claimed yet, such as when a client stops waiting for it. A claimed handoff is left to its process.
+  rpc HandoffFail(HandoffFailRequest) returns (HandoffFailResponse);
+  // Mutes or unmutes a chat for the profile's bot. While muted, people's ordinary messages there are dropped without a reply or an
+  // agent run; slash commands still run.
+  rpc Mute(MuteRequest) returns (MuteResponse);
+  // Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings.
+  rpc Pause(PauseRequest) returns (PauseResponse);
+}
+
+// Stage of a session's handoff to a chat app.
+enum HandoffStatus {
+  // No handoff was requested for the session.
+  HANDOFF_STATUS_UNSPECIFIED = 0;
+  // Waiting for an icebath process connected to the app to claim it.
+  HANDOFF_STATUS_PENDING = 1;
+  // Claimed and being moved now.
+  HANDOFF_STATUS_RUNNING = 2;
+  // The session continues in the app's home chat.
+  HANDOFF_STATUS_COMPLETED = 3;
+  // The handoff failed; error says why.
+  HANDOFF_STATUS_FAILED = 4;
+}
+
+message HandoffRequest {
+  string profile = 1;
+  // Local session to move.
+  string session = 2;
+  // Chat app name.
+  string app = 3;
+}
+
+message HandoffResponse {
+  // True when the handoff is waiting for a connected process to claim it.
+  bool queued = 1;
+  string session = 2;
+  // Chat app name and display title.
+  string app = 3;
+  string app_title = 4;
+  // Home chat address the session moves to.
+  string home = 5;
+  // Status sentence for the user.
+  string message = 6;
+}
+
+message HandoffStateRequest {
+  string profile = 1;
+  string session = 2;
+}
+
+message HandoffStateResponse {
+  HandoffStatus state = 1;
+  // Chat app the handoff targets, or empty when none was requested.
+  string app = 2;
+  // Why the handoff failed, when it did.
+  string error = 3;
+}
+
+message HandoffFailRequest {
+  string profile = 1;
+  string session = 2;
+  // Reason recorded on the handoff; a generic reason is used when empty.
+  string error = 3;
+}
+
+message HandoffFailResponse {
+  // False when a process already claimed the handoff, so it was left alone.
+  bool failed = 1;
+  // Stage of the handoff after the call.
+  HandoffStatus state = 2;
+}
+
+message MuteRequest {
+  string profile = 1;
+  // Chat app name.
+  string app = 2;
+  // Chat address ("chat" or "chat:thread"). A chat address without a thread also mutes every thread of the chat.
+  string chat = 3;
+  // Mute length; zero mutes until unmuted.
+  google.protobuf.Duration duration = 4;
+  // True to unmute instead.
+  bool off = 5;
+}
+
+message MuteResponse {
+  // True while the chat is muted after the call.
+  bool muted = 1;
+  // When the mute ends, unset for a mute that lasts until unmuted.
+  google.protobuf.Timestamp until = 2;
+  // Status sentence for the user.
+  string message = 3;
+}
+
+message PauseRequest {
+  string profile = 1;
+  // Chat app name.
+  string app = 2;
+  // True to pause reconnection attempts, false to resume them.
+  bool paused = 3;
+}
+
+message PauseResponse {
+  // Status sentence for the user.
+  string message = 1;
 }
 
 // Connection state of a chat app.
@@ -54,6 +163,16 @@ message App {
   string needs = 11;
   // Optional settings toggle offered in the UI to resolve a connection issue.
   Remedy remedy = 12;
+  // True when reconnection attempts after a failure are paused (Pause), and the failed attempts since the last connection.
+  bool paused = 13;
+  int32 attempts = 14;
+  // When the current run of failed connection attempts began, and true once it has lasted longer than the reconnect alert time, not
+  // counting time the computer was asleep. Reconnecting continues either way.
+  google.protobuf.Timestamp failing = 15;
+  bool attention = 16;
+  // Address the chat app's console must call for its webhooks, on the shared webhook listener under /p/<profile>/ or on the app's own
+  // listener. Empty for an app that receives no webhooks or is not connected.
+  string webhook = 17;
 }
 
 // Settings toggle offered to resolve a connection issue after user confirmation.
@@ -102,6 +221,9 @@ message Chat {
   string kind = 3;
   // True if this is the current home chat for the app.
   bool home = 4;
+  // True while the chat is muted (Mute), and when the mute ends, unset for a mute that lasts until unmuted.
+  bool muted = 5;
+  google.protobuf.Timestamp muted_until = 6;
 }
 
 message ChatsRequest {

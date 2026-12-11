@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// ReadMemory reads /proc/meminfo and caps total and available memory by any active cgroup limits.
+// ReadMemory reads /proc/meminfo, capping total and available memory by any active cgroup limits, and reports swap in use.
 func ReadMemory() (Memory, bool) {
 	return measured("/proc/meminfo", cgroups("/proc/self/cgroup", "/sys/fs/cgroup"))
 }
@@ -41,7 +41,12 @@ func measured(meminfo string, groups []cgroup) (Memory, bool) {
 		// Fallback for older kernels without MemAvailable.
 		available = info["MemFree"] + info["Buffers"] + info["Cached"]
 	}
-	memory := Memory{Total: total, Available: min(available, total)}
+	memory := Memory{Total: total, Available: min(available, total), Swap: -1}
+	if swapTotal, ok := info["SwapTotal"]; ok {
+		if swapFree, ok := info["SwapFree"]; ok {
+			memory.Swap = max(swapTotal-swapFree, 0)
+		}
+	}
 	for _, g := range groups {
 		limit, ok := number(filepath.Join(g.folder, g.limit))
 		if !ok || limit <= 0 {

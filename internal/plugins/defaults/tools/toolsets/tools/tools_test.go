@@ -22,10 +22,11 @@ var shelf = map[string][]string{
 	"browser-use": {"browser_exec"}, "browser-cdp": {"browser_cdp", "browser_dialog"}, "browser": {"browser_vault"},
 	"tts": {"text_to_speech"}, "todo": {"todo_list"}, "memory": {"memory"}, "session_search": {"session_search"}, "clarify": {"clarify"},
 	"code_execution": {"execute_code"}, "delegation": {"delegate_task"}, "cronjob": {"cronjob"}, "kanban": {"kanban_show", "kanban_create"},
-	"computer_use": {"computer_use"}, "connections": {"manage_connections"}, "projects": {"projects"}, "messaging": {"send_message"},
-	"discord": {"discord"}, "discord_admin": {"discord_admin"}, "feishu_doc": {"feishu_doc_read"},
+	"webhooks": {"webhook"}, "computer_use": {"computer_use"}, "connections": {"manage_connections"}, "projects": {"projects"},
+	"messaging": {"send_message"}, "discord": {"discord"}, "discord_admin": {"discord_admin"}, "feishu_doc": {"feishu_doc_read"},
 	"feishu_drive": {"feishu_drive_list_comments"}, "yuanbao": {"yb_send_dm"}, "spotify": {"spotify_play"}, "a2a": {"a2a_send"},
 	"x_search": {"x_search"}, "mcp-github": {"mcp__github__create_issue"}, "google_meet": {"meet_join"},
+	"matrix": {"matrix_create_room", "matrix_invite", "matrix_presence", "matrix_status"},
 }
 
 // stocked registers every tool in shelf as an executable test tool.
@@ -84,10 +85,10 @@ func names(sel tools.Selection) []string {
 func TestEveryPlaceGetsItsBundle(t *testing.T) {
 	host, cfg := stock(t)
 	core := of("web", "terminal", "file", "vision", "image_gen", "skills", "browser-use", "browser-cdp", "browser", "tts", "todo", "memory",
-		"session_search", "clarify", "code_execution", "delegation", "cronjob", "kanban", "computer_use", "connections")
+		"session_search", "clarify", "code_execution", "delegation", "cronjob", "webhooks", "kanban", "computer_use", "connections")
 	loose := of("messaging", "x_search", "mcp-github", "google_meet")
 	every := append(slices.Clone(core), loose...)
-	coding := without(core, of("kanban", "image_gen", "tts", "cronjob", "computer_use")...)
+	coding := without(core, of("kanban", "image_gen", "tts", "cronjob", "webhooks", "computer_use")...)
 	cases := map[string][]string{
 		"tui":            append(slices.Clone(every), of("projects")...),
 		"cli":            every,
@@ -97,6 +98,7 @@ func TestEveryPlaceGetsItsBundle(t *testing.T) {
 		"discord":        every,
 		"whatsapp_cloud": every,
 		"feishu":         append(slices.Clone(every), of("feishu_doc", "feishu_drive")...),
+		"matrix":         append(slices.Clone(every), of("matrix")...),
 		"yuanbao":        append(slices.Clone(every), of("yuanbao")...),
 		"irc":            every,
 		"kanban":         every,
@@ -131,20 +133,21 @@ func TestEveryCompositeResolves(t *testing.T) {
 	host, cfg := stock(t)
 	sets := host.Sets(cfg)
 	core := of("web", "terminal", "file", "vision", "image_gen", "skills", "browser-use", "browser-cdp", "browser", "tts", "todo", "memory",
-		"session_search", "clarify", "code_execution", "delegation", "cronjob", "kanban", "computer_use", "connections")
+		"session_search", "clarify", "code_execution", "delegation", "cronjob", "webhooks", "kanban", "computer_use", "connections")
 	cases := map[string][]string{
 		"debugging":          of("terminal", "web", "file"),
 		"safe":               of("web", "vision", "image_gen"),
 		"search":             {"web_search"},
 		"browser":            of("browser-use", "browser-cdp", "browser"),
-		"coding":             without(core, of("kanban", "image_gen", "tts", "cronjob", "computer_use")...),
+		"coding":             without(core, of("kanban", "image_gen", "tts", "cronjob", "webhooks", "computer_use")...),
 		"icebath-cli":        core,
 		"icebath-discord":    core,
 		"icebath-feishu":     append(slices.Clone(core), of("feishu_doc", "feishu_drive")...),
-		"icebath-acp":        without(core, of("kanban", "image_gen", "tts", "cronjob", "computer_use", "clarify")...),
+		"icebath-matrix":     append(slices.Clone(core), of("matrix")...),
+		"icebath-acp":        without(core, of("kanban", "image_gen", "tts", "cronjob", "webhooks", "computer_use", "clarify")...),
 		"icebath-api-server": without(core, of("kanban", "tts", "clarify", "computer_use")...),
 		"icebath-webhook":    of("web", "vision", "clarify"),
-		"icebath-gateway":    append(slices.Clone(core), of("feishu_doc", "feishu_drive", "yuanbao")...),
+		"icebath-gateway":    append(slices.Clone(core), of("matrix", "feishu_doc", "feishu_drive", "yuanbao")...),
 		"discord":            {"discord"},
 	}
 	for name, want := range cases {

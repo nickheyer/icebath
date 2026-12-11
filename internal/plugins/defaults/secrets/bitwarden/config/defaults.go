@@ -9,6 +9,7 @@ import (
 )
 
 func Register(cfg *config.Config) {
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "bws_cache.json"}, {Path: "bws_cache.enc.json"}}})
 	cfg.Register(config.Sections{
 		{
 			Key:    Key,

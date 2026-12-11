@@ -248,6 +248,18 @@ func (a *app) seal(ctx context.Context) {
 	}
 }
 
+// Abandon seals the draft open in place when its reply ended without a final message: a native stream is stopped with the text it
+// shows, so it does not stay in the streaming state until the idle sweep, and an update-based draft message already shows that text and
+// stays, with the earlier messages holding earlier pieces of it. A chat with no open draft is left alone.
+func (a *app) Abandon(ctx context.Context, place gateway.Chat, _ string) error {
+	f := a.flowOf(place)
+	if f == nil {
+		return nil
+	}
+	a.keep(place, nil)
+	return a.end(ctx, a.at(place), place, f)
+}
+
 // Draft posts or updates a plain-text draft message when native streaming is not active.
 func (a *app) Draft(ctx context.Context, place gateway.Chat, text string) error {
 	f := a.flowOf(place)

@@ -119,13 +119,13 @@ func (s *Scheduler) rearm(ctx context.Context, cfg *config.Config, id string, at
 }
 
 // resumeDue unpauses paused jobs with an elapsed ResumeAt timestamp and returns copies of the resumed jobs.
-func resumeDue(jobs []*Job, now time.Time, loc *time.Location) []*Job {
+func resumeDue(jobs []*Job, now time.Time, loc *time.Location, setting time.Duration) []*Job {
 	var resumed []*Job
 	for _, job := range jobs {
 		if job.State != Paused || !pausing.Due(job.ResumeAt, now) {
 			continue
 		}
-		if err := resume(job, now, loc); err != nil {
+		if err := resume(job, now, loc, setting); err != nil {
 			log.Warn().Str("job", job.ID).Err(err).Msg("Failed to resume paused job at scheduled time")
 			continue
 		}

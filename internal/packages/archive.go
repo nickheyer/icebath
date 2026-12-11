@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Desktop metadata files ignored when flattening or hashing package directories.
@@ -103,6 +105,7 @@ func extractTar(r io.Reader, dest string) error {
 	}
 	var dirs []dirTime
 	var links []*tar.Header
+	budget := newBudget(root)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -110,6 +113,11 @@ func extractTar(r io.Reader, dest string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeRegA || h.Typeflag == tar.TypeGNUSparse {
+			if err := budget.take(h.Name, h.Size); err != nil {
+				return err
+			}
 		}
 		target, err := place(root, h.Name)
 		if err != nil {
@@ -183,6 +191,10 @@ func relative(name string) (string, error) {
 	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", &UnsafeMember{Member: name, Reason: "would be extracted outside the destination"}
 	}
+	// A colon in a Windows file name addresses an alternate data stream of another file rather than a file of its own.
+	if runtime.GOOS == "windows" && strings.Contains(clean, ":") {
+		return "", &UnsafeMember{Member: name, Reason: "has a name Windows cannot store as a file"}
+	}
 	return clean, nil
 }
 
@@ -233,7 +245,7 @@ func placeLink(root string, h *tar.Header) error {
 		}
 		source = filepath.Join(root, filepath.FromSlash(clean))
 	} else {
-		source = filepath.Join(filepath.Dir(target), filepath.FromSlash(h.Linkname))
+		source = linkSource(target, h.Linkname)
 	}
 	if !fsx.Within(fsx.Resolved(source), root) {
 		return &UnsafeMember{Member: h.Name, Reason: "would link outside the destination"}
@@ -254,6 +266,44 @@ func placeLink(root string, h *tar.Header) error {
 	return &UnsafeMember{Member: h.Name, Reason: "cannot create link and target is not a copyable file"}
 }
 
+// linkSource returns what a symlink at target naming linkname points to. The link's own folder is resolved first, because the link
+// is followed from where its folder really is: joining lexically would collapse a .. that climbs out of a folder reached through an
+// earlier link (s -> . then s/t -> ../x names a file beside the destination, not inside it).
+func linkSource(target, linkname string) string {
+	return filepath.Join(fsx.Resolved(filepath.Dir(target)), filepath.FromSlash(linkname))
+}
+
+// extractBudget tracks the bytes an archive writes against the free space of the disk it is extracted to, so an archive that would
+// fill the disk stops before it does.
+type extractBudget struct {
+	dest string
+	// Bytes the disk had free when extraction began, or -1 when the disk could not be read.
+	free    int64
+	written int64
+}
+
+// newBudget reads the free space of the disk holding dest.
+func newBudget(dest string) *extractBudget {
+	free, _, ok := fsx.Disk(dest)
+	if !ok {
+		free = -1
+	}
+	return &extractBudget{dest: dest, free: free}
+}
+
+// take accounts for a member of size bytes, refusing it when the archive would need more space than the disk had free.
+func (b *extractBudget) take(member string, size int64) error {
+	if size < 0 {
+		return &UnsafeMember{Member: member, Reason: "declares a negative size"}
+	}
+	b.written += size
+	if b.free >= 0 && b.written > b.free {
+		return fmt.Errorf("unpacking needs more than the %s free on the disk holding %s; free disk space, then try again", strs.Size(float64(b.free)),
+			b.dest)
+	}
+	return nil
+}
+
 // extractZip unpacks a zip archive into dest, preserving executable permissions and applying confined symlinks last.
 func extractZip(archive, dest string) error {
 	zr, err := zip.OpenReader(archive)
@@ -264,7 +314,15 @@ func extractZip(archive, dest string) error {
 	root := fsx.Resolved(dest)
 	type link struct{ member, target string }
 	var links []link
+	budget := newBudget(root)
 	for _, f := range zr.File {
+		// The zip reader refuses a member whose data runs past its declared size, so the declared sizes bound what is written.
+		if f.UncompressedSize64 > math.MaxInt64 {
+			return &UnsafeMember{Member: f.Name, Reason: "declares an impossible size"}
+		}
+		if err := budget.take(f.Name, int64(f.UncompressedSize64)); err != nil {
+			return err
+		}
 		name := f.Name
 		if f.NonUTF8 {
 			if decoded, err := charmap.CodePage437.NewDecoder().String(name); err == nil {
@@ -328,7 +386,7 @@ func extractZip(archive, dest string) error {
 		if err != nil || target == "" {
 			continue
 		}
-		if !fsx.Within(fsx.Resolved(filepath.Join(filepath.Dir(target), filepath.FromSlash(l.target))), root) {
+		if !fsx.Within(fsx.Resolved(linkSource(target, l.target)), root) {
 			continue
 		}
 		os.Remove(target)

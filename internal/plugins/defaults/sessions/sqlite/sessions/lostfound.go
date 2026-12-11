@@ -1656,6 +1656,8 @@ func (k *keeper) keepRange(ctx context.Context, in *sql.DB, table string, r skip
 			return err
 		}
 	}
+	// A read error inside the damaged range ends this range's salvage the same way a scan error does, so it is not reported.
+	_ = rows.Err()
 	return ctx.Err()
 }
 

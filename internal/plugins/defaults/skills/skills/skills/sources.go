@@ -87,6 +87,33 @@ func (b *Bundle) set(path string, data []byte) {
 	b.Files = append(b.Files, File{Path: path, Data: data})
 }
 
+// Hard ceilings on a downloaded skill bundle, far above what the security scan already flags (maxFiles, maxTotalKB), so an archive
+// or repository that unpacks to an enormous tree is refused before it exhausts memory or disk.
+const (
+	bundleFilesMax = 1000
+	bundleBytesMax = 64 << 20
+)
+
+// oversized describes why a bundle of files files totalling size bytes exceeds the bundle ceilings, or returns "" when it fits.
+func oversized(files int, size int64) string {
+	switch {
+	case files > bundleFilesMax:
+		return fmt.Sprintf("it holds more than %d files", bundleFilesMax)
+	case size > bundleBytesMax:
+		return fmt.Sprintf("it unpacks to more than %d MB", bundleBytesMax>>20)
+	}
+	return ""
+}
+
+// size returns the total bytes of the bundle's files.
+func (b *Bundle) size() int64 {
+	var total int64
+	for _, f := range b.Files {
+		total += int64(len(f.Data))
+	}
+	return total
+}
+
 // Source abstracts a skill registry supporting search, download, inspection, and revision checks.
 type Source interface {
 	ID() string

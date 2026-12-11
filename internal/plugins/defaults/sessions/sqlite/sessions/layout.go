@@ -38,8 +38,8 @@ var schemaHistory = map[string]layoutHistory{
 	// Core tables (schema.go)
 	"state_meta":     {base: []string{"key", "value"}},
 	"system_prompts": {base: []string{"hash", "prompt"}},
-	"sessions": {base: []string{"id", "profile", "source", "surface", "owner", "owner_since", "runtime_revision", "runtime_generation",
-		"created_by", "relation", "conversation_id", "subagent_id", "transcript_path", "account", "effort", "speed", "route_from", "user_id",
+	"sessions": {base: []string{"id", "profile", "source", "surface", "owner", "owner_since", "abandoned_by", "runtime_revision",
+		"runtime_generation", "created_by", "relation", "conversation_id", "subagent_id", "transcript_path", "account", "effort", "speed", "route_from", "user_id",
 		"session_key", "chat_id", "chat_type", "thread_id", "display_name", "origin_json", "transport_profile", "model", "model_config",
 		"system_prompt_hash", "tool_names", "tools_hash", "prompt_cache_clock", "parent_session_id", "fork_after_row_id", "project_id",
 		"started_at", "ended_at", "end_reason", "expiry_finalized", "message_count", "tool_call_count", "api_call_count", "input_tokens",

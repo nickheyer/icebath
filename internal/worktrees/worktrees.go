@@ -23,6 +23,8 @@ type Hooks struct {
 	Recorded func(ctx context.Context, repo string)
 	// Reclaims feature state for removed checkouts after pruning
 	Reclaim func(ctx context.Context)
+	// Lists further repositories whose worktrees periodic upkeep keeps pruned for the profile, such as scheduled jobs' folders
+	Repos func(ctx context.Context, cfg *config.Config) []string
 }
 
 type Registrant interface {
@@ -78,6 +80,15 @@ func (r *Registry) Hooks() Hooks {
 				}
 			}
 		},
+		Repos: func(ctx context.Context, cfg *config.Config) []string {
+			var repos []string
+			for _, registrant := range r.registrants {
+				if list := registrant.Hooks().Repos; list != nil {
+					repos = append(repos, list(ctx, cfg)...)
+				}
+			}
+			return repos
+		},
 	}
 }
 
@@ -92,6 +103,8 @@ type Worktrees struct {
 	origins origins
 	// Short-lived cache of subagent pin git discovery (LivePins)
 	memo pinCache
+	// Throttle stamps of periodic worktree pruning
+	upkeep upkeep
 }
 
 func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal) *Worktrees {

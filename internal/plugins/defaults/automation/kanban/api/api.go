@@ -2,12 +2,18 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/api"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	kanbanboard "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/server"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -32,6 +38,26 @@ func (b board) Routes() []api.Route {
 		{Name: "kanban_task", Method: http.MethodGet, Path: "/api/kanban/tasks/{task_id}", Handle: b.task},
 		{Name: "kanban_create", Method: http.MethodPost, Path: "/api/kanban/tasks", Handle: b.create},
 		{Name: "kanban_command", Method: http.MethodPost, Path: "/api/kanban/command", Handle: b.command},
+		{Name: "kanban_estimate", Method: http.MethodPost, Path: "/api/kanban/estimate", Handle: b.estimate},
+		{Name: "kanban_task_estimate", Method: http.MethodPost, Path: "/api/kanban/tasks/{task_id}/estimate", Handle: b.taskEstimate},
+		{Name: "kanban_bulk", Method: http.MethodPost, Path: "/api/kanban/tasks/bulk", Handle: b.bulk},
+		{Name: "kanban_workers", Method: http.MethodGet, Path: "/api/kanban/workers/active", Handle: b.verb("workers --json")},
+		{Name: "kanban_run", Method: http.MethodGet, Path: "/api/kanban/runs/{run_id}", Handle: b.runVerb("run")},
+		{Name: "kanban_run_inspect", Method: http.MethodGet, Path: "/api/kanban/runs/{run_id}/inspect", Handle: b.runVerb("inspect")},
+		{Name: "kanban_run_terminate", Method: http.MethodPost, Path: "/api/kanban/runs/{run_id}/terminate", Handle: b.terminate},
+		{Name: "kanban_home_channels", Method: http.MethodGet, Path: "/api/kanban/home-channels", Handle: b.homes},
+		{Name: "kanban_home_subscribe", Method: http.MethodPost, Path: "/api/kanban/tasks/{task_id}/home-subscribe/{platform}",
+			Handle: b.home("home-subscribe")},
+		{Name: "kanban_home_unsubscribe", Method: http.MethodDelete, Path: "/api/kanban/tasks/{task_id}/home-subscribe/{platform}",
+			Handle: b.home("home-unsubscribe")},
+		{Name: "kanban_workflow", Method: http.MethodGet, Path: "/api/kanban/workflow", Handle: b.verb("workflow --json")},
+		{Name: "kanban_orchestration", Method: http.MethodGet, Path: "/api/kanban/orchestration", Handle: b.verb("orchestration --json")},
+		{Name: "kanban_orchestration_set", Method: http.MethodPut, Path: "/api/kanban/orchestration", Handle: b.orchestrate},
+		{Name: "kanban_attachments", Method: http.MethodGet, Path: "/api/kanban/tasks/{task_id}/attachments", Handle: b.attachments},
+		{Name: "kanban_attach", Method: http.MethodPost, Path: "/api/kanban/tasks/{task_id}/attachments", Handle: b.upload},
+		{Name: "kanban_attachment", Method: http.MethodGet, Path: "/api/kanban/attachments/{attachment_id}", Handle: b.download},
+		{Name: "kanban_detach", Method: http.MethodDelete, Path: "/api/kanban/attachments/{attachment_id}", Handle: b.detach},
+		{Name: "kanban_events", Method: http.MethodGet, Path: "/api/kanban/events", Handle: b.events},
 	}
 }
 
@@ -125,4 +151,341 @@ func (b board) command(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		return err
 	}
 	return b.answer(w, r, cfg, body.Board, body.Words)
+}
+
+// uploadLimit caps an upload request: the attachment limit plus room for the multipart framing.
+const uploadLimit = kanbanboard.AttachmentLimit + 1<<20
+
+// verb returns a handler running a fixed /kanban --json command on the board named by the board query parameter.
+func (b board) verb(line string) api.Handler {
+	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+		return b.structured(w, r, cfg, r.URL.Query().Get("board"), line)
+	}
+}
+
+// validTask writes a 400 and reports false when the task_id path parameter is not a task ID.
+func validTask(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("task_id")
+	if !taskID.MatchString(id) {
+		refused(w, id+" is not a valid task ID. Check the task list for valid IDs.")
+		return "", false
+	}
+	return id, true
+}
+
+// numberOf reads a positive numeric path parameter, writing a 400 when it is not one.
+func numberOf(w http.ResponseWriter, r *http.Request, name, noun string) (int64, bool) {
+	value, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil || value < 1 {
+		refused(w, r.PathValue(name)+" is not a valid "+noun+" ID.")
+		return 0, false
+	}
+	return value, true
+}
+
+// runVerb returns a handler running a run verb on the run_id path parameter.
+func (b board) runVerb(name string) api.Handler {
+	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+		id, ok := numberOf(w, r, "run_id", "run")
+		if !ok {
+			return nil
+		}
+		return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote(name, "--json", "--", strconv.FormatInt(id, 10)))
+	}
+}
+
+// estimate estimates a task from a title and body before it exists.
+func (b board) estimate(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	var body struct {
+		Board string `json:"board"`
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}
+	if err := api.Decode(w, r, &body); err != nil {
+		return err
+	}
+	return b.structured(w, r, cfg, body.Board, strs.Quote("estimate", "--json", "--title="+body.Title, "--body="+body.Body))
+}
+
+// taskEstimate estimates an existing task.
+func (b board) taskEstimate(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	id, ok := validTask(w, r)
+	if !ok {
+		return nil
+	}
+	return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote("estimate", "--json", "--", id))
+}
+
+// terminate stops a run's worker.
+func (b board) terminate(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	id, ok := numberOf(w, r, "run_id", "run")
+	if !ok {
+		return nil
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if r.ContentLength != 0 {
+		if err := api.Decode(w, r, &body); err != nil {
+			return err
+		}
+	}
+	return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote("terminate", "--json", "--reason="+body.Reason, "--",
+		strconv.FormatInt(id, 10)))
+}
+
+// bulk applies one change to many tasks.
+func (b board) bulk(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	var body struct {
+		Board       string         `json:"board"`
+		IDs         []string       `json:"ids"`
+		Status      *string        `json:"status"`
+		Assignee    *string        `json:"assignee"`
+		Priority    *int           `json:"priority"`
+		Archive     bool           `json:"archive"`
+		Result      *string        `json:"result"`
+		Summary     *string        `json:"summary"`
+		Metadata    map[string]any `json:"metadata"`
+		Reclaim     bool           `json:"reclaim_first"`
+		Model       *string        `json:"model_override"`
+		Provider    *string        `json:"provider_override"`
+		ClearModel  bool           `json:"clear_model_override"`
+		Effort      *string        `json:"reasoning_effort"`
+		ClearEffort bool           `json:"clear_reasoning_effort"`
+	}
+	if err := api.Decode(w, r, &body); err != nil {
+		return err
+	}
+	var ids []string
+	for _, id := range body.IDs {
+		if id = strings.TrimSpace(id); id != "" {
+			if !taskID.MatchString(id) {
+				refused(w, id+" is not a valid task ID.")
+				return nil
+			}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		refused(w, "ids is required.")
+		return nil
+	}
+	words := []string{"bulk", "--json", "--ids=" + strings.Join(ids, ",")}
+	text := func(flag string, value *string) {
+		if value != nil {
+			words = append(words, "--"+flag+"="+*value)
+		}
+	}
+	text("status", body.Status)
+	text("assignee", body.Assignee)
+	text("result", body.Result)
+	text("summary", body.Summary)
+	if body.Priority != nil {
+		words = append(words, "--priority="+strconv.Itoa(*body.Priority))
+	}
+	if body.Metadata != nil {
+		data, _ := json.Marshal(body.Metadata)
+		words = append(words, "--metadata="+string(data))
+	}
+	if body.Archive {
+		words = append(words, "--archive")
+	}
+	if body.Reclaim {
+		words = append(words, "--reclaim")
+	}
+	switch {
+	case body.ClearModel:
+		words = append(words, "--model=none")
+	case body.Model != nil:
+		words = append(words, "--model="+*body.Model)
+	}
+	text("provider", body.Provider)
+	switch {
+	case body.ClearEffort:
+		words = append(words, "--effort=none")
+	case body.Effort != nil:
+		words = append(words, "--effort="+*body.Effort)
+	}
+	return b.structured(w, r, cfg, body.Board, strs.Quote(words...))
+}
+
+// homes lists home channels and, for a task_id query, whether the task notifies each.
+func (b board) homes(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	words := []string{"home-channels", "--json"}
+	if id := strings.TrimSpace(r.URL.Query().Get("task_id")); id != "" {
+		if !taskID.MatchString(id) {
+			refused(w, id+" is not a valid task ID.")
+			return nil
+		}
+		words = append(words, "--", id)
+	}
+	return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote(words...))
+}
+
+// home returns a handler subscribing or unsubscribing a task to a chat app's home channel.
+func (b board) home(verb string) api.Handler {
+	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+		id, ok := validTask(w, r)
+		if !ok {
+			return nil
+		}
+		return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote(verb, "--json", "--", id, r.PathValue("platform")))
+	}
+}
+
+// orchestrate updates the board's orchestration settings; only the fields given change, and a blank profile clears it.
+func (b board) orchestrate(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	var body struct {
+		Planner   *string `json:"orchestrator_profile"`
+		Assignee  *string `json:"default_assignee"`
+		Decompose *bool   `json:"auto_decompose"`
+		Promote   *bool   `json:"auto_promote_children"`
+	}
+	if err := api.Decode(w, r, &body); err != nil {
+		return err
+	}
+	words := []string{"orchestration", "--json"}
+	if body.Planner != nil {
+		words = append(words, "--planner="+*body.Planner)
+	}
+	if body.Assignee != nil {
+		words = append(words, "--default-assignee="+*body.Assignee)
+	}
+	if body.Decompose != nil {
+		words = append(words, "--auto-decompose="+strconv.FormatBool(*body.Decompose))
+	}
+	if body.Promote != nil {
+		words = append(words, "--auto-promote="+strconv.FormatBool(*body.Promote))
+	}
+	return b.structured(w, r, cfg, "", strs.Quote(words...))
+}
+
+// attachments lists a task's attachments.
+func (b board) attachments(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	id, ok := validTask(w, r)
+	if !ok {
+		return nil
+	}
+	return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote("attachments", "--json", "--", id))
+}
+
+// upload stores a multipart file upload (field "file") as a task attachment.
+func (b board) upload(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	id, ok := validTask(w, r)
+	if !ok {
+		return nil
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, uploadLimit)
+	file, header, err := r.FormFile("file")
+	if _, large := errors.AsType[*http.MaxBytesError](err); large {
+		api.Write(w, http.StatusRequestEntityTooLarge, map[string]any{"error": kanbanboard.ErrTooLarge.Error()})
+		return nil
+	}
+	if err != nil {
+		refused(w, "Send the file as multipart form data in a field named file, up to "+strs.Size(kanbanboard.AttachmentLimit)+".")
+		return nil
+	}
+	defer file.Close()
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	kind := strings.TrimSpace(header.Header.Get("Content-Type"))
+	kept, err := b.verbs.Upload(r.Context(), server.From{Profile: cfg.Profile()}, r.URL.Query().Get("board"), id, header.Filename, kind, file)
+	switch {
+	case errors.Is(err, kanbanboard.ErrTooLarge):
+		api.Write(w, http.StatusRequestEntityTooLarge, map[string]any{"error": err.Error()})
+		return nil
+	case err != nil:
+		refused(w, err.Error())
+		return nil
+	}
+	api.Write(w, http.StatusOK, map[string]any{"ok": true, "attachment": map[string]any{"id": kept.ID, "task_id": kept.Task,
+		"filename": kept.Name, "content_type": kept.Type, "size": kept.Size, "uploaded_by": kept.By, "created_at": kept.At.Unix()}})
+	return nil
+}
+
+// download streams an attachment's stored file.
+func (b board) download(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	id, ok := numberOf(w, r, "attachment_id", "attachment")
+	if !ok {
+		return nil
+	}
+	kept, err := b.verbs.Download(r.Context(), r.URL.Query().Get("board"), id)
+	if err != nil {
+		api.Write(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+		return nil
+	}
+	file, err := os.Open(kept.Path)
+	if err != nil {
+		api.Write(w, http.StatusNotFound, map[string]any{"error": "The attachment file is missing from the board folder."})
+		return nil
+	}
+	defer file.Close()
+	if kept.Type != "" {
+		w.Header().Set("Content-Type", kept.Type)
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": kept.Name}))
+	http.ServeContent(w, r, kept.Name, kept.At, file)
+	return nil
+}
+
+// detach removes an attachment.
+func (b board) detach(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	id, ok := numberOf(w, r, "attachment_id", "attachment")
+	if !ok {
+		return nil
+	}
+	return b.answer(w, r, cfg, r.URL.Query().Get("board"), strs.Quote("detach", strconv.FormatInt(id, 10)))
+}
+
+// events streams board events as Server-Sent Events: each batch is one "events" message carrying the events and the cursor to resume
+// from. Query parameters: board, task, assignee, tenant, kinds (comma-separated), after (cursor), and recent (send the newest page first).
+func (b board) events(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	query := r.URL.Query()
+	asked := kanbanboard.EventQuery{Task: strings.TrimSpace(query.Get("task")), Assignee: strings.TrimSpace(query.Get("assignee")),
+		Tenant: strings.TrimSpace(query.Get("tenant"))}
+	for kind := range strings.SplitSeq(query.Get("kinds"), ",") {
+		if kind = strings.TrimSpace(kind); kind != "" {
+			asked.Kinds = append(asked.Kinds, kind)
+		}
+	}
+	if after := strings.TrimSpace(query.Get("after")); after != "" {
+		value, err := strconv.ParseInt(after, 10, 64)
+		if err != nil || value < 0 {
+			refused(w, "after must be an event cursor, a number of zero or more.")
+			return nil
+		}
+		asked.After = value
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		refused(w, "This connection cannot stream events.")
+		return nil
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	err := b.verbs.Follow(r.Context(), query.Get("board"), asked, api.Flag(query.Get("recent"), false),
+		func(found []kanbanboard.Event, cursor int64) error {
+			rows := make([]map[string]any, len(found))
+			for i, event := range found {
+				rows[i] = map[string]any{"id": event.ID, "task_id": event.Task, "title": event.Title, "kind": event.Kind, "payload": event.Payload,
+					"assignee": event.Assignee, "run_id": event.Run, "created_at": event.At.Unix()}
+			}
+			data, err := json.Marshal(map[string]any{"events": rows, "cursor": cursor})
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "event: events\ndata: %s\n\n", data); err != nil {
+				return err
+			}
+			flusher.Flush()
+			return nil
+		})
+	if err != nil && r.Context().Err() == nil {
+		fmt.Fprintf(w, "event: error\ndata: %s\n\n", strconv.Quote(err.Error()))
+		flusher.Flush()
+	}
+	return nil
 }

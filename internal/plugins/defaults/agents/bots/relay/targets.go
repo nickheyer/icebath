@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -68,6 +69,15 @@ func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, de
 	m := mail.Mail{ID: mail.Derived("result", cfg.Profile(), name, delivery.Source, delivery.Origin, delivery.Session, delivery.Title,
 		delivery.Text, strconv.FormatBool(delivery.Failure)), Target: name, Category: category, Message: delivery.Text, Text: text,
 		Author: mail.Author{Kind: mail.FromJob, Profile: cfg.Profile(), Name: heading}}
+	if delivery.Failure && !r.config.In(name).GetBool(botsconfig.Failures) {
+		// The target opted out of failure reports: keep the report as evidence without waking the bot.
+		_, err := r.store.Withhold(ctx, m, mail.Suppressed, "Failure reports are off for this bot, so the report was recorded but not "+
+			"delivered. Turn on Failure reports under Bots in /settings to receive them.")
+		if errors.Is(err, mail.ErrInvalid) || errors.Is(err, mail.ErrTaken) {
+			return runner.Permanent(err)
+		}
+		return err
+	}
 	sent, _, err := r.Send(ctx, m)
 	switch {
 	case errors.Is(err, mail.ErrInvalid), errors.Is(err, mail.ErrTaken):

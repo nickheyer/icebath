@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,8 +51,10 @@ type Hook struct {
 	Writable    []string `json:"writable,omitempty"`
 	Deliver     string   `json:"deliver,omitempty"`
 	DeliverOnly bool     `json:"deliver_only,omitempty"`
-	CronJob     string   `json:"cron_job,omitempty"`
-	Script      string   `json:"script,omitempty"`
+	// Mirror also adds each delivered message to the receiving chat's conversation, so a reply there continues from it.
+	Mirror  bool   `json:"mirror_to_session,omitempty"`
+	CronJob string `json:"cron_job,omitempty"`
+	Script  string `json:"script,omitempty"`
 	// JSON filter object or array of filter objects that incoming events must satisfy.
 	Filters  json.RawMessage `json:"filters,omitempty"`
 	Coalesce *Coalesce       `json:"coalesce,omitempty"`
@@ -60,6 +64,8 @@ type Hook struct {
 	Created  time.Time `json:"created_at"`
 	// Plugin name for plugin-owned routes (for example, MCP subscriptions); empty for user-created hooks.
 	Owner string `json:"owner,omitempty"`
+	// Session of the agent that created the hook with its webhook tool; empty when a person or a plugin made it.
+	Agent string `json:"agent_session,omitempty"`
 	// Webhook kind name; defaults to signed HTTP POST events when empty.
 	Kind string `json:"kind,omitempty"`
 	// Microsoft Graph subscription settings: target resources, change types, and whether to include resource data.
@@ -88,6 +94,9 @@ func folder(cfg *config.Config) string {
 }
 
 func (s *Store) path() string { return filepath.Join(s.dir, "hooks.json") }
+
+// File returns the path of the file holding the profile's webhooks and their signing secrets.
+func File(cfg *config.Config) string { return storeOf(cfg).path() }
 
 // Load reads all hooks from hooks.json, returning an empty map if the file does not exist.
 func (s *Store) Load() (map[string]*Hook, error) {
@@ -149,6 +158,16 @@ func sorted(hooks map[string]*Hook) []*Hook {
 	}
 	slices.SortFunc(out, func(a, b *Hook) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// revisionOf returns a short digest of a stored webhook, which changes whenever any saved field of it does.
+func revisionOf(hook *Hook) string {
+	data, err := json.Marshal(hook)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte(hook.Name+"\x00"), data...))
+	return hex.EncodeToString(sum[:8])
 }
 
 // normalName normalizes a webhook name to lowercase with hyphens.

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/browser"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
@@ -51,6 +52,12 @@ type Platform struct {
 	ChoicesOf func(cfg *config.Config) (buttons bool, most int, lists bool)
 	// Maximum images grouped into a single album message. Other files and values <2 send one file per message.
 	MostFiles int
+	// MostParts is the most messages one reply may take; a reply needing more is uploaded whole as a Markdown file instead, so a
+	// runaway reply never floods the chat (and the bot is not rate banned) and no text is cut. Values below 2 mean no cap.
+	MostParts int
+	// ThreadedReplies reports that a reply under a message joins a thread keyed by that message's ID, so a scheduled result posted in
+	// the chat itself is continued from its own thread too.
+	ThreadedReplies bool
 	// In direct chats, scopes sessions to the entire chat rather than individual threads or topics (for example Telegram topics).
 	SharedThreads bool
 	// Disables voice/audio reply synthesis for text-only or programmatic platforms.
@@ -73,6 +80,15 @@ type Platform struct {
 	Connect func(ctx context.Context, link *Link) (Connection, error)
 	// Returns the configured OAuth/app sign-in credentials for sharing with other features, or false if none.
 	SignIn func(cfg *config.Config) (SignIn, bool)
+	// Reports whether this chat app carries every chat of cfg's profile, so the gateway connects no other chat app there (a relay
+	// connector stamped into the environment of a hosted deployment). Nil never claims the profile.
+	Exclusive func(cfg *config.Config) bool
+	// Shareable reports that several profiles may hold this chat app's connecting credential at once, because each runs its own
+	// connection with it, so an identical credential in two profiles is never a collision.
+	Shareable bool
+	// IDFree reports that the agent never needs the real IDs of people and chats on this chat app, because people are mentioned by
+	// name there, so a profile that hides chat IDs shows the agent digests of them instead (described.go).
+	IDFree bool
 }
 
 // SignIn stores shared app registration credentials for a provider.
@@ -251,9 +267,29 @@ type Said struct {
 	Spoken, Cut bool
 	// Waits queues the message after active work regardless of interruption settings, deduplicating identical queued texts.
 	Waits bool
+	// By names the integration that sent a message nobody in the chat typed (Gateway.Inject), empty for a person's message. The
+	// session records the message as the integration's, while From stays the person whose access it runs under and who answers
+	// what it asks.
+	By string
 	// Sender identity and chat type (dm, group, channel) recorded for approval authority.
 	From     Person
 	ChatType string
+	// Request keys a message the chat app may deliver again after an acknowledgement was lost, such as across a restart: the session
+	// takes it once and answers a repeat with ErrTaken. Empty for input without a stable platform message ID.
+	Request string
+	// Chat is where the message was written, which with From and Platform lets the session check the sender's access again before a
+	// message saved across a restart runs (Gateway.Admits).
+	Chat Chat
+	// Media lists the retained copies of the attachments, which Files name by the same paths. The session records them with the
+	// message, so they outlive the media cache until it has run and a restart restores them byte for byte (retain.go).
+	Media []Retained
+	// Guarded is why the sender may not lower a protection of the whole session, such as turning approvals off, or empty when they
+	// may: the session answers other people too, or the chat restricts commands and the sender is no admin (principal.go). An agent
+	// refuses with these words a command that would lower one, however the command was reached.
+	Guarded string
+	// Admin reports whether the sender is an admin of the chat: a command admin of a chat that restricts commands, or an access
+	// approver. A chat with no command admins configured has no admin but its approvers, and a sender nobody could place is none.
+	Admin bool
 }
 
 // Event reports a session state update, output delta, tool call, or prompt to the gateway.
@@ -262,6 +298,9 @@ type Event struct {
 	Message int64
 	Text    string
 	Interim bool
+	// Machinery marks a message answering a turn the agent started itself (a finished background process, a delegation result), so
+	// a bare silence marker in it goes unsaid instead of drawing the no-reply notice a person's message gets.
+	Machinery bool
 	// Incremental reply text delta, and whether prior buffered draft text was discarded.
 	Delta   string
 	Restart bool
@@ -269,6 +308,10 @@ type Event struct {
 	Notice string
 	Cut    bool
 	Failed bool
+	// Failure is the provider reason (a provider.Reason) a failed reply ended with, set beside Failed, and Resets is when the provider
+	// said the failing limit lifts, zero when it gave no time.
+	Failure string
+	Resets  time.Time
 	// Short schedules automatic deletion of the notice after NoticeLife.
 	Short bool
 	// Busy and Idle mark reply execution start and end.
@@ -301,6 +344,18 @@ type Event struct {
 	Summary string
 	// Exhausted indicates the session exceeded the model context limit and will roll over via Agent.Outgrown.
 	Exhausted bool
+	// Quiet marks, on a Busy event, a turn whose chat shows only its final reply, such as a scheduled heartbeat: no typing, progress,
+	// drafts, reasoning, live speech or activity notices. Approvals, questions and notices still show.
+	Quiet bool
+	// Turn marks the start of one reply of a busy stretch, told by an agent that runs a session's waiting messages back to back
+	// with no idle moment between their replies. Such an agent tells every reply, after the Busy event of its stretch and before
+	// anything the reply shows, and tells the reply in progress to a follower that begins in the middle of it. Next is set for a
+	// reply that begins right behind another one of the stretch, which ends that one in the chat. Answers is the chat app's ID of
+	// the message the reply answers, empty when the message has none or came from elsewhere. Unasked marks a reply nobody's message
+	// started, such as one to a finished background command, a delegation result, a wakeup or the next step of a goal. Quiet is as
+	// on a Busy event.
+	Turn, Next, Unasked bool
+	Answers             string
 }
 
 // Busy-message outcomes reported in Event.Taken.
@@ -333,6 +388,11 @@ type Call struct {
 	Arguments string
 	// Completion and failure flags.
 	Ended, Failed bool
+	// Made lists local files the tool made for the person to receive, set when the call ends without failing, such as a spoken clip
+	// or a generated picture. A final reply that does not send them itself is followed by them (follow.go produced). Voice asks for
+	// the audio among them to be sent as a voice message.
+	Made  []string
+	Voice bool
 }
 
 // Actions is implemented by registrants that handle custom interactive button prefixes in chats.
@@ -516,6 +576,8 @@ type Gateway struct {
 	// Active links and process-lifetime connect/drop counts keyed by profile and platform.
 	links   map[linkKey]*Link
 	tallies map[linkKey]tally
+	// Held while one link is created, rebuilt or retried, so two passes never replace the same link (link.go ensure).
+	ensuring sync.Mutex
 	// Active chat routes keyed by profile, platform, and peer.
 	routes map[string]*route
 	// Counter of cross-profile session moves observed by this process to guard concurrent route loads (moved.go).
@@ -533,6 +595,8 @@ type Gateway struct {
 	// Synchronization and open log files for per-profile tool call trails (trail.go).
 	logging sync.Mutex
 	trails  map[string]*logx.File
+	// Key identifiers are digested with before they are logged (logids.go).
+	logSalt logSalt
 	// Cached secret-scan results keyed by file path and settled version (files.go).
 	looked  map[string]string
 	looking sync.Mutex
@@ -547,6 +611,24 @@ type Gateway struct {
 	group sync.WaitGroup
 	// Emergency-stop pause callback and per-chat notification tracking (paused.go).
 	paused paused
+	// Handlers links publish on the shared webhook listener (ingress.go).
+	ingress ingress
+	// Browser one-time code broker turns offer code cards to, nil until handed over (codecard.go).
+	codes *browser.Codes
+	// State behind the chat controls: mutes, paused reconnections, the restart hand-over, and parked-route notices (controls.go).
+	controls controls
+	// Provider sign-in hand-over and the sign-in running from a chat (login.go).
+	login loginState
+	// Chat apps last reported as turned off per profile because another chat app carries every chat there, guarded by mu (link.go keep).
+	carried map[string]string
+	// Retained input copies captured for messages not yet handed to their sessions, with how many messages hold each (retain.go).
+	retaining leases
+	// State around restarts, stops and idle sleep (restart.go, homes.go, loops.go, sleep.go).
+	lifecycle lifecycle
+	// Model catalog host whose catalogs the service fetches again as they age, nil until handed over, guarded by mu (housekeep.go).
+	catalogs Catalogs
+	// Chats owed the back online notice after a planned restart and the store warnings already sent, guarded by startup (startup.go).
+	startup startup
 }
 
 // linkKey identifies a profile's connection to a platform.
@@ -612,10 +694,29 @@ func Chosen(cfg *config.Config, platform Platform) bool {
 	return cfg.GetBool(key) && cfg.Configured(key)
 }
 
-// Apps invokes each with the title and Wanted status of every registered platform in cfg.
+// carrier returns the chat app that carries every chat of cfg's profile, and whether one does.
+func (g *Gateway) carrier(cfg *config.Config) (Platform, bool) {
+	for _, platform := range g.Platforms(cfg) {
+		if platform.Exclusive != nil && Wanted(cfg, platform) && platform.Exclusive(cfg) {
+			return platform, true
+		}
+	}
+	return Platform{}, false
+}
+
+// wanted reports whether the gateway connects platform for cfg: it is Wanted, and no other chat app carries every chat of the profile.
+func (g *Gateway) wanted(cfg *config.Config, platform Platform) bool {
+	if !Wanted(cfg, platform) {
+		return false
+	}
+	carrier, carried := g.carrier(cfg)
+	return !carried || carrier.Name == platform.Name
+}
+
+// Apps invokes each with the title and connected-when-scheduled status of every registered platform in cfg.
 func (g *Gateway) Apps(cfg *config.Config, each func(title string, set bool)) {
 	for _, platform := range g.Platforms(cfg) {
-		each(platform.Title, Wanted(cfg, platform))
+		each(platform.Title, g.wanted(cfg, platform))
 	}
 }
 
@@ -623,7 +724,7 @@ func (g *Gateway) Apps(cfg *config.Config, each func(title string, set bool)) {
 func (g *Gateway) Access(cfg *config.Config) []access.App {
 	var apps []access.App
 	for _, platform := range g.Platforms(cfg) {
-		apps = append(apps, access.App{Name: platform.Name, Title: platform.Title, Shape: platform.Access, On: Wanted(cfg, platform)})
+		apps = append(apps, access.App{Name: platform.Name, Title: platform.Title, Shape: platform.Access, On: g.wanted(cfg, platform)})
 	}
 	return apps
 }
@@ -637,11 +738,12 @@ func (g *Gateway) Sources() []runner.Source {
 	return out
 }
 
-// background runs work in a tracked goroutine waited on by Close.
+// background runs work in a tracked goroutine waited on by Close. A panic in it is logged and ends that work alone (crash.go).
 func (g *Gateway) background(work func()) {
 	g.group.Add(1)
 	go func() {
 		defer g.group.Done()
+		defer g.spared(nil, "running a background task of the chat app service")
 		work()
 	}()
 }

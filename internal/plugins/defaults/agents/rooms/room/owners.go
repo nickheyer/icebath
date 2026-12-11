@@ -81,20 +81,32 @@ func (t *tx) claim(ctx context.Context, self, room string, owner OwnerClaim, cre
 	if err := fence(ctx, t, self, room, owner.Epoch); err != nil {
 		return err
 	}
-	stored, ok, err := ownerOf(ctx, t, room)
+	if create {
+		_, ok, err := ownerOf(ctx, t, room)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			var known bool
+			if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM rooms WHERE id = ?) OR EXISTS (SELECT 1 FROM retired WHERE `+
+				`room_id = ?)`, room, room).Scan(&known); err != nil {
+				return err
+			}
+			if !known {
+				_, err := t.ExecContext(ctx, `INSERT INTO owners (room_id, owner) VALUES (?, ?)`, room, owner.Actor)
+				return err
+			}
+		}
+	}
+	return owns(ctx, t, room, owner)
+}
+
+// owns checks that the stored owner of room authorizes the claim's actor, returning ErrOwner if the room is unowned or owned by
+// another actor. Callers check the epoch fence first.
+func owns(ctx context.Context, q sqlitex.Querier, room string, owner OwnerClaim) error {
+	stored, ok, err := ownerOf(ctx, q, room)
 	if err != nil {
 		return err
-	}
-	if !ok && create {
-		var known bool
-		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM rooms WHERE id = ?) OR EXISTS (SELECT 1 FROM retired WHERE `+
-			`room_id = ?)`, room, room).Scan(&known); err != nil {
-			return err
-		}
-		if !known {
-			_, err := t.ExecContext(ctx, `INSERT INTO owners (room_id, owner) VALUES (?, ?)`, room, owner.Actor)
-			return err
-		}
 	}
 	if !ok || !owner.Rule.owns(stored, owner.Actor) {
 		return ErrOwner
@@ -102,7 +114,8 @@ func (t *tx) claim(ctx context.Context, self, room string, owner OwnerClaim, cre
 	return nil
 }
 
-// ClaimOwner verifies room ownership for actor under rule behind the epoch fence without modifying state.
+// ClaimOwner verifies room ownership for actor under rule behind the epoch fence. It only reads, inside one snapshot, so the room
+// list and watchers that check every room take no write lock and wake no change feed.
 func (s *Store) ClaimOwner(ctx context.Context, epoch int64, room, actor string, rule OwnerRule) error {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -111,8 +124,11 @@ func (s *Store) ClaimOwner(ctx context.Context, epoch int64, room, actor string,
 	if err := checkOwner(actor); err != nil {
 		return err
 	}
-	return s.write(ctx, func(t *tx) error {
-		return t.claim(ctx, s.self(), room, OwnerClaim{Epoch: epoch, Actor: actor, Rule: rule}, false)
+	return s.read(ctx, func(q sqlitex.Querier) error {
+		if err := fence(ctx, q, s.self(), room, epoch); err != nil {
+			return err
+		}
+		return owns(ctx, q, room, OwnerClaim{Epoch: epoch, Actor: actor, Rule: rule})
 	})
 }
 

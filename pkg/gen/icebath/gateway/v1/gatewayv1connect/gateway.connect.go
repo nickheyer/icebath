@@ -32,6 +32,17 @@ const (
 	GatewayServiceTurnProcedure = "/icebath.gateway.v1.GatewayService/Turn"
 	// GatewayServiceChatsProcedure is the procedure name of the GatewayService's Chats RPC.
 	GatewayServiceChatsProcedure = "/icebath.gateway.v1.GatewayService/Chats"
+	// GatewayServiceHandoffProcedure is the procedure name of the GatewayService's Handoff RPC.
+	GatewayServiceHandoffProcedure = "/icebath.gateway.v1.GatewayService/Handoff"
+	// GatewayServiceHandoffStateProcedure is the procedure name of the GatewayService's HandoffState
+	// RPC.
+	GatewayServiceHandoffStateProcedure = "/icebath.gateway.v1.GatewayService/HandoffState"
+	// GatewayServiceHandoffFailProcedure is the procedure name of the GatewayService's HandoffFail RPC.
+	GatewayServiceHandoffFailProcedure = "/icebath.gateway.v1.GatewayService/HandoffFail"
+	// GatewayServiceMuteProcedure is the procedure name of the GatewayService's Mute RPC.
+	GatewayServiceMuteProcedure = "/icebath.gateway.v1.GatewayService/Mute"
+	// GatewayServicePauseProcedure is the procedure name of the GatewayService's Pause RPC.
+	GatewayServicePauseProcedure = "/icebath.gateway.v1.GatewayService/Pause"
 )
 
 var (
@@ -63,6 +74,41 @@ var (
 			Procedure:  GatewayServiceChatsProcedure,
 		}
 	})
+	gatewayServiceHandoffSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Handoff"),
+			Procedure:  GatewayServiceHandoffProcedure,
+		}
+	})
+	gatewayServiceHandoffStateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("HandoffState"),
+			Procedure:  GatewayServiceHandoffStateProcedure,
+		}
+	})
+	gatewayServiceHandoffFailSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("HandoffFail"),
+			Procedure:  GatewayServiceHandoffFailProcedure,
+		}
+	})
+	gatewayServiceMuteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Mute"),
+			Procedure:  GatewayServiceMuteProcedure,
+		}
+	})
+	gatewayServicePauseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_gateway_v1_gateway_proto.Services().ByName("GatewayService").Methods().ByName("Pause"),
+			Procedure:  GatewayServicePauseProcedure,
+		}
+	})
 )
 
 // GatewayServiceClient is a client for the icebath.gateway.v1.GatewayService service.
@@ -75,6 +121,18 @@ type GatewayServiceClient interface {
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
 	// Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
 	Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error)
+	// Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds;
+	// poll HandoffState to follow it.
+	Handoff(context.Context, *v1.HandoffRequest) (*v1.HandoffResponse, error)
+	// Reports where a session's latest handoff stands.
+	HandoffState(context.Context, *v1.HandoffStateRequest) (*v1.HandoffStateResponse, error)
+	// Fails a handoff no process has claimed yet, such as when a client stops waiting for it. A claimed handoff is left to its process.
+	HandoffFail(context.Context, *v1.HandoffFailRequest) (*v1.HandoffFailResponse, error)
+	// Mutes or unmutes a chat for the profile's bot. While muted, people's ordinary messages there are dropped without a reply or an
+	// agent run; slash commands still run.
+	Mute(context.Context, *v1.MuteRequest) (*v1.MuteResponse, error)
+	// Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings.
+	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 }
 
 // NewGatewayServiceClient constructs a client for the icebath.gateway.v1.GatewayService service.
@@ -93,6 +151,18 @@ type GatewayServiceHandler interface {
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
 	// Lists known chats for an app (home chat, active conversations, and connection-listed chats) that can be referenced in settings.
 	Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error)
+	// Queues a move of a local session to a chat app's home chat. An icebath process connected to the app claims it within seconds;
+	// poll HandoffState to follow it.
+	Handoff(context.Context, *v1.HandoffRequest) (*v1.HandoffResponse, error)
+	// Reports where a session's latest handoff stands.
+	HandoffState(context.Context, *v1.HandoffStateRequest) (*v1.HandoffStateResponse, error)
+	// Fails a handoff no process has claimed yet, such as when a client stops waiting for it. A claimed handoff is left to its process.
+	HandoffFail(context.Context, *v1.HandoffFailRequest) (*v1.HandoffFailResponse, error)
+	// Mutes or unmutes a chat for the profile's bot. While muted, people's ordinary messages there are dropped without a reply or an
+	// agent run; slash commands still run.
+	Mute(context.Context, *v1.MuteRequest) (*v1.MuteResponse, error)
+	// Pauses or resumes reconnection attempts for a chat app whose connection failed, without changing its settings.
+	Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error)
 }
 
 // RegisterGatewayServiceHandler registers svc as the icebath.gateway.v1.GatewayService
@@ -104,6 +174,11 @@ func RegisterGatewayServiceHandler(server *connect.Server, svc GatewayServiceHan
 		connect.Method{Spec: gatewayServiceReconnectSpec(), Handler: adapter.reconnect},
 		connect.Method{Spec: gatewayServiceTurnSpec(), Handler: adapter.turn},
 		connect.Method{Spec: gatewayServiceChatsSpec(), Handler: adapter.chats},
+		connect.Method{Spec: gatewayServiceHandoffSpec(), Handler: adapter.handoff},
+		connect.Method{Spec: gatewayServiceHandoffStateSpec(), Handler: adapter.handoffState},
+		connect.Method{Spec: gatewayServiceHandoffFailSpec(), Handler: adapter.handoffFail},
+		connect.Method{Spec: gatewayServiceMuteSpec(), Handler: adapter.mute},
+		connect.Method{Spec: gatewayServicePauseSpec(), Handler: adapter.pause},
 	)
 }
 
@@ -124,6 +199,26 @@ func (UnimplementedGatewayServiceHandler) Turn(context.Context, *v1.TurnRequest)
 
 func (UnimplementedGatewayServiceHandler) Chats(context.Context, *v1.ChatsRequest) (*v1.ChatsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Chats is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) Handoff(context.Context, *v1.HandoffRequest) (*v1.HandoffResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Handoff is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) HandoffState(context.Context, *v1.HandoffStateRequest) (*v1.HandoffStateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.HandoffState is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) HandoffFail(context.Context, *v1.HandoffFailRequest) (*v1.HandoffFailResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.HandoffFail is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) Mute(context.Context, *v1.MuteRequest) (*v1.MuteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Mute is not implemented")
+}
+
+func (UnimplementedGatewayServiceHandler) Pause(context.Context, *v1.PauseRequest) (*v1.PauseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.gateway.v1.GatewayService.Pause is not implemented")
 }
 
 type gatewayServiceClient struct {
@@ -157,6 +252,46 @@ func (c *gatewayServiceClient) Turn(ctx context.Context, req *v1.TurnRequest) (*
 func (c *gatewayServiceClient) Chats(ctx context.Context, req *v1.ChatsRequest) (*v1.ChatsResponse, error) {
 	var res v1.ChatsResponse
 	if err := c.client.CallUnary(ctx, gatewayServiceChatsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *gatewayServiceClient) Handoff(ctx context.Context, req *v1.HandoffRequest) (*v1.HandoffResponse, error) {
+	var res v1.HandoffResponse
+	if err := c.client.CallUnary(ctx, gatewayServiceHandoffSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *gatewayServiceClient) HandoffState(ctx context.Context, req *v1.HandoffStateRequest) (*v1.HandoffStateResponse, error) {
+	var res v1.HandoffStateResponse
+	if err := c.client.CallUnary(ctx, gatewayServiceHandoffStateSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *gatewayServiceClient) HandoffFail(ctx context.Context, req *v1.HandoffFailRequest) (*v1.HandoffFailResponse, error) {
+	var res v1.HandoffFailResponse
+	if err := c.client.CallUnary(ctx, gatewayServiceHandoffFailSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *gatewayServiceClient) Mute(ctx context.Context, req *v1.MuteRequest) (*v1.MuteResponse, error) {
+	var res v1.MuteResponse
+	if err := c.client.CallUnary(ctx, gatewayServiceMuteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *gatewayServiceClient) Pause(ctx context.Context, req *v1.PauseRequest) (*v1.PauseResponse, error) {
+	var res v1.PauseResponse
+	if err := c.client.CallUnary(ctx, gatewayServicePauseSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -206,6 +341,66 @@ func (h gatewayServiceHandler) chats(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Chats(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h gatewayServiceHandler) handoff(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HandoffRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Handoff(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h gatewayServiceHandler) handoffState(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HandoffStateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.HandoffState(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h gatewayServiceHandler) handoffFail(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.HandoffFailRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.HandoffFail(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h gatewayServiceHandler) mute(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MuteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Mute(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h gatewayServiceHandler) pause(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PauseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Pause(ctx, &req)
 	if err != nil {
 		return err
 	}

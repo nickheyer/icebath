@@ -89,6 +89,14 @@ const (
 	Unreached = "peer_unreachable"
 	// Remote peer rejected the delivery.
 	Rejected = "peer_refused"
+	// Target profile turned off failure reports, so the report was recorded without waking the bot.
+	Suppressed = "suppressed"
+	// Bot on a relaying client's other connection is offline, so nothing was queued.
+	Offline = "runtime_offline"
+	// Relaying client picked the message up but never reported how it ended.
+	Lapsed = "delivery_timeout"
+	// Target may have acted on the message, so it must not be resent.
+	Unsure = "unknown_outcome"
 	// Unspecified failure reason.
 	Unknown = "unknown"
 )
@@ -162,6 +170,11 @@ type Author struct {
 	Session string
 	// Exchange hop count assigned by the sending bot's chain, written only by icebath.
 	Hops int
+	// Connection ID a relaying client uses for the sender's icebath, or empty unless a client relayed the message.
+	Via string
+	// Local profile whose scoped credential admitted a message from outside this icebath, or empty when a local sender or a caller
+	// reaching every profile sent it. Scoped callers of that profile may read and stop the message.
+	Bearer string
 }
 
 // Mail contains the immutable fields of an incoming delivery.
@@ -171,6 +184,8 @@ type Mail struct {
 	Target string
 	// Target peer name and remote bot handle, or empty when targeting a local bot.
 	Peer, Bot string
+	// Relaying client connection of the target bot named by Bot, or empty unless a client carries the message.
+	Link string
 	// Target session ID, resolved to the Bot Session when claimed if empty.
 	Session  string
 	Author   Author
@@ -179,11 +194,13 @@ type Mail struct {
 	Message, Text string
 	// Maximum queue wait before refusal, or zero when unlimited.
 	Wait time.Duration
+	// Fan-out group answered together once every member ends, or empty for a message answered on its own.
+	Fan string
 }
 
-// lane returns the serialization key for local Bot Session deliveries, or empty for peer deliveries.
+// lane returns the serialization key for local Bot Session deliveries, or empty for peer and relayed deliveries.
 func (m Mail) lane() string {
-	if m.Peer != "" {
+	if m.Peer != "" || m.Link != "" {
 		return ""
 	}
 	return m.Target
@@ -191,8 +208,8 @@ func (m Mail) lane() string {
 
 // digest hashes the canonical delivery payload for idempotency checks.
 func (m Mail) digest() string {
-	encoded, _ := json.Marshal([]string{m.Target, m.Peer, m.Bot, m.Session, m.Author.Kind, m.Author.Profile, m.Author.Handle,
-		m.Author.Origin, m.Author.Session, strconv.Itoa(m.Author.Hops), m.Category, m.Message})
+	encoded, _ := json.Marshal([]string{m.Target, m.Peer, m.Bot, m.Link, m.Session, m.Author.Kind, m.Author.Profile, m.Author.Handle,
+		m.Author.Origin, m.Author.Via, m.Author.Bearer, m.Author.Session, strconv.Itoa(m.Author.Hops), m.Category, m.Message})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
@@ -235,7 +252,7 @@ func (s *Store) Waiting(ctx context.Context) ([]Delivery, error) {
 	var out []Delivery
 	err := s.read(ctx, func(q sqlitex.Querier) error {
 		var err error
-		out, err = gather(q.QueryContext(ctx, `SELECT `+columns+` FROM deliveries WHERE status = ? AND run = '' AND
+		out, err = gather(q.QueryContext(ctx, `SELECT `+columns+` FROM deliveries WHERE status = ? AND run = '' AND link = '' AND
 			(process = '' OR expires_at <= ?) ORDER BY created_at, rowid`, Queued, time.Now().UnixMilli()))
 		return err
 	})
@@ -262,8 +279,15 @@ type Guard struct {
 type Filter struct {
 	// Restrict to deliveries sent to or from this profile.
 	Profile string
+	// Restrict to deliveries exchanged between Profile and this other local profile.
+	With string
 	// Restrict to deliveries exchanged with this peer and remote bot.
 	Peer, Bot string
+	// Restrict to deliveries exchanged with the remote bot named by Bot on this relaying client connection.
+	Link string
+	// Also include the deliveries admitted from outside this icebath through this profile's scoped credential (to With when set), which
+	// that credential may read. Applies with Profile alone or with With.
+	Bearer string
 	// Restrict to deliveries in these statuses.
 	Statuses []string
 	// Maximum results (defaults to 100, capped at 500).
@@ -324,6 +348,8 @@ type Receipt struct {
 	Created float64 `json:"created_at"`
 	Started float64 `json:"started_at,omitempty"`
 	Ended   float64 `json:"ended_at,omitempty"`
+	// Live state of the target Bot Session while the message is unsettled, never stored.
+	State string `json:"target_state,omitempty"`
 }
 
 // Receipt converts a Delivery to its API Receipt.
@@ -335,8 +361,11 @@ func (d Delivery) Receipt() Receipt {
 
 // To formats the recipient address.
 func (d Delivery) To() string {
-	if d.Peer != "" {
+	switch {
+	case d.Peer != "":
 		return d.Peer + "/" + d.Bot
+	case d.Link != "":
+		return d.Bot + "@" + d.Link
 	}
 	return HandleOf(d.Target)
 }
@@ -344,6 +373,8 @@ func (d Delivery) To() string {
 // From formats the sender address.
 func (d Delivery) From() string {
 	switch {
+	case d.Author.Via != "":
+		return d.Author.Handle + "@" + d.Author.Via
 	case d.Author.Origin != "":
 		return d.Author.Origin + "/" + d.Author.Handle
 	case d.Author.Handle != "":

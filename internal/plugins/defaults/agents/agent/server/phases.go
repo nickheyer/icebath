@@ -874,7 +874,7 @@ func writtenArchives(cfg *config.Config, history, pruned []*sessionsv1.Message) 
 		_, pointer, _ := strings.Cut(line, " — full result: ")
 		pointer, _, _ = strings.Cut(pointer, "\n")
 		if pointer = strings.TrimSpace(pointer); pointer != "" && !read[pointer] {
-			paths = append(paths, filepath.FromSlash(pointer))
+			paths = append(paths, hostArchive(cfg, pointer))
 		}
 	}
 	return paths

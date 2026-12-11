@@ -336,7 +336,11 @@ func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreReque
 	if request.GetName() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify the archived worktree name to restore.")
 	}
-	restored, err := s.worktrees.Restore(ctx, repo, request.GetName(), request.GetPath())
+	cfg, err := s.profile(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	restored, err := s.worktrees.Restore(ctx, cfg, repo, request.GetName(), request.GetPath())
 	if failure, ok := errors.AsType[*worktrees.ArchiveError](err); ok {
 		return &worktreesv1.RestoreResponse{Error: failure.Error()}, nil
 	}

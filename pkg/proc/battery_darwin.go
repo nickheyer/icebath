@@ -4,8 +4,6 @@ package proc
 
 import (
 	"context"
-	"runtime"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -43,61 +41,6 @@ func pmset(args ...string) string {
 	return string(out)
 }
 
-// CoreFoundation constants for UTF-8 CFString encoding and 32-bit signed CFNumber.
-const (
-	cfUTF8  = 0x08000100
-	cfInt32 = 3
-)
-
-// Resolved CoreFoundation and IOKit symbol addresses for battery queries.
-type powerCalls struct {
-	stringCreate, stringValue, arrayCount, arrayAt, dictValue, numberValue, booleanValue, typeID, release uintptr
-	numberType, booleanType, stringType                                                                   uintptr
-	sourcesInfo, sourcesList, sourceDescription                                                           uintptr
-}
-
-// powerFrameworks loads CoreFoundation and IOKit symbols once, returning false if unavailable.
-var powerFrameworks = sync.OnceValues(func() (powerCalls, bool) {
-	foundation, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW|purego.RTLD_GLOBAL)
-	if err != nil {
-		return powerCalls{}, false
-	}
-	iokit, err := purego.Dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", purego.RTLD_NOW|purego.RTLD_GLOBAL)
-	if err != nil {
-		return powerCalls{}, false
-	}
-	var calls powerCalls
-	for _, want := range []struct {
-		library uintptr
-		name    string
-		into    *uintptr
-	}{
-		{foundation, "CFStringCreateWithCString", &calls.stringCreate}, {foundation, "CFStringGetCString", &calls.stringValue},
-		{foundation, "CFArrayGetCount", &calls.arrayCount}, {foundation, "CFArrayGetValueAtIndex", &calls.arrayAt},
-		{foundation, "CFDictionaryGetValue", &calls.dictValue}, {foundation, "CFNumberGetValue", &calls.numberValue},
-		{foundation, "CFBooleanGetValue", &calls.booleanValue}, {foundation, "CFGetTypeID", &calls.typeID},
-		{foundation, "CFRelease", &calls.release}, {iokit, "IOPSCopyPowerSourcesInfo", &calls.sourcesInfo},
-		{iokit, "IOPSCopyPowerSourcesList", &calls.sourcesList}, {iokit, "IOPSGetPowerSourceDescription", &calls.sourceDescription},
-	} {
-		address, err := purego.Dlsym(want.library, want.name)
-		if err != nil || address == 0 {
-			return powerCalls{}, false
-		}
-		*want.into = address
-	}
-	for _, want := range []struct {
-		name string
-		into *uintptr
-	}{{"CFNumberGetTypeID", &calls.numberType}, {"CFBooleanGetTypeID", &calls.booleanType}, {"CFStringGetTypeID", &calls.stringType}} {
-		address, err := purego.Dlsym(foundation, want.name)
-		if err != nil || address == 0 {
-			return powerCalls{}, false
-		}
-		*want.into, _, _ = purego.SyscallN(address)
-	}
-	return calls, true
-})
-
 // iokitBattery queries IOKit power sources for internal batteries. Returns read=false if IOKit could not be queried.
 func iokitBattery() (b Battery, has, read bool) {
 	defer func() {
@@ -105,15 +48,9 @@ func iokitBattery() (b Battery, has, read bool) {
 			b, has, read = Battery{}, false, false
 		}
 	}()
-	calls, ok := powerFrameworks()
+	calls, ok := frameworks()
 	if !ok {
 		return Battery{}, false, false
-	}
-	key := func(name string) uintptr {
-		text := append([]byte(name), 0)
-		ref, _, _ := purego.SyscallN(calls.stringCreate, 0, uintptr(unsafe.Pointer(&text[0])), cfUTF8)
-		runtime.KeepAlive(text)
-		return ref
 	}
 	keys := map[string]uintptr{}
 	defer func() {
@@ -122,7 +59,7 @@ func iokitBattery() (b Battery, has, read bool) {
 		}
 	}()
 	for _, name := range []string{"Type", "Is Present", "Current Capacity", "Max Capacity", "Power Source State", "Is Charging", "Time to Empty"} {
-		ref := key(name)
+		ref := calls.cfString(name)
 		if ref == 0 {
 			return Battery{}, false, false
 		}
@@ -171,17 +108,7 @@ func iokitBattery() (b Battery, has, read bool) {
 		if ref == 0 || of(ref) != calls.stringType {
 			return ""
 		}
-		buf := make([]byte, 128)
-		done, _, _ := purego.SyscallN(calls.stringValue, ref, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), cfUTF8)
-		if done&0xff == 0 {
-			return ""
-		}
-		for i, c := range buf {
-			if c == 0 {
-				return string(buf[:i])
-			}
-		}
-		return string(buf)
+		return calls.goString(ref, 128)
 	}
 	count, _, _ := purego.SyscallN(calls.arrayCount, list)
 	cells := 0

@@ -27,6 +27,9 @@ type Toolset struct {
 	Off bool
 	// User-defined custom toolset from config rather than built-in.
 	Own bool
+	// Connected marks the toolset of an external connection, such as an MCP server: a declared one sets it, and the toolset its tools
+	// imply gets it when they come from a connection (Def.MCP).
+	Connected bool
 }
 
 // Bundle defines the default tool selection policy for a surface.
@@ -232,6 +235,7 @@ func (r *Registry) sets(cfg *config.Config, own map[string]any, order []string) 
 		}
 		at := add(name)
 		at.Title, at.About, at.Off = cmp.Or(at.Title, declared.Title), cmp.Or(at.About, declared.About), at.Off || declared.Off
+		at.Connected = at.Connected || declared.Connected
 		for _, member := range trimmed(declared.Members) {
 			if !slices.Contains(at.Members, member) {
 				at.Members = append(at.Members, member)
@@ -262,6 +266,7 @@ func (r *Registry) sets(cfg *config.Config, own map[string]any, order []string) 
 		s.tools[def.Name], defs = def, append(defs, def)
 		at := add(toolsetOf(def))
 		at.named = append(at.named, def.Name)
+		at.Connected = at.Connected || def.MCP != ""
 	}
 	groups := Groups(defs)
 	for _, name := range s.order {

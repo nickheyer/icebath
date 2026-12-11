@@ -389,6 +389,584 @@ func (x *PrefixesResponse) GetEnabled() bool {
 	return false
 }
 
+type PullRequestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, whose GitHub credentials answer; defaults to the terminal's active profile if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Repository owner, such as "octocat".
+	Owner string `protobuf:"bytes,2,opt,name=owner,proto3" json:"owner,omitempty"`
+	// Repository name, such as "hello-world".
+	Repo   string `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
+	Number int64  `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`
+	// Pasted pull request link, such as "https://github.com/octocat/hello-world/pull/12"; read when owner, repo and number are empty.
+	Link          string `protobuf:"bytes,5,opt,name=link,proto3" json:"link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PullRequestRequest) Reset() {
+	*x = PullRequestRequest{}
+	mi := &file_icebath_references_v1_references_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestRequest) ProtoMessage() {}
+
+func (x *PullRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_references_v1_references_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestRequest.ProtoReflect.Descriptor instead.
+func (*PullRequestRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_references_v1_references_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PullRequestRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *PullRequestRequest) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *PullRequestRequest) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *PullRequestRequest) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *PullRequestRequest) GetLink() string {
+	if x != nil {
+		return x.Link
+	}
+	return ""
+}
+
+// Pull request preview for a link card.
+type PullRequestResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Canonical owner and repository, which differ from the request when the repository moved.
+	Owner  string `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"`
+	Repo   string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	Number int64  `protobuf:"varint,3,opt,name=number,proto3" json:"number,omitempty"`
+	Title  string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
+	// One of "open", "draft", "merged" or "closed".
+	State  string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	Draft  bool   `protobuf:"varint,6,opt,name=draft,proto3" json:"draft,omitempty"`
+	Merged bool   `protobuf:"varint,7,opt,name=merged,proto3" json:"merged,omitempty"`
+	// Branch the changes come from.
+	HeadRef string `protobuf:"bytes,8,opt,name=head_ref,json=headRef,proto3" json:"head_ref,omitempty"`
+	// Branch the changes merge into.
+	BaseRef string `protobuf:"bytes,9,opt,name=base_ref,json=baseRef,proto3" json:"base_ref,omitempty"`
+	// Author's GitHub login.
+	Author string `protobuf:"bytes,10,opt,name=author,proto3" json:"author,omitempty"`
+	// Plain-text excerpt of the description with markup removed, at most 280 characters.
+	Excerpt string `protobuf:"bytes,11,opt,name=excerpt,proto3" json:"excerpt,omitempty"`
+	Url     string `protobuf:"bytes,12,opt,name=url,proto3" json:"url,omitempty"`
+	// True when the repository is private.
+	Private bool `protobuf:"varint,13,opt,name=private,proto3" json:"private,omitempty"`
+	// Lines added and removed and files changed, absent when GitHub did not report them.
+	Additions    *int64 `protobuf:"varint,14,opt,name=additions,proto3,oneof" json:"additions,omitempty"`
+	Deletions    *int64 `protobuf:"varint,15,opt,name=deletions,proto3,oneof" json:"deletions,omitempty"`
+	ChangedFiles *int64 `protobuf:"varint,16,opt,name=changed_files,json=changedFiles,proto3,oneof" json:"changed_files,omitempty"`
+	// Last update time as GitHub reported it (RFC 3339).
+	UpdatedAt string `protobuf:"bytes,17,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// True when GitHub's rate limit kept the lookup from going out and the last known preview answered instead.
+	Stale         bool `protobuf:"varint,18,opt,name=stale,proto3" json:"stale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PullRequestResponse) Reset() {
+	*x = PullRequestResponse{}
+	mi := &file_icebath_references_v1_references_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestResponse) ProtoMessage() {}
+
+func (x *PullRequestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_references_v1_references_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestResponse.ProtoReflect.Descriptor instead.
+func (*PullRequestResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_references_v1_references_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PullRequestResponse) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetNumber() int64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *PullRequestResponse) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetDraft() bool {
+	if x != nil {
+		return x.Draft
+	}
+	return false
+}
+
+func (x *PullRequestResponse) GetMerged() bool {
+	if x != nil {
+		return x.Merged
+	}
+	return false
+}
+
+func (x *PullRequestResponse) GetHeadRef() string {
+	if x != nil {
+		return x.HeadRef
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetBaseRef() string {
+	if x != nil {
+		return x.BaseRef
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetExcerpt() string {
+	if x != nil {
+		return x.Excerpt
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetPrivate() bool {
+	if x != nil {
+		return x.Private
+	}
+	return false
+}
+
+func (x *PullRequestResponse) GetAdditions() int64 {
+	if x != nil && x.Additions != nil {
+		return *x.Additions
+	}
+	return 0
+}
+
+func (x *PullRequestResponse) GetDeletions() int64 {
+	if x != nil && x.Deletions != nil {
+		return *x.Deletions
+	}
+	return 0
+}
+
+func (x *PullRequestResponse) GetChangedFiles() int64 {
+	if x != nil && x.ChangedFiles != nil {
+		return *x.ChangedFiles
+	}
+	return 0
+}
+
+func (x *PullRequestResponse) GetUpdatedAt() string {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return ""
+}
+
+func (x *PullRequestResponse) GetStale() bool {
+	if x != nil {
+		return x.Stale
+	}
+	return false
+}
+
+type IssueRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Target profile name, whose LINEAR_API_KEY answers; defaults to the terminal's active profile if empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Linear workspace URL key, such as "acme" in https://linear.app/acme/issue/ENG-12.
+	Workspace string `protobuf:"bytes,2,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// Issue identifier, such as "ENG-12".
+	Identifier string `protobuf:"bytes,3,opt,name=identifier,proto3" json:"identifier,omitempty"`
+	// Pasted issue link, such as "https://linear.app/acme/issue/ENG-12/title"; read when workspace and identifier are empty.
+	Link          string `protobuf:"bytes,4,opt,name=link,proto3" json:"link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueRequest) Reset() {
+	*x = IssueRequest{}
+	mi := &file_icebath_references_v1_references_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueRequest) ProtoMessage() {}
+
+func (x *IssueRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_references_v1_references_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueRequest.ProtoReflect.Descriptor instead.
+func (*IssueRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_references_v1_references_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *IssueRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *IssueRequest) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *IssueRequest) GetIdentifier() string {
+	if x != nil {
+		return x.Identifier
+	}
+	return ""
+}
+
+func (x *IssueRequest) GetLink() string {
+	if x != nil {
+		return x.Link
+	}
+	return ""
+}
+
+// Label shown on an issue preview.
+type IssueLabel struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Hex color such as "#5e6ad2", or empty when Linear gave none.
+	Color         string `protobuf:"bytes,2,opt,name=color,proto3" json:"color,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueLabel) Reset() {
+	*x = IssueLabel{}
+	mi := &file_icebath_references_v1_references_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueLabel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueLabel) ProtoMessage() {}
+
+func (x *IssueLabel) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_references_v1_references_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueLabel.ProtoReflect.Descriptor instead.
+func (*IssueLabel) Descriptor() ([]byte, []int) {
+	return file_icebath_references_v1_references_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *IssueLabel) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *IssueLabel) GetColor() string {
+	if x != nil {
+		return x.Color
+	}
+	return ""
+}
+
+// Linear issue preview for a link card.
+type IssueResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Canonical workspace URL key and identifier, which differ from the request when the issue moved teams.
+	Workspace  string `protobuf:"bytes,1,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Identifier string `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
+	Title      string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	// Workflow state name, such as "In Progress".
+	StateName string `protobuf:"bytes,4,opt,name=state_name,json=stateName,proto3" json:"state_name,omitempty"`
+	// One of "triage", "backlog", "unstarted", "started", "completed" or "canceled".
+	StateType  string `protobuf:"bytes,5,opt,name=state_type,json=stateType,proto3" json:"state_type,omitempty"`
+	StateColor string `protobuf:"bytes,6,opt,name=state_color,json=stateColor,proto3" json:"state_color,omitempty"`
+	// 0 for no priority, then 1 (urgent) to 4 (low).
+	Priority      int32  `protobuf:"varint,7,opt,name=priority,proto3" json:"priority,omitempty"`
+	PriorityLabel string `protobuf:"bytes,8,opt,name=priority_label,json=priorityLabel,proto3" json:"priority_label,omitempty"`
+	Assignee      string `protobuf:"bytes,9,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	TeamKey       string `protobuf:"bytes,10,opt,name=team_key,json=teamKey,proto3" json:"team_key,omitempty"`
+	TeamName      string `protobuf:"bytes,11,opt,name=team_name,json=teamName,proto3" json:"team_name,omitempty"`
+	ProjectName   string `protobuf:"bytes,12,opt,name=project_name,json=projectName,proto3" json:"project_name,omitempty"`
+	// At most three labels.
+	Labels []*IssueLabel `protobuf:"bytes,13,rep,name=labels,proto3" json:"labels,omitempty"`
+	// Plain-text excerpt of the description with markup removed, at most 280 characters.
+	Excerpt string `protobuf:"bytes,14,opt,name=excerpt,proto3" json:"excerpt,omitempty"`
+	Url     string `protobuf:"bytes,15,opt,name=url,proto3" json:"url,omitempty"`
+	// Last update time as Linear reported it (RFC 3339).
+	UpdatedAt string `protobuf:"bytes,16,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// True when Linear's rate limit kept the lookup from going out and the last known preview answered instead.
+	Stale         bool `protobuf:"varint,17,opt,name=stale,proto3" json:"stale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IssueResponse) Reset() {
+	*x = IssueResponse{}
+	mi := &file_icebath_references_v1_references_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IssueResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IssueResponse) ProtoMessage() {}
+
+func (x *IssueResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_references_v1_references_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IssueResponse.ProtoReflect.Descriptor instead.
+func (*IssueResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_references_v1_references_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *IssueResponse) GetWorkspace() string {
+	if x != nil {
+		return x.Workspace
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetIdentifier() string {
+	if x != nil {
+		return x.Identifier
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetStateName() string {
+	if x != nil {
+		return x.StateName
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetStateType() string {
+	if x != nil {
+		return x.StateType
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetStateColor() string {
+	if x != nil {
+		return x.StateColor
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
+}
+
+func (x *IssueResponse) GetPriorityLabel() string {
+	if x != nil {
+		return x.PriorityLabel
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetAssignee() string {
+	if x != nil {
+		return x.Assignee
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetTeamKey() string {
+	if x != nil {
+		return x.TeamKey
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetTeamName() string {
+	if x != nil {
+		return x.TeamName
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetProjectName() string {
+	if x != nil {
+		return x.ProjectName
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetLabels() []*IssueLabel {
+	if x != nil {
+		return x.Labels
+	}
+	return nil
+}
+
+func (x *IssueResponse) GetExcerpt() string {
+	if x != nil {
+		return x.Excerpt
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetUpdatedAt() string {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return ""
+}
+
+func (x *IssueResponse) GetStale() bool {
+	if x != nil {
+		return x.Stale
+	}
+	return false
+}
+
 var File_icebath_references_v1_references_proto protoreflect.FileDescriptor
 
 const file_icebath_references_v1_references_proto_rawDesc = "" +
@@ -417,10 +995,80 @@ const file_icebath_references_v1_references_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\"g\n" +
 	"\x10PrefixesResponse\x129\n" +
 	"\bprefixes\x18\x01 \x03(\v2\x1d.icebath.references.v1.PrefixR\bprefixes\x12\x18\n" +
-	"\aenabled\x18\x02 \x01(\bR\aenabled2\xcd\x01\n" +
+	"\aenabled\x18\x02 \x01(\bR\aenabled\"\x84\x01\n" +
+	"\x12PullRequestRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x12\n" +
+	"\x04repo\x18\x03 \x01(\tR\x04repo\x12\x16\n" +
+	"\x06number\x18\x04 \x01(\x03R\x06number\x12\x12\n" +
+	"\x04link\x18\x05 \x01(\tR\x04link\"\x98\x04\n" +
+	"\x13PullRequestResponse\x12\x14\n" +
+	"\x05owner\x18\x01 \x01(\tR\x05owner\x12\x12\n" +
+	"\x04repo\x18\x02 \x01(\tR\x04repo\x12\x16\n" +
+	"\x06number\x18\x03 \x01(\x03R\x06number\x12\x14\n" +
+	"\x05title\x18\x04 \x01(\tR\x05title\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x14\n" +
+	"\x05draft\x18\x06 \x01(\bR\x05draft\x12\x16\n" +
+	"\x06merged\x18\a \x01(\bR\x06merged\x12\x19\n" +
+	"\bhead_ref\x18\b \x01(\tR\aheadRef\x12\x19\n" +
+	"\bbase_ref\x18\t \x01(\tR\abaseRef\x12\x16\n" +
+	"\x06author\x18\n" +
+	" \x01(\tR\x06author\x12\x18\n" +
+	"\aexcerpt\x18\v \x01(\tR\aexcerpt\x12\x10\n" +
+	"\x03url\x18\f \x01(\tR\x03url\x12\x18\n" +
+	"\aprivate\x18\r \x01(\bR\aprivate\x12!\n" +
+	"\tadditions\x18\x0e \x01(\x03H\x00R\tadditions\x88\x01\x01\x12!\n" +
+	"\tdeletions\x18\x0f \x01(\x03H\x01R\tdeletions\x88\x01\x01\x12(\n" +
+	"\rchanged_files\x18\x10 \x01(\x03H\x02R\fchangedFiles\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x11 \x01(\tR\tupdatedAt\x12\x14\n" +
+	"\x05stale\x18\x12 \x01(\bR\x05staleB\f\n" +
+	"\n" +
+	"_additionsB\f\n" +
+	"\n" +
+	"_deletionsB\x10\n" +
+	"\x0e_changed_files\"z\n" +
+	"\fIssueRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
+	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x1e\n" +
+	"\n" +
+	"identifier\x18\x03 \x01(\tR\n" +
+	"identifier\x12\x12\n" +
+	"\x04link\x18\x04 \x01(\tR\x04link\"6\n" +
+	"\n" +
+	"IssueLabel\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05color\x18\x02 \x01(\tR\x05color\"\x98\x04\n" +
+	"\rIssueResponse\x12\x1c\n" +
+	"\tworkspace\x18\x01 \x01(\tR\tworkspace\x12\x1e\n" +
+	"\n" +
+	"identifier\x18\x02 \x01(\tR\n" +
+	"identifier\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"state_name\x18\x04 \x01(\tR\tstateName\x12\x1d\n" +
+	"\n" +
+	"state_type\x18\x05 \x01(\tR\tstateType\x12\x1f\n" +
+	"\vstate_color\x18\x06 \x01(\tR\n" +
+	"stateColor\x12\x1a\n" +
+	"\bpriority\x18\a \x01(\x05R\bpriority\x12%\n" +
+	"\x0epriority_label\x18\b \x01(\tR\rpriorityLabel\x12\x1a\n" +
+	"\bassignee\x18\t \x01(\tR\bassignee\x12\x19\n" +
+	"\bteam_key\x18\n" +
+	" \x01(\tR\ateamKey\x12\x1b\n" +
+	"\tteam_name\x18\v \x01(\tR\bteamName\x12!\n" +
+	"\fproject_name\x18\f \x01(\tR\vprojectName\x129\n" +
+	"\x06labels\x18\r \x03(\v2!.icebath.references.v1.IssueLabelR\x06labels\x12\x18\n" +
+	"\aexcerpt\x18\x0e \x01(\tR\aexcerpt\x12\x10\n" +
+	"\x03url\x18\x0f \x01(\tR\x03url\x12\x1d\n" +
+	"\n" +
+	"updated_at\x18\x10 \x01(\tR\tupdatedAt\x12\x14\n" +
+	"\x05stale\x18\x11 \x01(\bR\x05stale2\x87\x03\n" +
 	"\x11ReferencesService\x12[\n" +
 	"\bComplete\x12&.icebath.references.v1.CompleteRequest\x1a'.icebath.references.v1.CompleteResponse\x12[\n" +
-	"\bPrefixes\x12&.icebath.references.v1.PrefixesRequest\x1a'.icebath.references.v1.PrefixesResponseB\xee\x01\n" +
+	"\bPrefixes\x12&.icebath.references.v1.PrefixesRequest\x1a'.icebath.references.v1.PrefixesResponse\x12d\n" +
+	"\vPullRequest\x12).icebath.references.v1.PullRequestRequest\x1a*.icebath.references.v1.PullRequestResponse\x12R\n" +
+	"\x05Issue\x12#.icebath.references.v1.IssueRequest\x1a$.icebath.references.v1.IssueResponseB\xee\x01\n" +
 	"\x19com.icebath.references.v1B\x0fReferencesProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1;referencesv1\xa2\x02\x03IRX\xaa\x02\x15Icebath.References.V1\xca\x02\x15Icebath\\References\\V1\xe2\x02!Icebath\\References\\V1\\GPBMetadata\xea\x02\x17Icebath::References::V1b\x06proto3"
 
 var (
@@ -435,27 +1083,37 @@ func file_icebath_references_v1_references_proto_rawDescGZIP() []byte {
 	return file_icebath_references_v1_references_proto_rawDescData
 }
 
-var file_icebath_references_v1_references_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_icebath_references_v1_references_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_icebath_references_v1_references_proto_goTypes = []any{
-	(*CompleteRequest)(nil),  // 0: icebath.references.v1.CompleteRequest
-	(*Offer)(nil),            // 1: icebath.references.v1.Offer
-	(*CompleteResponse)(nil), // 2: icebath.references.v1.CompleteResponse
-	(*PrefixesRequest)(nil),  // 3: icebath.references.v1.PrefixesRequest
-	(*Prefix)(nil),           // 4: icebath.references.v1.Prefix
-	(*PrefixesResponse)(nil), // 5: icebath.references.v1.PrefixesResponse
+	(*CompleteRequest)(nil),     // 0: icebath.references.v1.CompleteRequest
+	(*Offer)(nil),               // 1: icebath.references.v1.Offer
+	(*CompleteResponse)(nil),    // 2: icebath.references.v1.CompleteResponse
+	(*PrefixesRequest)(nil),     // 3: icebath.references.v1.PrefixesRequest
+	(*Prefix)(nil),              // 4: icebath.references.v1.Prefix
+	(*PrefixesResponse)(nil),    // 5: icebath.references.v1.PrefixesResponse
+	(*PullRequestRequest)(nil),  // 6: icebath.references.v1.PullRequestRequest
+	(*PullRequestResponse)(nil), // 7: icebath.references.v1.PullRequestResponse
+	(*IssueRequest)(nil),        // 8: icebath.references.v1.IssueRequest
+	(*IssueLabel)(nil),          // 9: icebath.references.v1.IssueLabel
+	(*IssueResponse)(nil),       // 10: icebath.references.v1.IssueResponse
 }
 var file_icebath_references_v1_references_proto_depIdxs = []int32{
-	1, // 0: icebath.references.v1.CompleteResponse.offers:type_name -> icebath.references.v1.Offer
-	4, // 1: icebath.references.v1.PrefixesResponse.prefixes:type_name -> icebath.references.v1.Prefix
-	0, // 2: icebath.references.v1.ReferencesService.Complete:input_type -> icebath.references.v1.CompleteRequest
-	3, // 3: icebath.references.v1.ReferencesService.Prefixes:input_type -> icebath.references.v1.PrefixesRequest
-	2, // 4: icebath.references.v1.ReferencesService.Complete:output_type -> icebath.references.v1.CompleteResponse
-	5, // 5: icebath.references.v1.ReferencesService.Prefixes:output_type -> icebath.references.v1.PrefixesResponse
-	4, // [4:6] is the sub-list for method output_type
-	2, // [2:4] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1,  // 0: icebath.references.v1.CompleteResponse.offers:type_name -> icebath.references.v1.Offer
+	4,  // 1: icebath.references.v1.PrefixesResponse.prefixes:type_name -> icebath.references.v1.Prefix
+	9,  // 2: icebath.references.v1.IssueResponse.labels:type_name -> icebath.references.v1.IssueLabel
+	0,  // 3: icebath.references.v1.ReferencesService.Complete:input_type -> icebath.references.v1.CompleteRequest
+	3,  // 4: icebath.references.v1.ReferencesService.Prefixes:input_type -> icebath.references.v1.PrefixesRequest
+	6,  // 5: icebath.references.v1.ReferencesService.PullRequest:input_type -> icebath.references.v1.PullRequestRequest
+	8,  // 6: icebath.references.v1.ReferencesService.Issue:input_type -> icebath.references.v1.IssueRequest
+	2,  // 7: icebath.references.v1.ReferencesService.Complete:output_type -> icebath.references.v1.CompleteResponse
+	5,  // 8: icebath.references.v1.ReferencesService.Prefixes:output_type -> icebath.references.v1.PrefixesResponse
+	7,  // 9: icebath.references.v1.ReferencesService.PullRequest:output_type -> icebath.references.v1.PullRequestResponse
+	10, // 10: icebath.references.v1.ReferencesService.Issue:output_type -> icebath.references.v1.IssueResponse
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_icebath_references_v1_references_proto_init() }
@@ -463,13 +1121,14 @@ func file_icebath_references_v1_references_proto_init() {
 	if File_icebath_references_v1_references_proto != nil {
 		return
 	}
+	file_icebath_references_v1_references_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_references_v1_references_proto_rawDesc), len(file_icebath_references_v1_references_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

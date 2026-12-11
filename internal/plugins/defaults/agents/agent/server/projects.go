@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -13,7 +14,11 @@ type moves struct {
 }
 
 func (m moves) Hooks() projects.Hooks {
-	return projects.Hooks{Changed: func(context.Context) { m.agent.republish() }}
+	return projects.Hooks{Changed: func(context.Context) {
+		m.agent.republish()
+		// Projects are shared by every profile, so the signal names none.
+		m.agent.raise(hooks.Change{Topic: hooks.ChangedProjects})
+	}}
 }
 
 // republish asynchronously refreshes session state for all watched local runs.

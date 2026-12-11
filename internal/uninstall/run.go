@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -84,6 +89,9 @@ func (u *Uninstall) Run(ctx context.Context, scope Scope, confirm string, told f
 		return Account{}, err
 	}
 	asker := AskerOf(ctx)
+	if err := asker.refuses(plan.Scope); err != nil {
+		return Account{}, err
+	}
 	reviewed, ok := u.reviewed(asker.Window, plan.Scope)
 	if !ok {
 		return Account{}, Refused("This plan has not been reviewed. Review the plan and confirm again.")
@@ -173,10 +181,12 @@ func (r *run) do(ctx context.Context) Account {
 			r.settle(it, Removed, goneWhy)
 		}
 	}
-	var running, removals []Item
+	var running, removals, last []Item
 	for _, it := range r.plan.Items {
 		switch {
 		case !it.Goes || it.folder != "":
+		case it.Ends:
+			last = append(last, it)
 		case it.Runs:
 			running = append(running, it)
 		case it.Remove != nil:
@@ -220,12 +230,21 @@ func (r *run) do(ctx context.Context) Account {
 			r.done(Done{Title: it.Title, Where: it.Where, Profile: it.Profile, Outcome: Kept, Why: it.Kept})
 		}
 	}
+	r.account.Ends = (scope.program() || scope.everyone()) && r.asker.Pid != os.Getpid()
+	if !r.account.Ends {
+		for _, it := range last {
+			r.call(ctx, it, Removed)
+		}
+		last = nil
+	}
+	for _, it := range last {
+		r.settle(it, Removed, "Removed as this icebath server stops, since that service runs it.")
+	}
 	r.finishing()
 	r.record()
 	r.account.Notes = r.u.Registry.told(scope)
-	r.account.Ends = (scope.program() || scope.everyone()) && r.asker.Pid != os.Getpid()
 	if r.account.Ends {
-		r.u.ending()
+		r.u.ending(last)
 	}
 	return r.account
 }
@@ -282,8 +301,10 @@ func (r *run) remove(it Item, outcome Outcome) {
 	r.settle(it, outcome, why)
 }
 
-// folder removes a data directory and records its outcome, deferring Windows-locked paths.
+// folder removes a data directory and records its outcome, deferring Windows-locked paths. A folder that is a link loses only the link,
+// and the outcome names the folder it pointed to, which stays.
 func (r *run) folder(it Item, broken string) {
+	target, _ := os.Readlink(it.Where)
 	err := removePath(it.Where)
 	switch {
 	case err != nil && !held(err):
@@ -297,7 +318,11 @@ func (r *run) folder(it Item, broken string) {
 		if it.Again {
 			r.later = append(r.later, it.Where)
 		}
-		r.settle(it, Removed, "")
+		why := ""
+		if target != "" {
+			why = "Removed the link only. The folder it points to, " + target + ", was kept."
+		}
+		r.settle(it, Removed, why)
 	}
 }
 
@@ -317,24 +342,43 @@ func (r *run) wipe() {
 	}
 	if scope.All {
 		r.doing("Removing data for every profile")
-		broken := map[string]string{}
-		for _, name := range r.plan.Profiles {
-			if err := r.u.profiles.DeleteData(name); err != nil {
-				broken[name] = "Failed to remove external data: " + sentence(err)
+		// The profiles' folders go under the profile hold, so no live writer has its folder removed under it. The settings folder
+		// holds the hold's own journal, so it goes once the hold is released.
+		err := r.u.holding(r.plan.Profiles, r.asker.Window, func() error {
+			broken := map[string]string{}
+			for _, name := range r.plan.Profiles {
+				if err := r.u.profiles.DeleteData(name); err != nil {
+					broken[name] = "Failed to remove external data: " + sentence(err)
+				}
+				r.u.config.Forget(name)
 			}
-			r.u.config.Forget(name)
+			for _, name := range r.plan.Profiles {
+				r.folder(folders[name], broken[name])
+			}
+			return nil
+		})
+		if err != nil {
+			for _, name := range r.plan.Profiles {
+				r.settle(folders[name], Failed, sentence(err))
+			}
+			r.settle(settings, Failed, "Kept because the profiles' data could not be removed: "+sentence(err))
+			return
 		}
-		for _, name := range r.plan.Profiles {
-			r.folder(folders[name], broken[name])
+		if settings.Goes {
+			r.settings(settings)
 		}
-		r.folder(settings, "")
 		return
 	}
 	for _, name := range scope.Profiles {
 		r.doing("Removing data for profile " + name)
 		it := folders[name]
 		if name == DefaultProfile {
-			r.empty(it)
+			if err := r.u.holding([]string{DefaultProfile}, r.asker.Window, func() error {
+				r.empty(it)
+				return nil
+			}); err != nil {
+				r.settle(it, Failed, sentence(err))
+			}
 			continue
 		}
 		failure, failed, err := r.u.profiles.Delete(name, r.asker.Window)
@@ -424,12 +468,93 @@ func (r *run) record() {
 	r.u.keep(Record{At: r.at, Mode: r.plan.Scope.Mode, Left: r.left, Later: r.account.Later})
 }
 
-// ending triggers process shutdown one second after sending the summary.
-func (u *Uninstall) ending() {
+// ending triggers process shutdown one second after sending the summary. The items in last stop this process when removed, so they
+// are removed then, just before the shutdown; one that fails is logged and added to the uninstall record, which doctor reads.
+func (u *Uninstall) ending(last []Item) {
 	u.mu.Lock()
 	end := u.end
 	u.mu.Unlock()
-	if end != nil {
-		time.AfterFunc(time.Second, end)
+	if end == nil && len(last) == 0 {
+		return
+	}
+	time.AfterFunc(time.Second, func() {
+		for _, it := range last {
+			if err := guard(context.Background(), it.Remove); err != nil {
+				log.Warn().Err(err).Str("item", it.Where).Msg("Failed to remove an item as icebath stopped after the uninstall")
+				if record, ok := u.Record(); ok {
+					record.Left = append(record.Left, Left{Title: it.Title, Where: it.Where, Profile: it.Profile, Why: sentence(err)})
+					u.keep(record)
+				}
+			}
+		}
+		if end != nil {
+			end()
+		}
+	})
+}
+
+// settings removes the settings folder once every profile's data went. When the installed program, its install folder or its source
+// checkout lives inside and the plan keeps the program, only the rest of the folder goes, so a data wipe never removes the program it
+// keeps installed.
+func (r *run) settings(it Item) {
+	keep := r.protected(it.Where)
+	if len(keep) == 0 {
+		r.folder(it, "")
+		return
+	}
+	var failed []string
+	locked := false
+	r.visit(it.Where, keep, &failed, &locked)
+	switch {
+	case len(failed) > 0:
+		r.settle(it, Failed, strings.Join(failed, " "))
+	case locked:
+		r.settle(it, Later, heldWhy)
+	default:
+		r.settle(it, Removed, "Kept "+strs.And(keep)+" inside it because icebath stays installed.")
+	}
+}
+
+// protected returns the installation paths inside dir that a data wipe must leave, empty when the plan removes the program too.
+func (r *run) protected(dir string) []string {
+	if r.plan.Scope.program() {
+		return nil
+	}
+	in := install.Current()
+	var out []string
+	for _, path := range []string{in.Program, in.Tree, in.Checkout} {
+		if path != "" && fsx.Below(fsx.Resolved(path), fsx.Resolved(dir)) && fsx.Lexists(path) && !slices.Contains(out, path) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// visit removes every entry under dir except the protected paths, descending only into folders that hold one. A link is removed as an
+// entry and never followed.
+func (r *run) visit(dir string, keep []string, failed *[]string, locked *bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		*failed = append(*failed, sentence(err))
+		return
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		resolved := fsx.Resolved(path)
+		switch {
+		case slices.ContainsFunc(keep, func(k string) bool { return fsx.Within(fsx.Resolved(k), resolved) && entry.Type()&fs.ModeSymlink == 0 }):
+			if entry.IsDir() && !slices.ContainsFunc(keep, func(k string) bool { return fsx.Resolved(k) == resolved }) {
+				r.visit(path, keep, failed, locked)
+			}
+		default:
+			switch err := removePath(path); {
+			case err == nil:
+			case held(err):
+				r.later = append(r.later, path)
+				*locked = true
+			default:
+				*failed = append(*failed, sentence(err))
+			}
+		}
 	}
 }

@@ -47,3 +47,10 @@ const (
 
 // DriverCommandEnv overrides the custom driver setting via environment variable.
 const DriverCommandEnv = "ICEBATH_CUA_DRIVER_CMD"
+
+// Folder under the profile that keeps shareable capture screenshots, and the file name prefix shared by every capture. A capture file
+// is the prefix, 32 lowercase hexadecimal digits, and a .png or .jpg extension, so its name alone identifies it.
+const (
+	CaptureDir    = "cache/images"
+	CapturePrefix = "computer_use_"
+)

@@ -101,6 +101,9 @@ func (s sections) agent(values *config.Config) config.Section {
 				Apply: config.NewSessions, Options: BusyChoices},
 			{Key: BusyChatMode, Title: "Chat while busy", About: "How to handle chat app messages sent during a reply.",
 				Default: "", Empty: true, Follows: BusyInputMode, Options: BusyChoices, Advanced: true},
+			{Key: OrphanEndGrace, Title: "Vanished window delay", About: "Time before a session whose window vanished without closing it is ended.",
+				Help: "Its replies and background work finish first, and it can still be resumed. A window that returns sooner keeps it open. " +
+					"Zero never ends it.", Default: 5 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
 			{Key: Thinking, Title: "Reasoning display", About: "How to display model reasoning.", Default: ThinkingFolded,
 				Options: config.Options(
 					config.Option{Value: ThinkingHidden, Title: "Hidden"},
@@ -157,6 +160,13 @@ func (s sections) agent(values *config.Config) config.Section {
 				)},
 			{Key: ReplayImages, Title: "Image history", About: "Earlier images to include in each request.", Default: 3,
 				Counts: "images", Least: config.Num(0), Advanced: true},
+			{Key: AttachStorage, Title: "Attached file storage", About: "Where files attached from outside the session folder are copied.",
+				Help:    "Files already inside the session folder are never copied. A copy in the session folder keeps references relative to it.",
+				Default: AttachProfile, Advanced: true,
+				Options: config.Options(
+					config.Option{Value: AttachProfile, Title: "Profile", About: "A profile folder that sandboxes can also read"},
+					config.Option{Value: AttachWorkspace, Title: "Session folder", About: "A hidden folder inside the session folder"},
+				)},
 			{Key: APIMaxRetries, Title: "Retries", About: "Retry limit for failed provider requests.", Default: 3,
 				Counts: "retries", Advanced: true},
 			{Key: FallbackStayPut, Title: "Rate limit wait", About: "Maximum wait for the primary model's rate limit.",

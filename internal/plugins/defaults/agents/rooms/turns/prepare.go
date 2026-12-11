@@ -165,6 +165,16 @@ func (r *Runtime) publish(ctx context.Context, found room.Room, shot room.Snapsh
 				latest, wrote = event.Seq, true
 			}
 		}
+		// The tool record is for the people reading the room, so a refusal leaves it out and never fails the reply.
+		if record, ok := policy.Record(found, task, drafts); ok {
+			event, replayed, err := r.store.Append(ctx, record)
+			switch {
+			case err != nil:
+				log.Debug().Str("room", found.ID).Str("task", task.Task).Err(err).Msg("Left the tool record out of the room log")
+			case !replayed:
+				latest, wrote = event.Seq, true
+			}
+		}
 	}
 	if wrote {
 		return stepWrote, nil

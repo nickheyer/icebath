@@ -28,6 +28,23 @@ type Authenticator interface {
 	HandleUnauthorized(ctx context.Context, req *http.Request, resp *http.Response) (bool, error)
 }
 
+// challenger is an Authenticator that may start authorization on a successful anonymous response.
+type challenger interface {
+	Unchallenged(ctx context.Context) bool
+}
+
+// unchallenged replaces a successful anonymous first response with a bare 401 when auth asks to authorize anyway, so a server that
+// never challenges still gets the sign-in the user started. The real body is closed unread, since an event stream may stay open.
+func unchallenged(ctx context.Context, auth Authenticator, attempt int, req *http.Request, resp *http.Response) (*http.Response, bool) {
+	asker, ok := auth.(challenger)
+	if !ok || attempt > 0 || resp.StatusCode < 200 || resp.StatusCode >= 300 || !asker.Unchallenged(ctx) {
+		return resp, false
+	}
+	resp.Body.Close()
+	return &http.Response{Status: "401 Unauthorized", StatusCode: http.StatusUnauthorized, Proto: resp.Proto, ProtoMajor: resp.ProtoMajor,
+		ProtoMinor: resp.ProtoMinor, Header: http.Header{}, Body: http.NoBody, Request: req}, true
+}
+
 // HTTPOptions configures how a remote MCP server is reached.
 type HTTPOptions struct {
 	URL     string
@@ -289,13 +306,16 @@ func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, a
 		if err != nil {
 			return nil, err
 		}
+		resp, asked := unchallenged(ctx, auth, attempt, req, resp)
 		if auth == nil || attempt > 0 || resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 			return resp, nil
 		}
-		peek, _ := readCapped(resp.Body, 64<<10, t.endpoint)
-		resp.Body.Close()
-		t.client.rejected.record(resp, peek)
-		resp.Body = io.NopCloser(bytes.NewReader(peek))
+		if !asked {
+			peek, _ := readCapped(resp.Body, 64<<10, t.endpoint)
+			resp.Body.Close()
+			t.client.rejected.record(resp, peek)
+			resp.Body = io.NopCloser(bytes.NewReader(peek))
+		}
 		retry, err := auth.HandleUnauthorized(ctx, req, resp)
 		if err != nil {
 			return nil, err

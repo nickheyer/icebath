@@ -33,6 +33,10 @@ service RunnerService {
   rpc Resend(ResendRequest) returns (ResendResponse);
   // Discards a pending delivery so it will not be sent.
   rpc Drop(DropRequest) returns (DropResponse);
+  // Lists delivery destinations proven gone for good, which deliveries skip until they are revived or reached again.
+  rpc DeadTargets(DeadTargetsRequest) returns (DeadTargetsResponse);
+  // Clears the gone mark of a delivery destination so the next delivery tries it again.
+  rpc Revive(ReviveRequest) returns (ReviveResponse);
 }
 
 // Background service managed by an icebath instance (e.g. chat adapters or job scheduler).
@@ -157,7 +161,8 @@ message Run {
 message Sending {
   string address = 1;
   int32 tries = 2;
-  // Error from the last failed attempt; empty once delivered.
+  // Error from the last failed attempt, empty once delivered; a delivered payload keeps the note for a part that did not arrive, such as
+  // a withheld attachment.
   string error = 3;
   // Next scheduled retry time; unset if no retry is planned.
   google.protobuf.Timestamp next = 4;
@@ -210,7 +215,9 @@ message Attempt {
   // Destination address and queued delivery ID for a delivery try.
   string address = 24;
   string delivery = 25;
-  // Aggregate delivery outcome: "delivered", "waiting", "given up", or "unknown".
+  // Aggregate delivery outcome: "delivered", "partly delivered", "waiting", "given up" or "unknown" for runs that queued deliveries;
+  // "silent" when the run had nothing to send, "withheld" when a repeated failure notice was held back by its incident, and "local" when
+  // the run delivers only to its saved output.
   string outcome = 26;
   // Classifier reason or turn termination code (e.g. "rate_limit" or "truncated").
   string reason = 27;
@@ -348,9 +355,53 @@ message CancelRequest {
   // Target profile name; defaults to the active profile when empty.
   string profile = 1;
   string id = 2;
+  // Why the run is stopped, shown in its history and failure notice; a generic reason is used when empty. A second request for a run
+  // already asked to stop keeps the first reason.
+  string reason = 3;
 }
 
-message CancelResponse {}
+message CancelResponse {
+  // One-sentence summary of what happened.
+  string message = 1;
+  // The run as it was when the stop was requested.
+  Run run = 2;
+}
+
+// A delivery destination proven gone for good (a deleted chat, or a bot removed or blocked there). Deliveries to it fail at once without
+// a send until a send to it succeeds again, it is revived, or the mark expires.
+message DeadTarget {
+  // Registry key: the target kind and the chat it resolves to.
+  string key = 1;
+  string kind = 2;
+  string chat = 3;
+  // Delivery address that was refused.
+  string address = 4;
+  // Refusal reported by the target.
+  string reason = 5;
+  google.protobuf.Timestamp marked = 6;
+  // When deliveries try the target again even without a revive.
+  google.protobuf.Timestamp expires = 7;
+}
+
+message DeadTargetsRequest {
+  // Target profile name; defaults to the active profile when empty.
+  string profile = 1;
+}
+
+message DeadTargetsResponse {
+  repeated DeadTarget targets = 1;
+}
+
+message ReviveRequest {
+  string profile = 1;
+  // Registry key, or a delivery address that resolves to it.
+  string target = 2;
+}
+
+message ReviveResponse {
+  // One-sentence action summary.
+  string done = 1;
+}
 
 message Target {
   string kind = 1;

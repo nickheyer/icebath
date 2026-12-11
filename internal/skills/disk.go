@@ -185,13 +185,15 @@ func fingerprint(dir string) (string, bool) {
 	all := true
 	fs.WalkDir(os.DirFS(dir), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			b.WriteString(p + "\x00!\x01")
+			b.WriteString(p)
+			b.WriteString("\x00!\x01")
 			return nil
 		}
 		version, settled := fsx.Settled(filepath.Join(dir, filepath.FromSlash(p)))
 		all = all && settled
 		if version == "" {
-			b.WriteString(p + "\x00?\x01")
+			b.WriteString(p)
+			b.WriteString("\x00?\x01")
 			return nil
 		}
 		fmt.Fprintf(&b, "%s\x00%d\x00%s\x01", p, d.Type(), version)

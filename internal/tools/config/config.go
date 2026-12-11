@@ -22,6 +22,8 @@ const (
 	EditApproval = Key + ".edit_approval"
 	// MaxForeground sets the timeout ceiling above which commands run in the background.
 	MaxForeground = Key + ".terminal.max_foreground_timeout"
+	// Debug lists the tools and toolsets whose calls are recorded to a JSON debug log per toolset and session.
+	Debug = Key + ".debug"
 )
 
 // Tool search configuration keys.

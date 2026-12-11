@@ -14,6 +14,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:                       deepseekconfig.Name,
+		Wording:                    wording,
 		Rank:                       7,
 		Shape:                      shape,
 		EchoesReasoning:            true,
@@ -33,3 +34,6 @@ func (specs) Specs() []provider.Spec {
 		Billing:                    []provider.Billing{{Label: "DeepSeek", URL: "https://platform.deepseek.com/top_up"}},
 	}}
 }
+
+// wording declares the content refusal DeepSeek's servers send.
+var wording = []provider.Wording{{Reason: provider.ReasonContentPolicy, Phrases: []string{"content exists risk"}}}

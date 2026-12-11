@@ -5520,6 +5520,541 @@ func (x *PythonSet) GetUnsupported() string {
 	return ""
 }
 
+type ImportRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Snapshot JSON text in the format Export returns.
+	Snapshot string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	// If true, installs even when the scan advises caution (dangerous verdicts still fail).
+	Force bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
+	// If true, installs without stopping for confirmation; otherwise installs needing confirmation are staged and returned as pending.
+	Yes           bool `protobuf:"varint,4,opt,name=yes,proto3" json:"yes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImportRequest) Reset() {
+	*x = ImportRequest{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImportRequest) ProtoMessage() {}
+
+func (x *ImportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
+func (*ImportRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ImportRequest) GetScope() *Scope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *ImportRequest) GetSnapshot() string {
+	if x != nil {
+		return x.Snapshot
+	}
+	return ""
+}
+
+func (x *ImportRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
+}
+
+func (x *ImportRequest) GetYes() bool {
+	if x != nil {
+		return x.Yes
+	}
+	return false
+}
+
+type ImportResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	// True on the final message.
+	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// True when no listed skill failed to install.
+	Ok bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Names of the listed skills that failed to install.
+	Failed []string `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
+	// Installs staged for confirmation, finished with Commit or dropped with Discard.
+	Pending []*Pending `protobuf:"bytes,5,rep,name=pending,proto3" json:"pending,omitempty"`
+	// Number of skill taps the snapshot added.
+	Taps int32 `protobuf:"varint,6,opt,name=taps,proto3" json:"taps,omitempty"`
+	// Number of listed skills installed.
+	Installed     int32 `protobuf:"varint,7,opt,name=installed,proto3" json:"installed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImportResponse) Reset() {
+	*x = ImportResponse{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImportResponse) ProtoMessage() {}
+
+func (x *ImportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImportResponse.ProtoReflect.Descriptor instead.
+func (*ImportResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *ImportResponse) GetLine() *Line {
+	if x != nil {
+		return x.Line
+	}
+	return nil
+}
+
+func (x *ImportResponse) GetDone() bool {
+	if x != nil {
+		return x.Done
+	}
+	return false
+}
+
+func (x *ImportResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *ImportResponse) GetFailed() []string {
+	if x != nil {
+		return x.Failed
+	}
+	return nil
+}
+
+func (x *ImportResponse) GetPending() []*Pending {
+	if x != nil {
+		return x.Pending
+	}
+	return nil
+}
+
+func (x *ImportResponse) GetTaps() int32 {
+	if x != nil {
+		return x.Taps
+	}
+	return 0
+}
+
+func (x *ImportResponse) GetInstalled() int32 {
+	if x != nil {
+		return x.Installed
+	}
+	return 0
+}
+
+// Masked prompt for a secret that a skill being loaded needs, broadcast to listening clients of the profile.
+type SecretAsk struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session whose skill load is waiting, or empty outside a session.
+	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	// Skill that declared the variable.
+	Skill string `protobuf:"bytes,4,opt,name=skill,proto3" json:"skill,omitempty"`
+	// Environment variable name the answer is stored under.
+	Variable string `protobuf:"bytes,5,opt,name=variable,proto3" json:"variable,omitempty"`
+	// Prompt text declared by the skill.
+	Prompt string `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Where to get the value, or empty.
+	Help string `protobuf:"bytes,7,opt,name=help,proto3" json:"help,omitempty"`
+	// What the skill needs the value for, or empty.
+	RequiredFor string `protobuf:"bytes,8,opt,name=required_for,json=requiredFor,proto3" json:"required_for,omitempty"`
+	// Unix milliseconds when the prompt opened and when it expires unanswered.
+	At            int64 `protobuf:"varint,9,opt,name=at,proto3" json:"at,omitempty"`
+	Expires       int64 `protobuf:"varint,10,opt,name=expires,proto3" json:"expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SecretAsk) Reset() {
+	*x = SecretAsk{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SecretAsk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SecretAsk) ProtoMessage() {}
+
+func (x *SecretAsk) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SecretAsk.ProtoReflect.Descriptor instead.
+func (*SecretAsk) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *SecretAsk) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetSkill() string {
+	if x != nil {
+		return x.Skill
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetVariable() string {
+	if x != nil {
+		return x.Variable
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetHelp() string {
+	if x != nil {
+		return x.Help
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetRequiredFor() string {
+	if x != nil {
+		return x.RequiredFor
+	}
+	return ""
+}
+
+func (x *SecretAsk) GetAt() int64 {
+	if x != nil {
+		return x.At
+	}
+	return 0
+}
+
+func (x *SecretAsk) GetExpires() int64 {
+	if x != nil {
+		return x.Expires
+	}
+	return 0
+}
+
+type SecretsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	// Prompt IDs the client is still showing, so prompts settled while it was away are dismissed.
+	Shown         []string `protobuf:"bytes,2,rep,name=shown,proto3" json:"shown,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SecretsRequest) Reset() {
+	*x = SecretsRequest{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SecretsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SecretsRequest) ProtoMessage() {}
+
+func (x *SecretsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SecretsRequest.ProtoReflect.Descriptor instead.
+func (*SecretsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *SecretsRequest) GetScope() *Scope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *SecretsRequest) GetShown() []string {
+	if x != nil {
+		return x.Shown
+	}
+	return nil
+}
+
+type SecretsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*SecretsResponse_Ask
+	//	*SecretsResponse_Settled
+	Event         isSecretsResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SecretsResponse) Reset() {
+	*x = SecretsResponse{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SecretsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SecretsResponse) ProtoMessage() {}
+
+func (x *SecretsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SecretsResponse.ProtoReflect.Descriptor instead.
+func (*SecretsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *SecretsResponse) GetEvent() isSecretsResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *SecretsResponse) GetAsk() *SecretAsk {
+	if x != nil {
+		if x, ok := x.Event.(*SecretsResponse_Ask); ok {
+			return x.Ask
+		}
+	}
+	return nil
+}
+
+func (x *SecretsResponse) GetSettled() string {
+	if x != nil {
+		if x, ok := x.Event.(*SecretsResponse_Settled); ok {
+			return x.Settled
+		}
+	}
+	return ""
+}
+
+type isSecretsResponse_Event interface {
+	isSecretsResponse_Event()
+}
+
+type SecretsResponse_Ask struct {
+	Ask *SecretAsk `protobuf:"bytes,1,opt,name=ask,proto3,oneof"`
+}
+
+type SecretsResponse_Settled struct {
+	// ID of a prompt that was answered, skipped, or expired.
+	Settled string `protobuf:"bytes,2,opt,name=settled,proto3,oneof"`
+}
+
+func (*SecretsResponse_Ask) isSecretsResponse_Event() {}
+
+func (*SecretsResponse_Settled) isSecretsResponse_Event() {}
+
+type AnswerSecretRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
+	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Secret value, or empty to skip the prompt.
+	Value         string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerSecretRequest) Reset() {
+	*x = AnswerSecretRequest{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerSecretRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerSecretRequest) ProtoMessage() {}
+
+func (x *AnswerSecretRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerSecretRequest.ProtoReflect.Descriptor instead.
+func (*AnswerSecretRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *AnswerSecretRequest) GetScope() *Scope {
+	if x != nil {
+		return x.Scope
+	}
+	return nil
+}
+
+func (x *AnswerSecretRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AnswerSecretRequest) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type AnswerSecretResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True if the prompt was already settled or does not exist.
+	Gone          bool `protobuf:"varint,1,opt,name=gone,proto3" json:"gone,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerSecretResponse) Reset() {
+	*x = AnswerSecretResponse{}
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerSecretResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerSecretResponse) ProtoMessage() {}
+
+func (x *AnswerSecretResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_skills_v1_skills_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerSecretResponse.ProtoReflect.Descriptor instead.
+func (*AnswerSecretResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *AnswerSecretResponse) GetGone() bool {
+	if x != nil {
+		return x.Gone
+	}
+	return false
+}
+
 var File_icebath_plugins_skills_v1_skills_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
@@ -5938,7 +6473,45 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x1c\n" +
 	"\tinstalled\x18\x03 \x01(\bR\tinstalled\x12 \n" +
-	"\vunsupported\x18\x04 \x01(\tR\vunsupported*y\n" +
+	"\vunsupported\x18\x04 \x01(\tR\vunsupported\"\x8b\x01\n" +
+	"\rImportRequest\x126\n" +
+	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x1a\n" +
+	"\bsnapshot\x18\x02 \x01(\tR\bsnapshot\x12\x14\n" +
+	"\x05force\x18\x03 \x01(\bR\x05force\x12\x10\n" +
+	"\x03yes\x18\x04 \x01(\bR\x03yes\"\xf1\x01\n" +
+	"\x0eImportResponse\x123\n" +
+	"\x04line\x18\x01 \x01(\v2\x1f.icebath.plugins.skills.v1.LineR\x04line\x12\x12\n" +
+	"\x04done\x18\x02 \x01(\bR\x04done\x12\x0e\n" +
+	"\x02ok\x18\x03 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06failed\x18\x04 \x03(\tR\x06failed\x12<\n" +
+	"\apending\x18\x05 \x03(\v2\".icebath.plugins.skills.v1.PendingR\apending\x12\x12\n" +
+	"\x04taps\x18\x06 \x01(\x05R\x04taps\x12\x1c\n" +
+	"\tinstalled\x18\a \x01(\x05R\tinstalled\"\xfa\x01\n" +
+	"\tSecretAsk\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x18\n" +
+	"\asession\x18\x03 \x01(\tR\asession\x12\x14\n" +
+	"\x05skill\x18\x04 \x01(\tR\x05skill\x12\x1a\n" +
+	"\bvariable\x18\x05 \x01(\tR\bvariable\x12\x16\n" +
+	"\x06prompt\x18\x06 \x01(\tR\x06prompt\x12\x12\n" +
+	"\x04help\x18\a \x01(\tR\x04help\x12!\n" +
+	"\frequired_for\x18\b \x01(\tR\vrequiredFor\x12\x0e\n" +
+	"\x02at\x18\t \x01(\x03R\x02at\x12\x18\n" +
+	"\aexpires\x18\n" +
+	" \x01(\x03R\aexpires\"^\n" +
+	"\x0eSecretsRequest\x126\n" +
+	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x14\n" +
+	"\x05shown\x18\x02 \x03(\tR\x05shown\"p\n" +
+	"\x0fSecretsResponse\x128\n" +
+	"\x03ask\x18\x01 \x01(\v2$.icebath.plugins.skills.v1.SecretAskH\x00R\x03ask\x12\x1a\n" +
+	"\asettled\x18\x02 \x01(\tH\x00R\asettledB\a\n" +
+	"\x05event\"s\n" +
+	"\x13AnswerSecretRequest\x126\n" +
+	"\x05scope\x18\x01 \x01(\v2 .icebath.plugins.skills.v1.ScopeR\x05scope\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x14\n" +
+	"\x05value\x18\x03 \x01(\tR\x05value\"*\n" +
+	"\x14AnswerSecretResponse\x12\x12\n" +
+	"\x04gone\x18\x01 \x01(\bR\x04gone*y\n" +
 	"\x04Tone\x12\x14\n" +
 	"\x10TONE_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bTONE_DIM\x10\x01\x12\r\n" +
@@ -5952,7 +6525,7 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x11OUTCOME_INSTALLED\x10\x01\x12\x12\n" +
 	"\x0eOUTCOME_STAGED\x10\x02\x12\x16\n" +
 	"\x12OUTCOME_NEEDS_NAME\x10\x03\x12\x12\n" +
-	"\x0eOUTCOME_FAILED\x10\x042\xcb\x16\n" +
+	"\x0eOUTCOME_FAILED\x10\x042\x81\x19\n" +
 	"\rSkillsService\x12W\n" +
 	"\x04List\x12&.icebath.plugins.skills.v1.ListRequest\x1a'.icebath.plugins.skills.v1.ListResponse\x12W\n" +
 	"\x04Show\x12&.icebath.plugins.skills.v1.ShowRequest\x1a'.icebath.plugins.skills.v1.ShowResponse\x12]\n" +
@@ -5984,7 +6557,10 @@ const file_icebath_plugins_skills_v1_skills_proto_rawDesc = "" +
 	"\x05Trust\x12'.icebath.plugins.skills.v1.TrustRequest\x1a(.icebath.plugins.skills.v1.TrustResponse\x12`\n" +
 	"\aWaiting\x12).icebath.plugins.skills.v1.WaitingRequest\x1a*.icebath.plugins.skills.v1.WaitingResponse\x12]\n" +
 	"\x06Answer\x12(.icebath.plugins.skills.v1.AnswerRequest\x1a).icebath.plugins.skills.v1.AnswerResponse\x12]\n" +
-	"\x06Revise\x12(.icebath.plugins.skills.v1.ReviseRequest\x1a).icebath.plugins.skills.v1.ReviseResponseB\xff\x01\n" +
+	"\x06Revise\x12(.icebath.plugins.skills.v1.ReviseRequest\x1a).icebath.plugins.skills.v1.ReviseResponse\x12_\n" +
+	"\x06Import\x12(.icebath.plugins.skills.v1.ImportRequest\x1a).icebath.plugins.skills.v1.ImportResponse0\x01\x12b\n" +
+	"\aSecrets\x12).icebath.plugins.skills.v1.SecretsRequest\x1a*.icebath.plugins.skills.v1.SecretsResponse0\x01\x12o\n" +
+	"\fAnswerSecret\x12..icebath.plugins.skills.v1.AnswerSecretRequest\x1a/.icebath.plugins.skills.v1.AnswerSecretResponseB\xff\x01\n" +
 	"\x1dcom.icebath.plugins.skills.v1B\vSkillsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1;skillsv1\xa2\x02\x03IPS\xaa\x02\x19Icebath.Plugins.Skills.V1\xca\x02\x19Icebath\\Plugins\\Skills\\V1\xe2\x02%Icebath\\Plugins\\Skills\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Skills::V1b\x06proto3"
 
 var (
@@ -6000,7 +6576,7 @@ func file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_plugins_skills_v1_skills_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_plugins_skills_v1_skills_proto_msgTypes = make([]protoimpl.MessageInfo, 80)
+var file_icebath_plugins_skills_v1_skills_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
 var file_icebath_plugins_skills_v1_skills_proto_goTypes = []any{
 	(Tone)(0),                     // 0: icebath.plugins.skills.v1.Tone
 	(Outcome)(0),                  // 1: icebath.plugins.skills.v1.Outcome
@@ -6084,142 +6660,161 @@ var file_icebath_plugins_skills_v1_skills_proto_goTypes = []any{
 	(*DeleteBundleRequest)(nil),   // 79: icebath.plugins.skills.v1.DeleteBundleRequest
 	(*DeleteBundleResponse)(nil),  // 80: icebath.plugins.skills.v1.DeleteBundleResponse
 	(*PythonSet)(nil),             // 81: icebath.plugins.skills.v1.PythonSet
-	(*timestamppb.Timestamp)(nil), // 82: google.protobuf.Timestamp
+	(*ImportRequest)(nil),         // 82: icebath.plugins.skills.v1.ImportRequest
+	(*ImportResponse)(nil),        // 83: icebath.plugins.skills.v1.ImportResponse
+	(*SecretAsk)(nil),             // 84: icebath.plugins.skills.v1.SecretAsk
+	(*SecretsRequest)(nil),        // 85: icebath.plugins.skills.v1.SecretsRequest
+	(*SecretsResponse)(nil),       // 86: icebath.plugins.skills.v1.SecretsResponse
+	(*AnswerSecretRequest)(nil),   // 87: icebath.plugins.skills.v1.AnswerSecretRequest
+	(*AnswerSecretResponse)(nil),  // 88: icebath.plugins.skills.v1.AnswerSecretResponse
+	(*timestamppb.Timestamp)(nil), // 89: google.protobuf.Timestamp
 }
 var file_icebath_plugins_skills_v1_skills_proto_depIdxs = []int32{
-	82, // 0: icebath.plugins.skills.v1.Waiting.created:type_name -> google.protobuf.Timestamp
-	46, // 1: icebath.plugins.skills.v1.WaitingRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	2,  // 2: icebath.plugins.skills.v1.WaitingResponse.writes:type_name -> icebath.plugins.skills.v1.Waiting
-	46, // 3: icebath.plugins.skills.v1.AnswerRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 4: icebath.plugins.skills.v1.ReviseRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	2,  // 5: icebath.plugins.skills.v1.ReviseResponse.write:type_name -> icebath.plugins.skills.v1.Waiting
-	0,  // 6: icebath.plugins.skills.v1.Line.tone:type_name -> icebath.plugins.skills.v1.Tone
-	46, // 7: icebath.plugins.skills.v1.SearchRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	10, // 8: icebath.plugins.skills.v1.SearchResponse.skills:type_name -> icebath.plugins.skills.v1.HubSkill
-	46, // 9: icebath.plugins.skills.v1.BrowseRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	10, // 10: icebath.plugins.skills.v1.BrowsePage.skills:type_name -> icebath.plugins.skills.v1.HubSkill
-	14, // 11: icebath.plugins.skills.v1.BrowsePage.counts:type_name -> icebath.plugins.skills.v1.SourceCount
-	14, // 12: icebath.plugins.skills.v1.BrowseResponse.answered:type_name -> icebath.plugins.skills.v1.SourceCount
-	15, // 13: icebath.plugins.skills.v1.BrowseResponse.page:type_name -> icebath.plugins.skills.v1.BrowsePage
-	46, // 14: icebath.plugins.skills.v1.InspectRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 15: icebath.plugins.skills.v1.InspectResponse.line:type_name -> icebath.plugins.skills.v1.Line
-	10, // 16: icebath.plugins.skills.v1.InspectResponse.skill:type_name -> icebath.plugins.skills.v1.HubSkill
-	46, // 17: icebath.plugins.skills.v1.StageRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 18: icebath.plugins.skills.v1.StageResponse.line:type_name -> icebath.plugins.skills.v1.Line
-	1,  // 19: icebath.plugins.skills.v1.StageResponse.outcome:type_name -> icebath.plugins.skills.v1.Outcome
-	19, // 20: icebath.plugins.skills.v1.StageResponse.pending:type_name -> icebath.plugins.skills.v1.Pending
-	46, // 21: icebath.plugins.skills.v1.CommitRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 22: icebath.plugins.skills.v1.CommitResponse.line:type_name -> icebath.plugins.skills.v1.Line
-	1,  // 23: icebath.plugins.skills.v1.CommitResponse.outcome:type_name -> icebath.plugins.skills.v1.Outcome
-	46, // 24: icebath.plugins.skills.v1.DiscardRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 25: icebath.plugins.skills.v1.CheckRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	27, // 26: icebath.plugins.skills.v1.CheckResponse.skills:type_name -> icebath.plugins.skills.v1.UpdateCheck
-	46, // 27: icebath.plugins.skills.v1.UpdateRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 28: icebath.plugins.skills.v1.UpdateResponse.line:type_name -> icebath.plugins.skills.v1.Line
-	46, // 29: icebath.plugins.skills.v1.AuditRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 30: icebath.plugins.skills.v1.AuditResponse.line:type_name -> icebath.plugins.skills.v1.Line
-	46, // 31: icebath.plugins.skills.v1.UninstallRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 32: icebath.plugins.skills.v1.PublishRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 33: icebath.plugins.skills.v1.PublishResponse.line:type_name -> icebath.plugins.skills.v1.Line
-	46, // 34: icebath.plugins.skills.v1.ExportRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 35: icebath.plugins.skills.v1.TapsRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	40, // 36: icebath.plugins.skills.v1.TapsResponse.taps:type_name -> icebath.plugins.skills.v1.SkillTap
-	46, // 37: icebath.plugins.skills.v1.TapRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 38: icebath.plugins.skills.v1.TrustRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	9,  // 39: icebath.plugins.skills.v1.TrustResponse.lines:type_name -> icebath.plugins.skills.v1.Line
-	82, // 40: icebath.plugins.skills.v1.Skill.last_activity:type_name -> google.protobuf.Timestamp
-	81, // 41: icebath.plugins.skills.v1.Skill.python_sets:type_name -> icebath.plugins.skills.v1.PythonSet
-	46, // 42: icebath.plugins.skills.v1.ListRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	47, // 43: icebath.plugins.skills.v1.ListResponse.skills:type_name -> icebath.plugins.skills.v1.Skill
-	51, // 44: icebath.plugins.skills.v1.ListResponse.surfaces:type_name -> icebath.plugins.skills.v1.Surface
-	49, // 45: icebath.plugins.skills.v1.ListResponse.categories:type_name -> icebath.plugins.skills.v1.Category
-	46, // 46: icebath.plugins.skills.v1.ShowRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	47, // 47: icebath.plugins.skills.v1.ShowResponse.skill:type_name -> icebath.plugins.skills.v1.Skill
-	53, // 48: icebath.plugins.skills.v1.ShowResponse.findings:type_name -> icebath.plugins.skills.v1.Finding
-	55, // 49: icebath.plugins.skills.v1.ShowResponse.blueprint:type_name -> icebath.plugins.skills.v1.Blueprint
-	46, // 50: icebath.plugins.skills.v1.ToggleRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 51: icebath.plugins.skills.v1.ResetRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	58, // 52: icebath.plugins.skills.v1.ResetResponse.synced:type_name -> icebath.plugins.skills.v1.Synced
-	46, // 53: icebath.plugins.skills.v1.ModifiedRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 54: icebath.plugins.skills.v1.DiffRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	64, // 55: icebath.plugins.skills.v1.DiffResponse.files:type_name -> icebath.plugins.skills.v1.FileDiff
-	46, // 56: icebath.plugins.skills.v1.OptOutRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	67, // 57: icebath.plugins.skills.v1.OptOutResponse.kept:type_name -> icebath.plugins.skills.v1.KeptSkill
-	58, // 58: icebath.plugins.skills.v1.OptOutResponse.synced:type_name -> icebath.plugins.skills.v1.Synced
-	46, // 59: icebath.plugins.skills.v1.RepairRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	46, // 60: icebath.plugins.skills.v1.ReloadRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	72, // 61: icebath.plugins.skills.v1.ReloadResponse.added:type_name -> icebath.plugins.skills.v1.Command
-	72, // 62: icebath.plugins.skills.v1.ReloadResponse.removed:type_name -> icebath.plugins.skills.v1.Command
-	46, // 63: icebath.plugins.skills.v1.BundlesRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	75, // 64: icebath.plugins.skills.v1.BundlesResponse.bundles:type_name -> icebath.plugins.skills.v1.Bundle
-	46, // 65: icebath.plugins.skills.v1.SaveBundleRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	75, // 66: icebath.plugins.skills.v1.SaveBundleResponse.bundle:type_name -> icebath.plugins.skills.v1.Bundle
-	46, // 67: icebath.plugins.skills.v1.DeleteBundleRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
-	48, // 68: icebath.plugins.skills.v1.SkillsService.List:input_type -> icebath.plugins.skills.v1.ListRequest
-	52, // 69: icebath.plugins.skills.v1.SkillsService.Show:input_type -> icebath.plugins.skills.v1.ShowRequest
-	56, // 70: icebath.plugins.skills.v1.SkillsService.Toggle:input_type -> icebath.plugins.skills.v1.ToggleRequest
-	59, // 71: icebath.plugins.skills.v1.SkillsService.Reset:input_type -> icebath.plugins.skills.v1.ResetRequest
-	61, // 72: icebath.plugins.skills.v1.SkillsService.Modified:input_type -> icebath.plugins.skills.v1.ModifiedRequest
-	63, // 73: icebath.plugins.skills.v1.SkillsService.Diff:input_type -> icebath.plugins.skills.v1.DiffRequest
-	66, // 74: icebath.plugins.skills.v1.SkillsService.OptOut:input_type -> icebath.plugins.skills.v1.OptOutRequest
-	69, // 75: icebath.plugins.skills.v1.SkillsService.Repair:input_type -> icebath.plugins.skills.v1.RepairRequest
-	71, // 76: icebath.plugins.skills.v1.SkillsService.Reload:input_type -> icebath.plugins.skills.v1.ReloadRequest
-	74, // 77: icebath.plugins.skills.v1.SkillsService.Bundles:input_type -> icebath.plugins.skills.v1.BundlesRequest
-	77, // 78: icebath.plugins.skills.v1.SkillsService.SaveBundle:input_type -> icebath.plugins.skills.v1.SaveBundleRequest
-	79, // 79: icebath.plugins.skills.v1.SkillsService.DeleteBundle:input_type -> icebath.plugins.skills.v1.DeleteBundleRequest
-	11, // 80: icebath.plugins.skills.v1.SkillsService.Search:input_type -> icebath.plugins.skills.v1.SearchRequest
-	13, // 81: icebath.plugins.skills.v1.SkillsService.Browse:input_type -> icebath.plugins.skills.v1.BrowseRequest
-	17, // 82: icebath.plugins.skills.v1.SkillsService.Inspect:input_type -> icebath.plugins.skills.v1.InspectRequest
-	20, // 83: icebath.plugins.skills.v1.SkillsService.Stage:input_type -> icebath.plugins.skills.v1.StageRequest
-	22, // 84: icebath.plugins.skills.v1.SkillsService.Commit:input_type -> icebath.plugins.skills.v1.CommitRequest
-	24, // 85: icebath.plugins.skills.v1.SkillsService.Discard:input_type -> icebath.plugins.skills.v1.DiscardRequest
-	26, // 86: icebath.plugins.skills.v1.SkillsService.Check:input_type -> icebath.plugins.skills.v1.CheckRequest
-	29, // 87: icebath.plugins.skills.v1.SkillsService.Update:input_type -> icebath.plugins.skills.v1.UpdateRequest
-	31, // 88: icebath.plugins.skills.v1.SkillsService.Audit:input_type -> icebath.plugins.skills.v1.AuditRequest
-	33, // 89: icebath.plugins.skills.v1.SkillsService.Uninstall:input_type -> icebath.plugins.skills.v1.UninstallRequest
-	35, // 90: icebath.plugins.skills.v1.SkillsService.Publish:input_type -> icebath.plugins.skills.v1.PublishRequest
-	37, // 91: icebath.plugins.skills.v1.SkillsService.Export:input_type -> icebath.plugins.skills.v1.ExportRequest
-	39, // 92: icebath.plugins.skills.v1.SkillsService.Taps:input_type -> icebath.plugins.skills.v1.TapsRequest
-	42, // 93: icebath.plugins.skills.v1.SkillsService.Tap:input_type -> icebath.plugins.skills.v1.TapRequest
-	44, // 94: icebath.plugins.skills.v1.SkillsService.Trust:input_type -> icebath.plugins.skills.v1.TrustRequest
-	3,  // 95: icebath.plugins.skills.v1.SkillsService.Waiting:input_type -> icebath.plugins.skills.v1.WaitingRequest
-	5,  // 96: icebath.plugins.skills.v1.SkillsService.Answer:input_type -> icebath.plugins.skills.v1.AnswerRequest
-	7,  // 97: icebath.plugins.skills.v1.SkillsService.Revise:input_type -> icebath.plugins.skills.v1.ReviseRequest
-	50, // 98: icebath.plugins.skills.v1.SkillsService.List:output_type -> icebath.plugins.skills.v1.ListResponse
-	54, // 99: icebath.plugins.skills.v1.SkillsService.Show:output_type -> icebath.plugins.skills.v1.ShowResponse
-	57, // 100: icebath.plugins.skills.v1.SkillsService.Toggle:output_type -> icebath.plugins.skills.v1.ToggleResponse
-	60, // 101: icebath.plugins.skills.v1.SkillsService.Reset:output_type -> icebath.plugins.skills.v1.ResetResponse
-	62, // 102: icebath.plugins.skills.v1.SkillsService.Modified:output_type -> icebath.plugins.skills.v1.ModifiedResponse
-	65, // 103: icebath.plugins.skills.v1.SkillsService.Diff:output_type -> icebath.plugins.skills.v1.DiffResponse
-	68, // 104: icebath.plugins.skills.v1.SkillsService.OptOut:output_type -> icebath.plugins.skills.v1.OptOutResponse
-	70, // 105: icebath.plugins.skills.v1.SkillsService.Repair:output_type -> icebath.plugins.skills.v1.RepairResponse
-	73, // 106: icebath.plugins.skills.v1.SkillsService.Reload:output_type -> icebath.plugins.skills.v1.ReloadResponse
-	76, // 107: icebath.plugins.skills.v1.SkillsService.Bundles:output_type -> icebath.plugins.skills.v1.BundlesResponse
-	78, // 108: icebath.plugins.skills.v1.SkillsService.SaveBundle:output_type -> icebath.plugins.skills.v1.SaveBundleResponse
-	80, // 109: icebath.plugins.skills.v1.SkillsService.DeleteBundle:output_type -> icebath.plugins.skills.v1.DeleteBundleResponse
-	12, // 110: icebath.plugins.skills.v1.SkillsService.Search:output_type -> icebath.plugins.skills.v1.SearchResponse
-	16, // 111: icebath.plugins.skills.v1.SkillsService.Browse:output_type -> icebath.plugins.skills.v1.BrowseResponse
-	18, // 112: icebath.plugins.skills.v1.SkillsService.Inspect:output_type -> icebath.plugins.skills.v1.InspectResponse
-	21, // 113: icebath.plugins.skills.v1.SkillsService.Stage:output_type -> icebath.plugins.skills.v1.StageResponse
-	23, // 114: icebath.plugins.skills.v1.SkillsService.Commit:output_type -> icebath.plugins.skills.v1.CommitResponse
-	25, // 115: icebath.plugins.skills.v1.SkillsService.Discard:output_type -> icebath.plugins.skills.v1.DiscardResponse
-	28, // 116: icebath.plugins.skills.v1.SkillsService.Check:output_type -> icebath.plugins.skills.v1.CheckResponse
-	30, // 117: icebath.plugins.skills.v1.SkillsService.Update:output_type -> icebath.plugins.skills.v1.UpdateResponse
-	32, // 118: icebath.plugins.skills.v1.SkillsService.Audit:output_type -> icebath.plugins.skills.v1.AuditResponse
-	34, // 119: icebath.plugins.skills.v1.SkillsService.Uninstall:output_type -> icebath.plugins.skills.v1.UninstallResponse
-	36, // 120: icebath.plugins.skills.v1.SkillsService.Publish:output_type -> icebath.plugins.skills.v1.PublishResponse
-	38, // 121: icebath.plugins.skills.v1.SkillsService.Export:output_type -> icebath.plugins.skills.v1.ExportResponse
-	41, // 122: icebath.plugins.skills.v1.SkillsService.Taps:output_type -> icebath.plugins.skills.v1.TapsResponse
-	43, // 123: icebath.plugins.skills.v1.SkillsService.Tap:output_type -> icebath.plugins.skills.v1.TapResponse
-	45, // 124: icebath.plugins.skills.v1.SkillsService.Trust:output_type -> icebath.plugins.skills.v1.TrustResponse
-	4,  // 125: icebath.plugins.skills.v1.SkillsService.Waiting:output_type -> icebath.plugins.skills.v1.WaitingResponse
-	6,  // 126: icebath.plugins.skills.v1.SkillsService.Answer:output_type -> icebath.plugins.skills.v1.AnswerResponse
-	8,  // 127: icebath.plugins.skills.v1.SkillsService.Revise:output_type -> icebath.plugins.skills.v1.ReviseResponse
-	98, // [98:128] is the sub-list for method output_type
-	68, // [68:98] is the sub-list for method input_type
-	68, // [68:68] is the sub-list for extension type_name
-	68, // [68:68] is the sub-list for extension extendee
-	0,  // [0:68] is the sub-list for field type_name
+	89,  // 0: icebath.plugins.skills.v1.Waiting.created:type_name -> google.protobuf.Timestamp
+	46,  // 1: icebath.plugins.skills.v1.WaitingRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	2,   // 2: icebath.plugins.skills.v1.WaitingResponse.writes:type_name -> icebath.plugins.skills.v1.Waiting
+	46,  // 3: icebath.plugins.skills.v1.AnswerRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 4: icebath.plugins.skills.v1.ReviseRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	2,   // 5: icebath.plugins.skills.v1.ReviseResponse.write:type_name -> icebath.plugins.skills.v1.Waiting
+	0,   // 6: icebath.plugins.skills.v1.Line.tone:type_name -> icebath.plugins.skills.v1.Tone
+	46,  // 7: icebath.plugins.skills.v1.SearchRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	10,  // 8: icebath.plugins.skills.v1.SearchResponse.skills:type_name -> icebath.plugins.skills.v1.HubSkill
+	46,  // 9: icebath.plugins.skills.v1.BrowseRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	10,  // 10: icebath.plugins.skills.v1.BrowsePage.skills:type_name -> icebath.plugins.skills.v1.HubSkill
+	14,  // 11: icebath.plugins.skills.v1.BrowsePage.counts:type_name -> icebath.plugins.skills.v1.SourceCount
+	14,  // 12: icebath.plugins.skills.v1.BrowseResponse.answered:type_name -> icebath.plugins.skills.v1.SourceCount
+	15,  // 13: icebath.plugins.skills.v1.BrowseResponse.page:type_name -> icebath.plugins.skills.v1.BrowsePage
+	46,  // 14: icebath.plugins.skills.v1.InspectRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 15: icebath.plugins.skills.v1.InspectResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	10,  // 16: icebath.plugins.skills.v1.InspectResponse.skill:type_name -> icebath.plugins.skills.v1.HubSkill
+	46,  // 17: icebath.plugins.skills.v1.StageRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 18: icebath.plugins.skills.v1.StageResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	1,   // 19: icebath.plugins.skills.v1.StageResponse.outcome:type_name -> icebath.plugins.skills.v1.Outcome
+	19,  // 20: icebath.plugins.skills.v1.StageResponse.pending:type_name -> icebath.plugins.skills.v1.Pending
+	46,  // 21: icebath.plugins.skills.v1.CommitRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 22: icebath.plugins.skills.v1.CommitResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	1,   // 23: icebath.plugins.skills.v1.CommitResponse.outcome:type_name -> icebath.plugins.skills.v1.Outcome
+	46,  // 24: icebath.plugins.skills.v1.DiscardRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 25: icebath.plugins.skills.v1.CheckRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	27,  // 26: icebath.plugins.skills.v1.CheckResponse.skills:type_name -> icebath.plugins.skills.v1.UpdateCheck
+	46,  // 27: icebath.plugins.skills.v1.UpdateRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 28: icebath.plugins.skills.v1.UpdateResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	46,  // 29: icebath.plugins.skills.v1.AuditRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 30: icebath.plugins.skills.v1.AuditResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	46,  // 31: icebath.plugins.skills.v1.UninstallRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 32: icebath.plugins.skills.v1.PublishRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 33: icebath.plugins.skills.v1.PublishResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	46,  // 34: icebath.plugins.skills.v1.ExportRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 35: icebath.plugins.skills.v1.TapsRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	40,  // 36: icebath.plugins.skills.v1.TapsResponse.taps:type_name -> icebath.plugins.skills.v1.SkillTap
+	46,  // 37: icebath.plugins.skills.v1.TapRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 38: icebath.plugins.skills.v1.TrustRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 39: icebath.plugins.skills.v1.TrustResponse.lines:type_name -> icebath.plugins.skills.v1.Line
+	89,  // 40: icebath.plugins.skills.v1.Skill.last_activity:type_name -> google.protobuf.Timestamp
+	81,  // 41: icebath.plugins.skills.v1.Skill.python_sets:type_name -> icebath.plugins.skills.v1.PythonSet
+	46,  // 42: icebath.plugins.skills.v1.ListRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	47,  // 43: icebath.plugins.skills.v1.ListResponse.skills:type_name -> icebath.plugins.skills.v1.Skill
+	51,  // 44: icebath.plugins.skills.v1.ListResponse.surfaces:type_name -> icebath.plugins.skills.v1.Surface
+	49,  // 45: icebath.plugins.skills.v1.ListResponse.categories:type_name -> icebath.plugins.skills.v1.Category
+	46,  // 46: icebath.plugins.skills.v1.ShowRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	47,  // 47: icebath.plugins.skills.v1.ShowResponse.skill:type_name -> icebath.plugins.skills.v1.Skill
+	53,  // 48: icebath.plugins.skills.v1.ShowResponse.findings:type_name -> icebath.plugins.skills.v1.Finding
+	55,  // 49: icebath.plugins.skills.v1.ShowResponse.blueprint:type_name -> icebath.plugins.skills.v1.Blueprint
+	46,  // 50: icebath.plugins.skills.v1.ToggleRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 51: icebath.plugins.skills.v1.ResetRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	58,  // 52: icebath.plugins.skills.v1.ResetResponse.synced:type_name -> icebath.plugins.skills.v1.Synced
+	46,  // 53: icebath.plugins.skills.v1.ModifiedRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 54: icebath.plugins.skills.v1.DiffRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	64,  // 55: icebath.plugins.skills.v1.DiffResponse.files:type_name -> icebath.plugins.skills.v1.FileDiff
+	46,  // 56: icebath.plugins.skills.v1.OptOutRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	67,  // 57: icebath.plugins.skills.v1.OptOutResponse.kept:type_name -> icebath.plugins.skills.v1.KeptSkill
+	58,  // 58: icebath.plugins.skills.v1.OptOutResponse.synced:type_name -> icebath.plugins.skills.v1.Synced
+	46,  // 59: icebath.plugins.skills.v1.RepairRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 60: icebath.plugins.skills.v1.ReloadRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	72,  // 61: icebath.plugins.skills.v1.ReloadResponse.added:type_name -> icebath.plugins.skills.v1.Command
+	72,  // 62: icebath.plugins.skills.v1.ReloadResponse.removed:type_name -> icebath.plugins.skills.v1.Command
+	46,  // 63: icebath.plugins.skills.v1.BundlesRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	75,  // 64: icebath.plugins.skills.v1.BundlesResponse.bundles:type_name -> icebath.plugins.skills.v1.Bundle
+	46,  // 65: icebath.plugins.skills.v1.SaveBundleRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	75,  // 66: icebath.plugins.skills.v1.SaveBundleResponse.bundle:type_name -> icebath.plugins.skills.v1.Bundle
+	46,  // 67: icebath.plugins.skills.v1.DeleteBundleRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	46,  // 68: icebath.plugins.skills.v1.ImportRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	9,   // 69: icebath.plugins.skills.v1.ImportResponse.line:type_name -> icebath.plugins.skills.v1.Line
+	19,  // 70: icebath.plugins.skills.v1.ImportResponse.pending:type_name -> icebath.plugins.skills.v1.Pending
+	46,  // 71: icebath.plugins.skills.v1.SecretsRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	84,  // 72: icebath.plugins.skills.v1.SecretsResponse.ask:type_name -> icebath.plugins.skills.v1.SecretAsk
+	46,  // 73: icebath.plugins.skills.v1.AnswerSecretRequest.scope:type_name -> icebath.plugins.skills.v1.Scope
+	48,  // 74: icebath.plugins.skills.v1.SkillsService.List:input_type -> icebath.plugins.skills.v1.ListRequest
+	52,  // 75: icebath.plugins.skills.v1.SkillsService.Show:input_type -> icebath.plugins.skills.v1.ShowRequest
+	56,  // 76: icebath.plugins.skills.v1.SkillsService.Toggle:input_type -> icebath.plugins.skills.v1.ToggleRequest
+	59,  // 77: icebath.plugins.skills.v1.SkillsService.Reset:input_type -> icebath.plugins.skills.v1.ResetRequest
+	61,  // 78: icebath.plugins.skills.v1.SkillsService.Modified:input_type -> icebath.plugins.skills.v1.ModifiedRequest
+	63,  // 79: icebath.plugins.skills.v1.SkillsService.Diff:input_type -> icebath.plugins.skills.v1.DiffRequest
+	66,  // 80: icebath.plugins.skills.v1.SkillsService.OptOut:input_type -> icebath.plugins.skills.v1.OptOutRequest
+	69,  // 81: icebath.plugins.skills.v1.SkillsService.Repair:input_type -> icebath.plugins.skills.v1.RepairRequest
+	71,  // 82: icebath.plugins.skills.v1.SkillsService.Reload:input_type -> icebath.plugins.skills.v1.ReloadRequest
+	74,  // 83: icebath.plugins.skills.v1.SkillsService.Bundles:input_type -> icebath.plugins.skills.v1.BundlesRequest
+	77,  // 84: icebath.plugins.skills.v1.SkillsService.SaveBundle:input_type -> icebath.plugins.skills.v1.SaveBundleRequest
+	79,  // 85: icebath.plugins.skills.v1.SkillsService.DeleteBundle:input_type -> icebath.plugins.skills.v1.DeleteBundleRequest
+	11,  // 86: icebath.plugins.skills.v1.SkillsService.Search:input_type -> icebath.plugins.skills.v1.SearchRequest
+	13,  // 87: icebath.plugins.skills.v1.SkillsService.Browse:input_type -> icebath.plugins.skills.v1.BrowseRequest
+	17,  // 88: icebath.plugins.skills.v1.SkillsService.Inspect:input_type -> icebath.plugins.skills.v1.InspectRequest
+	20,  // 89: icebath.plugins.skills.v1.SkillsService.Stage:input_type -> icebath.plugins.skills.v1.StageRequest
+	22,  // 90: icebath.plugins.skills.v1.SkillsService.Commit:input_type -> icebath.plugins.skills.v1.CommitRequest
+	24,  // 91: icebath.plugins.skills.v1.SkillsService.Discard:input_type -> icebath.plugins.skills.v1.DiscardRequest
+	26,  // 92: icebath.plugins.skills.v1.SkillsService.Check:input_type -> icebath.plugins.skills.v1.CheckRequest
+	29,  // 93: icebath.plugins.skills.v1.SkillsService.Update:input_type -> icebath.plugins.skills.v1.UpdateRequest
+	31,  // 94: icebath.plugins.skills.v1.SkillsService.Audit:input_type -> icebath.plugins.skills.v1.AuditRequest
+	33,  // 95: icebath.plugins.skills.v1.SkillsService.Uninstall:input_type -> icebath.plugins.skills.v1.UninstallRequest
+	35,  // 96: icebath.plugins.skills.v1.SkillsService.Publish:input_type -> icebath.plugins.skills.v1.PublishRequest
+	37,  // 97: icebath.plugins.skills.v1.SkillsService.Export:input_type -> icebath.plugins.skills.v1.ExportRequest
+	39,  // 98: icebath.plugins.skills.v1.SkillsService.Taps:input_type -> icebath.plugins.skills.v1.TapsRequest
+	42,  // 99: icebath.plugins.skills.v1.SkillsService.Tap:input_type -> icebath.plugins.skills.v1.TapRequest
+	44,  // 100: icebath.plugins.skills.v1.SkillsService.Trust:input_type -> icebath.plugins.skills.v1.TrustRequest
+	3,   // 101: icebath.plugins.skills.v1.SkillsService.Waiting:input_type -> icebath.plugins.skills.v1.WaitingRequest
+	5,   // 102: icebath.plugins.skills.v1.SkillsService.Answer:input_type -> icebath.plugins.skills.v1.AnswerRequest
+	7,   // 103: icebath.plugins.skills.v1.SkillsService.Revise:input_type -> icebath.plugins.skills.v1.ReviseRequest
+	82,  // 104: icebath.plugins.skills.v1.SkillsService.Import:input_type -> icebath.plugins.skills.v1.ImportRequest
+	85,  // 105: icebath.plugins.skills.v1.SkillsService.Secrets:input_type -> icebath.plugins.skills.v1.SecretsRequest
+	87,  // 106: icebath.plugins.skills.v1.SkillsService.AnswerSecret:input_type -> icebath.plugins.skills.v1.AnswerSecretRequest
+	50,  // 107: icebath.plugins.skills.v1.SkillsService.List:output_type -> icebath.plugins.skills.v1.ListResponse
+	54,  // 108: icebath.plugins.skills.v1.SkillsService.Show:output_type -> icebath.plugins.skills.v1.ShowResponse
+	57,  // 109: icebath.plugins.skills.v1.SkillsService.Toggle:output_type -> icebath.plugins.skills.v1.ToggleResponse
+	60,  // 110: icebath.plugins.skills.v1.SkillsService.Reset:output_type -> icebath.plugins.skills.v1.ResetResponse
+	62,  // 111: icebath.plugins.skills.v1.SkillsService.Modified:output_type -> icebath.plugins.skills.v1.ModifiedResponse
+	65,  // 112: icebath.plugins.skills.v1.SkillsService.Diff:output_type -> icebath.plugins.skills.v1.DiffResponse
+	68,  // 113: icebath.plugins.skills.v1.SkillsService.OptOut:output_type -> icebath.plugins.skills.v1.OptOutResponse
+	70,  // 114: icebath.plugins.skills.v1.SkillsService.Repair:output_type -> icebath.plugins.skills.v1.RepairResponse
+	73,  // 115: icebath.plugins.skills.v1.SkillsService.Reload:output_type -> icebath.plugins.skills.v1.ReloadResponse
+	76,  // 116: icebath.plugins.skills.v1.SkillsService.Bundles:output_type -> icebath.plugins.skills.v1.BundlesResponse
+	78,  // 117: icebath.plugins.skills.v1.SkillsService.SaveBundle:output_type -> icebath.plugins.skills.v1.SaveBundleResponse
+	80,  // 118: icebath.plugins.skills.v1.SkillsService.DeleteBundle:output_type -> icebath.plugins.skills.v1.DeleteBundleResponse
+	12,  // 119: icebath.plugins.skills.v1.SkillsService.Search:output_type -> icebath.plugins.skills.v1.SearchResponse
+	16,  // 120: icebath.plugins.skills.v1.SkillsService.Browse:output_type -> icebath.plugins.skills.v1.BrowseResponse
+	18,  // 121: icebath.plugins.skills.v1.SkillsService.Inspect:output_type -> icebath.plugins.skills.v1.InspectResponse
+	21,  // 122: icebath.plugins.skills.v1.SkillsService.Stage:output_type -> icebath.plugins.skills.v1.StageResponse
+	23,  // 123: icebath.plugins.skills.v1.SkillsService.Commit:output_type -> icebath.plugins.skills.v1.CommitResponse
+	25,  // 124: icebath.plugins.skills.v1.SkillsService.Discard:output_type -> icebath.plugins.skills.v1.DiscardResponse
+	28,  // 125: icebath.plugins.skills.v1.SkillsService.Check:output_type -> icebath.plugins.skills.v1.CheckResponse
+	30,  // 126: icebath.plugins.skills.v1.SkillsService.Update:output_type -> icebath.plugins.skills.v1.UpdateResponse
+	32,  // 127: icebath.plugins.skills.v1.SkillsService.Audit:output_type -> icebath.plugins.skills.v1.AuditResponse
+	34,  // 128: icebath.plugins.skills.v1.SkillsService.Uninstall:output_type -> icebath.plugins.skills.v1.UninstallResponse
+	36,  // 129: icebath.plugins.skills.v1.SkillsService.Publish:output_type -> icebath.plugins.skills.v1.PublishResponse
+	38,  // 130: icebath.plugins.skills.v1.SkillsService.Export:output_type -> icebath.plugins.skills.v1.ExportResponse
+	41,  // 131: icebath.plugins.skills.v1.SkillsService.Taps:output_type -> icebath.plugins.skills.v1.TapsResponse
+	43,  // 132: icebath.plugins.skills.v1.SkillsService.Tap:output_type -> icebath.plugins.skills.v1.TapResponse
+	45,  // 133: icebath.plugins.skills.v1.SkillsService.Trust:output_type -> icebath.plugins.skills.v1.TrustResponse
+	4,   // 134: icebath.plugins.skills.v1.SkillsService.Waiting:output_type -> icebath.plugins.skills.v1.WaitingResponse
+	6,   // 135: icebath.plugins.skills.v1.SkillsService.Answer:output_type -> icebath.plugins.skills.v1.AnswerResponse
+	8,   // 136: icebath.plugins.skills.v1.SkillsService.Revise:output_type -> icebath.plugins.skills.v1.ReviseResponse
+	83,  // 137: icebath.plugins.skills.v1.SkillsService.Import:output_type -> icebath.plugins.skills.v1.ImportResponse
+	86,  // 138: icebath.plugins.skills.v1.SkillsService.Secrets:output_type -> icebath.plugins.skills.v1.SecretsResponse
+	88,  // 139: icebath.plugins.skills.v1.SkillsService.AnswerSecret:output_type -> icebath.plugins.skills.v1.AnswerSecretResponse
+	107, // [107:140] is the sub-list for method output_type
+	74,  // [74:107] is the sub-list for method input_type
+	74,  // [74:74] is the sub-list for extension type_name
+	74,  // [74:74] is the sub-list for extension extendee
+	0,   // [0:74] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_skills_v1_skills_proto_init() }
@@ -6227,13 +6822,17 @@ func file_icebath_plugins_skills_v1_skills_proto_init() {
 	if File_icebath_plugins_skills_v1_skills_proto != nil {
 		return
 	}
+	file_icebath_plugins_skills_v1_skills_proto_msgTypes[84].OneofWrappers = []any{
+		(*SecretsResponse_Ask)(nil),
+		(*SecretsResponse_Settled)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_skills_v1_skills_proto_rawDesc), len(file_icebath_plugins_skills_v1_skills_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   80,
+			NumMessages:   87,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

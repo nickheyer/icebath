@@ -126,7 +126,8 @@ func (c chats) Read(ctx context.Context, cfg *config.Config, platform string, in
 	job.Platform = platform
 	ctx, cancel := context.WithCancel(ctx)
 	r := &reader{job: job, into: into, ctx: ctx, cancel: cancel, chunker: speech.NewChunker(cfg.GetInt(speechconfig.StreamingMinLen)),
-		lines: make(chan string, waiting), done: make(chan struct{})}
+		lines: make(chan string, waiting), done: make(chan struct{}), caught: make(chan struct{}), heard: make(chan struct{})}
+	close(r.caught)
 	go r.speak()
 	return r
 }
@@ -145,6 +146,12 @@ type reader struct {
 	lines chan string
 	// Closed after all queued sentences are processed.
 	done chan struct{}
+	// pending counts the queued sentences not tried yet, and caught is closed while none is.
+	pending int
+	caught  chan struct{}
+	// heard is closed once a clip of the reply reached the player.
+	heard   chan struct{}
+	sounded sync.Once
 }
 
 // queue enqueues sentences for synthesis, dropping excess items if the buffer is full. Caller must hold r.mu.
@@ -152,9 +159,52 @@ func (r *reader) queue(sentences []string) {
 	for _, sentence := range sentences {
 		select {
 		case r.lines <- sentence:
+			if r.pending == 0 {
+				r.caught = make(chan struct{})
+			}
+			r.pending++
 		default:
 			log.Warn().Msg("TTS playback queue full; dropping sentence")
 		}
+	}
+}
+
+// tried counts one queued sentence as tried, whether it played or not, and marks the reading caught up when none is left.
+func (r *reader) tried() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending--; r.pending == 0 {
+		close(r.caught)
+	}
+}
+
+// write passes clip bytes to the player and notes the first ones that reach it.
+func (r *reader) write(data []byte) error {
+	err := r.into.Write(data)
+	if err == nil && len(data) > 0 {
+		r.sounded.Do(func() { close(r.heard) })
+	}
+	return err
+}
+
+// Sounded implements gateway.Sounding: it waits until a clip of the reply reached the player, every sentence queued so far was
+// tried, the reading ended, or ctx ends, and reports whether anything was heard.
+func (r *reader) Sounded(ctx context.Context) bool {
+	r.mu.Lock()
+	caught := r.caught
+	r.mu.Unlock()
+	select {
+	case <-r.heard:
+		return true
+	case <-caught:
+	case <-r.done:
+	case <-ctx.Done():
+	}
+	select {
+	case <-r.heard:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -217,16 +267,16 @@ func (r *reader) Close(cut bool) {
 // speak synthesizes queued sentences in order until closed, cancelled, or interrupted.
 func (r *reader) speak() {
 	defer close(r.done)
-	sink := speech.Sink{Clip: r.into.Clip, Data: r.into.Write}
+	sink := speech.Sink{Clip: r.into.Clip, Data: r.write}
 	for sentence := range r.lines {
-		if r.ctx.Err() != nil {
-			continue
-		}
-		if err := r.job.Speak(r.ctx, sentence, true, sink); err != nil && r.ctx.Err() == nil {
-			if !errors.Is(err, gateway.ErrTalkCut) {
-				log.Warn().Err(err).Msg("Failed to synthesize streaming reply")
+		if r.ctx.Err() == nil {
+			if err := r.job.Speak(r.ctx, sentence, true, sink); err != nil && r.ctx.Err() == nil {
+				if !errors.Is(err, gateway.ErrTalkCut) {
+					log.Warn().Err(err).Msg("Failed to synthesize streaming reply")
+				}
+				r.cancel()
 			}
-			r.cancel()
 		}
+		r.tried()
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -69,7 +71,7 @@ func (p *Projects) Enter(ctx context.Context, cfg *config.Config, session string
 		return Entered{}, fmt.Errorf("Main folder %s for project %s does not exist on this computer. Set another main folder or "+
 			"add a folder, then try again.", filepath.Clean(main), project.Title())
 	}
-	line, err := p.moved(ctx, cfg, store, session, found.GetDirectory(), main, project)
+	line, err := p.moved(ctx, cfg, store, session, found.GetDirectory(), main, project, true)
 	if err != nil {
 		return Entered{}, err
 	}
@@ -84,9 +86,10 @@ type Moved struct {
 	Branch, Root, Project, Title string
 }
 
-// moved updates the session directory, records git metadata, updates terminal tracking, and notifies hooks.
-func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions.Store, session, from, folder string, project Project) (string,
-	error) {
+// moved updates the session directory, records git metadata for a folder on this computer (local), updates terminal tracking, and
+// notifies hooks. A folder only the command sandbox or remote machine sees is never probed here.
+func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions.Store, session, from, folder string, project Project,
+	local bool) (string, error) {
 	// Record the directory change first and guard git metadata updates with the returned generation.
 	generation, err := store.SetDirectory(ctx, session, folder, "", "", true)
 	if err != nil {
@@ -95,11 +98,14 @@ func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions
 	if generation == 0 {
 		return "", sessions.ErrNotFound
 	}
-	root := git.Root(ctx, folder, nil)
-	branch, _ := git.Output(ctx, folder, nil, 5*time.Second, "branch", "--show-current")
-	branch = strings.TrimSpace(branch)
-	if _, err := store.PublishGit(ctx, session, folder, generation, branch, root); err != nil {
-		log.Warn().Str("session", session).Err(err).Msg("Failed to record git branch and repository for moved session")
+	var root, branch string
+	if local {
+		root = git.Root(ctx, folder, nil)
+		branch, _ = git.Output(ctx, folder, nil, 5*time.Second, "branch", "--show-current")
+		branch = strings.TrimSpace(branch)
+		if _, err := store.PublishGit(ctx, session, folder, generation, branch, root); err != nil {
+			log.Warn().Str("session", session).Err(err).Msg("Failed to record git branch and repository for moved session")
+		}
 	}
 	// Update terminal working directory tracking.
 	followed := p.terminal.Follow(cfg, session, folder)
@@ -129,6 +135,19 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 		return Entered{}, fmt.Errorf("Session %s was not found in the %s profile. Check /sessions.", session, cfg.Profile())
 	}
 	from := found.GetDirectory()
+	switch {
+	case sessions.Surface(found) == acp.Source:
+		return Entered{}, fmt.Errorf("A code editor manages this session's folder, so it must remain in %s.", filepath.Clean(from))
+	case found.GetSource() == sessions.SourceSubagent:
+		return Entered{}, fmt.Errorf("This subagent session must remain in its assigned folder %s.", filepath.Clean(from))
+	}
+	// The session's own settings name its command backend, which a per-session override may have changed.
+	if elsewhere, ok, err := p.sandboxFolder(sessions.Settings(cfg, found), from, strings.TrimSpace(folder)); err != nil || ok {
+		if err != nil {
+			return Entered{}, err
+		}
+		return p.movedElsewhere(ctx, cfg, store, session, from, elsewhere, near)
+	}
 	folder = fsx.ExpandHome(strings.TrimSpace(folder))
 	if !filepath.IsAbs(folder) && from != "" {
 		folder = filepath.Join(from, folder)
@@ -136,11 +155,6 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	switch {
 	case !filepath.IsAbs(folder):
 		return Entered{}, errors.New("Provide the folder as an absolute path, such as ~/code/site.")
-	case sessions.Surface(found) == acp.Source:
-		return Entered{}, fmt.Errorf("A code editor manages this session's folder, so it must remain in %s.", filepath.Clean(from))
-	case found.GetSource() == sessions.SourceSubagent:
-		return Entered{}, fmt.Errorf("This subagent session must remain in its assigned folder %s.",
-			filepath.Clean(from))
 	case !fsx.IsDir(folder):
 		return Entered{}, fmt.Errorf("Folder %s does not exist on this computer.", filepath.Clean(folder))
 	}
@@ -167,7 +181,7 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 	if !inProject {
 		project = Project{}
 	}
-	line, err := p.moved(ctx, cfg, store, session, from, folder, project)
+	line, err := p.moved(ctx, cfg, store, session, from, folder, project, true)
 	if err != nil {
 		return Entered{}, err
 	}
@@ -176,4 +190,60 @@ func (p *Projects) Move(ctx context.Context, cfg *config.Config, session, folder
 		said = fmt.Sprintf("Moved session to %s in project %s.", filepath.Clean(folder), project.Title())
 	}
 	return Entered{Folder: folder, Lines: []string{said, line}}, nil
+}
+
+// remoteFolder is the refusal for a folder a remote command backend cannot take.
+const remoteFolder = "A folder on the remote machine is written as an absolute path or starts with ~, such as ~/code/site."
+
+// sandboxFolder decides whether folder names a directory only the profile's command backend sees: on a remote backend every folder
+// does, written as an absolute POSIX path or starting with ~ and never checked or expanded here; on a container backend an absolute
+// POSIX path the mount of from does not cover is the sandbox's own folder. It reports false for a folder on this computer, which the
+// caller checks as usual, and an error for a remote folder in any other shape.
+func (p *Projects) sandboxFolder(cfg *config.Config, from, folder string) (string, bool, error) {
+	if p.terminal == nil {
+		return "", false, nil
+	}
+	backend, err := p.terminal.Configured(cfg)
+	if err != nil {
+		return "", false, nil
+	}
+	switch {
+	case backend.Remote:
+		switch {
+		case folder == "~":
+			return folder, true, nil
+		case strings.HasPrefix(folder, "~/"):
+			return "~/" + strings.TrimPrefix(path.Clean(strings.TrimPrefix(folder, "~/")), "./"), true, nil
+		case strings.HasPrefix(folder, "/"):
+			return path.Clean(folder), true, nil
+		}
+		return "", false, errors.New(remoteFolder)
+	case backend.Container && strings.HasPrefix(folder, "/"):
+		host, sandbox := "", ""
+		if backend.Mount != nil {
+			host, sandbox = backend.Mount(cfg, from)
+		}
+		if host == "" || terminal.TranslateMounted(folder, host, sandbox) == "" {
+			return path.Clean(folder), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// movedElsewhere moves a session to a folder only its command backend sees. Nothing here can check the folder, resolve links in it,
+// or read its git state, so it is compared as written and belongs to no project.
+func (p *Projects) movedElsewhere(ctx context.Context, cfg *config.Config, store sessions.Store, session, from, folder string,
+	near bool) (Entered, error) {
+	if from == folder {
+		return Entered{Folder: from, Stayed: true, Lines: []string{"This session is already in " + folder + "."}}, nil
+	}
+	if near && (from == "" || folder != from && !strings.HasPrefix(folder, strings.TrimSuffix(from, "/")+"/")) {
+		return Entered{}, fmt.Errorf("From here, a session can only move inside its current folder %s, and %s is not inside it. Move it "+
+			"from the terminal app instead.", from, folder)
+	}
+	line, err := p.moved(ctx, cfg, store, session, from, folder, Project{}, false)
+	if err != nil {
+		return Entered{}, err
+	}
+	return Entered{Folder: folder, Lines: []string{"Moved session to " + folder + ".", line}}, nil
 }

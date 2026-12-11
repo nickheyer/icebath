@@ -449,7 +449,11 @@ func (v *Verbs) snapshot(c *call) (string, error) {
 }
 
 func (v *Verbs) restoreSnapshot(c *call) (string, error) {
-	name, err := c.One("Specify a snapshot ID or its number from /snapshot list.")
+	why := "Specify a snapshot ID or its number from /snapshot list."
+	if snapshots, err := v.backup.Snapshots(); err == nil && len(snapshots) > 0 && len(c.Words) == 0 {
+		why += " The most recent snapshot is " + snapshots[0].ID + "."
+	}
+	name, err := c.One(why)
 	if err != nil {
 		return "", err
 	}

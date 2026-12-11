@@ -30,7 +30,10 @@ func Register(registry *speech.Registry) {
 		Limit:      func(*speech.Job) int { return config.DefaultLimit },
 		Synthesize: p.synthesize,
 		Opus:       speech.TranscodedOpus,
-		Warm:       func(ctx context.Context, job *speech.Job) error { _, err := p.load(ctx, job); return err },
+		Warm: func(ctx context.Context, job *speech.Job) (speech.Warmth, error) {
+			_, cached, err := p.load(ctx, job)
+			return speech.Cached(cached), err
+		},
 		Release: func(context.Context, *speech.Job) error {
 			if n := p.voices.Clear(); n > 0 {
 				log.Info().Msg("[TTS] released " + strs.Count(n, "resident local model"))
@@ -61,18 +64,19 @@ func resolve(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	return fetch(ctx, job, name)
 }
 
-// load resolves and loads the configured Piper voice into sherpa-onnx with any configured scale overrides.
-func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error) {
+// load resolves and loads the configured Piper voice into sherpa-onnx with any configured scale overrides, reporting whether it was
+// already loaded.
+func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, bool, error) {
 	if !sherpa.Supported() {
-		return nil, speech.Absent("Piper is unsupported on this platform. Choose another service in Settings › Voice › Text to speech.")
+		return nil, false, speech.Absent("Piper is unsupported on this platform. Choose another service in Settings › Voice › Text to speech.")
 	}
 	name, err := job.Choose(ctx, config.Voice, voices(job.Config.Getenv), fitting(job), "Piper voice")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	files, err := resolve(ctx, job, name)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Apply configured inference scale overrides when explicitly set.
 	for key, scale := range map[string]*float64{config.LengthScale: &files.lengthScale, config.NoiseScale: &files.noiseScale, config.NoiseWScale: &files.noiseW} {
@@ -82,7 +86,7 @@ func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, error
 	}
 	gpu := job.Config.GetBool(config.CUDA)
 	key := fmt.Sprintf("%s::cuda=%t::scales=%g,%g,%g", files.model, gpu, files.lengthScale, files.noiseScale, files.noiseW)
-	return p.voices.Load(key, func() (*sherpa.Voice, error) {
+	return p.voices.Get(key, func() (*sherpa.Voice, error) {
 		log.Info().Msg("[Piper] Loading voice: " + files.model)
 		engine, err := sherpa.Load(ctx, job.Config.Getenv, job.Speech, gpu)
 		if err != nil {
@@ -128,7 +132,7 @@ func pcm16(samples []float32) []byte {
 
 // synthesize writes speech audio to a WAV file and transcodes it to request.Path.
 func (p *piper) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
-	v, err := p.load(ctx, job)
+	v, _, err := p.load(ctx, job)
 	if err != nil {
 		return "", err
 	}

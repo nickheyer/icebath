@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/update"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -29,11 +30,20 @@ type From struct {
 	By string
 	// Limited restricts the caller to read-only subcommands.
 	Limited bool
+	// Session is the session the command ran in, which leads to the chat it came from, if any.
+	Session string
+}
+
+// Confined reports whether the request's connection was authenticated by a ticket confined to one profile. Updating, restarting
+// servers and changing the channel act on the whole installation, so such a caller may only read.
+func Confined(ctx context.Context) bool {
+	grant, ticketed := server.Granted(ctx)
+	return ticketed && grant.Scope != server.ScopeHost
 }
 
 // usage lists the /update syntax.
-const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|id] [--yes] [--channel <name>] [--branch <name>] " +
-	"[--backup|--no-backup] [--no-restart] [--switch-branch] [--keep-stash]"
+const usage = "[check|plan|channel [<name>]|channels|history|show <id>|settle|fleet|restart|id] [--yes] [--force] [--channel <name>] " +
+	"[--branch <name>] [--backup|--no-backup] [--no-restart] [--switch-branch] [--keep-stash]"
 
 // guide lists the /update arguments and their effects.
 const guide = "**/update**: install the latest build from your update channel.\n" +
@@ -46,9 +56,11 @@ const guide = "**/update**: install the latest build from your update channel.\n
 	"  `history`                 Show update history\n" +
 	"  `show <id>`               Show update steps and unfinished work\n" +
 	"  `settle`                  Complete unfinished update steps\n" +
+	"  `fleet`                   List running icebath processes and the builds they run\n" +
+	"  `restart`                 Restart service-managed servers still on an older build\n" +
 	"  `id`                      Show this installation's ID\n" +
 	"\n" +
-	"Options: --channel <name> or --branch <name> applies to this update only. Use --backup for a full backup first or --no-backup to skip it. --no-restart leaves service-managed servers running. Source checkouts also support --switch-branch and --keep-stash."
+	"Options: --channel <name> or --branch <name> applies to this update only. Use --backup for a full backup first or --no-backup to skip it. --no-restart leaves servers running. --force stops the processes the update closes or restarts at once instead of waiting for their work to finish. Source checkouts also support --switch-branch and --keep-stash."
 
 // Run parses and executes a /update command line. A chat app splits long replies into multiple messages.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
@@ -63,11 +75,15 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	if len(words) > 0 && !strings.HasPrefix(words[0].Text, "-") {
 		verb, words = strings.ToLower(words[0].Text), words[1:]
 	}
-	reads := map[string]bool{"check": true, "plan": true, "channels": true, "history": true, "show": true, "id": true}
-	if from.Limited && !reads[verb] && !(verb == "channel" && len(words) == 0) {
-		return "", errors.New("Only admins can run updates here. Allowed commands: /update check, plan, channels, history, and show.")
+	reads := map[string]bool{"check": true, "plan": true, "channels": true, "history": true, "show": true, "fleet": true, "id": true}
+	if (from.Limited || Confined(ctx)) && !reads[verb] && !(verb == "channel" && len(words) == 0) {
+		who := "Only admins can run updates here."
+		if !from.Limited {
+			who = "This connection may act for one profile only, and updates change the whole installation."
+		}
+		return "", errors.New(who + " Allowed commands: /update check, plan, channels, history, show, and fleet.")
 	}
-	takes := slash.Options{Flags: "yes backup no-backup no-restart switch-branch keep-stash", Values: "channel branch"}
+	takes := slash.Options{Flags: "yes force backup no-backup no-restart switch-branch keep-stash", Values: "channel branch"}
 	if verb != "" {
 		takes = slash.Options{}
 	}
@@ -123,6 +139,15 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 			return said + "\n" + err.Error(), nil
 		}
 		return said + "\nNo pending post-update tasks remain.", nil
+	case "fleet":
+		return v.fleet(), nil
+	case "restart":
+		ask, _ := v.updater.Asked(from.Profile, from.Session)
+		said, err := v.updater.RestartAsked(ctx, nil, ask)
+		if err != nil {
+			return "", err
+		}
+		return strings.Join(said, "\n"), nil
 	case "id":
 		return install.ID(), nil
 	}
@@ -143,8 +168,8 @@ func chosen(st update.Standing) string {
 // apply executes an update with the parsed options and returns progress lines or a confirmation prompt.
 func (v *Verbs) apply(ctx context.Context, from From, given slash.Given) (string, error) {
 	opts := update.Options{Channel: given.Value("channel"), Branch: given.Value("branch"), Yes: given.Has("yes"),
-		NoRestart: given.Has("no-restart"), SwitchBranch: given.Has("switch-branch"), KeepStash: given.Has("keep-stash"), By: from.By,
-		Profile: from.Profile}
+		NoRestart: given.Has("no-restart"), SwitchBranch: given.Has("switch-branch"), KeepStash: given.Has("keep-stash"),
+		Force: given.Has("force"), By: from.By, Profile: from.Profile, Session: from.Session}
 	switch {
 	case given.Has("backup") && given.Has("no-backup"):
 		return "", given.Wrong("--backup and --no-backup cannot be used together.")
@@ -153,12 +178,24 @@ func (v *Verbs) apply(ctx context.Context, from From, given slash.Given) (string
 	case given.Has("no-backup"):
 		opts.Backup = "off"
 	}
+	// An update asked from a chat shows its progress there while it runs; the lines not shown yet make up the answer.
+	var feed *streamed
+	if ask, asked := v.updater.Asked(from.Profile, from.Session); asked && ask.Post != nil {
+		feed = streaming(ctx, ask.Post)
+	}
 	var lines []string
 	done, err := v.updater.Apply(ctx, opts, func(p update.Progress) {
-		if p.Line != "" {
+		switch {
+		case p.Line == "":
+		case feed != nil:
+			feed.add(p.Line)
+		default:
 			lines = append(lines, p.Line)
 		}
 	})
+	if feed != nil {
+		lines = feed.end()
+	}
 	if question, asked := errors.AsType[*update.Question](err); asked {
 		return question.Text + "\nRun /update --yes" + again(given) + " to proceed.", nil
 	}
@@ -179,7 +216,7 @@ func again(given slash.Given) string {
 			out += " --" + name + " " + value
 		}
 	}
-	for _, name := range []string{"backup", "no-backup", "no-restart", "switch-branch", "keep-stash"} {
+	for _, name := range []string{"force", "backup", "no-backup", "no-restart", "switch-branch", "keep-stash"} {
 		if given.Has(name) {
 			out += " --" + name
 		}
@@ -209,6 +246,44 @@ func (v *Verbs) channels(ctx context.Context) (string, error) {
 		lines = append(lines, "", problem)
 	}
 	return "Channels:\n" + strings.Join(lines, "\n"), nil
+}
+
+// fleet lists every running icebath process with the build it runs, marking the ones still on an older build than the installed one.
+func (v *Verbs) fleet() string {
+	members, disk, known := v.updater.Fleet()
+	if len(members) == 0 {
+		return "No running icebath processes are registered."
+	}
+	lines := []string{"Running icebath processes:"}
+	if known {
+		lines[0] = "Running icebath processes (installed build " + disk.Shown() + "):"
+	}
+	stale := 0
+	for _, m := range members {
+		line := fmt.Sprintf("  %s %d", m.Purpose, m.PID)
+		if m.Profile != "" {
+			line += " on " + m.Profile
+		}
+		line += "  " + m.Build.Shown()
+		switch m.State {
+		case update.Behind:
+			line += "  older build"
+			stale++
+		case update.External:
+			line += "  another installation at " + m.Program
+		}
+		if m.Supervisor.Kind != "" {
+			line += "  under " + m.Supervisor.Said()
+		}
+		if m.Self {
+			line += "  (this process)"
+		}
+		lines = append(lines, line)
+	}
+	if stale > 0 {
+		lines = append(lines, "Run /update restart to restart service-managed servers on the installed build.")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // history returns this install's updates, newest first, one per line.

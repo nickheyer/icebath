@@ -92,6 +92,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				markdown: render.NewMarkdown()}
 			return s.open(rest)
 		},
+		// Listen for skill secret prompts from app startup (secrets.go).
+		Start: func(kit *tui.Kit) tea.Cmd { return listenSecrets(kit, service) },
 	}}
 }
 

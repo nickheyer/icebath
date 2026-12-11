@@ -31,6 +31,8 @@ func (f *fake) Statuses(string) []gateway.Status { return f.statuses }
 
 func (f *fake) PlacesOf(context.Context, string, gateway.Platform) []gateway.Place { return nil }
 
+func (f *fake) ServesSessionsOnly() bool { return false }
+
 func (f *fake) Reconnect(profile, platform string) error {
 	f.connected = append(f.connected, profile+"/"+platform)
 	return f.refuse

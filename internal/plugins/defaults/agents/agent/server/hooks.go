@@ -103,8 +103,8 @@ func turningOf(ctx context.Context) *turning {
 func (a *Agent) beginTurn(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, surface, message string) (context.Context, *turning) {
 	task := uuid.NewString()
 	id := fmt.Sprintf("%s:%s:%s", cmp.Or(r.sessionID(), "session"), task, strs.Random(4))
-	th := &turning{Turn: hooks.Turn{Session: r.sessionID(), Task: task, ID: id, Platform: surface, Cwd: session.GetDirectory()}, message: message,
-		held: a.hooks.Holds(settings)}
+	th := &turning{Turn: hooks.Turn{Session: r.sessionID(), Task: task, ID: id, Platform: surface, Cwd: session.GetDirectory(),
+		Fork: forkContext(ctx), Run: runIdentity(ctx)}, message: message, held: a.hooks.Holds(settings)}
 	return th.bind(ctx), th
 }
 
@@ -254,10 +254,17 @@ func (a *Agent) endTurn(ctx context.Context, r *run, settings *config.Config, th
 	if c := r.claimed; c != nil {
 		c.kept.turn, c.kept.cause = th, cause
 	}
+	// Keep the tool call counts and the store fault for the runner request that waits on this turn (drive.go).
+	r.tallied = turnTally{}
+	r.tallied.attempted, r.tallied.refused, r.tallied.names = th.tally.counts()
+	if cause != fault.CauseUnknown {
+		r.tallied.stored = string(cause)
+	}
 	r.mu.Unlock()
-	// Evaluate memory review cadence before end hooks inspect it.
+	// Evaluate memory review cadence before end hooks inspect it. A hosted profile never starts a background review of this machine,
+	// and a single query starts none either: nobody comes back to it once its answer is out (finite.go).
 	var review *hooks.ReviewSignals
-	if a.memory != nil && a.memory.Host() != nil {
+	if _, hosted := terminal.Hosted(settings); !hosted && !r.finite.Load() && a.memory != nil && a.memory.Host() != nil {
 		if signals, ok := a.memory.Host().Review(settings, th.Session, th.source, th.offered); ok {
 			review = &signals
 		}
@@ -325,9 +332,13 @@ func (a *Agent) closeTail(ctx context.Context, r *run, settings *config.Config, 
 	}
 }
 
-// keepTrajectory exports and saves the turn trajectory when trajectory saving is enabled.
+// keepTrajectory exports and saves the turn trajectory when trajectory saving is enabled. A hosted profile writes none, because
+// nothing of a hosted session is kept on this machine's disk.
 func (a *Agent) keepTrajectory(ctx context.Context, r *run, settings *config.Config, model string, completed bool) {
 	if a.trajectories == nil || !trajectories.Saving(settings) {
+		return
+	}
+	if _, hosted := terminal.Hosted(settings); hosted {
 		return
 	}
 	id := r.sessionID()
@@ -756,12 +767,38 @@ func (a *Agent) finalized(ctx context.Context, id, reason, replaced string) []st
 	return a.hooks.Finalize(ctx, settings, event)
 }
 
-// Finalize runs on_session_finalize hooks for the given session IDs.
+// Finalize runs on_session_finalize hooks for the given session IDs and returns their messages in the order of ids.
 func (a *Agent) Finalize(ctx context.Context, ids []string, reason string) []string {
+	said := a.endAll(ctx, ids, reason)
 	var out []string
 	for _, id := range ids {
-		out = append(out, a.endSession(ctx, id, cmp.Or(reason, "shutdown"), "")...)
+		out = append(out, said[id]...)
 	}
+	return out
+}
+
+// endAll ends sessions for good, firing each one's on_session_finalize hooks once and all of them together, so one slow hook does
+// not spend the time of the sessions after it. It returns the messages the hooks gave per session. A session ended here is skipped
+// by the agent's own shutdown sweep.
+func (a *Agent) endAll(ctx context.Context, ids []string, reason string) map[string][]string {
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		out = map[string][]string{}
+	)
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		wg.Go(func() {
+			defer spared("ending a session")
+			said := a.endSession(ctx, id, cmp.Or(reason, "shutdown"), "")
+			if len(said) == 0 {
+				return
+			}
+			mu.Lock()
+			out[id] = said
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
 	return out
 }
 
@@ -826,6 +863,8 @@ func (a *Agent) precommand(ctx context.Context, id, name, alias, args string) (<
 	q.last = done
 	a.mu.Unlock()
 	go func() {
+		// A panic in a pre_command hook lets the command run as if the hook allowed it, and the queue behind it moves on.
+		defer spared("running the pre_command hooks")
 		defer func() {
 			a.mu.Lock()
 			if q.pending--; q.pending == 0 && a.commands[id] == q {

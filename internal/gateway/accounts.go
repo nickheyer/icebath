@@ -57,6 +57,14 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 	if account.ID == "" {
 		return nil
 	}
+	// A link that kept its account while it waited to reconnect still holds it (recovery.go); an account that changed is let go.
+	link.mu.Lock()
+	kept := link.account != nil && link.owned == account.ID
+	link.mu.Unlock()
+	if kept {
+		return nil
+	}
+	link.letGo()
 	var releases []func()
 	releaseAll := func() {
 		for _, release := range slices.Backward(releases) {
@@ -90,7 +98,7 @@ func (g *Gateway) claim(link *Link, conn Connection) error {
 	}
 	link.mu.Lock()
 	link.refused = Person{}
-	link.account = releaseAll
+	link.account, link.owned = releaseAll, account.ID
 	link.mu.Unlock()
 	return nil
 }
@@ -153,13 +161,18 @@ func (g *Gateway) signed() {
 	}
 }
 
-// letGo releases the account lock for this connection so another profile can connect the account.
+// letGo releases the account lock for this connection so another profile can connect the account, and makes the connections that
+// lost it to this one try again at once (recovery.go).
 func (l *Link) letGo() {
 	l.mu.Lock()
 	release := l.account
-	l.account = nil
+	l.account, l.owned = nil, ""
 	l.mu.Unlock()
-	if release != nil {
-		release()
+	if release == nil {
+		return
+	}
+	release()
+	if l.host != nil {
+		l.host.freed(l.Platform.Name)
 	}
 }

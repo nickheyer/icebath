@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -19,8 +20,6 @@ import (
 )
 
 const (
-	// OpenAIBase is the default OpenAI API base URL.
-	OpenAIBase = "https://api.openai.com/v1"
 	// openAIRetries is the maximum number of retry attempts.
 	openAIRetries = 2
 	// openAITimeout is the per-request read timeout.
@@ -32,7 +31,7 @@ const (
 type OpenAI struct {
 	BaseURL string
 	Key     string
-	// Headers specifies extra request headers such as OpenAI-Organization.
+	// Headers specifies extra request headers, such as an organization header.
 	Headers map[string]string
 	// Env provides proxy and TLS configuration; if nil, requests use direct system defaults.
 	Env httpx.Env
@@ -190,7 +189,10 @@ func (c OpenAI) attempt(ctx context.Context, method, path string, header http.He
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	base := cmp.Or(strings.TrimSpace(c.BaseURL), OpenAIBase)
+	base := strings.TrimSpace(c.BaseURL)
+	if base == "" {
+		return 0, nil, nil, "", errors.New("The provider has no Base URL for generation requests. Set its Base URL in /providers.")
+	}
 	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+"/"+path, reader)
 	if err != nil {
 		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)

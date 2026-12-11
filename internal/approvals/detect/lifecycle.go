@@ -271,6 +271,24 @@ func ContainsLifecycle(text, profile string) bool {
 	return matches(launchctlVerb, normalized) && matches(gatewayLabel, normalized) || ContainsHostKill(normalized)
 }
 
+// FirstLifecycle returns the command-shaped span ContainsLifecycle keys on, for refusal text, from the raw text or a shell-tokenized
+// segment. It returns "" when only the profile-flag, split-label launchctl or host-kill pass fired.
+func FirstLifecycle(text string) string {
+	normalized := continuation.ReplaceAllString(terminal.StripDataHeredocs(text), " ")
+	if m, err := lifecyclePattern.FindStringMatch(normalized); err == nil && m != nil {
+		return m.String()
+	}
+	for _, segment := range lifecycleSegments(normalized) {
+		joined := strings.Join(segment, " ")
+		for _, candidate := range []string{joined, listPunctuation.ReplaceAllString(joined, " ")} {
+			if m, err := lifecyclePattern.FindStringMatch(candidate); err == nil && m != nil {
+				return m.String()
+			}
+		}
+	}
+	return ""
+}
+
 // logicalLines splits text at unquoted newlines.
 func logicalLines(text string) []string {
 	var lines []string
@@ -513,14 +531,27 @@ var (
 type budget struct {
 	bytes, lines, paths, remote int
 	refusal                     string
+	// Heredoc bodies already scanned once for free, since each is a substring of text already charged.
+	scanned map[string]bool
+	// Bodies that heredocs anywhere in the walk wrote to each path, shared by every depth so a nested payload that runs the path still
+	// reads the body its parent wrote.
+	written map[string][]string
+	// Process id of the running gateway, whose literal kill the walk refuses (0 skips that check).
+	pid int
 }
 
 func newBudget() *budget {
-	return &budget{bytes: maxWalkBytes, lines: maxWalkLines, paths: maxWalkPaths, remote: maxRemoteReads}
+	return &budget{bytes: maxWalkBytes, lines: maxWalkLines, paths: maxWalkPaths, remote: maxRemoteReads, scanned: map[string]bool{},
+		written: map[string][]string{}}
 }
 
-// text charges text against the budget and returns false if any limit is exceeded.
-func (b *budget) text(text string) bool {
+// text charges text against the budget and returns false if any limit is exceeded. A written heredoc body is a substring of text
+// already charged, so only its first scan is free: one tee body written to many paths is charged again for every further path.
+func (b *budget) text(text string, body bool) bool {
+	if body && !b.scanned[text] {
+		b.scanned[text] = true
+		return true
+	}
 	lines := strings.Count(text, "\n") + 1
 	if len(text) > b.bytes || lines > b.lines {
 		return false
@@ -539,7 +570,7 @@ func utf8Len(s string) int { return len([]rune(s)) }
 
 // WithinBudget reports whether text fits within a fresh lifecycle scan budget.
 func WithinBudget(text string) bool {
-	return newBudget().text(text)
+	return newBudget().text(text, false)
 }
 
 func (b *budget) exhausted(what string, depth int) bool {
@@ -560,6 +591,8 @@ func unreadableReason(path string) string {
 	switch {
 	case err != nil:
 		return fmt.Sprintf("`%s` is unreadable", path)
+	case heldOpen(path):
+		return fmt.Sprintf("`%s` is open in this process as a live database, and reading it could drop that connection's locks", path)
 	case !st.Mode().IsRegular():
 		return fmt.Sprintf("`%s` is not a regular file", path)
 	}
@@ -708,6 +741,9 @@ func readScript(path string, limit int) (string, bool, bool) {
 	if strings.IndexByte(path, 0) >= 0 {
 		return "", false, false
 	}
+	if heldOpen(path) {
+		return "", false, true
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", false, false
@@ -739,12 +775,20 @@ func readScript(path string, limit int) (string, bool, bool) {
 	return terminal.Decode(bytes.ReplaceAll(data, []byte{0}, nil)), true, false
 }
 
-// walk recursively inspects command, inline payloads, and referenced scripts for gateway lifecycle operations.
-func (b *budget) walk(command, cwd, profile string, depth int, visited map[string]bool, read func(string) (string, bool), runs bool) bool {
-	if !b.text(command) {
+// walk recursively inspects command, inline payloads, and referenced scripts for gateway lifecycle operations. A heredoc body written
+// to a path stands for that script when a later command runs the path, since the file does not exist yet when the guard reads it.
+// body marks command as such a body, whose first scan is free.
+func (b *budget) walk(command, cwd, profile string, depth int, visited map[string]bool, read func(string) (string, bool), runs, body bool) bool {
+	if !b.text(command, body) {
 		return runs && b.exhausted("text", depth)
 	}
-	if directLifecycle(command, profile) {
+	// Collected before the PID check, so a kill payload it rescans resolves a written path to its body.
+	b.collectWritten(command, cwd)
+	recurse := func(text, dir string, runs, body bool) bool {
+		return b.walk(text, dir, profile, depth+1, visited, read, runs, body)
+	}
+	if directLifecycle(command, profile) ||
+		runs && b.pid > 0 && targetsPID(command, b.pid, depth, func(text string) bool { return recurse(text, cwd, true, false) }) {
 		return true
 	}
 	if depth >= maxScriptDepth {
@@ -752,7 +796,7 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 	}
 	plain := terminal.StripInertHeredocs(command)
 	for _, payload := range shellPayloads(plain) {
-		if b.walk(payload, cwd, profile, depth+1, visited, read, runs) {
+		if recurse(payload, cwd, runs, false) {
 			return true
 		}
 	}
@@ -770,6 +814,12 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 		}
 	}
 	for _, s := range scripts {
+		if bodies := b.written[writtenKey(s.path, cwd)]; len(bodies) > 0 {
+			delete(b.written, writtenKey(s.path, cwd))
+			if b.scanWritten(bodies, recurse, cwd, s.runs) {
+				return true
+			}
+		}
 		// Relative paths without a known cwd must be fetched via the remote backend.
 		unanchored := cwd == "" && !filepath.IsAbs(s.path)
 		if cloudPath(s.path) {
@@ -834,24 +884,137 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 		if filepath.IsAbs(resolved) {
 			dir = filepath.Dir(resolved)
 		}
-		if b.walk(text, dir, profile, depth+1, visited, read, s.runs) {
+		if recurse(text, dir, s.runs, false) {
 			return true
 		}
 	}
 	return false
 }
 
+// collectWritten records every heredoc body command writes to a path. Every body is kept, not the last: the script may run between two
+// writes (an overwrite after a run) or hold several appended bodies.
+func (b *budget) collectWritten(command, cwd string) {
+	for unit, body := range terminal.HeredocWrites(command) {
+		for _, target := range writeTargets(unit) {
+			if path, ok := candidate(target, cwd); ok {
+				key := writtenKey(path, cwd)
+				if !slices.Contains(b.written[key], body) {
+					b.written[key] = append(b.written[key], body)
+				}
+			}
+		}
+	}
+}
+
+// scanWritten scans the bodies written to one run path. Each body is one possible file version, and their concatenation is the file
+// appends build; joined overwrites could form a masked heredoc around a command the file really runs, so the join is scanned too and,
+// being new text, charged like any other.
+func (b *budget) scanWritten(bodies []string, recurse func(text, dir string, runs, body bool) bool, cwd string, runs bool) bool {
+	var unique []string
+	for _, body := range bodies {
+		if body != "" && !slices.Contains(unique, body) {
+			unique = append(unique, body)
+		}
+	}
+	for _, body := range unique {
+		if recurse(body, cwd, runs, true) {
+			return true
+		}
+	}
+	return len(unique) > 1 && recurse(strings.Join(unique, ""), cwd, runs, false)
+}
+
+// writtenKey is the lookup key of a script path: resolved when it is anchored, as given when it is relative without a known cwd.
+func writtenKey(path, cwd string) string {
+	if cwd == "" && !filepath.IsAbs(path) || strings.IndexByte(path, 0) >= 0 {
+		return path
+	}
+	return fsx.Resolved(path)
+}
+
+// Redirections that send a heredoc command's output to a file.
+var fileRedirects = strs.Set(">", ">>", ">|", "&>", "&>>")
+
+// writeTargets returns the paths a cat or tee heredoc command line writes its body to (cat > P <<'EOF', cat <<'EOF' | tee -a P).
+// Redirect operators tokenize apart from words, so attached spellings (cat >P<<'EOF', cat <<'EOF'>P) yield P too.
+func writeTargets(unit string) []string {
+	tokens, err := shell.SplitPunct(unit, ";&|()<>", true)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, segment := range splitSegments(tokens, false) {
+		index, ok := executedIndex(segment)
+		if !ok {
+			continue
+		}
+		name := executableName(segment[index])
+		if name != "cat" && name != "tee" {
+			continue
+		}
+		operator := ""
+		for _, token := range segment[index+1:] {
+			switch {
+			case operator != "":
+				if fileRedirects[operator] {
+					out = append(out, token)
+				}
+				operator = ""
+			case strings.Trim(token, "<>|&") == "":
+				operator = token
+			case name == "tee" && !strings.HasPrefix(token, "-"):
+				out = append(out, token)
+			}
+		}
+	}
+	return out
+}
+
+// Cloud reports whether path lies on a cloud-synced FileProvider path (iCloud Drive, ~/Library/CloudStorage), which the guard never
+// opens because an evicted placeholder can hang the read.
+func Cloud(path string) bool { return cloudPath(path) }
+
+// ScanJob reports whether a scheduled job's prompt or script stops or restarts the gateway for profile, scanning the prompt and the
+// script text together so a command cannot slip through split across the two. script is the job script's resolved path, or "".
+// A Python script runs through its interpreter, never a shell, so only the direct scan applies to it (the shell reference walk is a
+// false-positive source on Python), charged against the walk budget. An unscannable script fails closed with a refusal reason.
+func ScanJob(prompt, script, profile string) (unsafe bool, refusal string) {
+	combined := prompt
+	if script != "" {
+		text, present, refuse := readScript(script, maxScriptBytes)
+		if refuse {
+			return true, unreadableReason(script)
+		}
+		if present && text != "" {
+			combined += "\n" + text
+		}
+		if strings.EqualFold(filepath.Ext(script), ".py") {
+			b := newBudget()
+			if !b.text(combined, false) {
+				b.exhausted("text", 0)
+				return true, b.refusal
+			}
+			return lifecycleOutsideData(combined, profile), ""
+		}
+		return ScanLifecycle(combined, filepath.Dir(script), profile, 0, nil)
+	}
+	return ScanLifecycle(combined, "", profile, 0, nil)
+}
+
 // ScanLifecycle reports whether command or any script it invokes stops or restarts the gateway for profile.
-// read fetches scripts via the session backend when unavailable locally, and refusal explains any fail-closed block.
-func ScanLifecycle(command, cwd, profile string, read func(string) (string, bool)) (unsafe bool, refusal string) {
+// read fetches scripts via the session backend when unavailable locally, and refusal explains any fail-closed block. pid is the
+// gateway's own process id when the command runs in this process's PID namespace, so an executed kill naming it literally is refused
+// too, or 0 when it runs elsewhere (a sandbox or remote machine has its own process table) or later (a scheduled job).
+func ScanLifecycle(command, cwd, profile string, pid int, read func(string) (string, bool)) (unsafe bool, refusal string) {
 	b := newBudget()
+	b.pid = pid
 	defer func() {
 		if p := recover(); p != nil {
 			log.Warn().Str("panic", fmt.Sprint(p)).Msg("lifecycle guard referenced-script walk failed, falling back to direct-scan verdict")
-			unsafe, refusal = directLifecycle(command, profile), ""
+			unsafe, refusal = directLifecycle(command, profile) || pid > 0 && targetsPID(command, pid, 0, nil), ""
 		}
 	}()
-	if b.walk(command, cwd, profile, 0, map[string]bool{}, read, true) {
+	if b.walk(command, cwd, profile, 0, map[string]bool{}, read, true, false) {
 		return true, b.refusal
 	}
 	return false, ""

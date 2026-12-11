@@ -171,7 +171,12 @@ func (l *Logs) Named(cfg *config.Config) []Named {
 
 // Folder returns the shared logs directory path.
 func (l *Logs) Folder() string {
-	return filepath.Join(l.config.Dir(), folder)
+	return FolderIn(l.config.Dir())
+}
+
+// FolderIn returns the shared logs folder inside the settings folder dir.
+func FolderIn(dir string) string {
+	return filepath.Join(dir, folder)
 }
 
 // FolderOf returns the logs directory for profile, or the shared logs directory if profile is empty.

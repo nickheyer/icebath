@@ -33,7 +33,7 @@ func (b blueprints) Blueprints(cfg *config.Config) []runner.Blueprint {
 			}
 			out = append(out, runner.Blueprint{Key: e.Name + ":" + job.Name, Title: cmp.Or(job.Title, job.Name), Description: job.About,
 				Category: cmp.Or(job.Category, "general"), Schedule: job.Schedule, Prompt: job.Prompt, Slots: slots, Deliver: job.Deliver,
-				Skills: slices.Clone([]string(job.Skills)), Plugin: e.Title()})
+				Skills: slices.Clone([]string(job.Skills)), Plugin: e.Name})
 		}
 	}
 	return out

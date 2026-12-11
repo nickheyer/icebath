@@ -86,7 +86,6 @@ func posture(ctx context.Context, env *prompt.Env) coding {
 		return coding{}
 	}
 	settings := env.Config
-	cwd := fsx.Resolved(env.Cwd)
 	brief := codingGuidance
 	if !env.Offers("todo_list") {
 		brief = strings.ReplaceAll(brief, todoSentence, noTodoSentence)
@@ -95,7 +94,11 @@ func posture(ctx context.Context, env *prompt.Env) coding {
 		brief += "\n" + editFormat(env.Facts)
 	}
 	out := coding{guidance: brief}
-	out.workspace = env.Kept(workspaceKept+cwd, func() string { return workspace(ctx, cwd) })
+	// The snapshot runs git on this machine, which knows nothing of a hosted profile's sandbox.
+	if !hosted(settings) {
+		cwd := fsx.Resolved(env.Cwd)
+		out.workspace = env.Kept(workspaceKept+cwd, func() string { return workspace(ctx, cwd) })
+	}
 	var rules []string
 	for _, rule := range settings.GetStringSlice(agentconfig.CodingInstructions) {
 		if rule = strings.TrimSpace(rule); rule != "" {
@@ -118,7 +121,6 @@ func editFormat(facts provider.Facts) string {
 
 // Reports whether coding posture is active for dir on surface according to codingMode and project detection.
 func codingOn(settings *config.Config, surface, dir string) bool {
-	cwd := fsx.Resolved(dir)
 	switch mode := codingMode(settings.GetString(agentconfig.CodingContext)); {
 	case mode == agentconfig.CodingOff:
 		return false
@@ -126,7 +128,12 @@ func codingOn(settings *config.Config, surface, dir string) bool {
 		return true
 	case !slices.Contains(interactive, strings.ToLower(strings.TrimSpace(surface))):
 		return false
-	case tools.MarkerRoot(cwd) != "":
+	case hosted(settings):
+		// Detection would read this machine's files at a path that names one in the profile's sandbox.
+		return false
+	}
+	cwd := fsx.Resolved(dir)
+	if tools.MarkerRoot(cwd) != "" {
 		return true
 	}
 	root := gitRoot(cwd)

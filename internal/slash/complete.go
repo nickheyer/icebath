@@ -115,7 +115,7 @@ func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string
 		return Completion{Offers: names(commands, name)}
 	}
 	// Locally handled commands (e.g., /model) use where.Usage while inheriting value providers from any matching profile command.
-	at := slices.IndexFunc(commands, func(c Command) bool { return c.Name == name || slices.Contains(c.Aliases, name) })
+	at := Find(commands, name)
 	var command Command
 	switch {
 	case where.Usage != "":

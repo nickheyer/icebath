@@ -12,4 +12,6 @@ const (
 	Timeout = Key + ".timeout"
 	// Maximum trailing bytes attached per full log.
 	Whole = Key + ".whole_size"
+	// Address of the person's own paste server; when set, reports go there and never to a public paste service.
+	Address = Key + ".address"
 )

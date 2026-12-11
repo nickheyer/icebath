@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -47,6 +49,9 @@ func libraryDirs() []string {
 			if line := strings.TrimSpace(lines.Text()); strings.HasPrefix(line, "/") {
 				dirs = append(dirs, line)
 			}
+		}
+		if err := lines.Err(); err != nil {
+			log.Debug().Err(err).Str("file", conf).Msg("Stopped reading a library search path file early; its later entries are not searched")
 		}
 		f.Close()
 	}

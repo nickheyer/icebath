@@ -15,10 +15,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
@@ -61,6 +63,12 @@ type turnClaim struct {
 	stream         *workers.Stream
 	// Original author for a reclaimed turn, or zero value for interactive users.
 	author tools.Author
+	// Single-turn flags and voice mode a reclaimed turn was admitted with (finite.go, turnsurface.go).
+	flags  turnFlags
+	voiced bool
+	// Chat message a reclaimed turn answers and the chat sender it asks for approvals, both zero for a turn no chat message started.
+	answers string
+	asker   approvals.Asker
 	// Guards transfers map between turn steering and claim settlement.
 	passing sync.Mutex
 	// Map of steered admission IDs to whether an agent read them, used at settlement to mark steered, interrupted, or re-queued.
@@ -122,6 +130,18 @@ func (b *behindCut) Unwrap() error { return b.error }
 // enter acquires concurrency limits, session gate, conversation lease, admission claim, and execution stream for one turn, returning a
 // cleanup function that settles the turn with its outcome.
 func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outcome string), error) {
+	// A profile a plugin runs elsewhere runs no reply here, also for a session opened before the profile was marked.
+	if refused := profile.RunsElsewhere(a.config.In(r.profileName())); refused != "" {
+		a.unstarted(r, admission)
+		return nil, errors.New(refused)
+	}
+	// A reply that starts in a folder that is gone fails every command and file tool, so the folder is repaired first: a removed
+	// worktree is rebuilt where it was (workspace.go), and any other missing folder is replaced (workdir.go).
+	if !a.rebuildDir(ctx, r) {
+		a.healDir(ctx, r)
+	}
+	// A folder that changed between replies was moved by the user, so the session keeps it (workdir.go).
+	a.lookedAt(ctx, r)
 	a.mu.Lock()
 	// Subagent turns run within their parent's turn concurrency slot.
 	if limit := a.config.GetInt(sessionsconfig.MaxConcurrent); limit > 0 && len(a.life.turns) >= limit && r.child == nil {
@@ -133,12 +153,26 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	id := r.sessionID()
 	a.life.turns[id] = time.Now()
 	a.mu.Unlock()
-	leave := func() {
+	leave := sync.OnceFunc(func() {
 		a.mu.Lock()
 		delete(a.life.turns, id)
 		delete(a.life.turns, r.sessionID())
 		a.mu.Unlock()
-	}
+	})
+	// What enter took is let go on every way out but the turn it hands back, a panic included; each release runs once (crash.go).
+	var open func()
+	var lease *turnLease
+	handed := false
+	defer func() {
+		if handed {
+			return
+		}
+		lease.release()
+		if open != nil {
+			open()
+		}
+		leave()
+	}()
 	// Wait for any prior released run's turn to finish before starting.
 	open, err := a.life.gates.enter(ctx, id)
 	if err != nil {
@@ -151,7 +185,6 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	r.entering = turnEntry{}
 	r.mu.Unlock()
 	// Finish any leftover execution from the previous root turn before starting.
-	var lease *turnLease
 	if root {
 		a.endLeft(ctx, r)
 		// This acquires the conversation turn lease so only one process executes turns at a time.
@@ -199,8 +232,15 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	}
 	// This starts the liveness watchdog, which abandons the lease if the turn stalls.
 	unwatch := a.watchTurn(r, lease, root)
+	handed = true
 	return func(outcome string) {
 		unwatch()
+		// A panic while settling still lets go of the lease, the gate and the concurrency slot; each release runs once (crash.go).
+		defer func() {
+			lease.release()
+			open()
+			leave()
+		}()
 		r.mu.Lock()
 		if r.claimed == c {
 			r.claimed = nil
@@ -226,6 +266,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		a.settleTurn(r, c, outcome)
 		r.mu.Lock()
 		r.turnID, r.turnRow, r.turnExit = "", 0, ""
+		r.turnAnswers, r.turnUnasked = "", false
 		r.mu.Unlock()
 		if c == nil && stream != nil {
 			a.finishTurn(r, stream)

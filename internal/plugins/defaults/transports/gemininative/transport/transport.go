@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	chatcompletions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/chatcompletions/transport"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -72,14 +74,73 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 					return nil, fmt.Errorf("%s requires a signed-in Google account. Sign in via /providers.",
 						cmp.Or(spec.DisplayName, route.Provider))
 				}
-				return &client{r: r, route: route, base: provider.AssistBase(route.BaseURL), assist: assist}, nil
+				base, err := assistBase(route, spec, assist)
+				if err != nil {
+					return nil, err
+				}
+				return &client{r: r, route: route, base: base, assist: assist}, nil
 			}
 			if route.Auth != provider.AuthGCPOAuth && strings.TrimSpace(route.APIKey) == "" {
 				return nil, errors.New(missingKey)
 			}
-			return &client{r: r, route: route, base: provider.GeminiBase(route.BaseURL)}, nil
+			base, err := r.nativeBase(route)
+			if err != nil {
+				return nil, err
+			}
+			return &client{r: r, route: route, base: base}, nil
 		},
 	}
+}
+
+// assistVersion matches a Code Assist API version segment such as v1internal or v1alpha.
+var assistVersion = regexp.MustCompile(`(?i)^v\d+(?:alpha|beta|internal)?\d*$`)
+
+// assistBase returns the Code Assist base URL for route. A provider kind that declares a rewrite supplies the base; otherwise the route
+// address, or the kind's own default address when the route has none, gets /v1internal when it names no API version.
+func assistBase(route provider.Route, spec provider.Spec, assist *provider.Assist) (string, error) {
+	if assist.Base != nil {
+		return assist.Base(route.BaseURL), nil
+	}
+	trimmed := strings.TrimRight(cmp.Or(strings.TrimSpace(route.BaseURL), strings.TrimSpace(spec.BaseURL)), "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("%s has no Base URL to send Code Assist requests to. Set its Base URL in /providers.",
+			cmp.Or(spec.DisplayName, route.Provider))
+	}
+	if assistVersion.MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
+		return trimmed, nil
+	}
+	return trimmed + "/v1internal", nil
+}
+
+// versionSegment matches an API version path segment such as v1 or v1beta.
+var versionSegment = regexp.MustCompile(`(?i)^v\p{Nd}+(?:alpha|beta)?\p{Nd}*$`)
+
+// openaiSuffix matches the /openai suffix of an OpenAI-compatible endpoint, including the Turkish dotted and dotless i.
+var openaiSuffix = regexp.MustCompile(`(?i)/opena[i\x{130}\x{131}]\z`)
+
+// nativeBase returns the generateContent base URL for route. An empty address falls back to the default address of the route's provider
+// kind. A provider kind that declares a rewrite for the address supplies the base; otherwise the /openai suffix is removed and v1beta is
+// added when the address names no API version.
+func (r *registrant) nativeBase(route provider.Route) (string, error) {
+	address := route.BaseURL
+	if strings.TrimSpace(address) == "" && r.providers != nil {
+		if spec, ok := r.providers.Spec(route.Spec); ok {
+			address = spec.BaseURL
+		}
+	}
+	if r.providers != nil {
+		if rewrite := r.providers.Claim(address).Base; rewrite != nil {
+			return rewrite(address), nil
+		}
+	}
+	trimmed := strings.TrimRight(openaiSuffix.ReplaceAllString(strings.TrimRight(jsonx.PyStrip(address), "/"), ""), "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("%s has no Base URL to send native Gemini requests to. Set its Base URL in /providers.", route.Provider)
+	}
+	if versionSegment.MatchString(trimmed[strings.LastIndex(trimmed, "/")+1:]) {
+		return trimmed, nil
+	}
+	return trimmed + "/v1beta", nil
 }
 
 // Rebuild resets pooled connections after a transient transport failure.

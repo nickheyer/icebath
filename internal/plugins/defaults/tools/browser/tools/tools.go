@@ -27,8 +27,6 @@ const (
 )
 
 type registrant struct {
-	// Tool registry used to check sibling tool availability.
-	registry *tools.Registry
 	config   *config.Config
 	browser  *browser.Browser
 	desktop  *botdesktop.Desktop
@@ -47,16 +45,28 @@ type registrant struct {
 	real        realLocks
 }
 
+// capturer lets trusted in-process plugins pin a task's running CDP supervisor through the browser host. It declares no providers or
+// pages of its own.
+type capturer struct {
+	browser.Declared
+	r *registrant
+}
+
+func (c capturer) Capture(task string) (*browser.Captured, error) {
+	return c.r.supervisors.capture(task)
+}
+
 // Browser exposes the browser plugin host interface for /browser and icebath browser.
 type Browser struct{ r *registrant }
 
 func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles *profile.Registry, cfg *config.Config, host *browser.Browser,
 	desktop *botdesktop.Desktop, term *terminal.Terminal, safe *vault.Vault, pm *packages.Packages) *Browser {
-	r := &registrant{registry: registry, config: cfg, browser: host, desktop: desktop, terminal: term, vault: safe, packages: pm,
+	r := &registrant{config: cfg, browser: host, desktop: desktop, terminal: term, vault: safe, packages: pm,
 		live: liveOverrides{}, launcher: newLauncher(), lightpanda: lightpandas{servers: map[string]*lightpandaServer{}, probed: map[string]bool{}},
 		sessions: newSessions(), sandbox: newSandboxes(), supervisors: newSupervisors(), execs: newExecSessions(), exec: newExecState()}
 	registry.Register(r)
 	profiles.Register(r)
+	host.Register(capturer{r: r})
 	stores.OnRelease(func(ctx context.Context, session string) { r.cleanupTask(ctx, r.config, session) })
 	b := &Browser{r: r}
 	cfg.Guard(browserconfig.CDPURL, b.guard())
@@ -91,6 +101,9 @@ func (r *registrant) Tools() []tools.Def {
 			Shown:   shownExec,
 			Schema:  r.execSchema(nil),
 			Dynamic: r.execSchema,
+			Fit:     fitExec,
+			// Advertised only when the user's own browser profile is on offer.
+			Accepts: []string{"local"},
 			Handler: r.execute,
 			// Scripts mutate page state and may fail or time out during normal use.
 			Effect:    tools.Mutates,
@@ -114,8 +127,8 @@ func (r *registrant) Tools() []tools.Def {
 			Icon:      tools.IconFetch,
 			Subject:   "method",
 			Shown:     shownCDP,
-			Schema:    r.cdpSchema(nil),
-			Dynamic:   r.cdpSchema,
+			Schema:    cdpSchema(),
+			Fit:       fitCDP,
 			Handler:   r.cdp,
 			Check:     attached,
 			Lacks:     unattached,
@@ -150,6 +163,7 @@ func (r *registrant) Tools() []tools.Def {
 			Subject: "action",
 			Schema:  r.vaultSchema(nil),
 			Dynamic: r.vaultSchema,
+			Fit:     fitVault,
 			Handler: r.vaultTool,
 			Effect:  tools.Mutates,
 			Search:  tools.Rare,

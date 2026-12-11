@@ -37,6 +37,8 @@ const (
 	Scheduler = Key + ".scheduler"
 	// Retry unreachable model errors after 5, 15, and 30 minutes before the next scheduled run.
 	RetryUnreachable = Key + ".retry_unreachable"
+	// Surfaces whose agent-created jobs without a delivery target file their results into the inbox instead of the creating chat.
+	InboxSurfaces = Key + ".inbox_surfaces"
 )
 
 // Builtin is the built-in scheduler clock name used when Scheduler does not specify an external clock.

@@ -518,7 +518,7 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 	case optionModels:
 		return []string{"Models", opens, render.Dim(offeredWords(entry), t)}
 	case optionUsage:
-		return []string{"Usage", opens, render.Dim(glance(entry.GetAccountUsage()), t)}
+		return []string{"Usage", opens, render.Dim(glance(entry.GetAccountUsage(), t), t)}
 	case optionAdvanced:
 		return []string{"Advanced", opens, render.Dim(strs.Count(p.rare(entry), "setting"), t)}
 	case optionRemove:

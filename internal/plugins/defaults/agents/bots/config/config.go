@@ -7,7 +7,8 @@ const (
 	Teammates = Key + ".teammates"
 	// Maximum time an incoming bot message waits in the Bot Session queue before timing out.
 	QueueWait = Key + ".queue_wait"
-	// Maximum time a queued delivery waits before expiring (read from the target profile, or sender profile for peer bots).
+	// Maximum time a queued bot or user message waits before expiring (read from the target profile, or the sender profile for peer and
+	// relayed bots). Results and failure reports of background runs never expire.
 	EnvelopeTTL = Key + ".envelope_ttl"
 	// Enables loop protection on incoming bot messages.
 	LoopGuard = Key + ".loop_guard"
@@ -18,6 +19,8 @@ const (
 	// Maximum exchange hop count (reset by user or job messages) and whether bot replies expect answers.
 	LoopHops    = Key + ".loop_hops"
 	LoopReplies = Key + ".loop_replies"
+	// Delivers failed job reports into the profile's Bot Session.
+	Failures = Key + ".failures"
 	// Session-scoped override marking a session as a Bot Session.
 	Chat = Key + ".chat"
 )

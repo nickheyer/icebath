@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -84,19 +84,19 @@ func (s *Services) Services(*config.Config) []generation.Service {
 }
 
 // viewed reads stored xAI credentials for pickers without refreshing tokens.
-func (s *Services) viewed(cfg *config.Config) web.XAI {
-	bearer, _ := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
+func (s *Services) viewed(cfg *config.Config) web.Bearer {
+	bearer, _ := web.ViewBorrowed(s.providers, s.creds, cfg, xaiprovider.Name, false)
 	return bearer
 }
 
 // bearer resolves xAI credentials for API calls, preferring Grok OAuth if configured.
-func (s *Services) bearer(ctx context.Context, cfg *config.Config) (web.XAI, bool) {
-	return web.XAIBearer(ctx, s.providers, s.creds, cfg, false)
+func (s *Services) bearer(ctx context.Context, cfg *config.Config) (web.Bearer, bool) {
+	return web.Borrow(ctx, s.providers, s.creds, cfg, xaiprovider.Name, false)
 }
 
 // Ready reports whether stored xAI credentials exist without triggering token refresh.
 func (s *Services) Ready(cfg *config.Config) bool {
-	_, ok := web.ViewXAIBearer(s.providers, s.creds, cfg, false)
+	_, ok := web.ViewBorrowed(s.providers, s.creds, cfg, xaiprovider.Name, false)
 	return ok
 }
 

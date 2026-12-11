@@ -36,6 +36,24 @@ const (
 	SpeechServiceFeedProcedure = "/icebath.speech.v1.SpeechService/Feed"
 	// SpeechServiceLeaseProcedure is the procedure name of the SpeechService's Lease RPC.
 	SpeechServiceLeaseProcedure = "/icebath.speech.v1.SpeechService/Lease"
+	// SpeechServiceArmProcedure is the procedure name of the SpeechService's Arm RPC.
+	SpeechServiceArmProcedure = "/icebath.speech.v1.SpeechService/Arm"
+	// SpeechServiceDisarmProcedure is the procedure name of the SpeechService's Disarm RPC.
+	SpeechServiceDisarmProcedure = "/icebath.speech.v1.SpeechService/Disarm"
+	// SpeechServicePauseWakeProcedure is the procedure name of the SpeechService's PauseWake RPC.
+	SpeechServicePauseWakeProcedure = "/icebath.speech.v1.SpeechService/PauseWake"
+	// SpeechServiceResumeWakeProcedure is the procedure name of the SpeechService's ResumeWake RPC.
+	SpeechServiceResumeWakeProcedure = "/icebath.speech.v1.SpeechService/ResumeWake"
+	// SpeechServiceFeedWakeProcedure is the procedure name of the SpeechService's FeedWake RPC.
+	SpeechServiceFeedWakeProcedure = "/icebath.speech.v1.SpeechService/FeedWake"
+	// SpeechServiceWakeStatusProcedure is the procedure name of the SpeechService's WakeStatus RPC.
+	SpeechServiceWakeStatusProcedure = "/icebath.speech.v1.SpeechService/WakeStatus"
+	// SpeechServiceDirectProcedure is the procedure name of the SpeechService's Direct RPC.
+	SpeechServiceDirectProcedure = "/icebath.speech.v1.SpeechService/Direct"
+	// SpeechServiceTalkProcedure is the procedure name of the SpeechService's Talk RPC.
+	SpeechServiceTalkProcedure = "/icebath.speech.v1.SpeechService/Talk"
+	// SpeechServiceConverseProcedure is the procedure name of the SpeechService's Converse RPC.
+	SpeechServiceConverseProcedure = "/icebath.speech.v1.SpeechService/Converse"
 	// SpeechServiceServicesProcedure is the procedure name of the SpeechService's Services RPC.
 	SpeechServiceServicesProcedure = "/icebath.speech.v1.SpeechService/Services"
 	// SpeechServiceAddProgramProcedure is the procedure name of the SpeechService's AddProgram RPC.
@@ -95,6 +113,69 @@ var (
 			Procedure:  SpeechServiceLeaseProcedure,
 		}
 	})
+	speechServiceArmSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Arm"),
+			Procedure:  SpeechServiceArmProcedure,
+		}
+	})
+	speechServiceDisarmSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Disarm"),
+			Procedure:  SpeechServiceDisarmProcedure,
+		}
+	})
+	speechServicePauseWakeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("PauseWake"),
+			Procedure:  SpeechServicePauseWakeProcedure,
+		}
+	})
+	speechServiceResumeWakeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("ResumeWake"),
+			Procedure:  SpeechServiceResumeWakeProcedure,
+		}
+	})
+	speechServiceFeedWakeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("FeedWake"),
+			Procedure:  SpeechServiceFeedWakeProcedure,
+		}
+	})
+	speechServiceWakeStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("WakeStatus"),
+			Procedure:  SpeechServiceWakeStatusProcedure,
+		}
+	})
+	speechServiceDirectSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Direct"),
+			Procedure:  SpeechServiceDirectProcedure,
+		}
+	})
+	speechServiceTalkSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Talk"),
+			Procedure:  SpeechServiceTalkProcedure,
+		}
+	})
+	speechServiceConverseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_speech_v1_speech_proto.Services().ByName("SpeechService").Methods().ByName("Converse"),
+			Procedure:  SpeechServiceConverseProcedure,
+		}
+	})
 	speechServiceServicesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -147,12 +228,33 @@ type SpeechServiceClient interface {
 	Speak(context.Context, *v1.SpeakRequest) (SpeechServiceSpeakClientStream, error)
 	// Transcribes an audio recording, filtering known silence hallucinations.
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
-	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript.
+	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript. A session that
+	// receives no Feed for a minute before its audio ends closes with a final transcript explaining why.
 	Listen(context.Context, *v1.ListenRequest) (SpeechServiceListenClientStream, error)
 	// Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
 	Feed(context.Context, *v1.FeedRequest) (*v1.FeedReply, error)
-	// Acquires or releases a pre-warming TTS lease for upcoming spoken replies.
+	// Acquires or releases a warm-up lease on the voice (pre-loads it for spoken replies) or the recognizer (pre-loads a local model while
+	// the user speaks), reporting the warm-up outcome.
 	Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error)
+	// Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end; the caller holds
+	// the listener until it disarms, the listener fails, or the stream closes.
+	Arm(context.Context, *v1.ArmRequest) (SpeechServiceArmClientStream, error)
+	// Stops the caller's wake-word listener; persist also turns the wake word off in settings.
+	Disarm(context.Context, *v1.DisarmRequest) (*v1.WakeReply, error)
+	// Releases the microphone held by the caller's wake-word listener, keeping the engine loaded.
+	PauseWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error)
+	// Reopens the microphone for the caller's paused wake-word listener, retrying while the device is busy.
+	ResumeWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error)
+	// Pushes client-captured 16 kHz PCM into the caller's wake-word listener armed for client capture.
+	FeedWake(context.Context, *v1.FeedWakeRequest) (*v1.WakeReply, error)
+	// Reports wake-word readiness and the server host listener's state.
+	WakeStatus(context.Context, *v1.WakeStatusRequest) (*v1.WakeStatusReply, error)
+	// Resolves the speech-to-text and text-to-speech routes a client may call directly with the profile's own credentials.
+	Direct(context.Context, *v1.DirectRequest) (*v1.DirectReply, error)
+	// Reports the voice chat mode and whether a live voice session can open.
+	Talk(context.Context, *v1.TalkRequest) (*v1.TalkReply, error)
+	// Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server.
+	Converse(context.Context, *v1.ConverseRequest) (*v1.ConverseReply, error)
 	// Lists available TTS voices and STT recognizers, including custom user programs.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error)
 	// Adds a custom TTS or STT program, validating name uniqueness and command executability.
@@ -213,6 +315,26 @@ func (s SpeechServiceListenClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// SpeechServiceArmClientStream is the client stream for the SpeechService's Arm RPC.
+type SpeechServiceArmClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s SpeechServiceArmClientStream) Receive() (*v1.Armed, error) {
+	var res v1.Armed
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s SpeechServiceArmClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // SpeechServiceHandler is an implementation of the icebath.speech.v1.SpeechService service.
 type SpeechServiceHandler interface {
 	// Returns voice settings and status for TTS, STT, and wake-word detection.
@@ -221,12 +343,33 @@ type SpeechServiceHandler interface {
 	Speak(context.Context, *v1.SpeakRequest, SpeechServiceSpeakServerStream) error
 	// Transcribes an audio recording, filtering known silence hallucinations.
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
-	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript.
+	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript. A session that
+	// receives no Feed for a minute before its audio ends closes with a final transcript explaining why.
 	Listen(context.Context, *v1.ListenRequest, SpeechServiceListenServerStream) error
 	// Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
 	Feed(context.Context, *v1.FeedRequest) (*v1.FeedReply, error)
-	// Acquires or releases a pre-warming TTS lease for upcoming spoken replies.
+	// Acquires or releases a warm-up lease on the voice (pre-loads it for spoken replies) or the recognizer (pre-loads a local model while
+	// the user speaks), reporting the warm-up outcome.
 	Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error)
+	// Arms the server host's wake-word listener for the caller, streaming the start outcome, each detection, and the end; the caller holds
+	// the listener until it disarms, the listener fails, or the stream closes.
+	Arm(context.Context, *v1.ArmRequest, SpeechServiceArmServerStream) error
+	// Stops the caller's wake-word listener; persist also turns the wake word off in settings.
+	Disarm(context.Context, *v1.DisarmRequest) (*v1.WakeReply, error)
+	// Releases the microphone held by the caller's wake-word listener, keeping the engine loaded.
+	PauseWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error)
+	// Reopens the microphone for the caller's paused wake-word listener, retrying while the device is busy.
+	ResumeWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error)
+	// Pushes client-captured 16 kHz PCM into the caller's wake-word listener armed for client capture.
+	FeedWake(context.Context, *v1.FeedWakeRequest) (*v1.WakeReply, error)
+	// Reports wake-word readiness and the server host listener's state.
+	WakeStatus(context.Context, *v1.WakeStatusRequest) (*v1.WakeStatusReply, error)
+	// Resolves the speech-to-text and text-to-speech routes a client may call directly with the profile's own credentials.
+	Direct(context.Context, *v1.DirectRequest) (*v1.DirectReply, error)
+	// Reports the voice chat mode and whether a live voice session can open.
+	Talk(context.Context, *v1.TalkRequest) (*v1.TalkReply, error)
+	// Exchanges a client's WebRTC offer for a live voice session answer, keeping the service credential on the server.
+	Converse(context.Context, *v1.ConverseRequest) (*v1.ConverseReply, error)
 	// Lists available TTS voices and STT recognizers, including custom user programs.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error)
 	// Adds a custom TTS or STT program, validating name uniqueness and command executability.
@@ -252,6 +395,15 @@ func RegisterSpeechServiceHandler(server *connect.Server, svc SpeechServiceHandl
 		connect.Method{Spec: speechServiceListenSpec(), Handler: adapter.listen},
 		connect.Method{Spec: speechServiceFeedSpec(), Handler: adapter.feed},
 		connect.Method{Spec: speechServiceLeaseSpec(), Handler: adapter.lease},
+		connect.Method{Spec: speechServiceArmSpec(), Handler: adapter.arm},
+		connect.Method{Spec: speechServiceDisarmSpec(), Handler: adapter.disarm},
+		connect.Method{Spec: speechServicePauseWakeSpec(), Handler: adapter.pauseWake},
+		connect.Method{Spec: speechServiceResumeWakeSpec(), Handler: adapter.resumeWake},
+		connect.Method{Spec: speechServiceFeedWakeSpec(), Handler: adapter.feedWake},
+		connect.Method{Spec: speechServiceWakeStatusSpec(), Handler: adapter.wakeStatus},
+		connect.Method{Spec: speechServiceDirectSpec(), Handler: adapter.direct},
+		connect.Method{Spec: speechServiceTalkSpec(), Handler: adapter.talk},
+		connect.Method{Spec: speechServiceConverseSpec(), Handler: adapter.converse},
 		connect.Method{Spec: speechServiceServicesSpec(), Handler: adapter.services},
 		connect.Method{Spec: speechServiceAddProgramSpec(), Handler: adapter.addProgram},
 		connect.Method{Spec: speechServiceChangeProgramSpec(), Handler: adapter.changeProgram},
@@ -291,6 +443,21 @@ func (s SpeechServiceListenServerStream) Send(res *v1.Heard) error {
 	return s.stream.Send(res)
 }
 
+// SpeechServiceArmServerStream is the server stream for the SpeechService's Arm RPC.
+type SpeechServiceArmServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s SpeechServiceArmServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s SpeechServiceArmServerStream) Send(res *v1.Armed) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedSpeechServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedSpeechServiceHandler struct{}
 
@@ -316,6 +483,42 @@ func (UnimplementedSpeechServiceHandler) Feed(context.Context, *v1.FeedRequest) 
 
 func (UnimplementedSpeechServiceHandler) Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Lease is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Arm(context.Context, *v1.ArmRequest, SpeechServiceArmServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Arm is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Disarm(context.Context, *v1.DisarmRequest) (*v1.WakeReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Disarm is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) PauseWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.PauseWake is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) ResumeWake(context.Context, *v1.WakeHolder) (*v1.WakeReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.ResumeWake is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) FeedWake(context.Context, *v1.FeedWakeRequest) (*v1.WakeReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.FeedWake is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) WakeStatus(context.Context, *v1.WakeStatusRequest) (*v1.WakeStatusReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.WakeStatus is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Direct(context.Context, *v1.DirectRequest) (*v1.DirectReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Direct is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Talk(context.Context, *v1.TalkRequest) (*v1.TalkReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Talk is not implemented")
+}
+
+func (UnimplementedSpeechServiceHandler) Converse(context.Context, *v1.ConverseRequest) (*v1.ConverseReply, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.speech.v1.SpeechService.Converse is not implemented")
 }
 
 func (UnimplementedSpeechServiceHandler) Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error) {
@@ -389,6 +592,78 @@ func (c *speechServiceClient) Feed(ctx context.Context, req *v1.FeedRequest) (*v
 func (c *speechServiceClient) Lease(ctx context.Context, req *v1.LeaseRequest) (*v1.LeaseReply, error) {
 	var res v1.LeaseReply
 	if err := c.client.CallUnary(ctx, speechServiceLeaseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) Arm(ctx context.Context, req *v1.ArmRequest) (SpeechServiceArmClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, speechServiceArmSpec(), req)
+	if err != nil {
+		return SpeechServiceArmClientStream{}, err
+	}
+	return SpeechServiceArmClientStream{stream: stream}, nil
+}
+
+func (c *speechServiceClient) Disarm(ctx context.Context, req *v1.DisarmRequest) (*v1.WakeReply, error) {
+	var res v1.WakeReply
+	if err := c.client.CallUnary(ctx, speechServiceDisarmSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) PauseWake(ctx context.Context, req *v1.WakeHolder) (*v1.WakeReply, error) {
+	var res v1.WakeReply
+	if err := c.client.CallUnary(ctx, speechServicePauseWakeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) ResumeWake(ctx context.Context, req *v1.WakeHolder) (*v1.WakeReply, error) {
+	var res v1.WakeReply
+	if err := c.client.CallUnary(ctx, speechServiceResumeWakeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) FeedWake(ctx context.Context, req *v1.FeedWakeRequest) (*v1.WakeReply, error) {
+	var res v1.WakeReply
+	if err := c.client.CallUnary(ctx, speechServiceFeedWakeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) WakeStatus(ctx context.Context, req *v1.WakeStatusRequest) (*v1.WakeStatusReply, error) {
+	var res v1.WakeStatusReply
+	if err := c.client.CallUnary(ctx, speechServiceWakeStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) Direct(ctx context.Context, req *v1.DirectRequest) (*v1.DirectReply, error) {
+	var res v1.DirectReply
+	if err := c.client.CallUnary(ctx, speechServiceDirectSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) Talk(ctx context.Context, req *v1.TalkRequest) (*v1.TalkReply, error) {
+	var res v1.TalkReply
+	if err := c.client.CallUnary(ctx, speechServiceTalkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *speechServiceClient) Converse(ctx context.Context, req *v1.ConverseRequest) (*v1.ConverseReply, error) {
+	var res v1.ConverseReply
+	if err := c.client.CallUnary(ctx, speechServiceConverseSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -502,6 +777,110 @@ func (h speechServiceHandler) lease(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Lease(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) arm(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ArmRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Arm(ctx, &req, SpeechServiceArmServerStream{stream: stream})
+}
+
+func (h speechServiceHandler) disarm(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DisarmRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Disarm(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) pauseWake(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WakeHolder
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PauseWake(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) resumeWake(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WakeHolder
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ResumeWake(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) feedWake(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FeedWakeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.FeedWake(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) wakeStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WakeStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.WakeStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) direct(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DirectRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Direct(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) talk(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TalkRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Talk(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h speechServiceHandler) converse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ConverseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Converse(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -1,108 +1,164 @@
 package provider_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// TestModeForURL verifies API mode detection across known hosts, path suffixes, and spoofed lookalike URLs.
-func TestModeForURL(t *testing.T) {
+// declared registers synthetic kinds whose Endpoints cover every declaration shape: exact hosts, domains, path endings, a host narrowed by
+// Match, and a bare Match.
+type declared struct{}
+
+func (declared) Specs() []provider.Spec {
+	return []provider.Spec{
+		{Name: "responses-host", Endpoints: []provider.Endpoint{{Domains: []string{"api.responses.test"}, Mode: provider.ModeCodexResponses},
+			{Match: func(address string) bool { return strings.HasPrefix(address, "https://signin.responses.test/backend") }, SignIn: true}}},
+		{Name: "chat-host", Endpoints: []provider.Endpoint{{Hosts: []string{"api.chat.test"}, Mode: provider.ModeChatCompletions}}},
+		{Name: "messages", Endpoints: []provider.Endpoint{{Hosts: []string{"api.messages.test"}, Mode: provider.ModeAnthropicMessages},
+			{Paths: []string{"/compatible", "/compatible/v1"}, Mode: provider.ModeAnthropicMessages}}},
+		{Name: "coding", Endpoints: []provider.Endpoint{{Hosts: []string{"api.coding.test"}, Mode: provider.ModeAnthropicMessages,
+			Match: func(address string) bool { return strings.Contains(address, "/coding") }}}},
+		{Name: "native", Endpoints: []provider.Endpoint{{Mode: provider.ModeGeminiNative, Only: true,
+			Match: func(address string) bool { return strings.Contains(address, "native.example.test") }},
+			{Match: func(address string) bool { return strings.Contains(address, "native.example.test") },
+				Base: func(address string) string { return strings.TrimRight(address, "/") + "/v1beta" }}}},
+	}
+}
+
+// TestClaim verifies the fold of declared endpoints: hosts, domains, path endings and matches, their precedence, lookalike hosts and paths,
+// and the neutral answer for an address nobody declares.
+func TestClaim(t *testing.T) {
+	var registry provider.Registry
+	registry.Register(declared{})
 	for address, want := range map[string]provider.APIMode{
-		"https://api.openai.com/v1":                        provider.ModeCodexResponses,
-		"https://us.api.openai.com/v1":                     provider.ModeCodexResponses,
-		"https://eu.api.openai.com/v1":                     provider.ModeCodexResponses,
-		"api.openai.com/v1":                                provider.ModeCodexResponses,
-		"https://API.OpenAI.com./v1":                       provider.ModeCodexResponses,
-		"https://api.x.ai/v1":                              provider.ModeCodexResponses,
-		"https://api.actual.inc/v1":                        provider.ModeChatCompletions,
-		"https://api.anthropic.com":                        provider.ModeAnthropicMessages,
-		"https://gateway.example.test/anthropic":           provider.ModeAnthropicMessages,
-		"https://gateway.example.test/Anthropic/v1/":       provider.ModeAnthropicMessages,
-		"https://gateway.example.test/anthropic;v=1":       provider.ModeAnthropicMessages,
-		"https://gateway.example.test/anthropic?x=1/":      provider.ModeAnthropicMessages,
-		"https://api.kimi.com/coding/v1":                   provider.ModeAnthropicMessages,
-		"https://generativelanguage.googleapis.com/v1":     provider.ModeGeminiNative,
-		"https://api.anthropic.com.attacker.test/v1":       "",
-		"https://api.openai.com.attacker.test/v1":          "",
-		"https://proxy.example.test/api.anthropic.com/v1":  "",
-		"https://proxy.example.test/api.openai.com/v1":     "",
-		"https://gateway.example.test/anthropic-compat/v1": "",
-		"https://gateway.example.test/anthropİc":           "",
-		"https://api.kimi.com/v1":                          "",
-		"https://other.example.test/coding":                "",
-		"http://localhost:11434/v1":                        "",
-		"":                                                 "",
+		"https://api.responses.test/v1":                provider.ModeCodexResponses,
+		"https://us.api.responses.test/v1":             provider.ModeCodexResponses,
+		"api.responses.test/v1":                        provider.ModeCodexResponses,
+		"https://API.Responses.test./v1":               provider.ModeCodexResponses,
+		"https://api.chat.test/v1":                     provider.ModeChatCompletions,
+		"https://api.chat.test/compatible":             provider.ModeChatCompletions,
+		"https://api.messages.test":                    provider.ModeAnthropicMessages,
+		"https://gateway.example.test/compatible":      provider.ModeAnthropicMessages,
+		"https://gateway.example.test/Compatible/v1/":  provider.ModeAnthropicMessages,
+		"https://gateway.example.test/compatible;v=1":  provider.ModeAnthropicMessages,
+		"https://gateway.example.test/compatible?x=1/": provider.ModeAnthropicMessages,
+		"https://api.coding.test/coding/v1":            provider.ModeAnthropicMessages,
+		"https://native.example.test/v1":               provider.ModeGeminiNative,
+		"https://native.example.test/compatible":       provider.ModeAnthropicMessages,
+		"https://api.responses.test:8443/v1":           provider.ModeCodexResponses,
+		"https://API.CHAT.TEST:443/v1/":                provider.ModeChatCompletions,
+		"https://user@api.messages.test/v1":            provider.ModeAnthropicMessages,
+		"https://api.responses.test/compatible":        provider.ModeCodexResponses,
+		"https://api.chat.test/native.example.test":    provider.ModeChatCompletions,
+		"https://api.coding.test/coding/compatible":    provider.ModeAnthropicMessages,
+		"https://api.coding.test/v1?next=/coding":      provider.ModeAnthropicMessages,
+		"https://gateway.example.test/v1/compatible/":  provider.ModeAnthropicMessages,
 	} {
-		if got := provider.ModeForURL(address); got != want {
-			t.Errorf("ModeForURL(%q) = %q, want %q", address, got, want)
+		claim := registry.Claim(address)
+		if !claim.Claimed || claim.Mode != want {
+			t.Errorf("Claim(%q) = %q (claimed %v), want %q", address, claim.Mode, claim.Claimed, want)
+		}
+	}
+	for _, address := range []string{"https://api.messages.test.attacker.test/v1", "https://api.responses.test.attacker.test/v1",
+		"https://proxy.example.test/api.messages.test/v1", "https://proxy.example.test/api.responses.test/v1",
+		"https://gateway.example.test/compatible-extra/v1", "https://gateway.example.test/compat\u0130ble", "https://api.coding.test/v1",
+		"https://other.example.test/coding", "http://localhost:11434/v1", "https://my-api.chat.test.example/v1",
+		"https://chat.test/v1", "https://api-chat.test/v1", "https://gateway.example.test/compatible/v2", "  ", ""} {
+		if claim := registry.Claim(address); claim.Claimed || claim.Mode != provider.ModeChatCompletions {
+			t.Errorf("Claim(%q) = %q (claimed %v), want the unclaimed chat completions answer", address, claim.Mode, claim.Claimed)
+		}
+	}
+	if claim := registry.Claim("https://api.messages.test/v1"); claim.Kind.Name != "messages" {
+		t.Errorf("Claim names kind %q, want messages", claim.Kind.Name)
+	}
+	if !registry.Claim("https://signin.responses.test/backend").SignIn || registry.Claim("https://api.responses.test/v1").SignIn {
+		t.Error("Claim reports the sign-in backend wrongly")
+	}
+	if claim := registry.Claim("https://native.example.test/"); claim.Base == nil || claim.Base("https://native.example.test/") !=
+		"https://native.example.test/v1beta" {
+		t.Error("Claim does not carry the declared base rewrite")
+	}
+	if registry.Claim("https://api.chat.test/v1").Base != nil {
+		t.Error("Claim carries a base rewrite nobody declared")
+	}
+}
+
+// TestModeAt verifies that only declarations marked Only switch a kind's routes.
+func TestModeAt(t *testing.T) {
+	specs := declared{}.Specs()
+	native, messages := specs[4], specs[2]
+	if got := provider.ModeAt("https://native.example.test/v1", messages, native); got != provider.ModeGeminiNative {
+		t.Errorf("ModeAt = %q, want %q", got, provider.ModeGeminiNative)
+	}
+	if got := provider.ModeAt("https://api.messages.test", messages); got != "" {
+		t.Errorf("ModeAt = %q for a declaration that is not Only, want empty", got)
+	}
+}
+
+// TestClaimIgnoresRegistrationOrder verifies that equally specific declarations of two kinds resolve by kind name, so registering the
+// plugins in the other order gives every address the same answer.
+func TestClaimIgnoresRegistrationOrder(t *testing.T) {
+	both := func(address string) bool { return strings.Contains(address, "shared.example.test") }
+	first := provider.Spec{Name: "kind-a", Endpoints: []provider.Endpoint{{Match: both, Mode: provider.ModeGeminiNative},
+		{Match: both, Base: func(string) string { return "a" }}}}
+	second := provider.Spec{Name: "kind-b", Endpoints: []provider.Endpoint{{Match: both, Mode: provider.ModeAnthropicMessages},
+		{Match: both, Base: func(string) string { return "b" }}}}
+	for _, order := range [][]provider.Spec{{first, second}, {second, first}} {
+		var registry provider.Registry
+		for _, spec := range order {
+			registry.Register(kinds{spec})
+		}
+		claim := registry.Claim("https://shared.example.test/v1")
+		if claim.Kind.Name != "kind-a" || claim.Mode != provider.ModeGeminiNative || claim.Base == nil || claim.Base("") != "a" {
+			t.Errorf("registering %s first gave %s (%q), want kind-a's answer", order[0].Name, claim.Kind.Name, claim.Mode)
 		}
 	}
 }
 
-// TestOfficialCodex verifies Codex backend URL detection against scheme, host, port, path case, and normalization edge cases.
-func TestOfficialCodex(t *testing.T) {
-	for address, want := range map[string]bool{
-		"https://chatgpt.com/backend-api/codex":               true,
-		"https://chatgpt.com/backend-api/codex/":              true,
-		"https://chatgpt.com/backend-api/codex/responses":     true,
-		"HTTPS://ChatGPT.com/backend-api/codex":               true,
-		"https://chatgpt.com:443/backend-api/codex":           true,
-		"https://chatgpt.com:0443/backend-api/codex":          true,
-		"https://chatgpt.com:/backend-api/codex":              true,
-		"https://user@chatgpt.com/backend-api/codex":          true,
-		"https://chatgpt.com/backend-api/codex;v=1":           true,
-		"https://chatgpt.com/backend-api/codex?x=1#y":         true,
-		" \x01https://chatgpt.com/backend-api/codex":          true,
-		"https:/\t/chatgpt.com/backend-api/co\ndex":           true,
-		"http://chatgpt.com/backend-api/codex":                false,
-		"https://chatgpt.com:8443/backend-api/codex":          false,
-		"https://chatgpt.com:99999/backend-api/codex":         false,
-		"https://chatgpt.com:44a/backend-api/codex":           false,
-		"https://chatgpt.com./backend-api/codex":              false,
-		"https://chatgpt.com /backend-api/codex":              false,
-		"https://chatgpt.com/Backend-API/codex":               false,
-		"https://chatgpt.com/backend-api/%63odex":             false,
-		"https://chatgpt.com/backend-api/codexx":              false,
-		"https://chatgpt.com/backend-api/codex ":              false,
-		"https://proxy.example.test/backend-api/codex":        false,
-		"https://chatgpt.com.attacker.test/backend-api/codex": false,
-		"https://[x]@chatgpt.com/backend-api/codex":           false,
-		"chatgpt.com/backend-api/codex":                       false,
-		" https://chatgpt.com/backend-api/codex":              false,
-		"": false,
-	} {
-		if got := provider.OfficialCodex(address); got != want {
-			t.Errorf("OfficialCodex(%q) = %v, want %v", address, got, want)
+// TestClaimRefusesSharedAddresses verifies that two kinds claiming the same host, domain or path ending is a registration error, while a
+// kind repeating its own and private declarations are not.
+func TestClaimRefusesSharedAddresses(t *testing.T) {
+	for _, shared := range []provider.Endpoint{{Hosts: []string{"API.Shared.test."}, Mode: provider.ModeCodexResponses},
+		{Domains: []string{"shared.test"}, Base: func(address string) string { return address }},
+		{Paths: []string{"/shared"}, Mode: provider.ModeAnthropicMessages}} {
+		var registry provider.Registry
+		registry.Register(kinds{{Name: "kind-a", Endpoints: []provider.Endpoint{{Hosts: []string{"api.shared.test"}, Mode: provider.ModeChatCompletions},
+			{Domains: []string{"Shared.test"}, Mode: provider.ModeChatCompletions}, {Paths: []string{"/shared"}, Mode: provider.ModeChatCompletions}}}})
+		registry.Register(kinds{{Name: "kind-b", Endpoints: []provider.Endpoint{shared}}})
+		if !panics(func() { registry.Claim("https://api.shared.test/v1") }) {
+			t.Errorf("two kinds claiming %v registered without an error", shared)
 		}
+	}
+	var registry provider.Registry
+	registry.Register(kinds{{Name: "kind-a", Endpoints: []provider.Endpoint{{Hosts: []string{"api.shared.test"}, Mode: provider.ModeChatCompletions},
+		{Hosts: []string{"api.shared.test"}, Match: func(address string) bool { return strings.HasSuffix(address, "/x") },
+			Mode: provider.ModeAnthropicMessages}}}})
+	registry.Register(kinds{{Name: "kind-b", Endpoints: []provider.Endpoint{{Hosts: []string{"api.shared.test"}, Mode: provider.ModeGeminiNative,
+		Only: true, Private: true}, {Hosts: []string{"api.shared.test"}, SignIn: true}}}})
+	if panics(func() { registry.Claim("https://api.shared.test/v1") }) {
+		t.Fatal("a kind's own repeated host, or another kind's private or sign-in declaration, was refused")
+	}
+	if claim := registry.Claim("https://api.shared.test/x"); claim.Kind.Name != "kind-a" || claim.Mode != provider.ModeAnthropicMessages ||
+		!claim.SignIn {
+		t.Errorf("Claim = %s (%q, sign-in %v), want kind-a's narrower declaration and kind-b's sign-in", claim.Kind.Name, claim.Mode, claim.SignIn)
+	}
+	if spec, _ := registry.Spec("kind-b"); provider.ModeAt("https://api.shared.test/v1", spec) != provider.ModeGeminiNative {
+		t.Error("a private declaration does not switch the kind's own routes")
 	}
 }
 
-// TestGeminiAddresses verifies native Gemini URL detection and base URL normalization.
-func TestGeminiAddresses(t *testing.T) {
-	for address, want := range map[string]bool{
-		"https://generativelanguage.googleapis.com/v1beta":                              true,
-		" https://generativelanguage.googleapis.com/v1beta/\x1c":                        true,
-		"https://aiplatform.googleapis.com/v1beta1/publishers/google":                   true,
-		"https://generativelanguage.googleapis.com/v1beta/openai/":                      false,
-		"https://aiplatform.googleapis.com/v1/projects/p/locations/l/endpoints/openapi": false,
-		"https://generatİvelanguage.googleapis.com/v1beta":                              false,
-	} {
-		if got := provider.NativeGemini(address); got != want {
-			t.Errorf("NativeGemini(%q) = %v, want %v", address, got, want)
-		}
-	}
-	for address, want := range map[string]string{
-		"": "https://generativelanguage.googleapis.com/v1beta",
-		"https://generativelanguage.googleapis.com/v1beta/OpenAI/":                      "https://generativelanguage.googleapis.com/v1beta",
-		"https://proxy.example.test/gemini/openaı":                                      "https://proxy.example.test/gemini/v1beta",
-		"http://localhost:4000/gemini":                                                  "http://localhost:4000/gemini/v1beta",
-		"https://proxy.example.test/v١":                                                 "https://proxy.example.test/v١",
-		"https://aiplatform.googleapis.com":                                             "https://aiplatform.googleapis.com/v1beta1/publishers/google",
-		"https://aiplatform.googleapis.com/v1/projects/p/locations/l/endpoints/openapi": "https://aiplatform.googleapis.com/v1/projects/p/locations/l/publishers/google",
-	} {
-		if got := provider.GeminiBase(address); got != want {
-			t.Errorf("GeminiBase(%q) = %q, want %q", address, got, want)
-		}
-	}
+// kinds registers fixed provider specs.
+type kinds []provider.Spec
+
+func (k kinds) Specs() []provider.Spec {
+	return k
+}
+
+// panics reports whether run panics.
+func panics(run func()) (panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	run()
+	return false
 }

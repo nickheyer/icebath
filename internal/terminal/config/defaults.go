@@ -69,10 +69,15 @@ func Register(cfg *config.Config, backends func(values *config.Config) []config.
 				Advanced: true},
 			{Key: SandboxDir, Title: "Sandboxes", About: "Local folder for sandbox files.", Default: "sandboxes",
 				Path: &config.Path{Kind: config.PathFolder, InProfile: true}, Env: []string{"TERMINAL_SANDBOX_DIR"}, Advanced: true},
+			{Key: HostedTenant, Title: "Tenant", About: "Tenant this profile is hosted for, which keeps every command in a remote sandbox.",
+				Help: "Leave blank on your own computer. When set, this profile's commands, code and files run only in a sandbox that " +
+					"supports hosting, never on this computer.",
+				Default: "", Empty: true, Env: []string{"TERMINAL_HOSTED_TENANT"}, Advanced: true},
 			{Key: ContainerProgram, Title: "Engine", About: "Docker or Podman executable for container sandboxes.",
 				Help: "Leave blank to search PATH and standard locations for docker or podman.",
 				Path: &config.Path{Kind: config.PathProgram, Exists: true}, Default: "", Empty: true, Env: []string{"ICEBATH_DOCKER_BINARY"},
 				Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "SUDO_PASSWORD"}}})
 }

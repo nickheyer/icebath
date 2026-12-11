@@ -7,6 +7,7 @@
 package projectsv1
 
 import (
+	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -100,7 +101,9 @@ type Project struct {
 	Created  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created,proto3" json:"created,omitempty"`
 	Archived bool                   `protobuf:"varint,9,opt,name=archived,proto3" json:"archived,omitempty"`
 	// Slugs of task boards bound to this project.
-	Boards        []string `protobuf:"bytes,10,rep,name=boards,proto3" json:"boards,omitempty"`
+	Boards []string `protobuf:"bytes,10,rep,name=boards,proto3" json:"boards,omitempty"`
+	// Accent color shown for the project, such as "#4f8cff".
+	Color         string `protobuf:"bytes,11,opt,name=color,proto3" json:"color,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -203,6 +206,13 @@ func (x *Project) GetBoards() []string {
 		return x.Boards
 	}
 	return nil
+}
+
+func (x *Project) GetColor() string {
+	if x != nil {
+		return x.Color
+	}
+	return ""
 }
 
 type Board struct {
@@ -496,7 +506,9 @@ type CreateRequest struct {
 	Use     bool   `protobuf:"varint,8,opt,name=use,proto3" json:"use,omitempty"`
 	Session string `protobuf:"bytes,9,opt,name=session,proto3" json:"session,omitempty"`
 	// Include archived projects in the response list.
-	Archived      bool `protobuf:"varint,10,opt,name=archived,proto3" json:"archived,omitempty"`
+	Archived bool `protobuf:"varint,10,opt,name=archived,proto3" json:"archived,omitempty"`
+	// Accent color, such as "#4f8cff".
+	Color         string `protobuf:"bytes,11,opt,name=color,proto3" json:"color,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -601,6 +613,13 @@ func (x *CreateRequest) GetArchived() bool {
 	return false
 }
 
+func (x *CreateRequest) GetColor() string {
+	if x != nil {
+		return x.Color
+	}
+	return ""
+}
+
 type ChangeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
@@ -610,6 +629,7 @@ type ChangeRequest struct {
 	Icon          *string                `protobuf:"bytes,5,opt,name=icon,proto3,oneof" json:"icon,omitempty"`
 	Session       string                 `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
 	Archived      bool                   `protobuf:"varint,7,opt,name=archived,proto3" json:"archived,omitempty"`
+	Color         *string                `protobuf:"bytes,8,opt,name=color,proto3,oneof" json:"color,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -691,6 +711,13 @@ func (x *ChangeRequest) GetArchived() bool {
 		return x.Archived
 	}
 	return false
+}
+
+func (x *ChangeRequest) GetColor() string {
+	if x != nil && x.Color != nil {
+		return *x.Color
+	}
+	return ""
 }
 
 type FolderRequest struct {
@@ -1271,15 +1298,1297 @@ func (x *CommandResponse) GetFolder() string {
 	return ""
 }
 
+// Lane inside a repository: the main checkout's branch, a linked worktree, the task board worktrees, or a plain folder.
+type TreeLane struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable lane ID: "<repo>::branch::<branch>" for the main checkout, "<repo>::kanban" for task board worktrees, or the worktree path.
+	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// Folder of the lane, or empty for the folderless lane.
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// True for the repository's main checkout.
+	Main bool `protobuf:"varint,4,opt,name=main,proto3" json:"main,omitempty"`
+	// True for the lane collecting task board worktrees.
+	Kanban bool `protobuf:"varint,5,opt,name=kanban,proto3" json:"kanban,omitempty"`
+	// False when the folder is not a git checkout, so clients never switch branches in it.
+	Git bool `protobuf:"varint,6,opt,name=git,proto3" json:"git,omitempty"`
+	// Session rows in the lane, newest first; empty in overview trees that only carry counts.
+	Sessions []*v1.Session `protobuf:"bytes,7,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// Number of sessions placed in the lane.
+	Count         int32 `protobuf:"varint,8,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreeLane) Reset() {
+	*x = TreeLane{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreeLane) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreeLane) ProtoMessage() {}
+
+func (x *TreeLane) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreeLane.ProtoReflect.Descriptor instead.
+func (*TreeLane) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *TreeLane) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *TreeLane) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *TreeLane) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *TreeLane) GetMain() bool {
+	if x != nil {
+		return x.Main
+	}
+	return false
+}
+
+func (x *TreeLane) GetKanban() bool {
+	if x != nil {
+		return x.Kanban
+	}
+	return false
+}
+
+func (x *TreeLane) GetGit() bool {
+	if x != nil {
+		return x.Git
+	}
+	return false
+}
+
+func (x *TreeLane) GetSessions() []*v1.Session {
+	if x != nil {
+		return x.Sessions
+	}
+	return nil
+}
+
+func (x *TreeLane) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+// Repository grouping lanes of one project.
+type TreeRepo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Repository root path, or "__no_project__" for the folderless group.
+	Id    string      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label string      `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Path  string      `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Lanes []*TreeLane `protobuf:"bytes,4,rep,name=lanes,proto3" json:"lanes,omitempty"`
+	// Number of sessions across the repository's lanes.
+	Count         int32 `protobuf:"varint,5,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreeRepo) Reset() {
+	*x = TreeRepo{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreeRepo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreeRepo) ProtoMessage() {}
+
+func (x *TreeRepo) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreeRepo.ProtoReflect.Descriptor instead.
+func (*TreeRepo) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TreeRepo) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *TreeRepo) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *TreeRepo) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *TreeRepo) GetLanes() []*TreeLane {
+	if x != nil {
+		return x.Lanes
+	}
+	return nil
+}
+
+func (x *TreeRepo) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+// Project node of the tree: an explicit project, an automatic project for a repository or folder, or the home bucket.
+type TreeNode struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Project ID, repository root for automatic projects, or "__no_project__" for the home bucket.
+	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// Main folder of the project, or empty for the home bucket.
+	Path  string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Color string `protobuf:"bytes,4,opt,name=color,proto3" json:"color,omitempty"`
+	Icon  string `protobuf:"bytes,5,opt,name=icon,proto3" json:"icon,omitempty"`
+	// True for automatic projects built from session folders or discovered repositories.
+	Auto bool `protobuf:"varint,6,opt,name=auto,proto3" json:"auto,omitempty"`
+	// True for the home bucket holding sessions no project claims.
+	Home bool `protobuf:"varint,7,opt,name=home,proto3" json:"home,omitempty"`
+	// Number of sessions the project claims.
+	Count int32 `protobuf:"varint,8,opt,name=count,proto3" json:"count,omitempty"`
+	// Latest activity among the project's sessions.
+	Active *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=active,proto3" json:"active,omitempty"`
+	// Input plus output tokens and billed or estimated cost across the project's sessions.
+	Tokens int64       `protobuf:"varint,10,opt,name=tokens,proto3" json:"tokens,omitempty"`
+	Cost   float64     `protobuf:"fixed64,11,opt,name=cost,proto3" json:"cost,omitempty"`
+	Repos  []*TreeRepo `protobuf:"bytes,12,rep,name=repos,proto3" json:"repos,omitempty"`
+	// Newest sessions of the project, or the current page of sessions in paged trees.
+	Previews []*v1.Session `protobuf:"bytes,13,rep,name=previews,proto3" json:"previews,omitempty"`
+	// IDs of the sessions this node carries: every claimed session in full trees, the page and shelf in paged trees.
+	SessionIds []string `protobuf:"bytes,14,rep,name=session_ids,json=sessionIds,proto3" json:"session_ids,omitempty"`
+	// Whether older sessions follow the page; unset when the tree's session window was cut short and the project must be paged to know.
+	More *bool `protobuf:"varint,15,opt,name=more,proto3,oneof" json:"more,omitempty"`
+	// Cursor for the next page of sessions, or empty on the last page.
+	Cursor string `protobuf:"bytes,16,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Pinned or running sessions outside the first page, kept visible beside it.
+	Shelf         []*v1.Session `protobuf:"bytes,17,rep,name=shelf,proto3" json:"shelf,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreeNode) Reset() {
+	*x = TreeNode{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreeNode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreeNode) ProtoMessage() {}
+
+func (x *TreeNode) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreeNode.ProtoReflect.Descriptor instead.
+func (*TreeNode) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *TreeNode) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *TreeNode) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *TreeNode) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *TreeNode) GetColor() string {
+	if x != nil {
+		return x.Color
+	}
+	return ""
+}
+
+func (x *TreeNode) GetIcon() string {
+	if x != nil {
+		return x.Icon
+	}
+	return ""
+}
+
+func (x *TreeNode) GetAuto() bool {
+	if x != nil {
+		return x.Auto
+	}
+	return false
+}
+
+func (x *TreeNode) GetHome() bool {
+	if x != nil {
+		return x.Home
+	}
+	return false
+}
+
+func (x *TreeNode) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *TreeNode) GetActive() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Active
+	}
+	return nil
+}
+
+func (x *TreeNode) GetTokens() int64 {
+	if x != nil {
+		return x.Tokens
+	}
+	return 0
+}
+
+func (x *TreeNode) GetCost() float64 {
+	if x != nil {
+		return x.Cost
+	}
+	return 0
+}
+
+func (x *TreeNode) GetRepos() []*TreeRepo {
+	if x != nil {
+		return x.Repos
+	}
+	return nil
+}
+
+func (x *TreeNode) GetPreviews() []*v1.Session {
+	if x != nil {
+		return x.Previews
+	}
+	return nil
+}
+
+func (x *TreeNode) GetSessionIds() []string {
+	if x != nil {
+		return x.SessionIds
+	}
+	return nil
+}
+
+func (x *TreeNode) GetMore() bool {
+	if x != nil && x.More != nil {
+		return *x.More
+	}
+	return false
+}
+
+func (x *TreeNode) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *TreeNode) GetShelf() []*v1.Session {
+	if x != nil {
+		return x.Shelf
+	}
+	return nil
+}
+
+type TreeRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Newest sessions per project carried as previews; defaults to 3.
+	Previews *int32 `protobuf:"varint,2,opt,name=previews,proto3,oneof" json:"previews,omitempty"`
+	// Most recent sessions read to build the tree; defaults to 2000 for overview trees and no limit for paged trees.
+	Window *int32 `protobuf:"varint,3,opt,name=window,proto3,oneof" json:"window,omitempty"`
+	// Sessions per project page (1 to 200); setting it pages every project and fills previews with the first page.
+	Page *int32 `protobuf:"varint,4,opt,name=page,proto3,oneof" json:"page,omitempty"`
+	// Session IDs the client pinned, kept on the shelf when outside the first page.
+	Pinned        []string `protobuf:"bytes,5,rep,name=pinned,proto3" json:"pinned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreeRequest) Reset() {
+	*x = TreeRequest{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreeRequest) ProtoMessage() {}
+
+func (x *TreeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreeRequest.ProtoReflect.Descriptor instead.
+func (*TreeRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *TreeRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *TreeRequest) GetPreviews() int32 {
+	if x != nil && x.Previews != nil {
+		return *x.Previews
+	}
+	return 0
+}
+
+func (x *TreeRequest) GetWindow() int32 {
+	if x != nil && x.Window != nil {
+		return *x.Window
+	}
+	return 0
+}
+
+func (x *TreeRequest) GetPage() int32 {
+	if x != nil && x.Page != nil {
+		return *x.Page
+	}
+	return 0
+}
+
+func (x *TreeRequest) GetPinned() []string {
+	if x != nil {
+		return x.Pinned
+	}
+	return nil
+}
+
+type TreeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Home bucket first when present, then explicit projects, then automatic projects.
+	Projects []*TreeNode `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
+	// Active project ID for the profile, if any.
+	Active string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
+	// IDs of every session placed in a project, so flat recent lists can leave them out.
+	Scoped        []string `protobuf:"bytes,3,rep,name=scoped,proto3" json:"scoped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TreeResponse) Reset() {
+	*x = TreeResponse{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TreeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TreeResponse) ProtoMessage() {}
+
+func (x *TreeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TreeResponse.ProtoReflect.Descriptor instead.
+func (*TreeResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *TreeResponse) GetProjects() []*TreeNode {
+	if x != nil {
+		return x.Projects
+	}
+	return nil
+}
+
+func (x *TreeResponse) GetActive() string {
+	if x != nil {
+		return x.Active
+	}
+	return ""
+}
+
+func (x *TreeResponse) GetScoped() []string {
+	if x != nil {
+		return x.Scoped
+	}
+	return nil
+}
+
+type SessionsRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Project node ID from the tree.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// Most recent sessions read to build the node; defaults to 5000 without paging and no limit when paged.
+	Window *int32 `protobuf:"varint,3,opt,name=window,proto3,oneof" json:"window,omitempty"`
+	// Sessions per page (1 to 200); defaults to 25 when a cursor is given.
+	Page *int32 `protobuf:"varint,4,opt,name=page,proto3,oneof" json:"page,omitempty"`
+	// Cursor from a previous page of this project.
+	Cursor string `protobuf:"bytes,5,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// Session IDs the client pinned, kept on the shelf of the first page.
+	Pinned        []string `protobuf:"bytes,6,rep,name=pinned,proto3" json:"pinned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionsRequest) Reset() {
+	*x = SessionsRequest{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionsRequest) ProtoMessage() {}
+
+func (x *SessionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionsRequest.ProtoReflect.Descriptor instead.
+func (*SessionsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *SessionsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *SessionsRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *SessionsRequest) GetWindow() int32 {
+	if x != nil && x.Window != nil {
+		return *x.Window
+	}
+	return 0
+}
+
+func (x *SessionsRequest) GetPage() int32 {
+	if x != nil && x.Page != nil {
+		return *x.Page
+	}
+	return 0
+}
+
+func (x *SessionsRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *SessionsRequest) GetPinned() []string {
+	if x != nil {
+		return x.Pinned
+	}
+	return nil
+}
+
+type SessionsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The project's node, or unset when no project has this ID.
+	Project       *TreeNode `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionsResponse) Reset() {
+	*x = SessionsResponse{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionsResponse) ProtoMessage() {}
+
+func (x *SessionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionsResponse.ProtoReflect.Descriptor instead.
+func (*SessionsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *SessionsResponse) GetProject() *TreeNode {
+	if x != nil {
+		return x.Project
+	}
+	return nil
+}
+
+type LocateRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Folder to resolve; defaults to the session's folder, then the profile's working folder.
+	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocateRequest) Reset() {
+	*x = LocateRequest{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocateRequest) ProtoMessage() {}
+
+func (x *LocateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocateRequest.ProtoReflect.Descriptor instead.
+func (*LocateRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *LocateRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *LocateRequest) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *LocateRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+type LocateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Explicit project owning the folder, if any.
+	Project *Project `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	// Resolved folder and its checked-out git branch, if any.
+	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	Branch        string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocateResponse) Reset() {
+	*x = LocateResponse{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocateResponse) ProtoMessage() {}
+
+func (x *LocateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocateResponse.ProtoReflect.Descriptor instead.
+func (*LocateResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *LocateResponse) GetProject() *Project {
+	if x != nil {
+		return x.Project
+	}
+	return nil
+}
+
+func (x *LocateResponse) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *LocateResponse) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+type FactsRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Folder to inspect; defaults to the session's folder, then the profile's working folder.
+	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
+	Session       string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FactsRequest) Reset() {
+	*x = FactsRequest{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FactsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FactsRequest) ProtoMessage() {}
+
+func (x *FactsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FactsRequest.ProtoReflect.Descriptor instead.
+func (*FactsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *FactsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *FactsRequest) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *FactsRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+type FactsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False outside any git checkout or folder with project markers.
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// Project root found by walking up from the folder.
+	Root string `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	// Build manifests, package managers, suggested verify commands, and agent context files found at the root.
+	Manifests     []string `protobuf:"bytes,3,rep,name=manifests,proto3" json:"manifests,omitempty"`
+	Managers      []string `protobuf:"bytes,4,rep,name=managers,proto3" json:"managers,omitempty"`
+	Verify        []string `protobuf:"bytes,5,rep,name=verify,proto3" json:"verify,omitempty"`
+	ContextFiles  []string `protobuf:"bytes,6,rep,name=context_files,json=contextFiles,proto3" json:"context_files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FactsResponse) Reset() {
+	*x = FactsResponse{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FactsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FactsResponse) ProtoMessage() {}
+
+func (x *FactsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FactsResponse.ProtoReflect.Descriptor instead.
+func (*FactsResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *FactsResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *FactsResponse) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *FactsResponse) GetManifests() []string {
+	if x != nil {
+		return x.Manifests
+	}
+	return nil
+}
+
+func (x *FactsResponse) GetManagers() []string {
+	if x != nil {
+		return x.Managers
+	}
+	return nil
+}
+
+func (x *FactsResponse) GetVerify() []string {
+	if x != nil {
+		return x.Verify
+	}
+	return nil
+}
+
+func (x *FactsResponse) GetContextFiles() []string {
+	if x != nil {
+		return x.ContextFiles
+	}
+	return nil
+}
+
+// Repository scan policy of a profile.
+type Discovery struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether repository scanning and the scan cache are enabled.
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// Folders scanned for repositories and folders excluded from scans, as written in settings.
+	Roots         []string `protobuf:"bytes,2,rep,name=roots,proto3" json:"roots,omitempty"`
+	Excluded      []string `protobuf:"bytes,3,rep,name=excluded,proto3" json:"excluded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Discovery) Reset() {
+	*x = Discovery{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Discovery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Discovery) ProtoMessage() {}
+
+func (x *Discovery) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Discovery.ProtoReflect.Descriptor instead.
+func (*Discovery) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *Discovery) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *Discovery) GetRoots() []string {
+	if x != nil {
+		return x.Roots
+	}
+	return nil
+}
+
+func (x *Discovery) GetExcluded() []string {
+	if x != nil {
+		return x.Excluded
+	}
+	return nil
+}
+
+// Repository found on disk or in session history.
+type Found struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Root  string                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
+	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// Number of sessions started inside the repository and their latest activity.
+	Sessions      int64                  `protobuf:"varint,3,opt,name=sessions,proto3" json:"sessions,omitempty"`
+	Active        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=active,proto3" json:"active,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Found) Reset() {
+	*x = Found{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Found) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Found) ProtoMessage() {}
+
+func (x *Found) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Found.ProtoReflect.Descriptor instead.
+func (*Found) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *Found) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *Found) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *Found) GetSessions() int64 {
+	if x != nil {
+		return x.Sessions
+	}
+	return 0
+}
+
+func (x *Found) GetActive() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Active
+	}
+	return nil
+}
+
+type ReposRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Scans the policy roots on the server before answering, for clients whose own scan cannot see the server's disk.
+	Scan          bool `protobuf:"varint,2,opt,name=scan,proto3" json:"scan,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReposRequest) Reset() {
+	*x = ReposRequest{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReposRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReposRequest) ProtoMessage() {}
+
+func (x *ReposRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReposRequest.ProtoReflect.Descriptor instead.
+func (*ReposRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ReposRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *ReposRequest) GetScan() bool {
+	if x != nil {
+		return x.Scan
+	}
+	return false
+}
+
+type ReposResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Repositories ordered by latest session activity.
+	Repos         []*Found   `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	Policy        *Discovery `protobuf:"bytes,2,opt,name=policy,proto3" json:"policy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReposResponse) Reset() {
+	*x = ReposResponse{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReposResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReposResponse) ProtoMessage() {}
+
+func (x *ReposResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReposResponse.ProtoReflect.Descriptor instead.
+func (*ReposResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ReposResponse) GetRepos() []*Found {
+	if x != nil {
+		return x.Repos
+	}
+	return nil
+}
+
+func (x *ReposResponse) GetPolicy() *Discovery {
+	if x != nil {
+		return x.Policy
+	}
+	return nil
+}
+
+type RecordRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Repository roots and optional labels found by the client's scan.
+	Repos []*Found `protobuf:"bytes,2,rep,name=repos,proto3" json:"repos,omitempty"`
+	// Policy the client scanned with; the scan is accepted only when it matches the profile's policy.
+	Policy        *Discovery `protobuf:"bytes,3,opt,name=policy,proto3" json:"policy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordRequest) Reset() {
+	*x = RecordRequest{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordRequest) ProtoMessage() {}
+
+func (x *RecordRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordRequest.ProtoReflect.Descriptor instead.
+func (*RecordRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *RecordRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RecordRequest) GetRepos() []*Found {
+	if x != nil {
+		return x.Repos
+	}
+	return nil
+}
+
+func (x *RecordRequest) GetPolicy() *Discovery {
+	if x != nil {
+		return x.Policy
+	}
+	return nil
+}
+
+type RecordResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Repos []*Found               `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	// Whether the client's scan replaced the cached scan.
+	Accepted      bool       `protobuf:"varint,2,opt,name=accepted,proto3" json:"accepted,omitempty"`
+	Policy        *Discovery `protobuf:"bytes,3,opt,name=policy,proto3" json:"policy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordResponse) Reset() {
+	*x = RecordResponse{}
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordResponse) ProtoMessage() {}
+
+func (x *RecordResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_projects_v1_projects_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordResponse.ProtoReflect.Descriptor instead.
+func (*RecordResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *RecordResponse) GetRepos() []*Found {
+	if x != nil {
+		return x.Repos
+	}
+	return nil
+}
+
+func (x *RecordResponse) GetAccepted() bool {
+	if x != nil {
+		return x.Accepted
+	}
+	return false
+}
+
+func (x *RecordResponse) GetPolicy() *Discovery {
+	if x != nil {
+		return x.Policy
+	}
+	return nil
+}
+
 var File_icebath_plugins_projects_v1_projects_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\n" +
-	"*icebath/plugins/projects/v1/projects.proto\x12\x1bicebath.plugins.projects.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"L\n" +
+	"*icebath/plugins/projects/v1/projects.proto\x12\x1bicebath.plugins.projects.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\"icebath/sessions/v1/sessions.proto\"L\n" +
 	"\x06Folder\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
-	"\amissing\x18\x03 \x01(\bR\amissing\"\xb6\x02\n" +
+	"\amissing\x18\x03 \x01(\bR\amissing\"\xcc\x02\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -1291,7 +2600,8 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\acreated\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x1a\n" +
 	"\barchived\x18\t \x01(\bR\barchived\x12\x16\n" +
 	"\x06boards\x18\n" +
-	" \x03(\tR\x06boards\"I\n" +
+	" \x03(\tR\x06boards\x12\x14\n" +
+	"\x05color\x18\v \x01(\tR\x05color\"I\n" +
 	"\x05Board\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -1310,7 +2620,7 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x04list\x18\x01 \x01(\v2).icebath.plugins.projects.v1.ListResponseR\x04list\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12\x16\n" +
-	"\x06folder\x18\x04 \x01(\tR\x06folder\"\xff\x01\n" +
+	"\x06folder\x18\x04 \x01(\tR\x06folder\"\x95\x02\n" +
 	"\rCreateRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1322,7 +2632,8 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x03use\x18\b \x01(\bR\x03use\x12\x18\n" +
 	"\asession\x18\t \x01(\tR\asession\x12\x1a\n" +
 	"\barchived\x18\n" +
-	" \x01(\bR\barchived\"\xf4\x01\n" +
+	" \x01(\bR\barchived\x12\x14\n" +
+	"\x05color\x18\v \x01(\tR\x05color\"\x99\x02\n" +
 	"\rChangeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x17\n" +
@@ -1330,10 +2641,12 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\vdescription\x18\x04 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x17\n" +
 	"\x04icon\x18\x05 \x01(\tH\x02R\x04icon\x88\x01\x01\x12\x18\n" +
 	"\asession\x18\x06 \x01(\tR\asession\x12\x1a\n" +
-	"\barchived\x18\a \x01(\bR\barchivedB\a\n" +
+	"\barchived\x18\a \x01(\bR\barchived\x12\x19\n" +
+	"\x05color\x18\b \x01(\tH\x03R\x05color\x88\x01\x01B\a\n" +
 	"\x05_nameB\x0e\n" +
 	"\f_descriptionB\a\n" +
-	"\x05_icon\"\xb7\x01\n" +
+	"\x05_iconB\b\n" +
+	"\x06_color\"\xb7\x01\n" +
 	"\rFolderRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x12\n" +
@@ -1377,8 +2690,109 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x0fCommandResponse\x12\x16\n" +
 	"\x06output\x18\x01 \x01(\tR\x06output\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x16\n" +
-	"\x06folder\x18\x03 \x01(\tR\x06folder2\x96\n" +
-	"\n" +
+	"\x06folder\x18\x03 \x01(\tR\x06folder\"\xd2\x01\n" +
+	"\bTreeLane\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x12\n" +
+	"\x04main\x18\x04 \x01(\bR\x04main\x12\x16\n" +
+	"\x06kanban\x18\x05 \x01(\bR\x06kanban\x12\x10\n" +
+	"\x03git\x18\x06 \x01(\bR\x03git\x128\n" +
+	"\bsessions\x18\a \x03(\v2\x1c.icebath.sessions.v1.SessionR\bsessions\x12\x14\n" +
+	"\x05count\x18\b \x01(\x05R\x05count\"\x97\x01\n" +
+	"\bTreeRepo\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12;\n" +
+	"\x05lanes\x18\x04 \x03(\v2%.icebath.plugins.projects.v1.TreeLaneR\x05lanes\x12\x14\n" +
+	"\x05count\x18\x05 \x01(\x05R\x05count\"\x92\x04\n" +
+	"\bTreeNode\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x14\n" +
+	"\x05color\x18\x04 \x01(\tR\x05color\x12\x12\n" +
+	"\x04icon\x18\x05 \x01(\tR\x04icon\x12\x12\n" +
+	"\x04auto\x18\x06 \x01(\bR\x04auto\x12\x12\n" +
+	"\x04home\x18\a \x01(\bR\x04home\x12\x14\n" +
+	"\x05count\x18\b \x01(\x05R\x05count\x122\n" +
+	"\x06active\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x06active\x12\x16\n" +
+	"\x06tokens\x18\n" +
+	" \x01(\x03R\x06tokens\x12\x12\n" +
+	"\x04cost\x18\v \x01(\x01R\x04cost\x12;\n" +
+	"\x05repos\x18\f \x03(\v2%.icebath.plugins.projects.v1.TreeRepoR\x05repos\x128\n" +
+	"\bpreviews\x18\r \x03(\v2\x1c.icebath.sessions.v1.SessionR\bpreviews\x12\x1f\n" +
+	"\vsession_ids\x18\x0e \x03(\tR\n" +
+	"sessionIds\x12\x17\n" +
+	"\x04more\x18\x0f \x01(\bH\x00R\x04more\x88\x01\x01\x12\x16\n" +
+	"\x06cursor\x18\x10 \x01(\tR\x06cursor\x122\n" +
+	"\x05shelf\x18\x11 \x03(\v2\x1c.icebath.sessions.v1.SessionR\x05shelfB\a\n" +
+	"\x05_more\"\xb7\x01\n" +
+	"\vTreeRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1f\n" +
+	"\bpreviews\x18\x02 \x01(\x05H\x00R\bpreviews\x88\x01\x01\x12\x1b\n" +
+	"\x06window\x18\x03 \x01(\x05H\x01R\x06window\x88\x01\x01\x12\x17\n" +
+	"\x04page\x18\x04 \x01(\x05H\x02R\x04page\x88\x01\x01\x12\x16\n" +
+	"\x06pinned\x18\x05 \x03(\tR\x06pinnedB\v\n" +
+	"\t_previewsB\t\n" +
+	"\a_windowB\a\n" +
+	"\x05_page\"\x81\x01\n" +
+	"\fTreeResponse\x12A\n" +
+	"\bprojects\x18\x01 \x03(\v2%.icebath.plugins.projects.v1.TreeNodeR\bprojects\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\tR\x06active\x12\x16\n" +
+	"\x06scoped\x18\x03 \x03(\tR\x06scoped\"\xbf\x01\n" +
+	"\x0fSessionsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12\x1b\n" +
+	"\x06window\x18\x03 \x01(\x05H\x00R\x06window\x88\x01\x01\x12\x17\n" +
+	"\x04page\x18\x04 \x01(\x05H\x01R\x04page\x88\x01\x01\x12\x16\n" +
+	"\x06cursor\x18\x05 \x01(\tR\x06cursor\x12\x16\n" +
+	"\x06pinned\x18\x06 \x03(\tR\x06pinnedB\t\n" +
+	"\a_windowB\a\n" +
+	"\x05_page\"S\n" +
+	"\x10SessionsResponse\x12?\n" +
+	"\aproject\x18\x01 \x01(\v2%.icebath.plugins.projects.v1.TreeNodeR\aproject\"[\n" +
+	"\rLocateRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x18\n" +
+	"\asession\x18\x03 \x01(\tR\asession\"\x80\x01\n" +
+	"\x0eLocateResponse\x12>\n" +
+	"\aproject\x18\x01 \x01(\v2$.icebath.plugins.projects.v1.ProjectR\aproject\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x16\n" +
+	"\x06branch\x18\x03 \x01(\tR\x06branch\"Z\n" +
+	"\fFactsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x16\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x18\n" +
+	"\asession\x18\x03 \x01(\tR\asession\"\xb0\x01\n" +
+	"\rFactsResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x12\n" +
+	"\x04root\x18\x02 \x01(\tR\x04root\x12\x1c\n" +
+	"\tmanifests\x18\x03 \x03(\tR\tmanifests\x12\x1a\n" +
+	"\bmanagers\x18\x04 \x03(\tR\bmanagers\x12\x16\n" +
+	"\x06verify\x18\x05 \x03(\tR\x06verify\x12#\n" +
+	"\rcontext_files\x18\x06 \x03(\tR\fcontextFiles\"W\n" +
+	"\tDiscovery\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
+	"\x05roots\x18\x02 \x03(\tR\x05roots\x12\x1a\n" +
+	"\bexcluded\x18\x03 \x03(\tR\bexcluded\"\x81\x01\n" +
+	"\x05Found\x12\x12\n" +
+	"\x04root\x18\x01 \x01(\tR\x04root\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1a\n" +
+	"\bsessions\x18\x03 \x01(\x03R\bsessions\x122\n" +
+	"\x06active\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06active\"<\n" +
+	"\fReposRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04scan\x18\x02 \x01(\bR\x04scan\"\x89\x01\n" +
+	"\rReposResponse\x128\n" +
+	"\x05repos\x18\x01 \x03(\v2\".icebath.plugins.projects.v1.FoundR\x05repos\x12>\n" +
+	"\x06policy\x18\x02 \x01(\v2&.icebath.plugins.projects.v1.DiscoveryR\x06policy\"\xa3\x01\n" +
+	"\rRecordRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x128\n" +
+	"\x05repos\x18\x02 \x03(\v2\".icebath.plugins.projects.v1.FoundR\x05repos\x12>\n" +
+	"\x06policy\x18\x03 \x01(\v2&.icebath.plugins.projects.v1.DiscoveryR\x06policy\"\xa6\x01\n" +
+	"\x0eRecordResponse\x128\n" +
+	"\x05repos\x18\x01 \x03(\v2\".icebath.plugins.projects.v1.FoundR\x05repos\x12\x1a\n" +
+	"\baccepted\x18\x02 \x01(\bR\baccepted\x12>\n" +
+	"\x06policy\x18\x03 \x01(\v2&.icebath.plugins.projects.v1.DiscoveryR\x06policy2\xe2\x0e\n" +
 	"\x0eProjectService\x12[\n" +
 	"\x04List\x12(.icebath.plugins.projects.v1.ListRequest\x1a).icebath.plugins.projects.v1.ListResponse\x12a\n" +
 	"\x06Create\x12*.icebath.plugins.projects.v1.CreateRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12a\n" +
@@ -1393,7 +2807,13 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x03Use\x12'.icebath.plugins.projects.v1.UseRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12_\n" +
 	"\x05Enter\x12).icebath.plugins.projects.v1.EnterRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12]\n" +
 	"\x04Bind\x12(.icebath.plugins.projects.v1.BindRequest\x1a+.icebath.plugins.projects.v1.ChangeResponse\x12d\n" +
-	"\aCommand\x12+.icebath.plugins.projects.v1.CommandRequest\x1a,.icebath.plugins.projects.v1.CommandResponseB\x8f\x02\n" +
+	"\aCommand\x12+.icebath.plugins.projects.v1.CommandRequest\x1a,.icebath.plugins.projects.v1.CommandResponse\x12[\n" +
+	"\x04Tree\x12(.icebath.plugins.projects.v1.TreeRequest\x1a).icebath.plugins.projects.v1.TreeResponse\x12g\n" +
+	"\bSessions\x12,.icebath.plugins.projects.v1.SessionsRequest\x1a-.icebath.plugins.projects.v1.SessionsResponse\x12a\n" +
+	"\x06Locate\x12*.icebath.plugins.projects.v1.LocateRequest\x1a+.icebath.plugins.projects.v1.LocateResponse\x12^\n" +
+	"\x05Facts\x12).icebath.plugins.projects.v1.FactsRequest\x1a*.icebath.plugins.projects.v1.FactsResponse\x12^\n" +
+	"\x05Repos\x12).icebath.plugins.projects.v1.ReposRequest\x1a*.icebath.plugins.projects.v1.ReposResponse\x12a\n" +
+	"\x06Record\x12*.icebath.plugins.projects.v1.RecordRequest\x1a+.icebath.plugins.projects.v1.RecordResponseB\x8f\x02\n" +
 	"\x1fcom.icebath.plugins.projects.v1B\rProjectsProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1;projectsv1\xa2\x02\x03IPP\xaa\x02\x1bIcebath.Plugins.Projects.V1\xca\x02\x1bIcebath\\Plugins\\Projects\\V1\xe2\x02'Icebath\\Plugins\\Projects\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Projects::V1b\x06proto3"
 
 var (
@@ -1408,7 +2828,7 @@ func file_icebath_plugins_projects_v1_projects_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_projects_v1_projects_proto_rawDescData
 }
 
-var file_icebath_plugins_projects_v1_projects_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_icebath_plugins_projects_v1_projects_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_icebath_plugins_projects_v1_projects_proto_goTypes = []any{
 	(*Folder)(nil),                // 0: icebath.plugins.projects.v1.Folder
 	(*Project)(nil),               // 1: icebath.plugins.projects.v1.Project
@@ -1426,45 +2846,91 @@ var file_icebath_plugins_projects_v1_projects_proto_goTypes = []any{
 	(*BindRequest)(nil),           // 13: icebath.plugins.projects.v1.BindRequest
 	(*CommandRequest)(nil),        // 14: icebath.plugins.projects.v1.CommandRequest
 	(*CommandResponse)(nil),       // 15: icebath.plugins.projects.v1.CommandResponse
-	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
+	(*TreeLane)(nil),              // 16: icebath.plugins.projects.v1.TreeLane
+	(*TreeRepo)(nil),              // 17: icebath.plugins.projects.v1.TreeRepo
+	(*TreeNode)(nil),              // 18: icebath.plugins.projects.v1.TreeNode
+	(*TreeRequest)(nil),           // 19: icebath.plugins.projects.v1.TreeRequest
+	(*TreeResponse)(nil),          // 20: icebath.plugins.projects.v1.TreeResponse
+	(*SessionsRequest)(nil),       // 21: icebath.plugins.projects.v1.SessionsRequest
+	(*SessionsResponse)(nil),      // 22: icebath.plugins.projects.v1.SessionsResponse
+	(*LocateRequest)(nil),         // 23: icebath.plugins.projects.v1.LocateRequest
+	(*LocateResponse)(nil),        // 24: icebath.plugins.projects.v1.LocateResponse
+	(*FactsRequest)(nil),          // 25: icebath.plugins.projects.v1.FactsRequest
+	(*FactsResponse)(nil),         // 26: icebath.plugins.projects.v1.FactsResponse
+	(*Discovery)(nil),             // 27: icebath.plugins.projects.v1.Discovery
+	(*Found)(nil),                 // 28: icebath.plugins.projects.v1.Found
+	(*ReposRequest)(nil),          // 29: icebath.plugins.projects.v1.ReposRequest
+	(*ReposResponse)(nil),         // 30: icebath.plugins.projects.v1.ReposResponse
+	(*RecordRequest)(nil),         // 31: icebath.plugins.projects.v1.RecordRequest
+	(*RecordResponse)(nil),        // 32: icebath.plugins.projects.v1.RecordResponse
+	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
+	(*v1.Session)(nil),            // 34: icebath.sessions.v1.Session
 }
 var file_icebath_plugins_projects_v1_projects_proto_depIdxs = []int32{
 	0,  // 0: icebath.plugins.projects.v1.Project.folders:type_name -> icebath.plugins.projects.v1.Folder
-	16, // 1: icebath.plugins.projects.v1.Project.created:type_name -> google.protobuf.Timestamp
+	33, // 1: icebath.plugins.projects.v1.Project.created:type_name -> google.protobuf.Timestamp
 	1,  // 2: icebath.plugins.projects.v1.ListResponse.projects:type_name -> icebath.plugins.projects.v1.Project
 	2,  // 3: icebath.plugins.projects.v1.ListResponse.boards:type_name -> icebath.plugins.projects.v1.Board
 	4,  // 4: icebath.plugins.projects.v1.ChangeResponse.list:type_name -> icebath.plugins.projects.v1.ListResponse
-	3,  // 5: icebath.plugins.projects.v1.ProjectService.List:input_type -> icebath.plugins.projects.v1.ListRequest
-	6,  // 6: icebath.plugins.projects.v1.ProjectService.Create:input_type -> icebath.plugins.projects.v1.CreateRequest
-	7,  // 7: icebath.plugins.projects.v1.ProjectService.Change:input_type -> icebath.plugins.projects.v1.ChangeRequest
-	8,  // 8: icebath.plugins.projects.v1.ProjectService.AddFolder:input_type -> icebath.plugins.projects.v1.FolderRequest
-	8,  // 9: icebath.plugins.projects.v1.ProjectService.RemoveFolder:input_type -> icebath.plugins.projects.v1.FolderRequest
-	8,  // 10: icebath.plugins.projects.v1.ProjectService.MainFolder:input_type -> icebath.plugins.projects.v1.FolderRequest
-	8,  // 11: icebath.plugins.projects.v1.ProjectService.Label:input_type -> icebath.plugins.projects.v1.FolderRequest
-	9,  // 12: icebath.plugins.projects.v1.ProjectService.Archive:input_type -> icebath.plugins.projects.v1.ArchiveRequest
-	10, // 13: icebath.plugins.projects.v1.ProjectService.Delete:input_type -> icebath.plugins.projects.v1.DeleteRequest
-	11, // 14: icebath.plugins.projects.v1.ProjectService.Use:input_type -> icebath.plugins.projects.v1.UseRequest
-	12, // 15: icebath.plugins.projects.v1.ProjectService.Enter:input_type -> icebath.plugins.projects.v1.EnterRequest
-	13, // 16: icebath.plugins.projects.v1.ProjectService.Bind:input_type -> icebath.plugins.projects.v1.BindRequest
-	14, // 17: icebath.plugins.projects.v1.ProjectService.Command:input_type -> icebath.plugins.projects.v1.CommandRequest
-	4,  // 18: icebath.plugins.projects.v1.ProjectService.List:output_type -> icebath.plugins.projects.v1.ListResponse
-	5,  // 19: icebath.plugins.projects.v1.ProjectService.Create:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 20: icebath.plugins.projects.v1.ProjectService.Change:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 21: icebath.plugins.projects.v1.ProjectService.AddFolder:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 22: icebath.plugins.projects.v1.ProjectService.RemoveFolder:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 23: icebath.plugins.projects.v1.ProjectService.MainFolder:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 24: icebath.plugins.projects.v1.ProjectService.Label:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 25: icebath.plugins.projects.v1.ProjectService.Archive:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 26: icebath.plugins.projects.v1.ProjectService.Delete:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 27: icebath.plugins.projects.v1.ProjectService.Use:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 28: icebath.plugins.projects.v1.ProjectService.Enter:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	5,  // 29: icebath.plugins.projects.v1.ProjectService.Bind:output_type -> icebath.plugins.projects.v1.ChangeResponse
-	15, // 30: icebath.plugins.projects.v1.ProjectService.Command:output_type -> icebath.plugins.projects.v1.CommandResponse
-	18, // [18:31] is the sub-list for method output_type
-	5,  // [5:18] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	34, // 5: icebath.plugins.projects.v1.TreeLane.sessions:type_name -> icebath.sessions.v1.Session
+	16, // 6: icebath.plugins.projects.v1.TreeRepo.lanes:type_name -> icebath.plugins.projects.v1.TreeLane
+	33, // 7: icebath.plugins.projects.v1.TreeNode.active:type_name -> google.protobuf.Timestamp
+	17, // 8: icebath.plugins.projects.v1.TreeNode.repos:type_name -> icebath.plugins.projects.v1.TreeRepo
+	34, // 9: icebath.plugins.projects.v1.TreeNode.previews:type_name -> icebath.sessions.v1.Session
+	34, // 10: icebath.plugins.projects.v1.TreeNode.shelf:type_name -> icebath.sessions.v1.Session
+	18, // 11: icebath.plugins.projects.v1.TreeResponse.projects:type_name -> icebath.plugins.projects.v1.TreeNode
+	18, // 12: icebath.plugins.projects.v1.SessionsResponse.project:type_name -> icebath.plugins.projects.v1.TreeNode
+	1,  // 13: icebath.plugins.projects.v1.LocateResponse.project:type_name -> icebath.plugins.projects.v1.Project
+	33, // 14: icebath.plugins.projects.v1.Found.active:type_name -> google.protobuf.Timestamp
+	28, // 15: icebath.plugins.projects.v1.ReposResponse.repos:type_name -> icebath.plugins.projects.v1.Found
+	27, // 16: icebath.plugins.projects.v1.ReposResponse.policy:type_name -> icebath.plugins.projects.v1.Discovery
+	28, // 17: icebath.plugins.projects.v1.RecordRequest.repos:type_name -> icebath.plugins.projects.v1.Found
+	27, // 18: icebath.plugins.projects.v1.RecordRequest.policy:type_name -> icebath.plugins.projects.v1.Discovery
+	28, // 19: icebath.plugins.projects.v1.RecordResponse.repos:type_name -> icebath.plugins.projects.v1.Found
+	27, // 20: icebath.plugins.projects.v1.RecordResponse.policy:type_name -> icebath.plugins.projects.v1.Discovery
+	3,  // 21: icebath.plugins.projects.v1.ProjectService.List:input_type -> icebath.plugins.projects.v1.ListRequest
+	6,  // 22: icebath.plugins.projects.v1.ProjectService.Create:input_type -> icebath.plugins.projects.v1.CreateRequest
+	7,  // 23: icebath.plugins.projects.v1.ProjectService.Change:input_type -> icebath.plugins.projects.v1.ChangeRequest
+	8,  // 24: icebath.plugins.projects.v1.ProjectService.AddFolder:input_type -> icebath.plugins.projects.v1.FolderRequest
+	8,  // 25: icebath.plugins.projects.v1.ProjectService.RemoveFolder:input_type -> icebath.plugins.projects.v1.FolderRequest
+	8,  // 26: icebath.plugins.projects.v1.ProjectService.MainFolder:input_type -> icebath.plugins.projects.v1.FolderRequest
+	8,  // 27: icebath.plugins.projects.v1.ProjectService.Label:input_type -> icebath.plugins.projects.v1.FolderRequest
+	9,  // 28: icebath.plugins.projects.v1.ProjectService.Archive:input_type -> icebath.plugins.projects.v1.ArchiveRequest
+	10, // 29: icebath.plugins.projects.v1.ProjectService.Delete:input_type -> icebath.plugins.projects.v1.DeleteRequest
+	11, // 30: icebath.plugins.projects.v1.ProjectService.Use:input_type -> icebath.plugins.projects.v1.UseRequest
+	12, // 31: icebath.plugins.projects.v1.ProjectService.Enter:input_type -> icebath.plugins.projects.v1.EnterRequest
+	13, // 32: icebath.plugins.projects.v1.ProjectService.Bind:input_type -> icebath.plugins.projects.v1.BindRequest
+	14, // 33: icebath.plugins.projects.v1.ProjectService.Command:input_type -> icebath.plugins.projects.v1.CommandRequest
+	19, // 34: icebath.plugins.projects.v1.ProjectService.Tree:input_type -> icebath.plugins.projects.v1.TreeRequest
+	21, // 35: icebath.plugins.projects.v1.ProjectService.Sessions:input_type -> icebath.plugins.projects.v1.SessionsRequest
+	23, // 36: icebath.plugins.projects.v1.ProjectService.Locate:input_type -> icebath.plugins.projects.v1.LocateRequest
+	25, // 37: icebath.plugins.projects.v1.ProjectService.Facts:input_type -> icebath.plugins.projects.v1.FactsRequest
+	29, // 38: icebath.plugins.projects.v1.ProjectService.Repos:input_type -> icebath.plugins.projects.v1.ReposRequest
+	31, // 39: icebath.plugins.projects.v1.ProjectService.Record:input_type -> icebath.plugins.projects.v1.RecordRequest
+	4,  // 40: icebath.plugins.projects.v1.ProjectService.List:output_type -> icebath.plugins.projects.v1.ListResponse
+	5,  // 41: icebath.plugins.projects.v1.ProjectService.Create:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 42: icebath.plugins.projects.v1.ProjectService.Change:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 43: icebath.plugins.projects.v1.ProjectService.AddFolder:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 44: icebath.plugins.projects.v1.ProjectService.RemoveFolder:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 45: icebath.plugins.projects.v1.ProjectService.MainFolder:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 46: icebath.plugins.projects.v1.ProjectService.Label:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 47: icebath.plugins.projects.v1.ProjectService.Archive:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 48: icebath.plugins.projects.v1.ProjectService.Delete:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 49: icebath.plugins.projects.v1.ProjectService.Use:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 50: icebath.plugins.projects.v1.ProjectService.Enter:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	5,  // 51: icebath.plugins.projects.v1.ProjectService.Bind:output_type -> icebath.plugins.projects.v1.ChangeResponse
+	15, // 52: icebath.plugins.projects.v1.ProjectService.Command:output_type -> icebath.plugins.projects.v1.CommandResponse
+	20, // 53: icebath.plugins.projects.v1.ProjectService.Tree:output_type -> icebath.plugins.projects.v1.TreeResponse
+	22, // 54: icebath.plugins.projects.v1.ProjectService.Sessions:output_type -> icebath.plugins.projects.v1.SessionsResponse
+	24, // 55: icebath.plugins.projects.v1.ProjectService.Locate:output_type -> icebath.plugins.projects.v1.LocateResponse
+	26, // 56: icebath.plugins.projects.v1.ProjectService.Facts:output_type -> icebath.plugins.projects.v1.FactsResponse
+	30, // 57: icebath.plugins.projects.v1.ProjectService.Repos:output_type -> icebath.plugins.projects.v1.ReposResponse
+	32, // 58: icebath.plugins.projects.v1.ProjectService.Record:output_type -> icebath.plugins.projects.v1.RecordResponse
+	40, // [40:59] is the sub-list for method output_type
+	21, // [21:40] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_projects_v1_projects_proto_init() }
@@ -1473,13 +2939,16 @@ func file_icebath_plugins_projects_v1_projects_proto_init() {
 		return
 	}
 	file_icebath_plugins_projects_v1_projects_proto_msgTypes[7].OneofWrappers = []any{}
+	file_icebath_plugins_projects_v1_projects_proto_msgTypes[18].OneofWrappers = []any{}
+	file_icebath_plugins_projects_v1_projects_proto_msgTypes[19].OneofWrappers = []any{}
+	file_icebath_plugins_projects_v1_projects_proto_msgTypes[21].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_projects_v1_projects_proto_rawDesc), len(file_icebath_plugins_projects_v1_projects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

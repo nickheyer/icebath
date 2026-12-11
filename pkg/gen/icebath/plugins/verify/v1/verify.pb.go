@@ -623,6 +623,290 @@ func (*RunEvent_Status) isRunEvent_Kind() {}
 
 func (*RunEvent_Report) isRunEvent_Kind() {}
 
+type StatusRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Profile for settings. Defaults to the active profile when empty.
+	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Session whose edits and checks count. Empty reads the "default" session's state for the workspace.
+	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Absolute working directory whose workspace is checked. Defaults to the session's current directory.
+	Cwd           string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusRequest) Reset() {
+	*x = StatusRequest{}
+	mi := &file_icebath_plugins_verify_v1_verify_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusRequest) ProtoMessage() {}
+
+func (x *StatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_verify_v1_verify_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
+func (*StatusRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_verify_v1_verify_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *StatusRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *StatusRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *StatusRequest) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+// Recorded verification event: a check command, ad-hoc check script, or verify run with its outcome.
+type Evidence struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Record time as an RFC 3339 UTC timestamp with microseconds.
+	CreatedAt string `protobuf:"bytes,2,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	SessionId string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Directory the check ran in and the workspace root it counts for.
+	Cwd  string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Root string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
+	// Command as run, and the project's canonical check it matched.
+	Command          string `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
+	CanonicalCommand string `protobuf:"bytes,7,opt,name=canonical_command,json=canonicalCommand,proto3" json:"canonical_command,omitempty"`
+	// "verify", "test", "lint", "typecheck", "build", "format", "check", or "ad_hoc".
+	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
+	// "full" or "targeted".
+	Scope string `protobuf:"bytes,9,opt,name=scope,proto3" json:"scope,omitempty"`
+	// "passed" or "failed".
+	Status   string `protobuf:"bytes,10,opt,name=status,proto3" json:"status,omitempty"`
+	ExitCode int32  `protobuf:"varint,11,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	// Trailing output excerpt.
+	OutputSummary string `protobuf:"bytes,12,opt,name=output_summary,json=outputSummary,proto3" json:"output_summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Evidence) Reset() {
+	*x = Evidence{}
+	mi := &file_icebath_plugins_verify_v1_verify_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Evidence) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Evidence) ProtoMessage() {}
+
+func (x *Evidence) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_verify_v1_verify_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Evidence.ProtoReflect.Descriptor instead.
+func (*Evidence) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_verify_v1_verify_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *Evidence) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *Evidence) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+func (x *Evidence) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *Evidence) GetCwd() string {
+	if x != nil {
+		return x.Cwd
+	}
+	return ""
+}
+
+func (x *Evidence) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *Evidence) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *Evidence) GetCanonicalCommand() string {
+	if x != nil {
+		return x.CanonicalCommand
+	}
+	return ""
+}
+
+func (x *Evidence) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Evidence) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *Evidence) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Evidence) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *Evidence) GetOutputSummary() string {
+	if x != nil {
+		return x.OutputSummary
+	}
+	return ""
+}
+
+type StatusResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "disabled" (verification tracking is off), "not_applicable" (no project workspace), "unverified", "stale" (edited since the
+	// last check), or the latest event's own status ("passed" or "failed").
+	Status string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	// Latest verification event that counts for the workspace; unset when there is none.
+	Evidence *Evidence `protobuf:"bytes,2,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	// Workspace root and session key; set once a workspace was identified.
+	Root      string `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
+	SessionId string `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// Paths changed since the last check, sorted.
+	ChangedPaths  []string `protobuf:"bytes,5,rep,name=changed_paths,json=changedPaths,proto3" json:"changed_paths,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusResponse) Reset() {
+	*x = StatusResponse{}
+	mi := &file_icebath_plugins_verify_v1_verify_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusResponse) ProtoMessage() {}
+
+func (x *StatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_verify_v1_verify_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusResponse.ProtoReflect.Descriptor instead.
+func (*StatusResponse) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_verify_v1_verify_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *StatusResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetEvidence() *Evidence {
+	if x != nil {
+		return x.Evidence
+	}
+	return nil
+}
+
+func (x *StatusResponse) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *StatusResponse) GetChangedPaths() []string {
+	if x != nil {
+		return x.ChangedPaths
+	}
+	return nil
+}
+
 var File_icebath_plugins_verify_v1_verify_proto protoreflect.FileDescriptor
 
 const file_icebath_plugins_verify_v1_verify_proto_rawDesc = "" +
@@ -684,9 +968,38 @@ const file_icebath_plugins_verify_v1_verify_proto_rawDesc = "" +
 	"\bRunEvent\x12\x18\n" +
 	"\x06status\x18\x01 \x01(\tH\x00R\x06status\x12;\n" +
 	"\x06report\x18\x02 \x01(\v2!.icebath.plugins.verify.v1.ReportH\x00R\x06reportB\x06\n" +
-	"\x04kind2d\n" +
+	"\x04kind\"Z\n" +
+	"\rStatusRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x10\n" +
+	"\x03cwd\x18\x03 \x01(\tR\x03cwd\"\xcb\x02\n" +
+	"\bEvidence\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x02 \x01(\tR\tcreatedAt\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\x12\x10\n" +
+	"\x03cwd\x18\x04 \x01(\tR\x03cwd\x12\x12\n" +
+	"\x04root\x18\x05 \x01(\tR\x04root\x12\x18\n" +
+	"\acommand\x18\x06 \x01(\tR\acommand\x12+\n" +
+	"\x11canonical_command\x18\a \x01(\tR\x10canonicalCommand\x12\x12\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\x12\x14\n" +
+	"\x05scope\x18\t \x01(\tR\x05scope\x12\x16\n" +
+	"\x06status\x18\n" +
+	" \x01(\tR\x06status\x12\x1b\n" +
+	"\texit_code\x18\v \x01(\x05R\bexitCode\x12%\n" +
+	"\x0eoutput_summary\x18\f \x01(\tR\routputSummary\"\xc1\x01\n" +
+	"\x0eStatusResponse\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12?\n" +
+	"\bevidence\x18\x02 \x01(\v2#.icebath.plugins.verify.v1.EvidenceR\bevidence\x12\x12\n" +
+	"\x04root\x18\x03 \x01(\tR\x04root\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x04 \x01(\tR\tsessionId\x12#\n" +
+	"\rchanged_paths\x18\x05 \x03(\tR\fchangedPaths2\xc3\x01\n" +
 	"\rVerifyService\x12S\n" +
-	"\x03Run\x12%.icebath.plugins.verify.v1.RunRequest\x1a#.icebath.plugins.verify.v1.RunEvent0\x01B\xff\x01\n" +
+	"\x03Run\x12%.icebath.plugins.verify.v1.RunRequest\x1a#.icebath.plugins.verify.v1.RunEvent0\x01\x12]\n" +
+	"\x06Status\x12(.icebath.plugins.verify.v1.StatusRequest\x1a).icebath.plugins.verify.v1.StatusResponseB\xff\x01\n" +
 	"\x1dcom.icebath.plugins.verify.v1B\vVerifyProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1;verifyv1\xa2\x02\x03IPV\xaa\x02\x19Icebath.Plugins.Verify.V1\xca\x02\x19Icebath\\Plugins\\Verify\\V1\xe2\x02%Icebath\\Plugins\\Verify\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Verify::V1b\x06proto3"
 
 var (
@@ -701,27 +1014,33 @@ func file_icebath_plugins_verify_v1_verify_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_verify_v1_verify_proto_rawDescData
 }
 
-var file_icebath_plugins_verify_v1_verify_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_icebath_plugins_verify_v1_verify_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_icebath_plugins_verify_v1_verify_proto_goTypes = []any{
-	(*RunRequest)(nil), // 0: icebath.plugins.verify.v1.RunRequest
-	(*Recipe)(nil),     // 1: icebath.plugins.verify.v1.Recipe
-	(*Phase)(nil),      // 2: icebath.plugins.verify.v1.Phase
-	(*Readiness)(nil),  // 3: icebath.plugins.verify.v1.Readiness
-	(*Report)(nil),     // 4: icebath.plugins.verify.v1.Report
-	(*RunEvent)(nil),   // 5: icebath.plugins.verify.v1.RunEvent
+	(*RunRequest)(nil),     // 0: icebath.plugins.verify.v1.RunRequest
+	(*Recipe)(nil),         // 1: icebath.plugins.verify.v1.Recipe
+	(*Phase)(nil),          // 2: icebath.plugins.verify.v1.Phase
+	(*Readiness)(nil),      // 3: icebath.plugins.verify.v1.Readiness
+	(*Report)(nil),         // 4: icebath.plugins.verify.v1.Report
+	(*RunEvent)(nil),       // 5: icebath.plugins.verify.v1.RunEvent
+	(*StatusRequest)(nil),  // 6: icebath.plugins.verify.v1.StatusRequest
+	(*Evidence)(nil),       // 7: icebath.plugins.verify.v1.Evidence
+	(*StatusResponse)(nil), // 8: icebath.plugins.verify.v1.StatusResponse
 }
 var file_icebath_plugins_verify_v1_verify_proto_depIdxs = []int32{
 	1, // 0: icebath.plugins.verify.v1.Report.recipe:type_name -> icebath.plugins.verify.v1.Recipe
 	2, // 1: icebath.plugins.verify.v1.Report.phases:type_name -> icebath.plugins.verify.v1.Phase
 	3, // 2: icebath.plugins.verify.v1.Report.readiness:type_name -> icebath.plugins.verify.v1.Readiness
 	4, // 3: icebath.plugins.verify.v1.RunEvent.report:type_name -> icebath.plugins.verify.v1.Report
-	0, // 4: icebath.plugins.verify.v1.VerifyService.Run:input_type -> icebath.plugins.verify.v1.RunRequest
-	5, // 5: icebath.plugins.verify.v1.VerifyService.Run:output_type -> icebath.plugins.verify.v1.RunEvent
-	5, // [5:6] is the sub-list for method output_type
-	4, // [4:5] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	7, // 4: icebath.plugins.verify.v1.StatusResponse.evidence:type_name -> icebath.plugins.verify.v1.Evidence
+	0, // 5: icebath.plugins.verify.v1.VerifyService.Run:input_type -> icebath.plugins.verify.v1.RunRequest
+	6, // 6: icebath.plugins.verify.v1.VerifyService.Status:input_type -> icebath.plugins.verify.v1.StatusRequest
+	5, // 7: icebath.plugins.verify.v1.VerifyService.Run:output_type -> icebath.plugins.verify.v1.RunEvent
+	8, // 8: icebath.plugins.verify.v1.VerifyService.Status:output_type -> icebath.plugins.verify.v1.StatusResponse
+	7, // [7:9] is the sub-list for method output_type
+	5, // [5:7] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_icebath_plugins_verify_v1_verify_proto_init() }
@@ -741,7 +1060,7 @@ func file_icebath_plugins_verify_v1_verify_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_verify_v1_verify_proto_rawDesc), len(file_icebath_plugins_verify_v1_verify_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

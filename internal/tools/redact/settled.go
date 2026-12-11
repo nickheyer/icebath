@@ -38,9 +38,10 @@ const (
 var settleContinuations = []string{settleProbe, "." + settleProbe, ":" + settleProbe, "-" + settleProbe, "_" + settleProbe,
 	"@example.com/"}
 
-// Unanchored secret prefixes (JWT, base64 PEM, age key, Discord mfa.), buffered even mid-word.
-// mfa. is buffered from its first character because its 84-char body would otherwise stream nearly intact before matching.
-var unanchoredLiterals = []string{"eyJ", "LS0tLS1CRUdJTi", "AGE-SECRET-KEY-1", "mfa."}
+// Unanchored secret prefixes (JWT, base64 PEM, age key), buffered even mid-word. The fixed runs a plugin declares as the start of
+// a key of its service (Shape.Opens) join them: such a key is buffered from its first character, because its body would otherwise
+// stream nearly intact before the whole key matches.
+var unanchoredLiterals = []string{"eyJ", "LS0tLS1CRUdJTi", "AGE-SECRET-KEY-1"}
 
 const (
 	// Label keywords indicating a secret value.
@@ -189,11 +190,14 @@ func settledEnd(text string, scrub func(string) string) int {
 // is currently redacted by scrub, or becomes redacted when a continuation probe is appended.
 // Checks both raw text and its escape-stripped shadow.
 func tokenMayBeSecret(context, token string, scrub func(string) string) bool {
-	if slices.ContainsFunc(unanchoredLiterals, func(lit string) bool { return strings.Contains(token, lit) }) || hexIDTail(token) {
+	declared := inForce()
+	unanchored := slices.Concat(unanchoredLiterals, declared.opens)
+	if slices.ContainsFunc(unanchored, func(lit string) bool { return strings.Contains(token, lit) }) ||
+		slices.ContainsFunc(declared.begins, func(begins func(string) bool) bool { return begins(token) }) {
 		return true
 	}
-	prefixed := inForce().literals
-	literals := slices.Concat(prefixed, unanchoredLiterals)
+	prefixed := declared.literals
+	literals := slices.Concat(prefixed, unanchored)
 	views := []string{token}
 	if strings.ContainsFunc(token, func(r rune) bool { return control(r) || r == 0x9b }) {
 		if shadowed := shade(token).text; shadowed != token {
@@ -218,19 +222,6 @@ func tokenMayBeSecret(context, token string, scrub func(string) string) bool {
 	return false
 }
 
-// hexIDTail reports whether token ends with an 8-32 lowercase hex ID that could be the prefix of a Zhipu key.
-func hexIDTail(token string) bool {
-	run := len(token) - len(strings.TrimRight(token, "0123456789abcdef"))
-	if run < 8 || run > 32 {
-		return false
-	}
-	if run == len(token) {
-		return true
-	}
-	c := token[len(token)-run-1]
-	return !(asciiAlnum(c) || c == '_' || c == '.' || c == '-')
-}
-
 // anchoredLiteral reports whether view contains a prefix literal not preceded by an ASCII alphanumeric character.
 func anchoredLiteral(view string, literals []string) bool {
 	for _, lit := range literals {
@@ -253,7 +244,7 @@ func anchoredLiteral(view string, literals []string) bool {
 }
 
 // endsInLiteral reports whether view ends with a non-digit prefix of any secret literal at a non-alphanumeric boundary.
-// Pure digits are excluded so refresh token masks like "1//0..." stay prefix-stable.
+// Pure digits are excluded so the mask of a token whose prefix starts with a digit stays prefix-stable.
 func endsInLiteral(view string, literals []string) bool {
 	longest := 0
 	for _, lit := range literals {

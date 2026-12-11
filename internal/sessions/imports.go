@@ -3,7 +3,10 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -108,8 +111,99 @@ func (r *Registry) Claim(path string, getenv func(name string) string) []Importe
 	return out
 }
 
+// ForeignLimit is the largest session file of another agent that icebath previews or imports.
+const ForeignLimit = 32 << 20
+
+// ErrForeignLarge refuses a session file of another agent over ForeignLimit before it is read.
+var ErrForeignLarge = errors.New("This session file is larger than the 32 MB preview and import limit.")
+
+// Read parses the session file at path, refusing one over ForeignLimit before reading it, so a huge log never turns a preview into an
+// unbounded read.
+func (i Importer) Read(path string) (*Imported, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > ForeignLimit {
+		return nil, ErrForeignLarge
+	}
+	return i.Parse(path)
+}
+
+// Listed lists the session files under root, newest first, without reading them.
+func (i Importer) Listed(root string) []string {
+	return i.newest(root)
+}
+
+// Handle returns the opaque identifier of the session file at path read by the named importer. Clients name a listed file by its handle,
+// so a request never has to carry a server path.
+func Handle(importer, path string) string {
+	sum := sha256.Sum256([]byte(importer + ":" + path))
+	return hex.EncodeToString(sum[:])
+}
+
+// Handled finds the importer and file a handle names among the files every importer lists under its folder.
+func (r *Registry) Handled(handle string, getenv func(name string) string) (Importer, string, bool) {
+	for _, importer := range r.Importers() {
+		for _, path := range importer.Listed(importer.Root(getenv)) {
+			if Handle(importer.Name, path) == handle {
+				return importer, path, true
+			}
+		}
+	}
+	return Importer{}, "", false
+}
+
+// Listing reports whether path is one of the session files the importer lists under its folder, comparing both after following links
+// so a folder reached through a link still matches.
+func (i Importer) Listing(path, root string) bool {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(i.newest(root), func(listed string) bool {
+		resolved, err := filepath.EvalSymlinks(listed)
+		return err == nil && resolved == real
+	})
+}
+
 // Discover finds and parses external conversations under root, newest first, up to limit (all if limit <= 0).
 func (i Importer) Discover(root string, limit int) []*Imported {
+	var out []*Imported
+	for _, path := range i.newest(root) {
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+		if session, err := i.Read(path); err == nil && session.Turns() > 0 {
+			out = append(out, session)
+		}
+	}
+	return out
+}
+
+// Page parses one page of the session files under root, newest first. The files are paged before they are read, so a request for a
+// page never scans every transcript in the folder. It returns the conversations of the page, the offset of the next page (0 when
+// none follows), and how many files of the page could not be read or hold no messages.
+func (i Importer) Page(root string, offset, limit int) (out []*Imported, next, unreadable int) {
+	files := i.newest(root)
+	offset = min(max(offset, 0), len(files))
+	end := min(offset+max(limit, 0), len(files))
+	for _, path := range files[offset:end] {
+		session, err := i.Read(path)
+		if err != nil || session.Turns() == 0 {
+			unreadable++
+			continue
+		}
+		out = append(out, session)
+	}
+	if end < len(files) {
+		next = end
+	}
+	return out, next, unreadable
+}
+
+// newest lists the regular session files under root, most recently modified first, leaving out links that lead outside root.
+func (i Importer) newest(root string) []string {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil
@@ -129,16 +223,25 @@ func (i Importer) Discover(root string, limit int) []*Imported {
 		}
 	}
 	slices.SortFunc(files, func(a, b file) int { return b.modified.Compare(a.modified) })
-	var out []*Imported
-	for _, f := range files {
-		if limit > 0 && len(out) >= limit {
-			break
-		}
-		if session, err := i.Parse(f.path); err == nil && session.Turns() > 0 {
-			out = append(out, session)
+	paths := make([]string, len(files))
+	for at, f := range files {
+		paths[at] = f.path
+	}
+	return paths
+}
+
+// Excerpt returns the start of the first user or assistant message, at most limit characters.
+func (f *Imported) Excerpt(limit int) string {
+	for _, m := range f.Messages {
+		if text := strings.TrimSpace(m.GetText()); text != "" &&
+			(m.GetRole() == sessionsv1.Role_ROLE_USER || m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT) {
+			if utf8.RuneCountInString(text) <= limit {
+				return text
+			}
+			return string([]rune(text)[:limit])
 		}
 	}
-	return out
+	return ""
 }
 
 // Lines reads JSON object lines from a JSONL file (skipping non-objects) and returns the file's modification time.
@@ -224,13 +327,24 @@ func (f *Imported) Settle() {
 	}
 }
 
-// opening returns the first line of the first user message, or "".
+// requestHeading matches the heading another agent writes between an attachment listing and the request itself.
+var requestHeading = regexp.MustCompile(`(?im)^#{1,6}\s*My request:\s*$`)
+
+// opening returns the first line of the first user message, or "". When the message lists attachments before a "My request:" heading,
+// the line comes from the request after it, so the title names what was asked rather than the files.
 func (f *Imported) opening() string {
 	for _, m := range f.Messages {
-		if m.GetRole() == sessionsv1.Role_ROLE_USER {
-			line, _, _ := strings.Cut(strings.TrimSpace(m.GetText()), "\n")
-			return line
+		if m.GetRole() != sessionsv1.Role_ROLE_USER {
+			continue
 		}
+		text := strings.TrimSpace(m.GetText())
+		if at := requestHeading.FindStringIndex(text); at != nil {
+			if request := strings.TrimSpace(text[at[1]:]); request != "" {
+				text = request
+			}
+		}
+		line, _, _ := strings.Cut(text, "\n")
+		return strings.TrimLeft(strings.TrimSpace(line), "# ")
 	}
 	return ""
 }

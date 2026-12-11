@@ -15,6 +15,7 @@ func (specs) Specs() []provider.Spec {
 	base := nvidiaconfig.BaseURL
 	return []provider.Spec{{
 		Name:               nvidiaconfig.Name,
+		Wording:            wording,
 		Messages:           messages,
 		RequestHeaders:     headers,
 		DisplayName:        nvidiaconfig.Title,
@@ -33,3 +34,7 @@ func (specs) Specs() []provider.Spec {
 		Billing:            []provider.Billing{{Label: "NVIDIA", URL: "https://build.nvidia.com/settings/billing"}},
 	}}
 }
+
+// wording declares the error text NVIDIA's gateway sends: its payload byte cap and its rejection of list content in tool messages.
+var wording = []provider.Wording{{Reason: provider.ReasonImageTooLarge, Phrases: []string{"make sure your payload is below"}},
+	{Reason: provider.ReasonToolMedia, Phrases: []string{"chatcompletionrequesttoolmessagecontent"}}}

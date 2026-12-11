@@ -65,11 +65,12 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	r.mu.Lock()
 	for from != "" && r.questions != nil {
 		// Non-agent prompts wait until any active question set finishes.
+		freed := r.questionsFreed()
 		r.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return tools.Reply{Outcome: gaveUp(ctx), Answers: map[string][]string{}}, nil
-		case <-time.After(questionsWait):
+		case <-freed:
 		}
 		r.mu.Lock()
 	}
@@ -79,6 +80,10 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 		case r.settled <- tools.Cancelled:
 		default:
 		}
+	}
+	// A command prompt has no waiter to announce its end, so its replacement is announced here.
+	if r.questions != nil && r.picked != nil {
+		r.publish(withdrawnEvent(r.questions.GetId(), promptQuestions, withdrawnReplaced))
 	}
 	r.questions, r.settled, r.picked = set, settled, nil
 	r.publish(questionsEvent(set))
@@ -100,7 +105,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.questions == set {
-		r.questions, r.settled = nil, nil
+		r.unask()
 	} else {
 		// Collect any answer that arrived concurrently with timeout or replacement.
 		select {
@@ -108,15 +113,49 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 		default:
 		}
 	}
+	// Say once why the batch stopped waiting, so every client closes its card the same way.
+	r.publish(withdrawnEvent(set.GetId(), promptQuestions, questionsEnded(outcome, r.questions != nil && outcome != tools.Submitted)))
 	// Unless newer questions replaced it, clear the displayed prompt.
 	if r.questions == nil {
 		r.publish(questionsEvent(&agentv1.Questions{}))
 	}
-	return answersOf(set, outcome), nil
+	reply = answersOf(set, outcome)
+	// A set no client could be shown tells the model why it has no answer, so it goes on without one or asks another way.
+	if outcome == tools.Undelivered {
+		reply.Notice, r.undelivered = r.undelivered, ""
+	}
+	return reply, nil
 }
 
-// questionsWait is the polling interval for non-agent prompts waiting on active questions.
-const questionsWait = 250 * time.Millisecond
+// errQuestionsGone reports an answer or dismissal for a question batch that no longer waits: answered, timed out, withdrawn or
+// replaced.
+var errQuestionsGone = errors.New("Those questions are no longer waiting for an answer.")
+
+// unknownQuestion reports an answer to a question the waiting batch does not hold.
+type unknownQuestion struct {
+	id string
+}
+
+func (u *unknownQuestion) Error() string {
+	return fmt.Sprintf("There is no question %s to answer.", u.id)
+}
+
+// unask ends the question set r shows and wakes every prompt waiting to be shown after it. Requires r.mu.
+func (r *run) unask() {
+	r.questions, r.settled, r.picked = nil, nil, nil
+	if r.freed != nil {
+		close(r.freed)
+		r.freed = nil
+	}
+}
+
+// questionsFreed returns a channel that closes once the question set r shows ends. Requires r.mu.
+func (r *run) questionsFreed() <-chan struct{} {
+	if r.freed == nil {
+		r.freed = make(chan struct{})
+	}
+	return r.freed
+}
 
 // gaveUp maps context cancellation to TimedOut or Cancelled.
 func gaveUp(ctx context.Context) string {
@@ -146,11 +185,11 @@ func (a *Agent) Answer(ctx context.Context, id, set, question string, values []s
 	defer r.mu.Unlock()
 	pending := r.questions
 	if pending == nil || pending.GetId() != set {
-		return nil, errors.New("Those questions are no longer waiting for an answer.")
+		return nil, errQuestionsGone
 	}
 	at := slices.IndexFunc(pending.GetQuestions(), func(q *agentv1.Question) bool { return q.GetId() == question })
 	if at < 0 {
-		return nil, fmt.Errorf("There is no question %s to answer.", question)
+		return nil, &unknownQuestion{id: question}
 	}
 	// Preserve whitespace in secret answers.
 	secret := pending.GetQuestions()[at].GetSecret()
@@ -181,7 +220,7 @@ func (a *Agent) Answer(ctx context.Context, id, set, question string, values []s
 	// Refresh automatic fast-mode activity because the user responded.
 	a.present(r)
 	r.settled <- tools.Submitted
-	r.questions, r.settled = nil, nil
+	r.unask()
 	return nil, nil
 }
 
@@ -194,14 +233,14 @@ func (a *Agent) Dismiss(ctx context.Context, id, set string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.questions == nil || r.questions.GetId() != set {
-		return errors.New("Those questions are no longer waiting for an answer.")
+		return errQuestionsGone
 	}
 	if r.picked != nil {
 		a.pickedAnswer(ctx, r, nil)
 		return nil
 	}
 	r.settled <- tools.Cancelled
-	r.questions, r.settled = nil, nil
+	r.unask()
 	return nil
 }
 
@@ -216,12 +255,24 @@ func questionsEvent(set *agentv1.Questions) *agentv1.WatchResponse {
 	return &agentv1.WatchResponse{Event: &agentv1.WatchResponse_Questions{Questions: shown}}
 }
 
+// Answer locks one answer of a question batch (clarify.lock): answers stay editable until the last one settles the batch. A batch
+// that already stopped waiting is not an error, since its card can still be on screen when its wait ends: the response says it
+// expired and the client closes the card.
 func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*agentv1.AnswerResponse, error) {
+	if request.GetId() == "" || request.GetQuestionId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "An answer names its question batch and the question it answers.")
+	}
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
 	remaining, err := s.agent.Answer(ctx, request.GetSessionId(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
-	if err != nil {
+	var unknown *unknownQuestion
+	switch {
+	case errors.Is(err, errQuestionsGone):
+		return &agentv1.AnswerResponse{Expired: true}, nil
+	case errors.As(err, &unknown):
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	case err != nil:
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	return &agentv1.AnswerResponse{Remaining: remaining}, nil

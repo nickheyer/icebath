@@ -5,7 +5,9 @@ package icebath.debug.v1;
 import "google/protobuf/timestamp.proto";
 
 service DebugService {
-  // Collects a redacted debug report for the profile, stores it under a share token, and returns the user disclosure notice.
+  // Collects a debug report for the profile, stores it under a share token, and returns the user disclosure notice. The default is
+  // the allowlisted public summary (versions, names icebath ships, setting names and error counts, never log or message text); full
+  // asks for the masked report with log tails and full logs instead.
   rpc Collect(CollectRequest) returns (CollectResponse);
   // Uploads the collected report parts for a token to the first available paste service.
   rpc Share(ShareRequest) returns (ShareResponse);
@@ -26,8 +28,10 @@ message CollectRequest {
   string profile = 1;
   // Trailing lines to include from each log; defaults to the configured count if zero.
   int32 lines = 2;
-  // Include only the main report without full log attachments.
+  // Include only the main report without full log attachments. Applies to the full report only.
   bool alone = 3;
+  // Collect the masked report with setup details, log tails and full logs instead of the allowlisted public summary.
+  bool full = 4;
 }
 
 message CollectResponse {
@@ -36,6 +40,8 @@ message CollectResponse {
   repeated Part parts = 2;
   // Disclosure notice explaining the destination, potential unmasked data, visibility, and retention.
   string notice = 3;
+  // True when the parts hold the full masked report, false when they hold the allowlisted public summary.
+  bool full = 4;
 }
 
 // Uploaded paste link for a report part.

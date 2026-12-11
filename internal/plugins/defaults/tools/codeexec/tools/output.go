@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
@@ -37,6 +39,8 @@ type result struct {
 	stdout
 	ToolErrors []toolError `json:"tool_errors,omitempty"`
 	Hint       string      `json:"hint,omitempty"`
+	// Notice that the expected working directory was gone and the script ran elsewhere.
+	Fallback string `json:"cwd_fallback,omitempty"`
 }
 
 // stdout tracks inline byte counts, truncation state, and spill file location.
@@ -72,8 +76,8 @@ func failed(message string, calls int, seconds float64, summary string) string {
 	}{"error", message, calls, seconds, summary})
 }
 
-// truncate trims long stdout to head+tail and saves the full output to disk.
-func (r *registrant) truncate(cfg *config.Config, env *tools.Env, text string) (string, stdout) {
+// truncate trims long stdout to head+tail and saves the full output where the session's read_file can page it.
+func (r *registrant) truncate(ctx context.Context, cfg *config.Config, env *tools.Env, text string) (string, stdout) {
 	raw := []byte(text)
 	total := len(raw)
 	captured := min(total, maxStdout)
@@ -88,10 +92,7 @@ func (r *registrant) truncate(cfg *config.Config, env *tools.Env, text string) (
 		strings.ToValidUTF8(string(raw[len(raw)-tail:]), "�")
 	meta.Warning = "execute_code stdout was truncated. The script did run, but only the start and end of its output are included. Run it again " +
 		"with narrower output only if the data left out is required."
-	if path := spill(cfg, text); path != "" {
-		if env.Visible != nil {
-			path = env.Visible(path)
-		}
+	if path := spill(ctx, cfg, env, text); path != "" {
 		meta.Spill = path
 		meta.Warning = "execute_code stdout was truncated to its start and end, and the script did run. The FULL output is saved to " + path +
 			". Page it with " + `read_file(path="` + path + `", offset=...) instead of running the script again.`
@@ -99,13 +100,31 @@ func (r *registrant) truncate(cfg *config.Config, env *tools.Env, text string) (
 	return shown, meta
 }
 
-// spill writes the full stdout to a profile artifact file and returns its path, or "" on error.
-func spill(cfg *config.Config, text string) string {
+// spill saves the full stdout and returns the path the session's read_file opens it at, or "" when it could not be saved. A hosted
+// agent's output goes only into its own sandbox and never onto this computer; anything else is saved to the profile's spillover
+// folder and named as the session's sandbox sees it.
+func spill(ctx context.Context, cfg *config.Config, env *tools.Env, text string) string {
 	if utf8.RuneCountInString(text) > maxSpilled {
 		text = strs.Head(text, maxSpilled) + "\n\n[... saved output truncated at " + strs.Thousands(maxSpilled) + " characters ...]"
 	}
 	sum := sha256.Sum256([]byte(text))
-	return tools.Save(cfg, text, "execute_code_stdout_"+hex.EncodeToString(sum[:])[:12])
+	name := "execute_code_stdout_" + hex.EncodeToString(sum[:])[:12]
+	if env.Hosted() {
+		if env.Sandbox == nil {
+			return ""
+		}
+		path, err := env.Sandbox.Store(ctx, name+".txt", text)
+		if err != nil {
+			log.Warn().Err(err).Msg("execute_code stdout could not be saved in the hosted sandbox")
+			return ""
+		}
+		return path
+	}
+	path := tools.Save(cfg, text, name)
+	if path != "" && env.Visible != nil {
+		path = env.Visible(path)
+	}
+	return path
 }
 
 // clean strips ANSI escape sequences and redacts secrets from script output.

@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package icebath.machine.v1;
+
+// Facts about the machine running this server. The answer is the same for every profile the server hosts.
+service MachineService {
+  // Reports measured hardware, the OS release and the OS account's first UI language.
+  rpc Facts(FactsRequest) returns (FactsResponse);
+}
+
+message FactsRequest {}
+
+// Measured hardware. A fact that was not measured is empty or absent.
+message Machine {
+  // linux, darwin or windows.
+  string os_family = 1;
+  // OS release as people name it, such as the macOS version or the Linux kernel release.
+  string os_release = 2;
+  // Hardware architecture even when this process is emulated: amd64, arm64 or x86.
+  string native_arch = 3;
+  string cpu_model = 4;
+  // Physical memory rounded to whole GiB.
+  optional int64 ram_gb = 5;
+  // nvidia, amd, intel, apple_silicon or none. Empty when the GPU could not be identified.
+  string gpu_class = 6;
+  // CPU vendor or, on arm64, the core designer.
+  string vendor = 7;
+  optional bool wsl = 8;
+  optional bool container = 9;
+}
+
+message FactsResponse {
+  Machine machine = 1;
+  // Spark, Mac, PC or computer.
+  string machine_kind = 2;
+  bool has_nvidia_gpu = 3;
+  // rtx_spark, dgx_spark or discrete, empty without an NVIDIA GPU.
+  string nvidia_platform = 4;
+  // The OS account's first UI language, such as de-DE. Empty when the OS has none.
+  string locale = 5;
+}

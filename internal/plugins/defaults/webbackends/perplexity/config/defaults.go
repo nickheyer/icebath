@@ -19,4 +19,6 @@ func Register(cfg *config.Config) {
 				Default: DefaultBaseURL, Env: []string{"PERPLEXITY_BASE_URL"}, Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "PERPLEXITY_API_KEY", Title: "Perplexity"}},
+		Shapes: []config.CredentialShape{{Pattern: `pplx-[A-Za-z0-9]{10,}`}}})
 }

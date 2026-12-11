@@ -2,6 +2,7 @@ package config
 
 import (
 	"slices"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
@@ -12,6 +13,9 @@ import (
 var Shape = access.Shape{Env: "MATRIX", Groups: true, Mentions: true, Bots: true, ID: "a Matrix ID in @name:server format"}
 
 func Register(cfg *config.Config) {
+	// The sign-in files of this chat app, and what a homeserver access token looks like.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/matrix"}},
+		Shapes: []config.CredentialShape{{Pattern: `syt_[A-Za-z0-9]{10,}`}}})
 	settings := []config.Setting{
 		{Key: Homeserver, Title: "Homeserver", About: "Matrix homeserver URL.", Default: "",
 			Starts: []string{"http://", "https://"}, Env: []string{"MATRIX_HOMESERVER"}},
@@ -51,6 +55,11 @@ func Register(cfg *config.Config) {
 			About:   "Skip messages received while icebath was offline.",
 			Help:    "The homeserver keeps messages between syncs. Enable to skip them on connection.",
 			Default: false, Env: []string{"MATRIX_SKIP_MISSED"}, Advanced: true},
+		config.Setting{Key: CatchUpWindow, Title: "Catch-up window",
+			About:   "How far back to answer messages sent while offline.",
+			Help:    "Up to 20 recent messages per room and 100 in total are answered after a restart. Set 0 to skip them.",
+			Default: MostCatchUp, Empty: true, Unit: time.Minute, Max: config.Bound(MostCatchUp),
+			Env: []string{"MATRIX_CATCH_UP_WINDOW"}, Advanced: true},
 		config.Setting{Key: IgnorePatterns, Title: "Ignored senders", About: "Ignore messages from Matrix IDs matching these patterns.",
 			Help:    "Enter regular expressions that match the full Matrix ID.",
 			Default: []string{}, Empty: true, Entry: &config.Entry{Noun: "pattern"}, Env: []string{"MATRIX_IGNORE_USER_PATTERNS"},

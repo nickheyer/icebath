@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -13,8 +14,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shape"
 	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -213,7 +214,8 @@ func submitted(ctx context.Context, cfg *config.Config, endpoint generation.Mode
 	payload := in.Build(ask, facts())
 	result, err := run(ctx, cfg, endpoint.ID, payload, report)
 	var status *statusError
-	if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != 401 && status.Status != 403 {
+	if errors.As(err, &status) && status.Status >= 400 && status.Status < 500 && status.Status != 401 && status.Status != 403 &&
+		status.Status != http.StatusTooManyRequests {
 		if shape.Learn(cfg, falconfig.Name, endpoint.ID, in, payload, listing.Read(status.Status, status.Body)) {
 			payload = in.Build(ask, facts())
 			log.Info().Str("endpoint", endpoint.ID).Msg("FAL request refused, adjusted payload and retrying")
@@ -229,12 +231,24 @@ func failed(call generation.Call, err error) generation.Result {
 	switch {
 	case errors.Is(err, errInterrupted):
 		return call.Fail("Image generation was canceled by the user, and the in-flight FAL job was abandoned.", "interrupted")
+	case errors.As(err, &status) && status.Status == http.StatusTooManyRequests:
+		return call.Fail(limited(call.Model, status), "rate_limited")
 	case errors.As(err, &status):
 		return call.Fail(fmt.Sprintf("FAL answered %d: %s", status.Status, status.Message), "api_error")
 	case errors.Is(err, context.DeadlineExceeded):
 		return call.Fail("FAL request timed out: "+err.Error(), "timeout")
 	}
 	return call.Fail("Error generating image: "+err.Error(), "api_error")
+}
+
+// limited explains a FAL rate limit that outlasted the retries, so the model retries later instead of switching models.
+func limited(model string, status *statusError) string {
+	hint := "no Retry-After was given"
+	if status.After > 0 {
+		hint = "retry after " + status.After.Round(time.Second).String()
+	}
+	return fmt.Sprintf("FAL rate-limited %s (HTTP 429, %s): %s. The model is available, so retry later instead of switching models.",
+		strs.Filled(model, "the request"), hint, status.Message)
 }
 
 // inline converts source paths to data URLs, leaving remote URLs unchanged and downscaling if over inlineBudget.

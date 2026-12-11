@@ -42,6 +42,30 @@ func Register(registry *extensions.Registry, manager *mcptools.Manager, toolset 
 		{Request: &protocolv1.McpList{}, Name: "mcp_list", Grant: "mcp", Noun: "calls to your MCP servers", Trust: trust,
 			Limit: 30 * time.Second, Often: 60, Together: 2, Allow: allow, Serve: a.list},
 	}})
+	registry.Register(linker{manager: manager})
+}
+
+// linker connects the MCP servers an extension brings as soon as the extension goes live, so they are usable without a reload.
+type linker struct {
+	extensions.Parts
+	manager *mcptools.Manager
+}
+
+// LinkServers connects the named servers extension brings in cfg's profile now and reports each one.
+func (l linker) LinkServers(ctx context.Context, cfg *config.Config, extension string, names []string) []extensions.ServerState {
+	linked := l.manager.Link(ctx, cfg, extension, names)
+	out := make([]extensions.ServerState, 0, len(linked))
+	for _, server := range linked {
+		out = append(out, extensions.ServerState{Name: server.Name, Connected: server.Connected, Tools: server.Tools, Prefix: server.Prefix,
+			Error: server.Error})
+	}
+	return out
+}
+
+// ForgetExtension drops the sign-ins, saved API keys, and setting changes this profile kept for the MCP servers a removed extension
+// brought.
+func (l linker) ForgetExtension(cfg *config.Config, name string, servers []string) error {
+	return l.manager.ForgetExtension(cfg, name, servers)
 }
 
 // allowed reports whether list permits calling tool on server.

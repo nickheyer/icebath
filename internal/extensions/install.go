@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	extensionspackages "github.com/nickheyer/icebath/v2/internal/extensions/packages"
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -279,13 +281,25 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 		return err
 	}
 	if cfg.GetBool(extensionsconfig.Scan) {
-		trust := "community"
-		if r.Entry != nil && slices.Contains(defaultTiers, r.Entry.Tier) {
-			trust = "trusted"
-		}
-		verdict, scanned, err := h.skills.Scan(ctx, cfg, r.staged, trust)
+		// Every extension is scanned as community code, whatever its catalog tier: the one way past a finding is a maintainer's review of it
+		// at the pinned commit, below.
+		verdict, scanned, err := h.skills.Scan(ctx, cfg, r.staged, "community")
 		if err != nil {
 			return fmt.Errorf("failed to scan %s: %w", manifest.Name, err)
+		}
+		// Findings catalog maintainers read at this exact commit leave the verdict for a catalog install of that commit: the scan runs again
+		// with them as its baseline, so the verdict is the one the remaining findings earn.
+		if scanned && verdict.Level != "safe" && r.Entry != nil && r.Record.Commit == r.Entry.Commit && len(r.Entry.Reviewed) > 0 {
+			if reviewed, notes := reviewedIn(verdict.Findings, r.Entry.Reviewed); len(reviewed) > 0 {
+				r.Notes = append(r.Notes, notes...)
+				baseline := map[skills.FindingKey]int{}
+				for _, key := range skills.Keys(r.staged, reviewed) {
+					baseline[key]++
+				}
+				if verdict, scanned, err = h.skills.ScanExcept(ctx, cfg, r.staged, "community", baseline); err != nil {
+					return fmt.Errorf("failed to scan %s: %w", manifest.Name, err)
+				}
+			}
 		}
 		if scanned && verdict.Level != "safe" {
 			r.Report = strings.TrimSpace(verdict.Report)
@@ -519,8 +533,13 @@ func builtHere(e *Extension) bool {
 // Remove stops and deletes an extension from the profile, optionally purging its data directory and settings.
 func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
 	defer h.rouse()
-	if _, ok := h.Extension(cfg, name); !ok {
+	e, ok := h.Extension(cfg, name)
+	if !ok {
 		return fmt.Errorf("Extension %s is not installed.", name)
+	}
+	var servers []string
+	if e.Manifest != nil {
+		servers = slices.Sorted(maps.Keys(e.Manifest.Servers))
 	}
 	h.stopOne(cfg.Profile(), name)
 	key := extensionsconfig.Of(name, extensionsconfig.Enabled)
@@ -541,9 +560,37 @@ func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
 			return err
 		}
 	}
+	// The extension's OAuth grants and card records go with it, so a later install signs in again.
+	if err := os.RemoveAll(stateFolder(cfg, name)); err != nil {
+		return err
+	}
+	// So do the sign-ins and settings other parts of icebath keep for it, such as those of the MCP servers it bundled.
+	var errs []error
+	for _, forgetter := range capabilities[Forgetter](&h.Registry) {
+		errs = append(errs, forgetter.ForgetExtension(cfg, name, servers))
+	}
 	h.mu.Lock()
 	delete(h.updates, guestKey{cfg.Profile(), name})
 	h.mu.Unlock()
 	h.changed(cfg.Profile())
-	return nil
+	return errors.Join(errs...)
+}
+
+// reviewedIn returns the findings catalog maintainers reviewed, with a note for each: a finding is reviewed only when its pattern, file,
+// and line match one entry, so the same pattern anywhere else keeps its severity.
+func reviewedIn(findings []skills.Finding, reviewed []ReviewedFinding) ([]skills.Finding, []string) {
+	var matched []skills.Finding
+	var notes []string
+	for _, finding := range findings {
+		i := slices.IndexFunc(reviewed, func(r ReviewedFinding) bool {
+			return r.Pattern == finding.PatternID && r.File == finding.File && slices.Contains(r.Lines, finding.Line)
+		})
+		if i < 0 {
+			continue
+		}
+		matched = append(matched, finding)
+		notes = append(notes, fmt.Sprintf("Scan finding %s in %s line %d was reviewed by catalog maintainers: %s", finding.PatternID,
+			finding.File, finding.Line, strings.TrimSuffix(strings.TrimSpace(reviewed[i].Reason), ".")+"."))
+	}
+	return matched, notes
 }

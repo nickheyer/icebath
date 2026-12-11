@@ -58,6 +58,11 @@ type displaying struct {
 	format   string
 	// Terminal window title and status reporting flags.
 	titled, stated bool
+	// Whether a tip is shown when a new session starts (app.window.tips).
+	tips bool
+	// Whether focus view is on, and the tool line mode turning it off restores (focus.go).
+	focus bool
+	saved string
 }
 
 // displayLook caches transcript-affecting display options for redraw comparisons.
@@ -219,6 +224,15 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			d.display.progress = cmp.Or(word(value), display.ProgressAll)
 			return nil
 		},
+		agentconfig.FocusView: func(kit *tui.Kit, value string) tea.Cmd {
+			d.display.focus = app.On(value)
+			d.at(kit).restatus()
+			return nil
+		},
+		agentconfig.FocusSaved: func(_ *tui.Kit, value string) tea.Cmd {
+			d.display.saved = toggle.ProgressOf(word(value), display.ProgressAll)
+			return nil
+		},
 		agentconfig.Detail: func(_ *tui.Kit, value string) tea.Cmd {
 			d.display.detail = cmp.Or(word(value), display.DetailNormal)
 			for _, c := range d.chats {
@@ -264,6 +278,7 @@ func (d *desk) displayFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			return nil
 		},
 		agentconfig.ReasoningFull: func(_ *tui.Kit, value string) tea.Cmd { d.display.full = app.On(value); return nil },
+		appconfig.Tips:            func(_ *tui.Kit, value string) tea.Cmd { d.display.tips = app.On(value); return nil },
 		appconfig.TerminalTitle: func(kit *tui.Kit, value string) tea.Cmd {
 			d.display.titled = app.On(value)
 			d.at(kit).terminal()
@@ -474,7 +489,7 @@ func (c *chat) facts() []fact {
 	d := c.desk
 	now := time.Now()
 	key := factsKey{state: c.log.state, busy: c.log.busy, aside: len(c.composer.PutAside()), stashing: c.composer.Stashing(),
-		battery: d.batteryText(), clock: c.timeText(now), ticks: d.display.ticks, accounts: c.accounts, profile: c.on(),
+		battery: d.batteryText(), clock: c.timeText(now), ticks: d.display.ticks, focus: d.display.focus, accounts: c.accounts, profile: c.on(),
 		look: c.kit.Env.Theme.ID(), fast: c.fastNow(), cache: cacheWords(c.log.state.GetPromptCache(), now)}
 	if c.factsSaid.ok && c.factsSaid.key == key {
 		return c.factsSaid.facts
@@ -602,6 +617,10 @@ func (c *chat) facts() []fact {
 		add(agentconfig.FieldStash, aside)
 	}
 	styled(agentconfig.FieldBattery, key.battery, d.batteryStyle())
+	// Focus view shows its badge whatever fields are chosen, since it hides tool lines (focus.go).
+	if key.focus {
+		out = append(out, fact{field: agentconfig.FocusView, text: toggle.FocusBadge, style: wm.Dim})
+	}
 	c.factsSaid = saidFacts{ok: true, key: key, facts: out}
 	return out
 }
@@ -612,12 +631,14 @@ type factsKey struct {
 	busy, stashing bool
 	aside          int
 	battery, clock string
-	ticks          int
-	accounts       int32
-	profile        string
-	look           theme.ID
-	fast           bool
-	cache          string
+	// Whether focus view is on, which shows its badge.
+	focus    bool
+	ticks    int
+	accounts int32
+	profile  string
+	look     theme.ID
+	fast     bool
+	cache    string
 }
 
 // cacheWords formats the prompt cache state and remaining TTL.
@@ -1319,7 +1340,8 @@ func (d *desk) switches() []tui.Screen {
 		screen("detail", "Detail level", "Show more or less of the agent's tool work and reasoning",
 			"["+strings.Join(display.Details, "|")+"] ["+toggle.SessionScope+"]", []string{"detail", "details"}, (*desk).turnDetail),
 		screen("verbose", "Tool lines", "Choose which tool calls get a line",
-			"["+strings.Join(display.Progresses, "|")+"]", []string{"verbose"}, (*desk).turnProgress),
+			"["+strings.Join(display.Progresses, "|")+"|"+toggle.FocusWord+" ["+strings.Join(toggle.FocusWords, "|")+"]]", []string{"verbose"},
+			(*desk).turnProgress),
 	}
 }
 
@@ -1443,9 +1465,12 @@ func (d *desk) turnProgress(kit *tui.Kit, echo, argument string) tea.Cmd {
 	if preset, ok := display.Preset(d.display.detail); ok {
 		now = preset.Progress
 	}
+	if word, rest, _ := strings.Cut(strings.TrimSpace(argument), " "); strings.EqualFold(word, toggle.FocusWord) {
+		return d.focusView(kit, echo, now, rest)
+	}
 	next, ok := toggle.Progress(argument, now)
 	if !ok {
-		return d.tell(kit, echo, "Usage: /verbose ["+strings.Join(display.Progresses, "|")+"].", wm.Warn)
+		return d.tell(kit, echo, "Usage: /verbose ["+strings.Join(display.Progresses, "|")+"|"+toggle.FocusWord+"].", wm.Warn)
 	}
 	parts := display.Parts{Progress: next, Reasoning: agentconfig.ThinkingFolded}
 	if c, ok := kit.Focused().(*chat); ok {
@@ -1453,6 +1478,10 @@ func (d *desk) turnProgress(kit *tui.Kit, echo, argument string) tea.Cmd {
 	}
 	said := map[string]string{display.ProgressOff: "No tool calls get a line.", display.ProgressNew: "A tool call gets a line when the tool changes.",
 		display.ProgressAll: "Every tool call gets a line.", display.ProgressVerbose: "Every tool call gets an expanded line with its input and output."}[next]
-	return d.keepDisplay(kit, echo, said, written{agentconfig.ToolProgress, strconv.Quote(next)},
-		written{agentconfig.Detail, strconv.Quote(display.Level(parts))})
+	writes := []written{{agentconfig.ToolProgress, strconv.Quote(next)}, {agentconfig.Detail, strconv.Quote(display.Level(parts))}}
+	// Choosing a tool line mode while focus view is on releases it.
+	if d.display.focus {
+		writes = append(writes, written{agentconfig.FocusView, "false"})
+	}
+	return d.keepDisplay(kit, echo, said, writes...)
 }

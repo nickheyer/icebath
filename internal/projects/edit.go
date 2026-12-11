@@ -27,6 +27,8 @@ type Spec struct {
 	Slug        string
 	Description string
 	Icon        string
+	// Color is an optional accent color such as #4f8cff.
+	Color string
 	// Folders are absolute paths (leading ~ allowed), with the first entry as the main folder.
 	Folders []string
 	// Board is an optional task board slug to bind to the created project.
@@ -46,6 +48,9 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 		return Project{}, err
 	}
 	if made.Icon, err = mark(spec.Icon); err != nil {
+		return Project{}, err
+	}
+	if made.Color, err = colorOf(spec.Color); err != nil {
 		return Project{}, err
 	}
 	slug := ""
@@ -198,15 +203,15 @@ func admit(projects []Project, project Project, folder string) error {
 
 // Change specifies project fields to update; nil fields are left unchanged.
 type Change struct {
-	Name, Description, Icon *string
+	Name, Description, Icon, Color *string
 }
 
 // Update applies non-nil fields in change to the project with the given ID.
 func (p *Projects) Update(ctx context.Context, id string, change Change) (Project, error) {
-	if change.Name == nil && change.Description == nil && change.Icon == nil {
-		return Project{}, errors.New("Specify a name, description, or icon to update.")
+	if change.Name == nil && change.Description == nil && change.Icon == nil && change.Color == nil {
+		return Project{}, errors.New("Specify a name, description, icon, or color to update.")
 	}
-	var name, description, icon string
+	var name, description, icon, color string
 	var err error
 	if change.Name != nil {
 		if name, err = named(*change.Name); err != nil {
@@ -220,6 +225,11 @@ func (p *Projects) Update(ctx context.Context, id string, change Change) (Projec
 	}
 	if change.Icon != nil {
 		if icon, err = mark(*change.Icon); err != nil {
+			return Project{}, err
+		}
+	}
+	if change.Color != nil {
+		if color, err = colorOf(*change.Color); err != nil {
 			return Project{}, err
 		}
 	}
@@ -238,6 +248,9 @@ func (p *Projects) Update(ctx context.Context, id string, change Change) (Projec
 		}
 		if change.Icon != nil {
 			projects[at].Icon = icon
+		}
+		if change.Color != nil {
+			projects[at].Color = color
 		}
 		changed = projects[at]
 		return projects, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -23,6 +24,13 @@ func (a *Agent) Pinnable(settings *config.Config, name string) string {
 
 // Holds returns an error message if any session in profile currently has an active turn.
 func (a *Agent) Holds(profile string) string {
+	// A session still being taken holds the profile: an exit or a rename in the middle would cut its start.
+	a.mu.Lock()
+	taking := a.life.taking[profile]
+	a.mu.Unlock()
+	if taking > 0 {
+		return fmt.Sprintf("A session is opening on the profile %s. Wait a moment, then try again.", profile)
+	}
 	var writing []string
 	for _, r := range a.held() {
 		r.mu.Lock()
@@ -37,6 +45,24 @@ func (a *Agent) Holds(profile string) string {
 	}
 	return fmt.Sprintf("A reply is running in %s on the profile %s. Wait for it to finish, or stop it, before you rename or delete the profile.",
 		strs.And(writing), profile)
+}
+
+// Pending returns the work of profile that starts a turn later, empty when none: a background delegation still running, or a notice
+// queued in an idle session, such as a delegation result or a finished background command, that starts the session's next turn. A
+// notice held back for a person to send, or queued in a session someone holds, starts nothing by itself and is not counted.
+func (a *Agent) Pending(profile string) string {
+	if live := a.async.liveIn(profile); live > 0 {
+		return fmt.Sprintf("background delegations of the profile %s still run (%s)", profile, strs.Count(live, "unit"))
+	}
+	for _, r := range a.held() {
+		r.mu.Lock()
+		waits := r.profile == profile && !r.busy && slices.ContainsFunc(r.queue, func(q queued) bool { return q.notice && r.goes(q) })
+		r.mu.Unlock()
+		if waits {
+			return fmt.Sprintf("A notice waits to start a reply in %s on the profile %s", a.named(r, "a session"), profile)
+		}
+	}
+	return ""
 }
 
 // DeleteProfile stops all active runs for profile before deletion.

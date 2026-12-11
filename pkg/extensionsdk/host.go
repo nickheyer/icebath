@@ -123,7 +123,7 @@ func (h *host) Remove(ctx context.Context, path string) error {
 }
 
 func (h *host) Fetch(ctx context.Context, request Request) (*Response, error) {
-	fetch := &protocolv1.Fetch{Method: request.Method, Url: request.URL, Headers: request.Headers, Body: request.Body}
+	fetch := &protocolv1.Fetch{Method: request.Method, Url: request.URL, Headers: request.Headers, Body: request.Body, SignIn: request.SignIn}
 	if request.Timeout > 0 {
 		fetch.Timeout = durationpb.New(request.Timeout)
 	}

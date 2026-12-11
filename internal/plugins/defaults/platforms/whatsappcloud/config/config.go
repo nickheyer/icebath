@@ -26,6 +26,8 @@ const (
 	HealthPath    = Key + ".health_path"
 	// Optional WhatsApp Business account ID filter; empty accepts events for any WABA on the app.
 	BusinessID = Key + ".waba_id"
+	// Optional numeric Meta app ID.
+	AppID = Key + ".app_id"
 	// Graph API version and base URL.
 	APIVersion = Key + ".api_version"
 	BaseURL    = Key + ".base_url"

@@ -34,12 +34,25 @@ var settledCodes = map[int]bool{230002: true, 230006: true, 230011: true, 230013
 // File extensions mapped to Feishu document upload types.
 var documents = map[string]string{".pdf": "pdf", ".doc": "doc", ".docx": "doc", ".xls": "xls", ".xlsx": "xls", ".ppt": "ppt", ".pptx": "ppt"}
 
+// lostCodes are Feishu message errors proving the bot lost a chat for good: it is not in the chat or may not post there, the chat was
+// dissolved, or the person is outside the app's availability.
+var lostCodes = map[int]bool{230002: true, 230013: true, 230035: true, 232009: true, 232011: true}
+
 // settled wraps permanent Feishu API errors with gateway.Refuse so the host does not retry them.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*apiError](err); ok && settledCodes[failed.Code] {
 		return gateway.Refuse(err)
 	}
 	return err
+}
+
+// settledSend is settled for a message sent to a chat: a refusal proving the bot lost the chat is marked gone, so scheduled deliveries
+// stop trying it until it is reached again.
+func settledSend(err error) error {
+	if failed, ok := errors.AsType[*apiError](err); ok && lostCodes[failed.Code] {
+		return gateway.RefuseGone(err)
+	}
+	return settled(err)
 }
 
 // post encodes Markdown text as a Feishu post message payload.
@@ -130,13 +143,13 @@ func (b *bot) say(ctx context.Context, chat gateway.Chat, kind, content, reply s
 		}
 		// Fall back to sending a standalone message if the target message was deleted (unless inside a thread).
 		if failed, ok := errors.AsType[*apiError](err); !ok || chat.Thread != "" || (failed.Code != 230011 && failed.Code != 231003) {
-			return "", settled(err)
+			return "", settledSend(err)
 		}
 	}
 	err := b.call(ctx, http.MethodPost, "/open-apis/im/v1/messages", url.Values{"receive_id_type": {receiver(chat.ID)}},
 		map[string]any{"receive_id": chat.ID, "msg_type": kind, "content": content, "uuid": strs.Random(24)}, &sent)
 	if err != nil {
-		return "", settled(err)
+		return "", settledSend(err)
 	}
 	b.remember(sent.ID, chat, kind == "interactive")
 	return sent.ID, nil
@@ -360,3 +373,7 @@ func (b *bot) Unreact(ctx context.Context, chat gateway.Chat, target, emoji stri
 	}
 	return settled(b.call(ctx, http.MethodDelete, "/open-apis/im/v1/messages/"+url.PathEscape(target)+"/reactions/"+url.PathEscape(id), nil, nil, nil))
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a p2p chat with one person), so /login may post a sign-in link and code
+// there.
+func (b *bot) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

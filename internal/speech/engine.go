@@ -36,8 +36,10 @@ type Engine struct {
 	Fetch func(ctx context.Context, wake *Wake, say func(step string)) error
 	// Setting key for the required model file, or empty if none is needed.
 	Model string
-	// Key indicates whether the engine requires a Picovoice access key from the profile environment.
-	Key bool
+	// KeyEnv is the profile environment variable holding the access key the engine needs, or empty when it needs none.
+	KeyEnv string
+	// KeyLink is where to get an access key, or empty.
+	KeyLink string
 	// New constructs a Hotword detector from the active wake configuration.
 	New func(ctx context.Context, wake *Wake) (Hotword, error)
 }
@@ -57,8 +59,6 @@ type Wake struct {
 	Profiles []Phrase
 	// Provider-specific settings keyed by config path (such as model files).
 	Settings map[string]string
-	// PORCUPINE_ACCESS_KEY from the profile environment.
-	AccessKey string
 }
 
 // Scratch returns the profile scratch directory (or system temp if unavailable) for transient listener files.

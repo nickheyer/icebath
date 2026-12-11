@@ -64,8 +64,9 @@ const resumed = "icebath stopped while you were working on this, before you fini
 	"already done, then finish the task."
 
 // Resumed returns a Request that resumes the interrupted run in its existing session, or repeats the original request if no session exists.
+// Like Again, it carries no request ID.
 func (c Cut) Resumed() Request {
-	request := c.Request
+	request := c.Again()
 	if c.Record.Session == "" {
 		return request
 	}
@@ -74,9 +75,13 @@ func (c Cut) Resumed() Request {
 	return request
 }
 
-// Again returns the original Request to re-run from the beginning.
+// Again returns the original Request to re-run from the beginning. Its request ID is cleared: the cut attempt was admitted under it, so
+// a new attempt admits under a fresh one unless the recoverer names one itself. Cut.Request keeps the cut attempt's ID for recoverers
+// that look up their claim by it.
 func (c Cut) Again() Request {
-	return c.Request
+	request := c.Request
+	request.RequestID = ""
+	return request
 }
 
 // asked stores serializable Request fields in live run records for recovery across restarts.
@@ -112,6 +117,7 @@ type asked struct {
 	WhenIdle     bool                `json:"when_idle,omitempty"`
 	Deliver      string              `json:"deliver,omitempty"`
 	Failure      string              `json:"failure,omitempty"`
+	Mirror       *bool               `json:"mirror,omitempty"`
 	Promised     string              `json:"promised,omitempty"`
 	Limit        time.Duration       `json:"limit,omitempty"`
 	Idle         time.Duration       `json:"idle,omitempty"`
@@ -119,6 +125,8 @@ type asked struct {
 	Pinned       bool                `json:"pinned,omitempty"`
 	Attempt      int                 `json:"attempt,omitempty"`
 	Occurrence   time.Time           `json:"occurrence,omitzero"`
+	Quiet        bool                `json:"quiet,omitempty"`
+	RequestID    string              `json:"request_id,omitempty"`
 }
 
 // askedOf extracts the serializable fields from request.
@@ -129,9 +137,9 @@ func askedOf(request Request) *asked {
 		Model: request.Model, Provider: request.Provider, Effort: request.Effort, Speed: request.Speed, Toolsets: request.Toolsets,
 		Restricted: request.Restricted, Skills: request.Skills,
 		Settings: maps.Clone(request.Settings), Steps: request.Steps, Unattended: request.Unattended, Finite: request.Finite,
-		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Promised: request.Promised,
-		Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned, Attempt: request.Attempt,
-		Occurrence: request.Occurrence, Worker: request.Worker}
+		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Mirror: request.Mirror,
+		Promised: request.Promised, Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned,
+		Attempt: request.Attempt, Occurrence: request.Occurrence, Worker: request.Worker, Quiet: request.Quiet, RequestID: request.RequestID}
 }
 
 // request reconstructs a Request from the persisted snapshot, or an empty Request if nil.
@@ -144,8 +152,8 @@ func (a *asked) request() Request {
 		Instructions: a.Instructions, Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed,
 		Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
 		Settings: a.Settings, Steps: a.Steps, Unattended: a.Unattended, Finite: a.Finite, Hidden: a.Hidden, WhenIdle: a.WhenIdle,
-		Deliver: a.Deliver, Failure: a.Failure, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun, Pinned: a.Pinned,
-		Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker}
+		Deliver: a.Deliver, Failure: a.Failure, Mirror: a.Mirror, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun,
+		Pinned: a.Pinned, Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker, Quiet: a.Quiet, RequestID: a.RequestID}
 }
 
 // sweep is the background polling interval for recovery and queued deliveries.
@@ -293,25 +301,70 @@ func stoppedCut(stopped string) string {
 // claimCut loads an interrupted run record, closes its open ledger attempt as interrupted, and checks for a stop marker.
 func (r *Runner) claimCut(profile, id string, held func()) (Record, Request, string, bool) {
 	record, ok := readRecord(r.livePath(profile, id, recordExt))
-	if !ok || fsx.IsFile(r.endedPath(profile, id)) {
+	if !ok {
 		r.letGoOf(profile, id, held)
 		return Record{}, Request{}, "", false
 	}
-	why, halt := unfinished, HaltCut
-	stopped, asked := r.asked(profile, id)
-	if asked {
-		why, halt = stoppedCut(stopped), HaltAsked
-	}
-	r.ledgered(profile, "cut run", func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ? WHERE run = ? AND kind = ? AND status IN (?, ?)",
-			AttemptInterrupted, stamp(time.Now()), why, halt, id, KindRun, AttemptClaimed, AttemptRunning)
-		return err
-	})
 	// Reconstruct request fields from the authoritative record metadata.
 	request := record.Asked.request()
 	request.Profile, request.Source, request.Origin = profile, record.Source, record.Origin
 	request.Title, request.Deliver = cmp.Or(request.Title, record.Title), cmp.Or(request.Deliver, record.Deliver)
+	if fsx.IsFile(r.endedPath(profile, id)) {
+		r.receipted(r.Settings(profile), id, request)
+		r.letGoOf(profile, id, held)
+		return Record{}, Request{}, "", false
+	}
+	why, halt, status := unfinished, HaltCut, AttemptInterrupted
+	stopped, asked := r.asked(profile, id)
+	if asked {
+		// A run asked to stop whose process then exited books the stop someone asked for, with their reason, not an interruption.
+		why, halt, status = stoppedCut(stopped), HaltAsked, AttemptCancelled
+	}
+	r.ledgered(profile, "cut run", func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ? WHERE run = ? AND kind = ? AND status IN (?, ?)",
+			status, stamp(time.Now()), keptError(profile, why), halt, id, KindRun, AttemptClaimed, AttemptRunning)
+		return err
+	})
 	return record, request, stopped, true
+}
+
+// receipted settles a run whose process saved its ended record and exited before it removed its live record. The ended record is the
+// receipt of what the run did, and a remaining live record proves its followers never heard of the end and its replies were never
+// queued. The open ledger attempt is closed from the receipt, followers hear of the end, and the replies are queued now, unless the
+// ledger already holds deliveries for the run, so nothing the run finished is lost and nothing is sent twice.
+func (r *Runner) receipted(cfg *config.Config, id string, request Request) {
+	profile := cfg.Profile()
+	record, ok := readRecord(r.endedPath(profile, id))
+	if !ok || record.Ended.IsZero() {
+		return
+	}
+	queued := true
+	r.ledgered(profile, "receipted run", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ?, halt = ?, cause = ?, reason = ?, session = ?
+			WHERE run = ? AND kind = ? AND status IN (?, ?)`, attemptStatus(record.State, record.Reply), stamp(record.Ended),
+			keptError(profile, record.Reply.Failure), record.Reply.Halt, record.Reply.Cause, record.Reply.Reason, record.Reply.Session, id, KindRun,
+			AttemptClaimed, AttemptRunning); err != nil {
+			return err
+		}
+		var count int
+		if err := tx.QueryRow("SELECT COUNT(*) FROM deliveries WHERE run = ?", id).Scan(&count); err != nil {
+			return err
+		}
+		queued = count > 0
+		return summarize(tx, id)
+	})
+	log.Info().Str("run", id).Str("profile", profile).Str("state", record.State).Msg("Settled a finished run whose process exited before " +
+		"it cleaned up")
+	send := func() {}
+	if !queued {
+		run := &Run{Request: request, ID: record.ID, Started: record.Started, Ended: record.Ended, State: record.State, Reply: record.Reply,
+			ctx: context.Background(), cancel: func() {}, host: r, over: make(chan struct{}), asked: request, kept: true}
+		run.Attempt = max(record.Attempt, 1)
+		close(run.over)
+		send = r.handOut(run, cfg)
+	}
+	r.followed(func(follower Follower) { follower.Ended(record) })
+	send()
 }
 
 // Settle immediately marks a pending interrupted run as failed/interrupted without invoking its Recoverer, returning false if the run is
@@ -408,14 +461,21 @@ func (r *Runner) cutOff(cfg *config.Config, record Record, request Request, why,
 	run.Attempt = max(record.Attempt, 1)
 	close(run.over)
 	r.save(run)
+	// The failure notice is queued while the live record still stands, so a process that exits before it is sent leaves a receipt
+	// that the next process settles and queues it from, or the queued notice itself.
+	send := func() {}
+	if failure := cmp.Or(request.Failure, request.Deliver); failure != "" {
+		call := &batch{id: strs.Random(12), profile: profile, run: run}
+		if r.queue(call, cfg, failure, Delivery{Title: request.Title, Text: why, Source: request.Source, Origin: request.Origin,
+			Session: record.Session, Failure: true}) {
+			send = func() { r.send(call, cfg) }
+		}
+	}
 	r.letGoOf(profile, record.ID, held)
 	r.trim(cfg)
 	ended := r.Record(run)
 	r.followed(func(follower Follower) { follower.Ended(ended) })
-	if failure := cmp.Or(request.Failure, request.Deliver); failure != "" {
-		r.Deliver(run, cfg, failure, Delivery{Title: request.Title, Text: why, Source: request.Source, Origin: request.Origin,
-			Session: record.Session, Failure: true}, nil)
-	}
+	send()
 	r.Tell(cfg, strs.Filled(request.Title, record.Title, "A run")+told+why)
 	log.Info().Str("run", record.ID).Str("profile", profile).Str("why", why).Str("halt", halt).Msg("Marked interrupted run as ended")
 }

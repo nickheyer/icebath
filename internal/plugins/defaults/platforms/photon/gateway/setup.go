@@ -420,14 +420,14 @@ func (b *bridge) admit() {
 			b.link.Log().Warn().Err(err).Msg("Failed to add phone number to Photon allow_from")
 			return
 		}
-		b.link.Log().Info().Str("number", number).Msg("Allowed phone number on Photon iMessage")
+		b.link.Log().Info().Str("number", b.link.Hashed(number)).Msg("Allowed phone number on Photon iMessage")
 	}
 	if home := gatewayconfig.Home(photonconfig.Name); strings.TrimSpace(cfg.GetString(home)) == "" {
 		if err := cfg.Set(home, number); err != nil {
 			b.link.Log().Warn().Err(err).Msg("Failed to set default Photon home chat")
 			return
 		}
-		b.link.Log().Info().Str("number", number).Msg("Set default Photon home chat")
+		b.link.Log().Info().Str("number", b.link.Hashed(number)).Msg("Set default Photon home chat")
 	}
 	held.Admitted = number
 	b.remember(held)
@@ -525,7 +525,7 @@ func (b *bridge) enrol(ctx context.Context) {
 			b.invited = false
 			b.mu.Unlock()
 			b.link.Tell("")
-			b.link.Log().Info().Str("number", number).Msg("Photon opt-in confirmed")
+			b.link.Log().Info().Str("number", b.link.Hashed(number)).Msg("Photon opt-in confirmed")
 			return
 		}
 	}

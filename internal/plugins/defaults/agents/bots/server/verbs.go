@@ -40,7 +40,8 @@ type Verbs struct {
 type From struct {
 	Profile, Session string
 	Limited, Chat    bool
-	Scoped           bool
+	// Whether the caller may act only for its own profile: a profile API key, or a client connection whose ticket reaches one profile
+	Scoped bool
 }
 
 // Listed combines a bot's roster entry with its Bot Session, message queue standing, and active work.
@@ -59,6 +60,8 @@ type Listed struct {
 	Working string
 	// Whether this bot belongs to the caller's profile
 	Self bool
+	// Live state of the Bot Session: idle, working, waiting_approval, waiting_clarify, or paused; empty for remote bots
+	State string
 }
 
 // Refusal represents a structured bot operation failure with an API error code and message.
@@ -97,12 +100,23 @@ func Code(err error) string {
 	if mine, ok := errors.AsType[*Refusal](err); ok {
 		return mine.Code
 	}
+	if _, ok := errors.AsType[*relay.Offline](err); ok {
+		return relay.CodeRefused
+	}
 	return ""
 }
 
 // Returns the config layer for the caller's profile.
 func (v *Verbs) settings(from From) *config.Config {
 	return v.config.In(cmp.Or(from.Profile, v.config.Profile()))
+}
+
+// reach refuses a scoped caller acting for a local profile other than its own.
+func (v *Verbs) reach(from From, name string) error {
+	if own := v.settings(from).Profile(); from.Scoped && name != own {
+		return refuse(relay.CodeDenied, "This connection can act only for profile %s, not for %s.", own, name)
+	}
+	return nil
 }
 
 // Resolves a local bot by handle, title, or profile name.
@@ -145,6 +159,13 @@ func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unrea
 	for _, bot := range abroad {
 		out = append(out, Listed{Bot: bot})
 	}
+	linked, err := v.bots.Linked(ctx, v.settings(from))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, bot := range linked {
+		out = append(out, Listed{Bot: bot})
+	}
 	names, err := v.bots.Profiles()
 	if err != nil {
 		return nil, nil, nil, err
@@ -158,9 +179,12 @@ func (v *Verbs) Roster(ctx context.Context, from From) ([]Listed, []roster.Unrea
 // Populates session, queue standing, and active run details for a bot entry.
 func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview bool) (Listed, error) {
 	out := Listed{Bot: bot, Self: bot.Profile != "" && bot.Profile == v.settings(from).Profile()}
-	if bot.Peer != "" {
+	if bot.Peer != "" || bot.Link != "" {
 		return out, nil
 	}
+	// A scoped caller sees another profile's bot without the text of its messages.
+	private := from.Scoped && !out.Self
+	out.State = v.relay.State(ctx, bot.Profile)
 	chat, err := v.relay.Chat(ctx, bot.Profile, false)
 	if err != nil {
 		return Listed{}, err
@@ -168,6 +192,9 @@ func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview b
 	out.Chat = chat
 	if out.Standing, err = v.store.Standing(ctx, bot.Profile); err != nil {
 		return Listed{}, err
+	}
+	if private {
+		out.Standing.Last = nil
 	}
 	_, driven := v.host.Driver()
 	out.Busy = out.Standing.Running > 0 || chat != nil && driven && !v.host.Idle(chat.GetId())
@@ -177,7 +204,7 @@ func (v *Verbs) listed(ctx context.Context, from From, bot roster.Bot, preview b
 			break
 		}
 	}
-	if preview && chat != nil {
+	if preview && chat != nil && !private {
 		out.Preview = v.preview(ctx, bot.Profile, chat.GetId())
 	}
 	out.Newest = v.newest(ctx, bot.Profile)
@@ -226,8 +253,15 @@ func (v *Verbs) Bot(ctx context.Context, from From, words string, count int) (Li
 
 // Builds a mail filter scoped to a local bot or a peer bot conversation.
 func (v *Verbs) filter(from From, bot roster.Bot, limit int) mail.Filter {
-	if bot.Peer != "" {
+	switch {
+	case bot.Peer != "":
 		return mail.Filter{Profile: v.settings(from).Profile(), Peer: bot.Peer, Bot: bot.There, Limit: limit}
+	case bot.Link != "":
+		return mail.Filter{Profile: v.settings(from).Profile(), Link: bot.Link, Bot: bot.There, Limit: limit}
+	case from.Scoped && bot.Profile != v.settings(from).Profile():
+		// A scoped caller reads only what its own profile, or a sender outside this icebath using its credential, exchanged with another
+		// profile's bot.
+		return mail.Filter{Profile: v.settings(from).Profile(), With: bot.Profile, Bearer: v.bearer(from), Limit: limit}
 	}
 	return mail.Filter{Profile: bot.Profile, Limit: limit}
 }
@@ -239,6 +273,9 @@ func (v *Verbs) Add(ctx context.Context, from From, name string, title *string) 
 		return Listed{}, false, refuse(relay.CodeInvalid, "%s", err.Error())
 	}
 	canon = mail.ProfileOf(canon)
+	if err := v.reach(from, canon); err != nil {
+		return Listed{}, false, err
+	}
 	if canon != profile.Default && !v.config.Exists(canon) {
 		return Listed{}, false, refuse(relay.CodeNoBot, "Profile %s does not exist. Create it in /profiles before adding it as a bot.", canon)
 	}
@@ -265,6 +302,9 @@ func (v *Verbs) Remove(ctx context.Context, from From, words string) (roster.Bot
 	if err != nil {
 		return roster.Bot{}, err
 	}
+	if err := v.reach(from, bot.Profile); err != nil {
+		return roster.Bot{}, err
+	}
 	no := false
 	if err := profile.WriteMeta(v.config.ProfileDir(bot.Profile), profile.MetaUpdate{Bot: &no}); err != nil {
 		return roster.Bot{}, fmt.Errorf("Could not remove bot %s from the roster: %s", bot.Handle, strs.Sentence(err.Error()))
@@ -279,6 +319,9 @@ func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, 
 	if err != nil {
 		return roster.Bot{}, nil, err
 	}
+	if err := v.reach(from, bot.Profile); err != nil {
+		return roster.Bot{}, nil, err
+	}
 	chat, err := v.relay.Chat(ctx, bot.Profile, true)
 	return bot, chat, err
 }
@@ -287,6 +330,9 @@ func (v *Verbs) Chat(ctx context.Context, from From, words string) (roster.Bot, 
 func (v *Verbs) Fresh(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
 	if err != nil {
+		return roster.Bot{}, false, err
+	}
+	if err := v.reach(from, bot.Profile); err != nil {
 		return roster.Bot{}, false, err
 	}
 	had, err := v.relay.Fresh(ctx, bot.Profile)
@@ -331,7 +377,7 @@ func (v *Verbs) Messages(ctx context.Context, from From, words string, statuses 
 		}
 		filter = v.filter(from, bot, limit)
 	} else if from.Scoped {
-		filter.Profile = v.settings(from).Profile()
+		filter.Profile, filter.Bearer = v.settings(from).Profile(), v.bearer(from)
 	}
 	filter.Statuses, filter.Before = statuses, before
 	return v.store.List(ctx, filter)
@@ -356,11 +402,21 @@ func (v *Verbs) owned(ctx context.Context, from From, id string) (mail.Delivery,
 	if err != nil {
 		return mail.Delivery{}, err
 	}
-	asker := v.settings(from).Profile()
-	if from.Scoped && found.Target != asker && found.Author.Profile != asker && found.Author.Kind != mail.FromPeer {
+	// A scoped caller reaches a delivery sent to its profile, sent by its profile, or admitted from outside through its own credential.
+	if asker := v.settings(from).Profile(); from.Scoped && found.Target != asker && found.Author.Profile != asker &&
+		found.Author.Bearer != asker {
 		return mail.Delivery{}, mail.ErrNoDelivery
 	}
 	return found, nil
+}
+
+// bearer returns the profile a scoped caller's credential belongs to, or empty for a caller that reaches every profile. It confines the
+// relayed messages a caller carries and is recorded on the messages a caller admits from outside this icebath.
+func (v *Verbs) bearer(from From) string {
+	if from.Scoped {
+		return v.settings(from).Profile()
+	}
+	return ""
 }
 
 // Stop cancels an active or queued delivery.
@@ -392,6 +448,9 @@ func (v *Verbs) Resend(ctx context.Context, from From, id string) (mail.Delivery
 func (v *Verbs) Unpause(ctx context.Context, from From, words string) (roster.Bot, bool, error) {
 	bot, err := v.local(words)
 	if err != nil {
+		return roster.Bot{}, false, err
+	}
+	if err := v.reach(from, bot.Profile); err != nil {
 		return roster.Bot{}, false, err
 	}
 	paused, err := v.store.Unpause(ctx, bot.Profile)
@@ -431,7 +490,8 @@ func (v *Verbs) letter(ctx context.Context, from From, handle string, letter mai
 		return mail.Mail{}, refuse(relay.CodeNoBot, "This icebath does not have a bot named %s.", strs.Typed(handle))
 	}
 	origin, _ := v.bots.Kinsman(ctx, v.settings(from), letter.From.Icebath)
-	author := mail.Author{Kind: mail.FromPeer, Handle: sender, Name: strs.Filled(letter.From.Name, sender), Origin: origin}
+	author := mail.Author{Kind: mail.FromPeer, Handle: sender, Name: strs.Filled(letter.From.Name, sender), Origin: origin,
+		Bearer: v.bearer(from)}
 	if hops := letter.From.Hops; hops > 0 && hops <= tools.MaxHops {
 		author.Hops = hops
 	}

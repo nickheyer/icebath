@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -270,8 +271,17 @@ func TestImageMagickWhenTheDecodersFail(t *testing.T) {
 		t.Fatal("expected error for unreadable image")
 	}
 	refused := &script{reply: func([]string) (Output, error) { return failed() }}
-	if _, err := Made(context.Background(), refused.run, odd); err == nil || len(refused.runs) != 2 || refused.runs[0][0] != "magick" ||
-		refused.runs[1][0] != "convert" {
+	// Windows has no ImageMagick convert, only its own disk converter under that name.
+	want := []string{"magick", "convert"}
+	if runtime.GOOS == "windows" {
+		want = want[:1]
+	}
+	_, err := Made(context.Background(), refused.run, odd)
+	var ran []string
+	for _, argv := range refused.runs {
+		ran = append(ran, argv[0])
+	}
+	if err == nil || !slices.Equal(ran, want) {
 		t.Fatalf("%v %v", err, refused.runs)
 	}
 	converts := &script{reply: func(argv []string) (Output, error) {

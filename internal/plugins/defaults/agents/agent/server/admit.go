@@ -28,8 +28,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// resumedNote is appended as a user note when resuming a turn interrupted by shutdown.
-const resumedNote = "[System note: Your previous turn was interrupted mid-run when icebath stopped. Continue it from where it left off.]"
+// Notes a reply interrupted when icebath stopped resumes with, as its user row. They say the stop already happened, so a restart command
+// in the history is not run again; that the interrupted task goes on to the latest unanswered request; and that a tool call with no
+// recorded result has an unknown effect. resumedNote is for a reply a person can answer, resumedAlone for one nobody answers.
+const (
+	resumedHead = "[System note: Your previous turn was interrupted mid-run when icebath stopped. Any command in the history that " +
+		"restarts or stops icebath has already run. Do not run it again and do not check that it ran. "
+	resumedTools = "Do not run again a tool call whose result is in the history: resume from the first step that has no recorded " +
+		"result. A tool call with no recorded result has an unknown effect, so look at the current state before trying it again. If the " +
+		"effect cannot be checked and trying again could repeat something external or irreversible, "
+	resumedNote = resumedHead + "Go through the history and continue the interrupted task until the latest request that has no answer " +
+		"is done. You may say briefly that the session was restored, but do not stop there and do not ask what to do next. " +
+		resumedTools + "stop and ask the person one specific question about that step.]"
+	resumedAlone = resumedHead + "Nobody is here to answer, so do not announce that the session was restored and ask nothing. " +
+		"Continue the interrupted task until it is done. " + resumedTools + "do not try it again and report that step as unverified.]"
+)
+
+// answerless lists the surfaces whose replies no person reads as they come and nobody answers: scheduled and background work, the
+// API, webhooks, other bots and agents.
+var answerless = []string{sessions.SourceCron, "api_server", "background", "batch", "bots", "curator", "heartbeat", "kanban", "loop",
+	"mcp", "memory_review", "oneshot", "webhook"}
+
+// resumeNote returns the note r's interrupted reply resumes with: resumedAlone when nobody can answer it (a surface in answerless, a
+// one-shot run, or a turn its client sent unattended), else resumedNote.
+func resumeNote(r *run, flags turnFlags) string {
+	r.mu.Lock()
+	surface, oneshot := r.surface, r.oneshot
+	r.mu.Unlock()
+	if oneshot || flags.unattended || slices.Contains(answerless, surface) {
+		return resumedAlone
+	}
+	return resumedNote
+}
 
 // ledger serializes store writes for a run (such as admissions and notices) outside the run's locks.
 type ledger struct {
@@ -99,11 +129,12 @@ func (l *ledger) forget(key string) {
 
 // writeAdmission queues a store write on the run's admission ledger.
 func (a *Agent) writeAdmission(r *run, write func(ctx context.Context, store sessions.Store)) {
-	a.writeIn(&r.ledger, write)
+	a.writeIn(r, &r.ledger, write)
 }
 
 // writeIn queues write to run sequentially outside in-memory locks. During Close it runs synchronously if unheld or drops writes after drain.
-func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store sessions.Store)) {
+// A write of r's session that panics fails alone, and the writes queued behind it still run (crash.go).
+func (a *Agent) writeIn(r *run, l *ledger, write func(ctx context.Context, store sessions.Store)) {
 	l.mu.Lock()
 	l.pending = append(l.pending, write)
 	start := !l.running
@@ -136,7 +167,7 @@ func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store session
 			l.pending = l.pending[1:]
 			l.mu.Unlock()
 			if store, err := a.store(); err == nil {
-				next(context.WithoutCancel(a.ctx), store)
+				a.written(r, next, store)
 			}
 		}
 	}
@@ -221,6 +252,26 @@ type byline struct {
 	typed, written string
 	// True for chat app messages where @ references are parsed only from typed.
 	chat bool
+	// True for a client send no client shows as a user message (session_display: display_kind "hidden").
+	unshown bool
+	// Text the session titler reads instead of the message, for a large paste.
+	preview string
+	// True for a message a live voice session delegated, which reaches the model after the live voice note (speech.LiveTurnNote).
+	live bool
+	// Recent spoken exchange of a live voice delegation, sent to the model with the note and never stored with the message.
+	spoken string
+	// True for a quiet wakeup whose linked chats see only its final reply, kept with its admission so a restart keeps it quiet.
+	quietWake bool
+	// Retained attachments and source of a chat message, kept with its admission (chatinputs.go), or nil.
+	input *chatInput
+	// Single-turn flags of a client send (finite.go).
+	flags turnFlags
+	// Idempotency key a message joining a running reply is admitted under, such as a chat message's platform ID, or empty for a fresh
+	// one. It is never stored with the payload.
+	request string
+	// True for a message spoken in voice mode, whose turn runs on the voice helper model, and for one sent after the user cut off the
+	// previous spoken reply, whose model text opens with the barge-in note. Both belong to the turn and are kept with its admission.
+	voiced, cut bool
 }
 
 // payloadOf builds the admission payload containing model text, author byline, and any per-run settings or skills.
@@ -238,6 +289,38 @@ func payloadOf(text string, w *wants, from byline) map[string]any {
 	}
 	if from.chat {
 		payload["chat"] = true
+	}
+	// The presentation of a client send is committed with its admission, so a retried, queued or resumed turn applies the same.
+	display := map[string]any{}
+	if from.unshown {
+		display["kind"] = displayHidden
+	}
+	if from.preview != "" {
+		display["title_preview"] = from.preview
+	}
+	if len(display) > 0 {
+		payload["display"] = display
+	}
+	if from.live {
+		payload["voice_live"] = true
+	}
+	if from.spoken != "" {
+		payload["voice_context"] = from.spoken
+	}
+	if from.quietWake {
+		payload["quiet"] = true
+	}
+	if native := from.input.native(); native != nil {
+		payload[nativeInputsKey] = native
+	}
+	if flags := from.flags.payload(); flags != nil {
+		payload[flagsKey] = flags
+	}
+	if from.voiced {
+		payload["voice_turn"] = true
+	}
+	if from.cut {
+		payload["interrupted"] = true
 	}
 	if w == nil {
 		return payload
@@ -276,7 +359,48 @@ func bylineIn(payload *jsonx.Object) byline {
 	typed, _ := payload.Value("typed").(string)
 	written, _ := payload.Value("written").(string)
 	chat, _ := payload.Value("chat").(bool)
-	return byline{author: authorIn(payload), typed: typed, written: written, chat: chat}
+	from := byline{author: authorIn(payload), typed: typed, written: written, chat: chat}
+	if display, ok := payload.Value("display").(*jsonx.Object); ok {
+		kind, _ := display.Value("kind").(string)
+		from.unshown = kind == displayHidden
+		preview, _ := display.Value("title_preview").(string)
+		from.preview = previewOf(preview)
+	}
+	from.live, _ = payload.Value("voice_live").(bool)
+	if spoken, ok := payload.Value("voice_context").(string); ok && from.live {
+		from.spoken = spokenOf(spoken)
+	}
+	from.quietWake, _ = payload.Value("quiet").(bool)
+	from.input = chatInputIn(payload)
+	from.flags = flagsIn(payload)
+	from.voiced, _ = payload.Value("voice_turn").(bool)
+	from.cut, _ = payload.Value("interrupted").(bool)
+	return from
+}
+
+// displayHidden is the one presentation kind a client may give a send: model-facing text no client shows as a user message.
+const displayHidden = "hidden"
+
+// Limits of a send's presentation fields, in characters.
+const (
+	previewLimit = 1000
+	spokenLimit  = 6000
+)
+
+// previewOf trims a title preview to its limit, or returns "" for one that is only space.
+func previewOf(preview string) string {
+	if strings.TrimSpace(preview) == "" {
+		return ""
+	}
+	return strs.Head(preview, previewLimit)
+}
+
+// spokenOf trims a live voice delegation's spoken context to its limit, or returns "" for one that is only space.
+func spokenOf(spoken string) string {
+	if spoken = strings.TrimSpace(spoken); spoken == "" {
+		return ""
+	}
+	return strs.Head(spoken, spokenLimit)
 }
 
 // wantsIn extracts per-turn settings and skills from a stored payload, or returns nil if none are set.
@@ -307,10 +431,20 @@ func wantsIn(payload *jsonx.Object) *wants {
 // Hosted room inputs failing with a non-refusal error are wrapped as unchecked so they never run without a membership check.
 func admitIn(ctx context.Context, store sessions.Store, l *ledger, session, key string, payload map[string]any,
 	hosted authority.MemberGuard) error {
+	_, err := admitRow(ctx, store, l, session, key, payload, hosted)
+	return err
+}
+
+// admitRow records key in the admission ledger like admitIn and also reports whether a row was created. It is false when the ledger
+// already held the request, which is how a retried input is told from a new one.
+func admitRow(ctx context.Context, store sessions.Store, l *ledger, session, key string, payload map[string]any,
+	hosted authority.MemberGuard) (bool, error) {
 	principal, request, _ := keyed(key)
+	created := false
 	row, err := fenced(ctx, store, func(epoch authority.Epoch) (authority.Admission, error) {
-		row, _, err := store.Ledger().Admit(ctx, authority.Input{Epoch: epoch, Principal: principal, Session: session, Request: request,
+		row, made, err := store.Ledger().Admit(ctx, authority.Input{Epoch: epoch, Principal: principal, Session: session, Request: request,
 			Payload: payload, Hosted: hosted})
+		created = made
 		return row, err
 	})
 	if err != nil {
@@ -318,15 +452,16 @@ func admitIn(ctx context.Context, store sessions.Store, l *ledger, session, key 
 			err = &unchecked{err}
 		}
 		l.kept(key, "", err)
-		return err
+		return false, err
 	}
 	l.kept(key, row.ID, nil)
-	return nil
+	return created, nil
 }
 
-// admit queues an input in the admission ledger using the run's principal and a fresh request ID. Requires r.mu.
+// admit queues an input in the admission ledger using the run's principal and the request ID from carries, or a fresh one. Requires
+// r.mu.
 func (a *Agent) admit(r *run, text string, from byline) string {
-	return a.admitAs(r, text, "", "", nil, from)
+	return a.admitAs(r, text, "", from.request, nil, from)
 }
 
 // admitAs asynchronously records a message in the admission ledger using principal, request ID, and hosted guard, returning its input key. Requires r.mu.
@@ -357,23 +492,36 @@ func (u *unchecked) Unwrap() error { return u.error }
 // admitNow synchronously records an input in the admission ledger and waits for the result, returning the input key and any error. Caller must not hold run locks.
 func (a *Agent) admitNow(r *run, principal authority.Principal, request, text string, w *wants, hosted authority.MemberGuard,
 	from byline) (string, error) {
+	key, _, err := a.admitted(r, principal, request, text, w, hosted, from)
+	return key, err
+}
+
+// admitted records an input like admitNow and also reports whether the ledger created a row for it. It is false for a request the
+// ledger already held, which is a retry of an input the session took before.
+func (a *Agent) admitted(r *run, principal authority.Principal, request, text string, w *wants, hosted authority.MemberGuard,
+	from byline) (string, bool, error) {
 	key := inputKey(principal, authority.RequestID(request))
 	payload := payloadOf(text, w, from)
 	if hosted != nil {
 		// Keep hosted inputs marked unchecked until the ledger confirms membership.
 		r.ledger.kept(key, "", &unchecked{errUnadmitted})
 	}
-	done := make(chan error, 1)
+	type outcome struct {
+		created bool
+		err     error
+	}
+	done := make(chan outcome, 1)
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
-		done <- admitIn(ctx, store, &r.ledger, r.sessionID(), key, payload, hosted)
+		created, err := admitRow(ctx, store, &r.ledger, r.sessionID(), key, payload, hosted)
+		done <- outcome{created: created, err: err}
 	})
 	// The agent lifetime bounds this wait so a cancelled write does not leak a pending row.
 	if err := r.ledger.settled(a.ctx); err != nil {
-		return key, err
+		return key, false, err
 	}
 	select {
-	case err := <-done:
-		return key, err
+	case out := <-done:
+		return key, out.created, out.err
 	default:
 		// Store unreachable, so nothing was written.
 		_, err := a.store()
@@ -382,7 +530,7 @@ func (a *Agent) admitNow(r *run, principal authority.Principal, request, text st
 			err = &unchecked{err}
 		}
 		r.ledger.kept(key, "", err)
-		return key, err
+		return key, false, err
 	}
 }
 
@@ -687,6 +835,8 @@ func (a *Agent) handOn(r *run) {
 
 // serve recovers background subagents, marks interrupted turns from retired epochs, and resumes sessions with pending or interrupted ledger entries.
 func (a *Agent) serve(ctx context.Context) {
+	// Say once which step limit every reply of this server runs under (finish.go).
+	a.logBudget()
 	a.aside(func() { a.async.recover(ctx) })
 	store, err := a.store()
 	if err != nil {
@@ -701,6 +851,10 @@ func (a *Agent) serve(ctx context.Context) {
 	case marked > 0:
 		log.Info().Msgf("Recovered %s interrupted by stopped processes", strs.Count(marked, "turn"))
 	}
+	// Session ends an earlier server left are taken up once the sessions with queued work are open again (closes.go).
+	defer a.rearmCloses(ctx, store)
+	// Messages an earlier server kept in files because the store never recorded them join the queued work first (flush.go).
+	a.replayInputs(ctx, store)
 	targets, err := admissions.PendingTargets(ctx, authority.PendingStatuses(), nil)
 	if err != nil {
 		log.Warn().Err(err).Msg("Could not read interrupted turns after restart")
@@ -798,6 +952,11 @@ func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
 			if !enabled || time.Since(started) > freshness || row.Attempts >= settings.GetInt(sessionsconfig.AutoContinueAttempts) {
 				continue
 			}
+			// Interrupted replies are not resumed at a boot that continues a restart loop; the session continues on its next message.
+			// The gateway records this boot the first time a row would resume, so a boot with nothing to resume never lengthens the chain.
+			if !a.resumes() {
+				continue
+			}
 			if err := a.resume(ctx, store, r, row); err != nil {
 				log.Warn().Str("session", id).Err(err).Msg("Could not resume an interrupted turn")
 			}
@@ -882,7 +1041,11 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 		return err
 	}
 	c := &turnClaim{key: key, admission: again.row.ID, fence: again.fence, seq: again.row.Seq, wants: wantsIn(again.row.Payload),
-		author: authorIn(again.row.Payload)}
+		author: authorIn(again.row.Payload), flags: flagsIn(again.row.Payload)}
+	if input := chatInputIn(again.row.Payload); input != nil {
+		c.answers, c.asker = input.message(), input.asker()
+	}
+	c.voiced, _ = again.row.Payload.Value("voice_turn").(bool)
 	// If setup fails before execution starts, mark the turn unknown again.
 	giveBack := func() {
 		if _, err := store.Ledger().MarkUnknown(context.WithoutCancel(ctx), c.fence, c.admission, nil); err != nil {
@@ -919,7 +1082,7 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 			return err
 		}
 	}
-	missing = append(missing, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: resumedNote, Display: "auto_continue"})
+	missing = append(missing, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: resumeNote(r, c.flags), Display: "auto_continue"})
 	if err := store.Append(ctx, r.sessionID(), missing...); err != nil {
 		r.writing.Unlock()
 		giveBack()
@@ -979,14 +1142,24 @@ func (a *Agent) requeue(ctx context.Context, store sessions.Store, r *run, row a
 		cancelRow(ctx, store, r.sessionID(), row.ID)
 		return nil
 	}
-	r.ledger.kept(key, row.ID, nil)
 	w := wantsIn(row.Payload)
 	// Display chat messages as originally written without prompt context wrappers.
 	from := bylineIn(row.Payload)
+	// A chat message runs after a restart only while its sender has access and its attachments are unchanged (chatinputs.go).
+	media, refused := a.restoredInput(ctx, r, from.input)
+	if refused != "" {
+		cancelRow(ctx, store, r.sessionID(), row.ID)
+		a.tell(r, refused)
+		return nil
+	}
+	r.ledger.kept(key, row.ID, nil)
 	display := cmp.Or(from.written, a.typedOf(a.ctx, r, text))
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.push(queued{text: text, display: display, admission: key, ticket: a.initTurn(r, text), wants: w, auto: w != nil, byline: from})
+	// A chat message is still the message it was: the reply answers it, a retraction finds it, and its sender is asked for approvals.
+	r.push(queued{text: text, display: display, admission: key, ticket: a.initTurn(r, text), wants: w, auto: w != nil, byline: from,
+		hidden: from.unshown, media: media, quiet: from.quietWake, voice: from.voiced, platform: from.input.message(),
+		asker: from.input.asker(), waiting: from.input.injected()}.bargedIn().voiced())
 	r.publishQueue()
 	if !fresh {
 		r.holdQueue(heldStopped, "")

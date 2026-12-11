@@ -67,11 +67,13 @@ func masking(cfg *config.Config, force bool) redact.Mode {
 	return redact.Mode{Off: !cfg.GetBool(toolsconfig.RedactSecrets)}
 }
 
-// secretFile reports whether path refers to a file storing secrets, such as .env, .netrc, .aws/credentials, or icebath config.yaml.
+// secretFile reports whether path refers to a file storing secrets, such as .env, .netrc, .aws/credentials, icebath config.yaml, or any
+// credential location core and the plugins know (config.Secrets).
 func secretFile(cfg *config.Config) func(path string) bool {
 	roots := []string{fsx.Written(cfg.ProfileDir(cfg.Profile())), fsx.Written(cfg.Dir())}
 	under := func(path, root string) bool { return fsx.Within(fsx.Written(path), root) }
+	secrets := cfg.Secrets()
 	return func(path string) bool {
-		return redact.SecretFile(path, roots, under)
+		return redact.SecretFile(path, roots, under) || secrets.Marked(path)
 	}
 }

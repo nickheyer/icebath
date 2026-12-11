@@ -575,7 +575,9 @@ func (p *picker) words(row *offer) string {
 	case row.adds:
 		words = p.addWords(row)
 	default:
-		said := []string{row.provider.GetDisplayName(), row.provider.GetName(), row.detail.GetAbilities(), row.detail.GetNote()}
+		// The display name, canonical ID and description find a model by any name its provider lists, beside the ID itself.
+		said := []string{row.provider.GetDisplayName(), row.provider.GetName(), row.detail.GetAbilities(), row.detail.GetNote(),
+			row.detail.GetTitle(), row.detail.GetCanonical(), row.detail.GetDescription()}
 		switch {
 		case row.typed:
 			said = append(said, "type model name")

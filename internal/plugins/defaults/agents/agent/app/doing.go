@@ -79,7 +79,7 @@ func (c *chat) noted(response *agentv1.WatchResponse, replay, busy bool) {
 		c.did.began, c.did.stopped = now, false
 	case strings.HasPrefix(notice, agentlaunch.Failed):
 		c.did.failed = now
-	case notice == agentlaunch.Stopped:
+	case response.GetStopped() != nil:
 		c.did.stopped = true
 	case busy && !c.log.busy && !c.did.stopped && !c.did.failed.After(c.did.began):
 		c.did.ended, c.did.finished = now, c.tasksDone()

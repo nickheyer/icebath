@@ -39,9 +39,9 @@ var envShape = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 // namesShown caps how many setting names are listed before summarizing the remainder.
 const namesShown = 8
 
-// credentialKey reports whether a dot-free key is a credential .env variable or provider API key.
-func (s *service) credentialKey(key string) bool {
-	return credential.EnvKey(key) || !strings.Contains(key, ".") && s.providerKey(strings.ToUpper(key))
+// credentialKey reports whether a dot-free key is a credential .env variable, one a plugin declares, or a provider API key.
+func (s *service) credentialKey(cfg *config.Config, key string) bool {
+	return credential.EnvKey(key, cfg.CredentialNames()...) || !strings.Contains(key, ".") && s.providerKey(strings.ToUpper(key))
 }
 
 // providerKey reports whether name is declared as a secret key variable by a provider.
@@ -72,7 +72,7 @@ func settingSecret(cfg *config.Config, name string) bool {
 
 // secretVariable reports whether a .env variable stores a secret by name, provider declaration, or secret setting binding.
 func (s *service) secretVariable(cfg *config.Config, name string) bool {
-	return credential.Secret(name) || s.providerKey(name) || settingSecret(cfg, name)
+	return credential.Secret(name, cfg.CredentialNames()...) || s.providerKey(name) || settingSecret(cfg, name)
 }
 
 // envKey reports whether key targets a .env variable rather than a YAML config setting.
@@ -81,7 +81,7 @@ func (s *service) envKey(cfg *config.Config, key string) bool {
 		return false
 	}
 	upper := strings.ToUpper(key)
-	if envShape.MatchString(key) || credential.EnvKey(key) {
+	if envShape.MatchString(key) || credential.EnvKey(key, cfg.CredentialNames()...) {
 		return true
 	}
 	if _, declared := s.providers.Declared(upper); declared {
@@ -458,7 +458,7 @@ func (s *service) Value(ctx context.Context, request *configv1.ValueRequest) (*c
 		shield = func(value any) any { return sectionShielded(cfg, section.Key, value) }
 	case cfg.Stored(key) != nil:
 		value, found = read(key), true
-		secret = credential.Secret(key)
+		secret = credential.Secret(key, cfg.CredentialNames()...)
 		note = strayNote(cfg, key)
 	default:
 		return nil, s.unknown(cfg, key, false)
@@ -973,7 +973,7 @@ func (s *service) putEnv(cfg *config.Config, key, text string) (*configv1.PutRes
 		return nil, refusal(err, connect.CodeFailedPrecondition)
 	}
 	shown := name
-	if s.credentialKey(key) {
+	if s.credentialKey(cfg, key) {
 		if err := s.credentials.Saved(cfg, name, old, value); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
@@ -1228,7 +1228,7 @@ func (s *service) Unset(ctx context.Context, request *configv1.UnsetRequest) (*c
 			return nil, refusal(err, connect.CodeFailedPrecondition)
 		}
 		scrubbed := false
-		if s.credentialKey(key) {
+		if s.credentialKey(cfg, key) {
 			if scrubbed, err = s.credentials.Removed(cfg, name, old); err != nil {
 				return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 			}
@@ -1467,11 +1467,6 @@ func (s *service) Check(ctx context.Context, request *configv1.CheckRequest) (*c
 	return response, nil
 }
 
-// shownKeys lists non-provider tool credential variables shown by config show.
-var shownKeys = [][2]string{{"VOICE_TOOLS_OPENAI_KEY", "OpenAI speech"}, {"EXA_API_KEY", "Exa"},
-	{"PARALLEL_API_KEY", "Parallel"}, {"FIRECRAWL_API_KEY", "Firecrawl"}, {"TAVILY_API_KEY", "Tavily"}, {"PERPLEXITY_API_KEY", "Perplexity"},
-	{"BROWSERBASE_API_KEY", "Browserbase"}, {"BROWSER_USE_API_KEY", "Browser Use"}, {"FAL_KEY", "FAL"}}
-
 func (s *service) Show(ctx context.Context, request *configv1.ShowRequest) (*configv1.ShowResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -1505,8 +1500,11 @@ func (s *service) Show(ctx context.Context, request *configv1.ShowRequest) (*con
 			response.Keys = append(response.Keys, key(label, found))
 		}
 	}
-	for _, row := range shownKeys {
-		response.Keys = append(response.Keys, key(row[1], cfg.Getenv(row[0])))
+	// List the tool keys plugins name for this list, set or not.
+	for _, variable := range cfg.CredentialVariables() {
+		if variable.Title != "" {
+			response.Keys = append(response.Keys, key(variable.Title, cfg.Getenv(variable.Name)))
+		}
 	}
 	// List enabled chat apps that have all required credentials.
 	s.apps.Apps(cfg, func(title string, set bool) {

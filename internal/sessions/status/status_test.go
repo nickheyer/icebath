@@ -90,7 +90,7 @@ func storeRow(t *testing.T, section status.Section) status.Row {
 func TestStoreHealthReachesTheReport(t *testing.T) {
 	stats := &sessionsv1.StatsResponse{Sessions: 2, Messages: 5}
 	damaged := status.Row{Label: "Health", Value: "Damaged", Mark: status.Bad,
-		Notes: []string{"Session store has structural damage. Run icebath sessions repair to fix it (creates a backup first)."}}
+		Notes: []string{"Session store has structural damage. Run Repair in /storage to fix it, which makes a backup first."}}
 	for _, c := range []struct {
 		name  string
 		store *declared

@@ -107,8 +107,16 @@ func (m *mailbox) deliver(ctx context.Context, to string, message []byte) error 
 		return err
 	}
 	if err := client.Rcpt(to); err != nil {
-		// Treat permanent recipient rejection as a non-retryable refusal.
-		return gateway.Refuse(fmt.Errorf("Mail server rejected recipient %s: %w.", to, err))
+		// A temporary rejection (such as greylisting) is retried. A mailbox the server does not have or will not take is lost for good,
+		// so scheduled deliveries stop trying it until it is reached again; any other permanent rejection refuses this message only.
+		refused, ok := errors.AsType[*textproto.Error](err)
+		switch {
+		case ok && (refused.Code == 550 || refused.Code == 551 || refused.Code == 553):
+			return gateway.RefuseGone(fmt.Errorf("Mail server rejected recipient %s: %w.", to, err))
+		case ok && refused.Code >= 500:
+			return gateway.Refuse(fmt.Errorf("Mail server rejected recipient %s: %w.", to, err))
+		}
+		return fmt.Errorf("Mail server turned recipient %s away for now: %w.", to, err)
 	}
 	body, err := client.Data()
 	if err != nil {

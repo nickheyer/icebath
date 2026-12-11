@@ -900,7 +900,7 @@ func (c *Curator) Undo(ctx context.Context, cfg *config.Config, id string) (stri
 				continue
 			}
 		case "purge", "create", "patch", "edit", "write_file", "remove_file":
-			if err := scope.Rollback(ctx, entry.ID); err != nil {
+			if _, err := scope.Rollback(ctx, entry.ID); err != nil {
 				failed = append(failed, entry.Skill)
 				continue
 			}

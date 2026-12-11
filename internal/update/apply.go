@@ -53,11 +53,12 @@ func (r *run) say(line string) {
 	r.u.emit(Event{Kind: Stepped, Text: line, Update: r.receipt.ID})
 }
 
-// status sends a transient status update to the caller.
+// status sends a transient status update to the caller and to every watcher of the update.
 func (r *run) status(text string) {
 	if r.tell != nil {
 		r.tell(Progress{Status: text})
 	}
+	r.u.emit(Event{Kind: Progressed, Text: text, Update: r.receipt.ID})
 }
 
 // step records a step on the receipt, persists it, and logs the detail.
@@ -188,7 +189,7 @@ func (r *run) apply(ctx context.Context) (err error) {
 		undo()
 		return r.hold(built)
 	}
-	h := r.handover(built)
+	h := r.handover(ctx, built)
 	if question := h.question(built.Shown()); question != "" && !r.opts.Yes {
 		undo()
 		return &Question{Text: question}
@@ -223,11 +224,17 @@ func (r *run) apply(ctx context.Context) (err error) {
 	}
 	p.saw()
 	r.stamp(built)
+	r.launchFiles(context.WithoutCancel(ctx))
 	r.owe(built)
 	// Restore user ownership of the settings directory after an elevated Windows update.
 	r.giveBack()
 	u.emit(Event{Kind: Changed, Text: "Updated icebath binary to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 	r.handOver(context.WithoutCancel(ctx), h, built, since)
+	r.selfDefinition(context.WithoutCancel(ctx), h)
+	if h.stopsSelf() {
+		r.receipt.ask(stepStart, fmt.Sprintf("This icebath server (process %d) was started by hand and stops once its active work finishes, so "+
+			"it does not keep running %s. Start it again with icebath server to run %s.", h.self.PID, p.Build.Shown(), built.Shown()))
+	}
 	r.receipt.finish(Success, "")
 	u.keep(r.receipt)
 	r.close(h, built)
@@ -311,20 +318,47 @@ func (r *run) stamp(built install.Build) {
 	r.receipt.step("stamp", true, "Updated install stamp in "+in.Tree+" to "+built.Shown()+".")
 }
 
+// launchFiles rewrites the service definition icebath wrote for this settings folder when the installed program needs another one,
+// whether or not its server runs, before any server restarts: a service that is installed but stopped would otherwise start the new
+// program with the previous release's definition at the next sign-in or boot. A definition icebath did not write is left alone.
+func (r *run) launchFiles(ctx context.Context) {
+	line, err := r.u.refreshFolder(ctx, r.plan.Install.Program)
+	switch {
+	case err != nil:
+		r.receipt.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		r.say(err.Error())
+	case line != "":
+		r.step("launch_files", true, line)
+	}
+}
+
+// selfDefinition refreshes the service definition of this server before its own restart, and records on h why the restart is skipped
+// when the definition launches another program than the one this update installed.
+func (r *run) selfDefinition(ctx context.Context, h *handover) {
+	if !h.restartSelf {
+		return
+	}
+	if line, err := r.u.refresh(ctx, h.self.Supervisor, r.plan.Install.Program); err != nil {
+		r.receipt.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		r.say(err.Error())
+	} else if line != "" {
+		r.step("launch_files", true, line)
+	}
+	if h.drift = r.u.drifted(ctx, h.self.Supervisor, r.plan.Install); h.drift != "" {
+		r.receipt.ask(StepRestart, h.drift)
+	}
+}
+
 // close restarts this server if supervised, stops it on incompatible format changes, or notifies the user to restart.
 func (r *run) close(h *handover, built install.Build) {
 	u := r.u
 	switch {
+	case h.drift != "":
+		r.say(h.drift)
 	case h.restartSelf:
 		r.say("Restarting server with " + built.Shown() + " via " + h.self.Supervisor.Said() + "...")
-		u.group.Add(1)
-		go func() {
-			defer u.group.Done()
-			time.Sleep(3 * time.Second)
-			if err := restart(context.Background(), h.self.Supervisor, true, r.sudo); err != nil {
-				u.note(r.receipt.ID, "Failed to restart server automatically: "+err.Error())
-			}
-		}()
+		ask, _ := u.Asked(r.opts.Profile, r.opts.Session)
+		u.restartSelf(h.self.Supervisor, r.receipt.ID, h.force, ask, built)
 	case h.endSelf:
 		words := "icebath updated to " + built.Shown() + ", which uses an incompatible data format, so this " +
 			purposeSaid(h.self.Purpose) + " exited. Restart icebath or icebath server to run the new version."
@@ -337,6 +371,29 @@ func (r *run) close(h *handover, built install.Build) {
 				here.End(words)
 			}
 		}()
+	case h.stopsSelf() && h.force:
+		words := "icebath updated to " + built.Shown() + ". This server was started by hand, so it stopped instead of running the old " +
+			"version. Start it again with icebath server to run " + built.Shown() + "."
+		r.say("Updated icebath to " + built.Shown() + ". This server stops shortly because the update was forced. Start it again with " +
+			"icebath server to run the new version.")
+		u.group.Add(1)
+		go func() {
+			defer u.group.Done()
+			time.Sleep(5 * time.Second)
+			if here := u.presence(); here != nil {
+				here.End(words)
+			}
+		}()
+	case h.stopsSelf():
+		// No service manager would start this server again on the new binary, so it stops at its first idle moment instead of serving
+		// the old version, as the other servers started by hand do.
+		words := "icebath updated to " + built.Shown() + ". This server was started by hand, so it stopped once its work finished instead of " +
+			"running the old version. Start it again with icebath server to run " + built.Shown() + "."
+		r.say("Updated icebath to " + built.Shown() + ". This server stops once its active work finishes. Start it again with icebath " +
+			"server to run the new version.")
+		if here := u.presence(); here != nil {
+			here.EndIdle(words)
+		}
 	case h.self.Purpose == install.Server:
 		r.say("Updated icebath to " + built.Shown() + ". Restart this server to run the new version.")
 	default:

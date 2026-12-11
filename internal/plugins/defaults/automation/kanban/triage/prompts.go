@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // System instructions for the triage specification helper model.
@@ -131,23 +132,26 @@ func decomposeAsk(f fields, roster, fallback string) string {
 		"Default assignee (used when no profile fits a task): %s\n", f.id, f.title, f.body, roster, fallback)
 }
 
-// member describes an available profile in the decomposer roster.
+// member describes an available profile in the decomposer roster: its name, display name, and what it is good at.
 type member struct {
-	name, display string
+	name, display, description string
 }
 
-// rosterLines formats the profile roster list for the decomposer prompt.
+// rosterLines formats the profile roster list for the decomposer prompt, appending each profile's description when it has one.
 func rosterLines(roster []member) string {
 	if len(roster) == 0 {
 		return "  (no profiles installed, decomposer cannot route work)"
 	}
 	lines := make([]string, 0, len(roster))
 	for _, m := range roster {
+		line := "  - " + m.name
 		if m.display != "" && m.display != m.name {
-			lines = append(lines, fmt.Sprintf("  - %s (%s)", m.name, m.display))
-			continue
+			line += " (" + m.display + ")"
 		}
-		lines = append(lines, fmt.Sprintf("  - %s", m.name))
+		if m.description != "" {
+			line += ": " + strs.Line(m.description)
+		}
+		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
 }

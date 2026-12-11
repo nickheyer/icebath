@@ -114,6 +114,8 @@ type account struct {
 	client                            *http.Client
 	// Bot user ID, display name, and local webhook listen address.
 	id, name, address string
+	// External URL prefix on the shared webhook listener when the webhook is served there instead of on a listener of its own.
+	shared string
 	// Slow-reply button delay (0 disables) and customizable button copy.
 	wait                                            time.Duration
 	pending, label, delivered, interrupted, expired string
@@ -183,11 +185,45 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		io.WriteString(w, `{"status":"ok","platform":"line"}`)
 	})
 	mux.HandleFunc(mediaPath, a.serve)
+	// Without a listener of its own, or when another profile already holds its address, the webhook and reply media are served on the
+	// shared webhook listener under /p/<profile>/, where each request is still checked with this channel's own secret.
 	var err error
-	if a.address, err = link.Serve(cfg.GetString(lineconfig.WebhookListen), link.Written(lineconfig.WebhookListen), mux); err != nil {
-		return nil, err
+	switch a.address, err = link.Serve(cfg.GetString(lineconfig.WebhookListen), link.Written(lineconfig.WebhookListen), mux); {
+	case err != nil:
+		if a.shared = link.Publish(mux); a.shared == "" {
+			return nil, err
+		}
+		link.Tell(fmt.Sprintf("%v. LINE webhooks are served on the shared webhook listener instead. Enter the address /platforms shows "+
+			"as Webhook URL in the LINE Developers console.", strings.TrimRight(err.Error(), ".")))
+	case a.address == "":
+		if a.shared = link.Publish(mux); a.shared != "" {
+			link.Log().Info().
+				Msg("LINE webhooks are served on the shared webhook listener; enter the address /platforms shows as Webhook URL in the LINE " +
+					"Developers console")
+		}
+	}
+	// The console takes the Public address when one is set, since it is where LINE reaches icebath.
+	switch {
+	case a.public != "":
+		link.Served(a.public + path)
+	case a.shared != "":
+		link.Served(a.shared + path)
+	default:
+		link.ServedOwn(a.address, path)
 	}
 	return a, nil
+}
+
+// mediaBase returns the public HTTPS address LINE downloads reply attachments from: Public address when set, otherwise the shared
+// webhook listener's when it is served there over HTTPS, since LINE fetches media only over HTTPS. It is empty when neither is.
+func (a *account) mediaBase() string {
+	if a.public != "" {
+		return a.public
+	}
+	if strings.HasPrefix(a.shared, "https://") {
+		return a.shared
+	}
+	return ""
 }
 
 func (a *account) Identity() gateway.Person {
@@ -295,7 +331,7 @@ func (a *account) arrived(e event) {
 		}
 		return
 	case "follow", "unfollow", "join", "leave":
-		a.link.Log().Info().Str("event", e.Type).Str("chat", place.ID).Msg("LINE membership event received")
+		a.link.Log().Info().Str("event", e.Type).Str("chat", a.link.Hashed(place.ID)).Msg("LINE membership event received")
 		return
 	case "message", "postback":
 	default:
@@ -440,12 +476,13 @@ func (a *account) serve(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
-// reachable returns a public URL for file, staging local files under the public webhook URL when configured.
+// reachable returns a public URL for file, staging local files under the public address LINE downloads media from (mediaBase).
 func (a *account) reachable(file gateway.File) string {
 	if file.URL != "" && file.Path == "" {
 		return file.URL
 	}
-	if a.public == "" || file.Path == "" {
+	base := a.mediaBase()
+	if base == "" || file.Path == "" {
 		return ""
 	}
 	word := strs.Token(24)
@@ -462,7 +499,7 @@ func (a *account) reachable(file gateway.File) string {
 			os.Remove(path)
 		}
 	})
-	return a.public + mediaPath + word + "/" + url.PathEscape(strs.Filled(file.Name, filepath.Base(file.Path)))
+	return base + mediaPath + word + "/" + url.PathEscape(strs.Filled(file.Name, filepath.Base(file.Path)))
 }
 
 // keeping returns the directory used to stage temporary reply media files.
@@ -612,7 +649,13 @@ func (a *account) post(ctx context.Context, chat string, free reply, messages []
 			err = a.call(ctx, http.MethodPost, "/v2/bot/message/push", map[string]any{"to": chat, "messages": batch}, &posted)
 		}
 		if err != nil {
-			if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusBadRequest || failed.Status == http.StatusForbidden) {
+			failed, ok := errors.AsType[*wire.Error](err)
+			switch {
+			case ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusNotFound):
+				// LINE refusing a push to the chat or not knowing it means the chat is lost for good, so scheduled deliveries stop
+				// trying it until it is reached again.
+				return sent, gateway.RefuseGone(fmt.Errorf("LINE rejected the request: %s", strs.Line(failed.Body)))
+			case ok && failed.Status == http.StatusBadRequest:
 				return sent, gateway.Refuse(fmt.Errorf("LINE rejected the request: %s", strs.Line(failed.Body)))
 			}
 			return sent, err
@@ -745,3 +788,7 @@ func (a *account) Finished(_ context.Context, chat gateway.Chat) {
 		waited.stopped = true
 	}
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a user chat; groups and rooms arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (a *account) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

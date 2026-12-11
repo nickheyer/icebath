@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -37,6 +39,22 @@ func (r *run) said(text string, voice bool) queued {
 		r.cut = false
 		q.text, q.display = speechInterrupted+"\n\n"+text, text
 	}
+	return q
+}
+
+// voiced returns q with the live voice note and the spoken exchange before the model's text when a live voice session delegated it.
+// The display keeps the words the user said, so the stored message and the prompt prefix are untouched. A note that the user cut off
+// the previous spoken reply stays first, as the barge-in comes before the delegation it interrupted.
+func (q queued) voiced() queued {
+	if !q.live {
+		return q
+	}
+	q.display = cmp.Or(q.display, q.text)
+	cut, text := "", q.text
+	if rest, ok := strings.CutPrefix(text, speechInterrupted+"\n\n"); ok {
+		cut, text = speechInterrupted+"\n\n", rest
+	}
+	q.text = cut + speech.LiveTurnNote(q.spoken) + "\n\n" + text
 	return q
 }
 

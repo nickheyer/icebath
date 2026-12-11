@@ -14,10 +14,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Retention limits for cached idempotency replays per profile.
+// Retention limits for cached idempotency replays and recorded run owners per profile.
 const (
 	replayLimit = 1000
 	replayKept  = 24 * time.Hour
+	ownerLimit  = 5000
 )
 
 // Subdirectories holding individual cached response bodies outside state.json.
@@ -32,14 +33,29 @@ type kept struct {
 	Replays map[string]replay `json:"replays,omitempty"`
 	// Stored Responses API outputs indexed by response ID.
 	Responses map[string]*answered `json:"responses,omitempty"`
+	// Callers that own API runs, indexed by run ID.
+	Owners map[string]owned `json:"owners,omitempty"`
+}
+
+// owned records the hashed profile and API key of the caller that started a run.
+type owned struct {
+	Scope string    `json:"scope"`
+	At    time.Time `json:"at"`
+	// Delivery, Session and Model describe a run the Bot Session answers as a bot delivery, so the run is followed again after a restart.
+	Delivery string `json:"delivery,omitempty"`
+	Session  string `json:"session,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
 
 // replay stores metadata for an idempotent response; the body is written to its own file.
 type replay struct {
 	// Request hash used to detect conflicting payloads reusing the same key.
-	Fingerprint string            `json:"fingerprint"`
-	Status      int               `json:"status"`
-	Headers     map[string]string `json:"headers,omitempty"`
+	Fingerprint string `json:"fingerprint"`
+	// Status is the reply's HTTP status, or zero while the request is still being answered.
+	Status int `json:"status"`
+	// Instance names the API instance answering a request that has no reply yet.
+	Instance string            `json:"instance,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
 	// Transient payload populated only while persisting to disk.
 	Body json.RawMessage `json:"body,omitempty"`
 	At   time.Time       `json:"at"`
@@ -65,11 +81,15 @@ func (a *API) body(cfg *config.Config, kind, name string) (json.RawMessage, bool
 	return data, err == nil && len(data) > 0
 }
 
-// replayed returns the cached replay and body for an idempotency slot, or false if missing or expired.
+// replayed returns the cached replay and body for an idempotency slot, or false if missing or expired. A reservation without a reply
+// yet is returned without a body.
 func (a *API) replayed(cfg *config.Config, name string) (replay, bool) {
 	found, ok := a.kept(cfg).Replays[name]
 	if !ok {
 		return replay{}, false
+	}
+	if found.Status == 0 {
+		return found, true
 	}
 	found.Body, ok = a.body(cfg, replayBodies, name)
 	return found, ok
@@ -107,22 +127,25 @@ func statePath(cfg *config.Config) string {
 
 // load reads the profile's API state index and prunes expired replays. Caller must hold a.state.
 func (a *API) load(cfg *config.Config) *kept {
+	data, _ := os.ReadFile(statePath(cfg))
+	return decoded(data)
+}
+
+// decoded parses a state index, starting from an empty one when the file is missing or unreadable, and drops expired replays and owners.
+func decoded(data []byte) *kept {
 	out := &kept{}
-	if data, err := os.ReadFile(statePath(cfg)); err == nil {
-		json.Unmarshal(data, out)
-	}
+	json.Unmarshal(data, out)
 	if out.Replays == nil {
 		out.Replays = map[string]replay{}
 	}
 	if out.Responses == nil {
 		out.Responses = map[string]*answered{}
 	}
-	// Expire idempotency replays older than replayKept.
-	for name, found := range out.Replays {
-		if time.Since(found.At) > replayKept {
-			delete(out.Replays, name)
-		}
+	if out.Owners == nil {
+		out.Owners = map[string]owned{}
 	}
+	maps.DeleteFunc(out.Replays, func(_ string, found replay) bool { return time.Since(found.At) > replayKept })
+	maps.DeleteFunc(out.Owners, func(_ string, found owned) bool { return time.Since(found.At) > replayKept })
 	return out
 }
 
@@ -133,38 +156,38 @@ func (a *API) kept(cfg *config.Config) *kept {
 	return a.load(cfg)
 }
 
-// keep atomically mutates and persists the profile's API state and external body files.
+// keep mutates and persists the profile's API state and external body files under the state file's lock, so every icebath process
+// serving the profile sees one consistent index.
 func (a *API) keep(cfg *config.Config, change func(state *kept)) error {
 	a.state.Lock()
 	defer a.state.Unlock()
-	state := a.load(cfg)
-	change(state)
-	trim(state.Replays, replayLimit, func(r replay) time.Time { return r.At })
-	// Write new response bodies to separate files and sweep removed entries.
-	for name, found := range state.Replays {
-		if found.Body != nil {
-			if err := fsx.Write(bodyPath(cfg, replayBodies, name), found.Body, 0o600); err != nil {
-				return err
+	return fsx.Update(statePath(cfg), 0o600, func(old []byte) ([]byte, error) {
+		state := decoded(old)
+		change(state)
+		trim(state.Replays, replayLimit, func(r replay) time.Time { return r.At })
+		trim(state.Owners, ownerLimit, func(o owned) time.Time { return o.At })
+		// Write new response bodies to separate files and sweep removed entries.
+		for name, found := range state.Replays {
+			if found.Body != nil {
+				if err := fsx.Write(bodyPath(cfg, replayBodies, name), found.Body, 0o600); err != nil {
+					return nil, err
+				}
+				found.Body = nil
+				state.Replays[name] = found
 			}
-			found.Body = nil
-			state.Replays[name] = found
 		}
-	}
-	for id, found := range state.Responses {
-		if found.Body != nil {
-			if err := fsx.Write(bodyPath(cfg, responseBodies, id), found.Body, 0o600); err != nil {
-				return err
+		for id, found := range state.Responses {
+			if found.Body != nil {
+				if err := fsx.Write(bodyPath(cfg, responseBodies, id), found.Body, 0o600); err != nil {
+					return nil, err
+				}
+				found.Body = nil
 			}
-			found.Body = nil
 		}
-	}
-	sweep(cfg, replayBodies, maps.Keys(state.Replays))
-	sweep(cfg, responseBodies, maps.Keys(state.Responses))
-	data, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	return fsx.Write(statePath(cfg), data, 0o600)
+		sweep(cfg, replayBodies, maps.Keys(state.Replays))
+		sweep(cfg, responseBodies, maps.Keys(state.Responses))
+		return json.Marshal(state)
+	})
 }
 
 // trim evicts the oldest entries from held when len(held) exceeds limit.

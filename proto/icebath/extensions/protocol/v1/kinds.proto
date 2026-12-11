@@ -2359,7 +2359,28 @@ message PasswordManager {
   repeated string needs = 4;
   // True if unlocking with a master password is required before reading entries.
   bool unlocks = 5;
+  // True if the manager holds a fill window across one fill (LoginsFillBegin and LoginsFillEnd).
+  bool fills = 6;
 }
+
+// Opens the manager's fill window for one fill; items, passwords, and codes read until LoginsFillEnd come from one snapshot.
+message LoginsFillBegin {
+  string session = 1;
+}
+
+message LoginsFillBegun {
+  // Window handle passed to LoginsFillEnd.
+  string window = 1;
+  // True if the vault session is locked or expired, so no window was opened.
+  bool locked = 2;
+}
+
+// Closes the fill window LoginsFillBegin opened.
+message LoginsFillEnd {
+  string window = 1;
+}
+
+message LoginsFillEnded {}
 
 message LoginsUnlock {
   string master = 1;
@@ -2451,6 +2472,15 @@ message TerminalBackend {
   // Execution quirks: inline stdin via heredoc (when process stdin is unsupported) and passwordless sudo probing.
   bool heredoc = 26;
   bool sudo = 27;
+  // True if environments run named long-lived processes with open standard input (TerminalStart, TerminalWrite, TerminalAttach,
+  // TerminalStop).
+  bool processes = 28;
+  // True if this remote sandbox may run a hosted profile's commands. It must also set processes and idles, and its environments must not
+  // report host_files.
+  bool serves_hosted = 29;
+  // True if background processes outlive TerminalCleanup and stay reachable through the same environment, so their results are still
+  // collected after teardown.
+  bool processes_outlive = 30;
 }
 
 // Provisions or attaches to a terminal execution environment.
@@ -3146,6 +3176,9 @@ message ClockFire {
   string job = 1;
   bool manual = 2;
   bool force = 3;
+  // Unix milliseconds of the occurrence the scheduler armed this trigger for, or 0 when it does not know it. A redelivery of a past
+  // occurrence that a run already took is refused instead of running the job twice.
+  int64 at = 4;
 }
 
 message ClockStop {
@@ -3289,4 +3322,87 @@ message RedactionPattern {
   string expr = 1;
   // Human-readable description of the redacted secret (e.g., "Build service key").
   string title = 2;
+}
+
+// Starts argv as the long-lived process name inside an environment with vars exported, for backends that set processes. Refuses a name
+// that is still running. Standard error goes to the extension's log, so TerminalRead on the returned process yields standard output only.
+// Returns TerminalProcess.
+message TerminalStart {
+  string environment = 1;
+  string name = 2;
+  repeated string argv = 3;
+  map<string, string> vars = 4;
+}
+
+// Writes bytes to the standard input of a long-lived process; close also closes its standard input after writing. Returns an empty reply.
+message TerminalWrite {
+  string process = 1;
+  bytes data = 2;
+  bool close = 3;
+}
+
+// Finds the running long-lived process name started earlier in an environment. Returns TerminalProcess with an empty process when none
+// runs.
+message TerminalAttach {
+  string environment = 1;
+  string name = 2;
+}
+
+// Stops a long-lived process and its process tree. Returns TerminalStopped.
+message TerminalStop {
+  string environment = 1;
+  string name = 2;
+}
+
+message TerminalStopped {
+  // True if the process was running when asked to stop.
+  bool running = 1;
+}
+
+// Background job over the extension's own state that icebath runs while the profile has been idle. The registration key is the task name
+// (a lowercase letter or digit, then up to 63 lowercase letters, digits, dashes, or underscores). Uses IdleTaskRun.
+message IdleTask {
+  // One sentence saying what a run does.
+  string about = 1;
+  // Least time between runs; floored to one hour.
+  google.protobuf.Duration every = 2;
+  // Least time without session activity in the profile before a run starts; defaults to two hours when unset.
+  google.protobuf.Duration idle = 3;
+  // True to run as soon as the task is first seen instead of waiting one interval.
+  bool immediate = 4;
+}
+
+// One run of an idle task. Returns IdleTaskDone.
+message IdleTaskRun {
+  string name = 1;
+  // Seconds since the profile's last session activity.
+  double idle_seconds = 2;
+  // Unix time of the previous run, or 0 on a first run.
+  int64 last = 3;
+  // Number of runs recorded before this one.
+  int32 runs = 4;
+}
+
+message IdleTaskDone {
+  // Short summary of what the run did (at most 2000 characters are kept).
+  string summary = 1;
+}
+
+// Environment variables the extension gives the commands of a session, resolved each time a command starts. The registration key names the
+// set. Uses SessionEnvAsk.
+message SessionEnv {
+  // Variable names the extension sets or unsets (letters, digits, and underscores, not starting with a digit, outside ICEBATH_).
+  repeated string names = 1;
+}
+
+// Asks for the values of a session's variables. Returns SessionEnvValues.
+message SessionEnvAsk {
+  string session = 1;
+}
+
+message SessionEnvValues {
+  // Values for declared names; names the extension did not declare are ignored.
+  map<string, string> values = 1;
+  // Declared names to remove from the command's environment.
+  repeated string unset = 2;
 }

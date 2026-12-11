@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -19,6 +20,8 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
@@ -200,11 +203,12 @@ func (s *server) start(ctx context.Context) error {
 		return s.wait(ctx)
 	}
 	s.running = true
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The signer reaches only the first connection; reconnects run unattended, since the sign-in that started them has ended.
+	runCtx, cancel := context.WithCancel(mcp.Unattended(context.WithoutCancel(ctx)))
 	s.cancel = cancel
 	s.state = stateConnecting
 	s.mu.Unlock()
-	go s.run(runCtx, mcp.SignerOf(ctx))
+	go s.run(runCtx, mcp.SignerOf(ctx), mcp.Requested(ctx))
 	return s.wait(ctx)
 }
 
@@ -235,8 +239,9 @@ func (s *server) wait(ctx context.Context) error {
 	}
 }
 
-// run drives the connection, serving, reconnection, and parking loop until shutdown. Only the initial connect receives signer.
-func (s *server) run(ctx context.Context, signer mcp.Signer) {
+// run drives the connection, serving, reconnection, and parking loop until shutdown. Only the initial connect receives signer, and
+// requested makes that connect authorize even when the server never challenges.
+func (s *server) run(ctx context.Context, signer mcp.Signer, requested bool) {
 	defer func() {
 		s.set(func() { s.state, s.session, s.running = stateStopped, nil, false })
 		close(s.done)
@@ -245,7 +250,10 @@ func (s *server) run(ctx context.Context, signer mcp.Signer) {
 	grace := false
 	for {
 		connectCtx := ctx
-		if signer != nil {
+		switch {
+		case signer != nil && requested:
+			connectCtx = mcp.InteractiveLogin(ctx, signer)
+		case signer != nil:
 			connectCtx = mcp.WithSigner(ctx, signer)
 		}
 		reason, err := s.serve(connectCtx)
@@ -808,6 +816,15 @@ func (s *server) serveStdio(ctx context.Context, spec *spec) (string, error) {
 	if spec.Identity[0] != "" {
 		log.Warn().Str("server", s.name).Msg("MCP identity_header applies only to HTTP and SSE servers, ignoring for stdio")
 	}
+	// A profile marked as running elsewhere starts none of the commands its files name, whoever asks for the connection.
+	if refused := profile.RunsElsewhere(s.pool.cfg); refused != "" {
+		return "", errors.New(refused)
+	}
+	if sandboxed, err := s.pool.sandboxed(); err != nil {
+		return "", err
+	} else if sandboxed {
+		return s.serveSandboxed(ctx, spec)
+	}
 	env, command, err := s.pool.launchEnv(ctx, spec)
 	if err != nil {
 		return "", err
@@ -829,6 +846,69 @@ func (s *server) serveStdio(ctx context.Context, spec *spec) (string, error) {
 	session.Close()
 	if err != nil {
 		return "", s.pool.abiOr(s.name, tee.tail(), err)
+	}
+	return reason, nil
+}
+
+// sandboxed reports whether the profile's commands run in a sandbox rather than on this computer: a hosted profile, or a container or
+// remote terminal backend. A stdio server then runs inside that sandbox, where the commands the agent runs can reach what it serves.
+func (p *pool) sandboxed() (bool, error) {
+	if _, hosted := terminal.Hosted(p.cfg); hosted {
+		return true, nil
+	}
+	backend, err := p.m.helpers.Terminal.Configured(p.cfg)
+	if err != nil {
+		return false, err
+	}
+	return backend.Remote || backend.Container, nil
+}
+
+// serveSandboxed runs one stdio server as a long-lived process inside the profile's command sandbox and attends its session. The
+// sandbox lease is held while the server runs, so the environment is not reaped under it, and the process is stopped when the session
+// ends. The command runs as configured, with the server's own env and working directory, since this computer's launchers and paths
+// mean nothing inside the sandbox.
+func (s *server) serveSandboxed(ctx context.Context, spec *spec) (string, error) {
+	lease, err := s.pool.m.helpers.Terminal.Acquire(ctx, s.pool.cfg, "", "")
+	if err != nil {
+		return "", fmt.Errorf("Could not start the sandbox for MCP server %s: %w", s.name, err)
+	}
+	defer lease.Release()
+	vars := map[string]string{}
+	maps.Copy(vars, s.pool.sourced())
+	for name, value := range spec.Env {
+		if !spec.Unset[name] {
+			vars[name] = value
+		}
+	}
+	argv := append([]string{spec.Command}, spec.Args...)
+	if spec.Cwd != "" {
+		argv = append([]string{"sh", "-c", `cd -- "$0" && exec "$@"`, spec.Cwd}, argv...)
+	}
+	name := "mcp:" + s.name
+	stream, err := terminal.StartProcess(ctx, lease.Env, name, argv, vars)
+	if _, running := errors.AsType[*terminal.ProcessRunningError](err); running {
+		// A process left from an earlier connection holds the name; nothing talks to it any more, so it is replaced.
+		if _, err := terminal.StopProcess(ctx, lease.Env, "", terminal.ProcessRef{Name: name}); err != nil {
+			return "", err
+		}
+		stream, err = terminal.StartProcess(ctx, lease.Env, name, argv, vars)
+	}
+	if err != nil {
+		return "", fmt.Errorf("Could not start MCP server %s in the sandbox: %w", s.name, err)
+	}
+	ref := stream.Ref
+	transport := mcp.StartStream(mcp.StreamParams{Stdin: stream.Stdin, Stdout: stream.Stdout, Done: stream.Done(), Stop: func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if _, err := terminal.StopProcess(stopCtx, lease.Env, ref.Sandbox, ref); err != nil {
+			log.Debug().Str("server", s.name).Err(err).Msg("Stopping the sandboxed MCP server failed")
+		}
+	}})
+	session := mcp.NewSession(transport, s.options())
+	reason, err := s.attend(ctx, session, spec, transport)
+	session.Close()
+	if err != nil {
+		return "", fmt.Errorf("MCP server %s in the sandbox failed: %w", s.name, err)
 	}
 	return reason, nil
 }
@@ -1020,7 +1100,8 @@ func (t *tee) Write(p []byte) (int, error) {
 			if !stamped.MatchString(line) {
 				line = stamp() + " " + line
 			}
-			b.WriteString(line + "\n")
+			b.WriteString(line)
+			b.WriteByte('\n')
 		}
 		io.WriteString(t.log, b.String())
 		t.partial = append([]byte(nil), t.partial[i+1:]...)

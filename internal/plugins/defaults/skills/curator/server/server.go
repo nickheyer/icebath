@@ -299,8 +299,9 @@ func (s *service) Revert(ctx context.Context, request *curatorv1.RevertRequest) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.curator.Revert(ctx, cfg, request.GetId()); err != nil {
+	said, err := s.curator.Revert(ctx, cfg, request.GetId())
+	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to revert change. "+err.Error())
 	}
-	return &curatorv1.ChangeResponse{Message: "Change reverted. The revert is recorded as a new change and can also be reverted."}, nil
+	return &curatorv1.ChangeResponse{Message: said}, nil
 }

@@ -46,8 +46,8 @@ const uploadCap = 500 << 20
 var agent = provider.UserAgent("Icebath-Agent")
 
 func Register(registry *speech.Registry) {
-	setup := speech.Setup{Keys: []string{config.KeyEnv}, SignIn: web.XAIOAuth, Link: "https://console.x.ai"}
-	speaks := func(job *speech.Job) bool { _, ok := job.XAI(true); return ok }
+	setup := speech.Setup{Keys: []string{config.KeyEnv}, SignIn: config.Lender, Link: "https://console.x.ai"}
+	speaks := func(job *speech.Job) bool { _, ok := credential(job, true); return ok }
 	registry.Register(speech.Services{
 		Speakers: []speech.Voice{{
 			Name: config.Name, Title: "xAI TTS", About: "Expressive voices, needs an xAI API key or a Grok sign-in",
@@ -82,6 +82,7 @@ func Register(registry *speech.Registry) {
 			Limit:      func(context.Context, *speech.Job, string) speech.Limit { return speech.Limit{Bytes: uploadCap} },
 			Transcribe: transcribe,
 			Live:       live,
+			Direct:     direct,
 			Setup:      setup,
 			Choices: []speech.Choices{speech.Offered(config.STTModel, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 				return job.Rows(ctx, transcribers, false)
@@ -116,10 +117,10 @@ func taught(job *speech.Job, model string, refusal listing.Refusal) {
 // voices lists built-in xAI TTS voices and paginated custom account voices.
 func voices(job *speech.Job) speech.List {
 	base := speakBase(job)
-	bearer, _ := job.XAI(true)
+	bearer, _ := credential(job, true)
 	return speech.List{Service: config.Name, Name: "voices", Source: []string{base, bearer.Source}, Fresh: 6 * time.Hour,
 		Read: func(ctx context.Context) ([]speech.Row, error) {
-			bearer, ok := job.XAI(true)
+			bearer, ok := credential(job, true)
 			if !ok || bearer.Key == "" {
 				return nil, speech.Misconfigured(noCredentials)
 			}
@@ -230,7 +231,7 @@ func tagged(ctx context.Context, job *speech.Job, text string) string {
 
 // speakBase resolves the xAI TTS base URL from OAuth credentials, config, or XAI_BASE_URL.
 func speakBase(job *speech.Job) string {
-	bearer, _ := job.XAI(true)
+	bearer, _ := credential(job, true)
 	var base string
 	switch {
 	case bearer.OAuth:
@@ -245,7 +246,7 @@ func speakBase(job *speech.Job) string {
 
 // synthesize calls the xAI TTS endpoint to generate MP3 or WAV audio.
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
-	bearer, ok := job.XAI(true)
+	bearer, ok := credential(job, true)
 	if !ok || bearer.Key == "" {
 		return "", speech.Misconfigured(noCredentials)
 	}
@@ -306,17 +307,17 @@ func latency(job *speech.Job) (int, bool) {
 }
 
 // listener resolves the xAI STT credentials and base URL from XAI_API_KEY or Grok OAuth.
-func listener(job *speech.Job) (web.XAI, string, bool) {
+func listener(job *speech.Job) (web.Bearer, string, bool) {
 	if key := job.Getenv(config.KeyEnv); key != "" {
 		base := strings.TrimRight(strs.Filled(job.Getenv("XAI_BASE_URL"), config.DefaultBase), "/")
-		return web.XAI{Key: key, BaseURL: base, Source: "xai"}, base, true
+		return web.Bearer{Key: key, BaseURL: base, Source: "xai"}, base, true
 	}
-	bearer, ok := job.XAI(false)
+	bearer, ok := credential(job, false)
 	return bearer, bearer.BaseURL, ok && bearer.Key != ""
 }
 
 // address resolves the xAI STT base URL from OAuth credentials or config.
-func address(job *speech.Job, bearer web.XAI) string {
+func address(job *speech.Job, bearer web.Bearer) string {
 	base := bearer.BaseURL
 	if !bearer.OAuth {
 		base = strs.Filled(job.Text(config.STTBaseURL, ""), base)
@@ -347,16 +348,16 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 		parts = append(parts, speech.Part{Name: "diarize", Value: "true"})
 	}
 	parts = append(parts, speech.Part{Name: "file", File: path})
-	send := func(b web.XAI) (*http.Response, error) {
+	send := func(b web.Bearer) (*http.Response, error) {
 		return speech.Upload(ctx, job.Config.Getenv, address(job, b)+"/stt", parts, map[string]string{"Authorization": "Bearer " + b.Key, "User-Agent": agent}, 120*time.Second)
 	}
 	response, err := send(bearer)
 	if err == nil && (response.StatusCode == 401 || response.StatusCode == 403) && bearer.OAuth {
 		status := response.StatusCode
 		log.Info().Msgf("xAI STT received HTTP %d; refreshing OAuth credentials and retrying once", status)
-		if rerr := job.RenewXAI(ctx); rerr != nil {
+		if rerr := renew(ctx, job); rerr != nil {
 			log.Warn().Msgf("xAI STT OAuth refresh-and-retry after HTTP %d failed: %v", status, rerr)
-		} else if renewed, ok := job.XAI(false); ok && renewed.Key != "" && renewed.Key != bearer.Key {
+		} else if renewed, ok := credential(job, false); ok && renewed.Key != "" && renewed.Key != bearer.Key {
 			if retried, rerr := send(renewed); rerr == nil {
 				response.Body.Close()
 				response = retried

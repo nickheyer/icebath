@@ -442,7 +442,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 				b.send(frame(head{Type: asPushAck, Command: h.Command, Seq: next(), ID: h.ID, Module: h.Module}, nil))
 			}
 			if h.Command == cmdKickout {
-				return &wire.Fatal{Err: errKicked}
+				return &wire.Fatal{Err: gateway.Contend(errKicked)}
 			}
 			if len(body) > 0 {
 				b.gather(body)
@@ -656,7 +656,7 @@ func (b *bot) Command(_ context.Context, said gateway.Message) (string, bool) {
 	if said.Chat.Kind != gateway.Group || !steering || slices.Contains(said.From.Roles, owner) {
 		return "", false
 	}
-	b.link.Log().Info().Str("chat", said.Chat.ID).Str("from", said.From.ID).Str("command", word).
+	b.link.Log().Info().Str("chat", b.link.Hashed(said.Chat.ID)).Str("from", b.link.Hashed(said.From.ID)).Str("command", word).
 		Msg("Rejected group steering command from non-owner")
 	return "⚠️ /" + word + " is only available to the creator in private chat mode.", true
 }

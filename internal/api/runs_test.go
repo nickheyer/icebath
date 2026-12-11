@@ -320,6 +320,8 @@ func TestRuns(t *testing.T) {
 	}
 	record, _ := json.Marshal(runner.Record{ID: "elsewhere1", Source: Source, Profile: "default", State: "running", Session: session, Started: time.Now(), PID: 1})
 	os.WriteFile(filepath.Join(other, "elsewhere1.json"), record, 0o600)
+	// The other process recorded the run's owner in the profile's shared API state, as every API run does; the caller here owns it.
+	a.own(a.config.In("default"), "run_elsewhere1", owned{Scope: a.kept(a.config.In("default")).Owners[id].Scope})
 	held, free, err := fsx.TryLock(filepath.Join(other, "elsewhere1.lock"))
 	if err != nil || !free {
 		t.Fatalf("failed to lock mock remote run: %v", err)

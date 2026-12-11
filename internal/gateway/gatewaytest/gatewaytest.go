@@ -10,9 +10,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Config creates an isolated test config in a temporary directory with values applied.
+// Config creates an isolated test config in a temporary directory with values applied. The masker learns what the keys of the
+// registered chat app look like the way the kernel hands a plugin's declaration over.
 func Config(t *testing.T, register func(cfg *config.Config), values map[string]any) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -22,6 +24,9 @@ func Config(t *testing.T, register func(cfg *config.Config), values map[string]a
 	cfg := config.New(dir)
 	cfg.Register(config.Sections{{Key: gatewayconfig.Key, Title: "Chat apps"}})
 	register(cfg)
+	masks := redact.New()
+	masks.Declaring(cfg.CredentialShapes)
+	masks.Refresh()
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}

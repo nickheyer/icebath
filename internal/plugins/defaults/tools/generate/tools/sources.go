@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,9 +30,13 @@ type refusal struct {
 
 func (e *refusal) Error() string { return e.text }
 
-// confine resolves source paths and URLs into service-readable inputs, converting sandbox paths into data URLs.
+// confine resolves source paths and URLs into service-readable inputs, converting sandbox paths into data URLs. A hosted profile is
+// refused before any source is read: generation runs and keeps its results on the server's own computer.
 func (r *registrant) confine(ctx context.Context, call *tools.Call, sources []string) ([]string, error) {
 	cfg := call.Env.Config
+	if call.Env.Hosted() {
+		return nil, &refusal{"HostedProfile", "Media generation runs on the server's own computer, which a hosted profile cannot use."}
+	}
 	local := !r.terminal.Sandboxed(cfg)
 	out := make([]string, len(sources))
 	for i, source := range sources {
@@ -92,6 +97,29 @@ func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]by
 	if translated := terminal.TranslateMounted(p, mountHost, strs.Filled(mount, "/workspace")); translated != "" {
 		p = translated
 	}
+	home := strings.TrimSuffix(lease.Env.SandboxHome(), "/")
+	if (p == "~" || strings.HasPrefix(p, "~/")) && home != "" {
+		p = home + p[1:]
+	}
+	if !strings.HasPrefix(p, "/") {
+		cwd := lease.Env.Cwd()
+		if !strings.HasPrefix(cwd, "/") {
+			return nil, &refusal{"SourceNotFound", fmt.Sprintf("'%s' is not an absolute path inside the sandbox. Pass the full path.", p)}
+		}
+		p = path.Join(cwd, p)
+	}
+	// Resolve symlinks before the protected-folder check so a link cannot reach a credential file.
+	protected := &refusal{"SourceUnsafe", fmt.Sprintf("'%s' is inside a system or credential folder of the sandbox, which is never sent to a "+
+		"media service.", p)}
+	if p = path.Clean(p); terminal.Withheld(cfg.Secrets(), p, home, lease.Backend.Home) {
+		return nil, protected
+	}
+	if real := lease.Env.FetchRealpath(ctx, p); real != "" {
+		if terminal.Withheld(cfg.Secrets(), real, home, lease.Backend.Home) {
+			return nil, protected
+		}
+		p = real
+	}
 	temp, err := os.CreateTemp(terminal.Scratch(cfg.ProfileDir(cfg.Profile())), "icebath-source-*")
 	if err != nil {
 		return nil, err
@@ -100,7 +128,7 @@ func (r *registrant) read(ctx context.Context, call *tools.Call, p string) ([]by
 	defer os.Remove(temp.Name())
 	if err := lease.Env.FetchFile(ctx, p, temp.Name(), maxSource); err != nil {
 		var fetch *terminal.FetchError
-		if errors.As(err, &fetch) && strings.Contains(fetch.Reason, "delivery limit") {
+		if errors.As(err, &fetch) && fetch.TooLarge {
 			return nil, &refusal{"SourceTooLarge", "media exceeds size limit"}
 		}
 		return nil, &refusal{"SourceNotFound", fmt.Sprintf("could not read '%s' inside the sandbox (%s)", p, err.Error())}

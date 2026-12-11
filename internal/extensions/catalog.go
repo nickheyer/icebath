@@ -96,6 +96,40 @@ type Entry struct {
 	Icebath string
 	Tags    []string
 	License string
+	// Onboarding marks entries the catalog picks for new users.
+	Onboarding bool
+	// Reviewed lists scan findings catalog maintainers read at this commit and judged harmless.
+	Reviewed []ReviewedFinding
+}
+
+// ReviewedFinding is a security scan finding catalog maintainers read at an entry's pinned commit and judged harmless. Only a finding
+// matching its pattern, file, and one of its lines leaves the verdict, and only for an install from the catalog at that commit.
+type ReviewedFinding struct {
+	Pattern string `json:"pattern_id"`
+	File    string `json:"file"`
+	Lines   []int  `json:"lines"`
+	Reason  string `json:"reason"`
+}
+
+// Disclosure returns the sentence after "Disclosure:" (or "Disclosure —") in the entry's description, or empty when it has none.
+func (e Entry) Disclosure() string {
+	match := disclosure.FindStringSubmatch(strings.Join(strings.Fields(e.Description), " "))
+	if match == nil {
+		return ""
+	}
+	return firstSentence(match[1])
+}
+
+// disclosure finds the disclosure marker in a catalog description.
+var disclosure = regexp.MustCompile(`\bDisclosure\s*[:\x{2014}]\s*(.+)`)
+
+// firstSentence returns text up to and including its first ". ", or all of it.
+func firstSentence(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if head, _, found := strings.Cut(text, ". "); found {
+		return head + "."
+	}
+	return text
 }
 
 // Removed describes an extension removed from the catalog and blocked from installation.
@@ -130,7 +164,10 @@ type documentEntry struct {
 	Needs       []string `json:"needs"`
 	Tags        []string `json:"tags"`
 	License     string   `json:"license"`
-	Adds        struct {
+	Onboarding  bool     `json:"onboarding"`
+	// Reviewed holds the maintainer-read scan findings at this commit.
+	Reviewed []ReviewedFinding `json:"reviewed_scan_findings"`
+	Adds     struct {
 		Tools []string `json:"tools"`
 		Hooks []string `json:"hooks"`
 	} `json:"adds"`
@@ -146,7 +183,7 @@ func (d documentEntry) entry() (Entry, bool) {
 	return Entry{Name: d.Name, Title: d.Title, Description: strs.Line(d.Description), Category: cmp.Or(d.Category, "general"),
 		Tier: cmp.Or(d.Tier, "community"), Version: d.Version, Repo: d.Repo, Commit: d.Commit, Subdir: subdir, Docs: d.Docs,
 		Platforms: d.Platforms, Default: d.Default, Tools: d.Adds.Tools, Hooks: d.Adds.Hooks, Needs: d.Needs, Issues: d.Issues,
-		Icebath: d.Icebath, Tags: d.Tags, License: d.License}, true
+		Icebath: d.Icebath, Tags: d.Tags, License: d.License, Onboarding: d.Onboarding, Reviewed: d.Reviewed}, true
 }
 
 // Runs reports whether this entry can be installed on the current OS and icebath version.

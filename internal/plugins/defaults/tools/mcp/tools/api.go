@@ -3,17 +3,24 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -33,6 +40,8 @@ type Status struct {
 	Extension string
 	OAuth     bool
 	SignedIn  bool
+	// True when the server stopped because it refused its OAuth credential, so it needs a new sign-in.
+	NeedsAuth bool
 	// Variable references (${NAME}) used in settings, and any unresolved variable names.
 	Reads       []string
 	Missing     []string
@@ -83,7 +92,7 @@ func (p *pool) status(values func() map[string]any) []Status {
 	for _, name := range slices.Sorted(maps.Keys(specs)) {
 		s := specs[name]
 		status := Status{Name: name, Transport: s.transportName(), State: "configured", Raw: s.Raw, Enabled: s.Enabled, Extension: s.Extension,
-			OAuth: s.Auth == "oauth", SignedIn: s.Auth == "oauth" && p.store(name).HasTokens()}
+			OAuth: s.Auth == "oauth", SignedIn: s.Auth == "oauth" && p.storeOf(name, s.Extension).HasTokens()}
 		for path := range s.Missed {
 			for _, m := range reference.FindAllStringSubmatch(fmt.Sprint(lookupPath(s.Raw, path)), -1) {
 				if !slices.Contains(status.Missing, m[1]) {
@@ -110,6 +119,9 @@ func (p *pool) status(values func() map[string]any) []Status {
 				status.State, status.Tools = "recycled", p.toolsOf(srv)
 			case state == stateParked:
 				status.State, status.Error = "failed", s.unrendered(describe(cmp.Or(err, errors.New(failure))))
+				// A remote server set up with no sign-in that refuses anonymous calls takes an OAuth sign-in too, the way Login adopts one.
+				anonymous := s.remote() && s.Auth == "" && len(table(s.Raw["headers"])) == 0
+				status.NeedsAuth = (status.OAuth || anonymous) && mcp.AuthFailure(err)
 			default:
 				status.State = "connecting"
 			}
@@ -157,12 +169,54 @@ func lookupPath(m map[string]any, path string) any {
 // Reload summarizes the servers and tools affected by a reload.
 type Reload struct {
 	Reconnected, Added, Removed, Failed []string
-	Tools, Servers                      int
+	// Servers connected once the reload finished, sorted.
+	Live           []string
+	Tools, Servers int
+	// Revision of the MCP settings loaded.
+	Rev string
+	// True when a reload that finished while this one waited already loaded the asked revision, so nothing reconnected again.
+	Coalesced bool
 }
 
-// Reload stops all servers in the profile, reconnects enabled servers, and notifies active sessions.
-func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
+// Most reconnect passes one reload runs while the settings keep changing under it.
+const reloadPasses = 3
+
+// Revision returns a short digest of the profile's MCP settings: its servers, the names of its ${NAME} values and the servers its
+// extensions bring. It changes whenever a reload would load something different.
+func (m *Manager) Revision(cfg *config.Config) string {
 	p := m.pool(cfg)
+	var bundled []string
+	for _, entry := range p.m.catalog.Bundled(p.cfg) {
+		bundled = append(bundled, entry.Extension+"/"+entry.Name)
+	}
+	slices.Sort(bundled)
+	data, _ := json.Marshal(map[string]any{"servers": p.cfg.Written(mcpconfig.Servers),
+		"values": slices.Sorted(maps.Keys(table(p.cfg.Get(mcpconfig.Values)))), "bundled": bundled})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
+}
+
+// Reload stops all servers in the profile, reconnects enabled servers, and notifies active sessions. Reloads of one profile run one at a
+// time. A request that waited while another reload finished, and asks for no revision or the one that reload loaded, is answered by it
+// instead of reconnecting everything again. rev is the settings revision the caller wants loaded, or empty for the current one.
+func (m *Manager) Reload(ctx context.Context, cfg *config.Config, rev string) Reload {
+	p := m.pool(cfg)
+	if !p.reloadMu.TryLock() {
+		p.mu.Lock()
+		gen := p.reloadGen
+		p.mu.Unlock()
+		p.reloadMu.Lock()
+		p.mu.Lock()
+		coalesced, loaded := p.reloadGen > gen && (rev == "" || rev == p.loadedRev), p.loadedRev
+		p.mu.Unlock()
+		if coalesced {
+			defer p.reloadMu.Unlock()
+			r := m.settled(cfg, p)
+			r.Rev, r.Coalesced = loaded, true
+			return r
+		}
+	}
+	defer p.reloadMu.Unlock()
 	p.mu.Lock()
 	before := slices.Sorted(maps.Keys(p.servers))
 	p.mu.Unlock()
@@ -176,11 +230,21 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	}
 	p.run = nil
 	p.mu.Unlock()
-	for _, pass := range append(passes, p.discover("")) {
-		select {
-		case <-pass.done:
-		case <-ctx.Done():
+	loaded := m.Revision(cfg)
+	for pass := 0; pass < reloadPasses; pass++ {
+		for _, run := range append(passes, p.discover("")) {
+			select {
+			case <-run.done:
+			case <-ctx.Done():
+			}
 		}
+		passes = nil
+		// Settings written while the servers reconnected are picked up by one more pass, so the revision reported is the one running.
+		now := m.Revision(cfg)
+		if now == loaded || ctx.Err() != nil {
+			break
+		}
+		loaded = now
 	}
 	// Advance the reload counter and force tool checks to re-evaluate on the next turn.
 	m.mu.Lock()
@@ -189,18 +253,10 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	if m.tools != nil {
 		m.tools.Reprobe()
 	}
-	var r Reload
-	p.mu.Lock()
-	var after []string
-	for name, srv := range p.servers {
-		if srv.available() {
-			after = append(after, name)
-		}
-	}
-	p.mu.Unlock()
-	sort.Strings(after)
+	r := m.settled(cfg, p)
+	r.Rev = loaded
 	// Both lists are sorted, so binary search suffices.
-	for _, name := range after {
+	for _, name := range r.Live {
 		if _, had := slices.BinarySearch(before, name); had {
 			r.Reconnected = append(r.Reconnected, name)
 		} else {
@@ -208,15 +264,8 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 		}
 	}
 	for _, name := range before {
-		if _, has := slices.BinarySearch(after, name); !has {
+		if _, has := slices.BinarySearch(r.Live, name); !has {
 			r.Removed = append(r.Removed, name)
-		}
-	}
-	r.Servers = len(after)
-	r.Tools = len(p.definitions())
-	for _, status := range m.Status(cfg) {
-		if status.Enabled && (status.State == "failed" || status.State == "configured") {
-			r.Failed = append(r.Failed, status.Name)
 		}
 	}
 	// Announce reload results together with any pending changes, even if nothing changed.
@@ -228,6 +277,31 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config) Reload {
 	}
 	n, _ := p.keepChanges(changed)
 	p.announce(n, r.Failed, true)
+	p.mu.Lock()
+	p.reloadGen++
+	p.loadedRev = loaded
+	p.mu.Unlock()
+	return r
+}
+
+// settled reports the pool as it stands: the servers connected, their tools, and the enabled servers that failed or did not connect.
+func (m *Manager) settled(cfg *config.Config, p *pool) Reload {
+	var r Reload
+	p.mu.Lock()
+	for name, srv := range p.servers {
+		if srv.available() {
+			r.Live = append(r.Live, name)
+		}
+	}
+	p.mu.Unlock()
+	sort.Strings(r.Live)
+	r.Servers = len(r.Live)
+	r.Tools = len(p.definitions())
+	for _, status := range m.Status(cfg) {
+		if status.Enabled && (status.State == "failed" || status.State == "configured") {
+			r.Failed = append(r.Failed, status.Name)
+		}
+	}
 	return r
 }
 
@@ -242,6 +316,8 @@ func (m *Manager) Reloads(profile string) uint64 {
 type Summary struct {
 	Name        string
 	Description string
+	// Behavior hints the server declares on the tool, or nil when it gives none.
+	Hints *mcp.ToolAnnotations
 }
 
 // Probe contains the capabilities and tools discovered from a single server connection.
@@ -255,13 +331,25 @@ type Probe struct {
 	Initialized bool
 }
 
-// Probe connects to a server once to inspect its tools, prompts, and resources without registering it.
+// Probe connects to a server once to inspect its tools, prompts, and resources without registering it. A server an extension brings
+// probes with the sign-in kept in that extension's token folder.
 func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, raw map[string]any, connectTimeout time.Duration, values map[string]string) (Probe, error) {
+	return m.probe(ctx, cfg, name, m.pool(cfg).bundler(name), raw, connectTimeout, values)
+}
+
+// probe runs Probe for the server name that extension brings, or for a server of the profile when extension is empty.
+func (m *Manager) probe(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any, connectTimeout time.Duration,
+	values map[string]string) (Probe, error) {
+	// A profile marked as running elsewhere opens no connection and starts no command.
+	if refused := profile.RunsElsewhere(cfg); refused != "" {
+		return Probe{}, &ProbeError{Err: errors.New(refused), Class: "config_rejected"}
+	}
 	if issues := m.Attacks(cfg, name, raw, values); len(issues) > 0 {
 		return Probe{}, &ProbeError{Err: errors.New(strings.Join(issues, " ")), Class: "config_rejected"}
 	}
 	p := m.pool(cfg)
 	s := parseSpecWith(p.cfg, name, raw, p.workspaceDir(), values)
+	s.Extension = extension
 	if connectTimeout > 0 {
 		s.ConnectTimeout = connectTimeout
 	} else if raw["connect_timeout"] == nil {
@@ -285,12 +373,8 @@ func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, ra
 		return result, &ProbeError{Err: errors.New(s.unrendered(mcp.Redact(describe(err)))), Class: failureClass(err), cause: err}
 	}
 	_, session, _ := srv.snapshot()
-	listed := srv.offered()
-	result.SchemaChars = map[string]int{}
-	for _, t := range listed {
-		result.Tools = append(result.Tools, Summary{Name: t.Name, Description: t.Description})
-		result.SchemaChars[t.Name] = len(fmt.Sprint(schema.Make(t.InputSchema).Parameters)) + len(t.Description)
-	}
+	listed := summarize(srv)
+	result.Tools, result.SchemaChars = listed.Tools, listed.SchemaChars
 	srv.mu.Lock()
 	caps := srv.result.Capabilities
 	srv.mu.Unlock()
@@ -307,6 +391,16 @@ func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, ra
 		}
 	}
 	return result, nil
+}
+
+// summarize lists every tool a connected server offers, with its behavior hints and the characters its schema and description add.
+func summarize(srv *server) Probe {
+	result := Probe{SchemaChars: map[string]int{}, Initialized: true}
+	for _, t := range srv.offered() {
+		result.Tools = append(result.Tools, Summary{Name: t.Name, Description: t.Description, Hints: t.Annotations})
+		result.SchemaChars[t.Name] = len(fmt.Sprint(schema.Make(t.InputSchema).Parameters)) + len(t.Description)
+	}
+	return result
 }
 
 // slowConnect wraps a connection timeout with a user-facing error message.
@@ -373,10 +467,72 @@ type Signin struct {
 	Done  chan struct{}
 	Err   error
 	Tools int
+	// Tools the server listed once the sign-in finished.
+	Listed []Summary
 	// True if the flow completed without returning an OAuth token.
 	NoToken bool
+	// True when saved tokens still worked, so the sign-in finished with no browser step.
+	Reused bool
+	// Why tool discovery failed after the server accepted the authorization, which is kept.
+	Discovery string
 	// Server specification used to restore unexpanded variable names in error messages.
 	spec *spec
+	// Orders a cancel against the commit, so an attempt is either canceled with nothing kept or committed with everything kept.
+	guard              sync.Mutex
+	committed, stopped bool
+	// Token files from before this attempt, or from before the still-running attempt it replaced.
+	backup map[string][]byte
+}
+
+// errReplaced ends a sign-in that a newer sign-in for the same server replaced.
+var errReplaced = errors.New("A newer sign-in for this server replaced this one.")
+
+// errStopped reports a commit refused because the sign-in was canceled first.
+var errStopped = errors.New("The sign-in was canceled before it finished, so nothing from it was kept.")
+
+// Cancel stops the sign-in unless it has already committed. It reports whether it had committed, in which case the authorization stays.
+func (s *Signin) Cancel(err error) bool {
+	s.guard.Lock()
+	if s.committed {
+		s.guard.Unlock()
+		return true
+	}
+	s.stopped = true
+	s.guard.Unlock()
+	s.Login.Fail(err)
+	return false
+}
+
+// commit runs keep and marks the sign-in committed, unless a cancel came first.
+func (s *Signin) commit(keep func() error) error {
+	s.guard.Lock()
+	defer s.guard.Unlock()
+	if s.stopped {
+		return errStopped
+	}
+	if keep != nil {
+		if err := keep(); err != nil {
+			return err
+		}
+	}
+	s.committed = true
+	return nil
+}
+
+// signing configures one sign-in flow.
+type signing struct {
+	// "browser" or "device", or empty for the server's own choice.
+	flow string
+	// Persists an install's configuration once tokens arrive, under the same guard as a cancel.
+	commit func() error
+	// Connect with saved tokens that still work, with no browser step. Card flows set it; an RPC caller waits for a link instead.
+	reuse bool
+	// Loopback redirect the client receives the browser callback on, already validated.
+	redirect string
+	// An install's setup values, which fill the configuration's ${NAME} references for this attempt only, before anything is saved.
+	values map[string]string
+	// Extension that brings the server, whose own token folder the sign-in writes, or empty for a server of the profile.
+	owner string
 }
 
 // Reason returns a redacted failure message with unexpanded variable references, or empty on success.
@@ -387,40 +543,120 @@ func (s *Signin) Reason() string {
 	return s.spec.unrendered(mcp.Redact(s.Err.Error()))
 }
 
-// Login starts a new sign-in flow for a configured server and reconnects it on completion.
-func (m *Manager) Login(cfg *config.Config, name, flow string) (*Signin, error) {
-	p := m.pool(cfg)
-	s, ok := p.spec(name)
+// Login starts a new sign-in flow for a configured server and reconnects it on completion. Redirect, when set, is a loopback URL the
+// client receives the browser callback on. A remote server with no sign-in method set up signs in with OAuth and keeps that setting once
+// the sign-in succeeds.
+func (m *Manager) Login(cfg *config.Config, name, flow, redirect string) (*Signin, error) {
+	s, ok := m.pool(cfg).spec(name)
 	if !ok {
 		return nil, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
 	}
-	return m.loginWith(cfg, name, s.Raw, flow, nil)
+	raw, commit, err := m.adopted(cfg, s)
+	if err != nil {
+		return nil, err
+	}
+	if redirect != "" {
+		valid, err := mcp.ClientRedirect(redirect)
+		if err != nil {
+			return nil, err
+		}
+		redirect = valid
+	}
+	return m.loginWith(cfg, name, raw, signing{flow: flow, redirect: redirect, commit: commit, owner: s.Extension})
+}
+
+// adopted returns the settings a sign-in to the configured server s runs with, and what keeps them once it succeeds. A remote server
+// with no sign-in method set up adopts OAuth for the attempt, saved into the profile's own server once it succeeds; a server an extension
+// brings keeps its settings in the extension, where the tokens saved for it alone say that it signs in with OAuth. A server set up to sign
+// in another way keeps that method and is refused.
+func (m *Manager) adopted(cfg *config.Config, s *spec) (map[string]any, func() error, error) {
+	if s.Auth == "oauth" {
+		return s.Raw, nil, nil
+	}
+	if s.Auth != "" || len(table(s.Raw["headers"])) > 0 || len(stringList(s.Raw["headers"])) > 0 {
+		return nil, nil, fmt.Errorf("MCP server %s is set up to sign in another way, not with OAuth. Change how it signs in on its page in "+
+			"/mcp, then sign in again.", s.Name)
+	}
+	raw := maps.Clone(s.Raw)
+	raw["auth"] = "oauth"
+	if s.Extension != "" || m.Stored(cfg, s.Name) == nil {
+		return raw, nil, nil
+	}
+	return raw, func() error {
+		issues, err := m.Save(cfg, s.Name, raw)
+		if err == nil && len(issues) > 0 {
+			err = errors.New(strings.Join(issues, " "))
+		}
+		return err
+	}, nil
 }
 
 // LoginWith starts a sign-in flow using the provided raw settings instead of stored configuration.
-func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any, flow string) (*Signin, error) {
-	return m.loginWith(cfg, name, raw, flow, nil)
+func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any, flow, redirect string) (*Signin, error) {
+	if redirect != "" {
+		valid, err := mcp.ClientRedirect(redirect)
+		if err != nil {
+			return nil, err
+		}
+		redirect = valid
+	}
+	return m.loginWith(cfg, name, raw, signing{flow: flow, redirect: redirect})
 }
 
-// loginWith runs a sign-in flow and invokes commit once tokens are obtained, restoring previous tokens on failure.
-func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any, flow string, commit func() error) (*Signin, error) {
+// loginWith runs a sign-in flow and invokes the commit once tokens are obtained, restoring the previous tokens on failure. A newer
+// sign-in for the same server cancels an older one still waiting on the browser and inherits its backup, so a rollback returns to the
+// state from before either of them.
+func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any, opts signing) (*Signin, error) {
+	// A profile marked as running elsewhere clears no token and contacts no server.
+	if refused := profile.RunsElsewhere(cfg); refused != "" {
+		return nil, errors.New(refused)
+	}
 	p := m.pool(cfg)
+	if opts.redirect != "" {
+		raw = redirected(raw, opts.redirect)
+	}
 	s := parseSpec(p.cfg, name, raw, p.workspaceDir())
+	s.Extension = opts.owner
 	if !s.remote() {
 		return nil, fmt.Errorf("MCP server %s runs locally without a URL, so it does not support sign-in.", name)
 	}
 	if s.Auth != "oauth" {
 		return nil, fmt.Errorf("MCP server %s does not use OAuth. Enable OAuth on its configuration page in /mcp first.", name)
 	}
-	flow = cmp.Or(flow, s.OAuth.Flow)
+	flow := cmp.Or(opts.flow, s.OAuth.Flow)
 	if flow != "browser" && flow != "device" {
 		return nil, errors.New("Approval under Advanced, then Sign-in, must be Browser or Code.")
 	}
 	signin := &Signin{ID: strs.Random(8), Server: name, Profile: p.cfg.Profile(), Login: mcp.NewLogin(), Done: make(chan struct{}), spec: s}
+	if opts.redirect != "" && flow == "browser" {
+		signin.Login.ByClient()
+	}
+	key := [2]string{signin.Profile, name}
+	m.signingMu.Lock()
+	older := m.signing[key]
+	m.signing[key] = signin
+	m.signingMu.Unlock()
+	if older != nil {
+		select {
+		case <-older.Done:
+		default:
+			older.guard.Lock()
+			signin.backup = older.backup
+			older.guard.Unlock()
+			older.Cancel(errReplaced)
+		}
+	}
 	m.logins.Store(signin.ID, signin)
 	go func() {
 		defer close(signin.Done)
-		ctx, cancel := context.WithTimeout(context.Background(), max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second))
+		defer func() {
+			m.signingMu.Lock()
+			if m.signing[key] == signin {
+				delete(m.signing, key)
+			}
+			m.signingMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(m.ctx, max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second))
 		defer cancel()
 		go func() {
 			select {
@@ -429,7 +665,7 @@ func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any,
 			case <-ctx.Done():
 			}
 		}()
-		signin.Err = m.signIn(ctx, p, s, raw, flow, signin, commit)
+		signin.Err = m.signIn(ctx, p, s, raw, flow, signin, opts)
 		if signin.Err != nil {
 			signin.Login.Fail(signin.Err)
 		}
@@ -438,14 +674,78 @@ func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any,
 	return signin, nil
 }
 
-func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]any, flow string, signin *Signin, commit func() error) error {
-	store := p.store(s.Name)
-	snapshot := store.Snapshot()
+// redirected returns a copy of raw whose OAuth redirect is the client's, unless the server's OAuth client pins a redirect port.
+func redirected(raw map[string]any, redirect string) map[string]any {
+	oauth, _ := raw["oauth"].(map[string]any)
+	if oauth["client_id"] != nil && oauth["redirect_port"] != nil {
+		return raw
+	}
+	out := maps.Clone(raw)
+	settings := maps.Clone(oauth)
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	settings["redirect_uri"] = redirect
+	out["oauth"] = settings
+	return out
+}
+
+// active reports whether signin is still the newest sign-in for its server, which alone may write the token files.
+func (m *Manager) active(signin *Signin) bool {
+	m.signingMu.Lock()
+	defer m.signingMu.Unlock()
+	return m.signing[[2]string{signin.Profile, signin.Server}] == signin
+}
+
+// reuse connects with the tokens already saved, with no browser step and no consent. Any failure falls through to the interactive flow,
+// which replaces the grant.
+func (m *Manager) reuse(ctx context.Context, p *pool, s *spec, raw map[string]any, signin *Signin, opts signing) bool {
+	if !p.storeOf(s.Name, s.Extension).HasTokens() {
+		return false
+	}
+	p.forgetProvider(s.Name)
+	probe, err := m.probe(ctx, p.cfg, s.Name, s.Extension, raw, 30*time.Second, opts.values)
+	if err != nil {
+		log.Debug().Str("server", s.Name).Err(err).Msg("saved MCP authorization was not usable")
+		return false
+	}
+	if err := signin.commit(opts.commit); err != nil {
+		return false
+	}
+	signin.Tools, signin.Listed, signin.Reused = len(probe.Tools), probe.Tools, true
+	m.reconnect(p, s.Name)
+	return true
+}
+
+// reconnect drops the cached provider and wakes the server, or starts discovery when the pool does not hold it.
+func (m *Manager) reconnect(p *pool, name string) {
+	p.forgetProvider(name)
+	p.mu.Lock()
+	srv := p.servers[name]
+	p.mu.Unlock()
+	if srv == nil || !srv.signal() {
+		p.discover("")
+	}
+}
+
+func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]any, flow string, signin *Signin, opts signing) error {
+	if opts.reuse && m.reuse(ctx, p, s, raw, signin, opts) {
+		return nil
+	}
+	store := p.storeOf(s.Name, s.Extension)
+	signin.guard.Lock()
+	if signin.backup == nil {
+		signin.backup = store.Snapshot()
+	}
+	snapshot := signin.backup
+	signin.guard.Unlock()
+	// A newer sign-in for the same server owns the token files, so an older one never writes over them.
 	undo := func(err error) error {
-		if commit != nil {
-			if restore := store.Restore(snapshot); restore != nil {
-				return errors.Join(err, restore)
-			}
+		if !m.active(signin) {
+			return err
+		}
+		if restore := store.Restore(snapshot); restore != nil {
+			return errors.Join(err, restore)
 		}
 		return err
 	}
@@ -463,31 +763,35 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 		return fmt.Errorf("Could not clear previous credentials: %w", err)
 	}
 	p.forgetProvider(s.Name)
-	probe, err := m.Probe(mcp.WithSigner(ctx, signin.Login), p.cfg, s.Name, raw, max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second), nil)
-	if err != nil {
-		if humanized, ok := mcp.HumanizeRegistration(s.Name, err.Error(), s.URL); ok {
+	probe, err := m.probe(mcp.InteractiveLogin(ctx, signin.Login), p.cfg, s.Name, s.Extension, raw, max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second),
+		opts.values)
+	// A failure after the handshake keeps the authorization and reports why discovery failed; one before it rolls back.
+	if err != nil && !(probe.Initialized && store.HasTokens()) {
+		if humanized, ok := mcp.HumanizeRegistration(s.Name, err.Error(), p.signin(s).ClientName); ok {
 			return undo(errors.New(humanized))
+		}
+		// A bare connection failure, such as "Not Found", says nothing about which server or what to check.
+		if failed, ok := errors.AsType[*ProbeError](err); ok && failed.Class == "connect_failed" && !strings.Contains(err.Error(), s.Name) {
+			return undo(fmt.Errorf("Could not connect to %s (%s). Check its URL and that this machine can reach it.", s.Name,
+				strings.TrimSuffix(err.Error(), ".")))
 		}
 		return undo(err)
 	}
-	signin.Tools = len(probe.Tools)
+	if err != nil {
+		signin.Discovery = s.unrendered(mcp.Redact(err.Error()))
+	}
+	signin.Tools, signin.Listed = len(probe.Tools), probe.Tools
 	if !store.HasTokens() {
 		signin.NoToken = true
 		return undo(errors.New("The server did not return an OAuth token, so sign-in did not finish. Providers such as Google Drive and " +
 			"Atlassian require an OAuth client that you create there. Enter its ID and secret under Advanced > Sign-in on " +
 			"the server's page in /mcp."))
 	}
-	if commit != nil {
-		if err := commit(); err != nil {
-			return undo(err)
-		}
+	if err := signin.commit(opts.commit); err != nil {
+		return undo(err)
 	}
-	p.forgetProvider(s.Name)
-	p.mu.Lock()
-	srv := p.servers[s.Name]
-	p.mu.Unlock()
-	if srv == nil || !srv.signal() {
-		p.discover("")
+	if signin.Discovery == "" {
+		m.reconnect(p, s.Name)
 	}
 	return nil
 }

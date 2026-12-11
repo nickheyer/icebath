@@ -7,6 +7,6 @@ import (
 )
 
 func Register(registries *plugins.Registries) {
-	config.Register(registries.Config)
-	generate.Register(registries.Generation)
+	services := generate.Register(registries.Generation)
+	config.Register(registries.Config, services.Enhancers)
 }

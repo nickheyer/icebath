@@ -242,7 +242,10 @@ func (w *Watch) Headers(cancel context.CancelFunc) func() {
 	first := w.Timeouts.firstWait()
 	log.Debug().Msgf("stream watchdog armed: stale=%s first=%s cap=%s model=%s", window(w.Timeouts.Stale), window(first),
 		window(w.Timeouts.Lifetime), w.model())
-	read := time.AfterFunc(w.Timeouts.Read, func() { w.fire("read", w.Timeouts.Read.Seconds()) })
+	read := time.AfterFunc(w.Timeouts.Read, func() {
+		defer Recovered("cutting a provider request that sent nothing")
+		w.fire("read", w.Timeouts.Read.Seconds())
+	})
 	stale := func() {}
 	if first > 0 && first != Forever {
 		// Synchronize timer callbacks with stop() so stale notices cannot fire after headers arrive.
@@ -258,9 +261,11 @@ func (w *Watch) Headers(cancel context.CancelFunc) func() {
 			started := w.started
 			w.mu.Unlock()
 			elapsed := time.Since(started)
+			// The request is cut even when telling the consumer about the silence panics.
+			defer w.fire("stale", elapsed.Seconds())
+			defer Recovered("telling the consumer the provider is silent")
 			w.stalled(elapsed)
 			w.observe(elapsed, 0)
-			w.fire("stale", elapsed.Seconds())
 		})
 		stale = func() {
 			guard.Lock()
@@ -331,6 +336,15 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
+		// A panic in the provider's frame decoder ends this request with a *CrashError the turn reports, not the process.
+		defer func() {
+			if p := recover(); p != nil {
+				select {
+				case frames <- read{err: Crashed("reading the provider's reply", p)}:
+				case <-done:
+				}
+			}
+		}()
 		for {
 			frame, err := next()
 			select {
@@ -556,6 +570,12 @@ func Await[T any](ctx context.Context, w *Watch, call func(context.Context) (T, 
 	}()
 	w.emit(provider.EventActivity, "waiting for provider response")
 	go func() {
+		// A panic in the provider call ends this request with a *CrashError the turn reports, not the process.
+		defer func() {
+			if p := recover(); p != nil {
+				done <- result{err: Crashed("waiting for the provider's reply", p)}
+			}
+		}()
 		value, err := call(ctx)
 		done <- result{value, err}
 	}()

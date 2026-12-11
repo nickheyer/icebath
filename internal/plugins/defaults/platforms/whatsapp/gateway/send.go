@@ -88,16 +88,17 @@ func (d *device) post(ctx context.Context, to types.JID, message *waE2E.Message,
 	return messageID(id, account), nil
 }
 
-// failed classifies send errors into permanent refusals, offline errors, or retryable errors.
+// failed classifies send errors into permanent refusals (marked gone when the chat itself is lost for good: an unregistered number, a
+// group the account left or may not post in), offline errors, or retryable errors.
 func failed(err error) error {
 	_, dropped := errors.AsType[*whatsmeow.DisconnectedError](err)
 	switch {
 	case errors.Is(err, whatsmeow.ErrRecipientNotOnWhatsApp):
-		return gateway.Refuse(errors.New("That number is not registered on WhatsApp."))
+		return gateway.RefuseGone(errors.New("That number is not registered on WhatsApp."))
 	case errors.Is(err, whatsmeow.ErrNoPermissionInGroup):
-		return gateway.Refuse(errors.New("Only group admins can send messages in that group."))
+		return gateway.RefuseGone(errors.New("Only group admins can send messages in that group."))
 	case errors.Is(err, whatsmeow.ErrNotInGroup), errors.Is(err, whatsmeow.ErrGroupNotFound):
-		return gateway.Refuse(errors.New("The account is not a member of that group."))
+		return gateway.RefuseGone(errors.New("The account is not a member of that group."))
 	case errors.Is(err, whatsmeow.ErrUnknownServer), errors.Is(err, whatsmeow.ErrRecipientADJID),
 		errors.Is(err, whatsmeow.ErrBroadcastListUnsupported):
 		return gateway.Refuse(fmt.Errorf("WhatsApp rejected messages to that chat: %w.", err))
@@ -563,3 +564,7 @@ func (d *device) React(ctx context.Context, place gateway.Chat, message, emoji s
 func (d *device) Unreact(ctx context.Context, place gateway.Chat, message, _ string) error {
 	return d.React(ctx, place, message, "")
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a chat with one contact; groups arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (d *device) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

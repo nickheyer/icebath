@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -53,6 +54,16 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 			return nil, err
 		}
 	}
+	// The exact originals of the tool results this compaction shortens are archived where read_file reaches them; the files of an
+	// attempt that hands back no compaction are removed once the lock is released, and those of one that is not committed when it
+	// settles (archives.go).
+	var written []string
+	handed := false
+	defer func() {
+		if !handed {
+			tools.DiscardArchives(written)
+		}
+	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.owns(ctx, gen) {
@@ -87,6 +98,10 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	sparedStart, sparedEnd := c.sparedRound(messages)
 	canonical := dropBlankEchoes(messages)
 	working, pruned := c.pruneResults(messages, c.s.protectLast, c.tailBudget, pruneMinChars)
+	working, owned := c.archiveUnlocked(ctx, gen, env, messages, working, &written)
+	if !owned {
+		return nil, lost(ctx)
+	}
 	if pruned > 0 {
 		log.Info().Msg("Pre-compression: pruned " + strs.Count(pruned, "old tool result"))
 	}
@@ -110,7 +125,10 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	}
 	turns := slices.Clone(working[start:end])
 	if c.s.tailMode == contextsconfig.TailLean {
-		working, _ = demoteStaleTail(working, end, c.session)
+		demoted, _ := demoteStaleTail(working, end, c.session)
+		if working, owned = c.archiveUnlocked(ctx, gen, env, working, demoted, &written); !owned {
+			return nil, lost(ctx)
+		}
 	}
 	scan := c.scanHandoffs(working, start, end, turns)
 	turns = scan.turns
@@ -165,7 +183,16 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	if summary == "" {
 		summary = c.fallback(profileOf(env), turns, end-start, skip)
 	}
+	// The summary lists the archives the rows it replaces pointed at, including those of the prior summaries it folds in.
+	folded := slices.Clone(turns)
+	for i := range scan.summaries {
+		if i < len(working) {
+			folded = append(folded, working[i])
+		}
+	}
+	summary = archiveListed(env, summary, folded, append(head(working, start), tail(working, end, scan.tailStart, scan.summaries)...))
 	compressed := c.assemble(working, start, end, scan, summary)
+	handed, c.archives = true, append(c.archives, written...)
 	result := c.result(c.finish(compressed, canonical, len(working), sparedEnd > sparedStart))
 	result.Pruned = pruned
 	return result, nil

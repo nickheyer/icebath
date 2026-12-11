@@ -500,11 +500,7 @@ func (w *worker) remote(ctx context.Context, a *attempt) {
 	}
 	// Retry ambiguous dispatches idempotently until resolved, lease is lost, or a stop is requested.
 	for err != nil && ambiguous(err) && !w.lost && !r.stopping() {
-		time.Sleep(resendEvery)
-		if !w.renew(ctx) {
-			break
-		}
-		if task, read := r.store.Task(ctx, a.task.Identity); read == nil && task.Status == room.Stopping {
+		if !w.resend(ctx, a) {
 			break
 		}
 		admitted, err = seat.Dispatch(ctx, dispatch)
@@ -660,6 +656,64 @@ func cutOff(standing link.Standing) bool {
 		standing.Halt == runner.HaltPaused || standing.Halt == runner.HaltCut
 }
 
+// resend waits resendEvery before an ambiguous dispatch is sent again. It reports false, so the dispatch is left for recovery, once
+// ctx ends, the lease is lost, or the room asks the attempt to stop, and it wakes for a stop as soon as one is written.
+func (w *worker) resend(ctx context.Context, a *attempt) bool {
+	r := w.runtime
+	timer := time.NewTimer(resendEvery)
+	defer timer.Stop()
+	for {
+		// Take the change signal before reading so a stop written during the read wakes the wait.
+		changes := r.store.Changes()
+		if task, read := r.store.Task(ctx, a.task.Identity); read == nil && task.Status == room.Stopping {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return w.renew(ctx)
+		case <-a.changed:
+		case <-changes:
+		}
+		if !w.renew(ctx) {
+			return false
+		}
+	}
+}
+
+// await waits up to delay before the next request to a remote member's icebath. It wakes early when the room asks the attempt to stop,
+// and when the rooms database changes (a stop request or an approval answer to relay) once pollLeast has passed, so the peer is never
+// asked more often than that. It reports false once ctx ends.
+func (w *worker) await(ctx context.Context, a *attempt, delay time.Duration) bool {
+	changes := w.runtime.store.Changes()
+	floor := time.NewTimer(min(pollLeast, delay))
+	defer floor.Stop()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	early, changed := false, false
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-a.changed:
+			return true
+		case <-timer.C:
+			return true
+		case <-changes:
+			if early {
+				return true
+			}
+			changed, changes = true, nil
+		case <-floor.C:
+			if changed {
+				return true
+			}
+			early = true
+		}
+	}
+}
+
 // trace polls a remote run until completion, relaying stops and approval prompts while re-authorizing expired seats as needed.
 func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run string) {
 	r := w.runtime
@@ -715,11 +769,23 @@ func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run stri
 				w.putOff(ctx, a, outOfReach(err), err)
 				return
 			}
-			time.Sleep(wait)
+			if !w.await(ctx, a, wait) {
+				a.abandon()
+				a.finish()
+				return
+			}
 			wait = min(wait*2, pollMost)
 			continue
 		}
 		failing = time.Time{}
+		tool := strings.TrimSpace(strs.Head(room.SharedTool(standing.Tool), room.MaxToolName))
+		a.mu.Lock()
+		budged := a.far != tool
+		a.far, a.farAt = tool, standing.Progressed
+		a.mu.Unlock()
+		if budged {
+			r.budge()
+		}
 		if standing.Over() {
 			w.settleRemote(ctx, a, standing, seat)
 			return
@@ -731,9 +797,10 @@ func (w *worker) trace(ctx context.Context, a *attempt, seat link.Seat, run stri
 			wait = pollLeast
 		}
 		last = standing
-		select {
-		case <-time.After(wait):
-		case <-a.changed:
+		if !w.await(ctx, a, wait) {
+			a.abandon()
+			a.finish()
+			return
 		}
 	}
 }
@@ -799,7 +866,9 @@ func (r *Runtime) judgeRemote(ctx context.Context, found room.Room, member room.
 	if len(text) > 2*policy.MaxTextBytes {
 		text = strings.ToValidUTF8(text[:2*policy.MaxTextBytes], "")
 	}
-	return verdict{outcome: room.Settled, result: room.Result{Text: text, Files: shared, Truncated: truncated}}, nil
+	tools, omitted := room.KeptTools(standing.Tools, standing.Omitted)
+	return verdict{outcome: room.Settled, result: room.Result{Text: text, Files: shared, Truncated: truncated, Tools: tools,
+		Omitted: omitted}}, nil
 }
 
 // pulled downloads files shared by a remote reply into the room store, appending failure notes for rejected files.

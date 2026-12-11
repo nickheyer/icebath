@@ -169,9 +169,9 @@ func (programs) Voices(cfg *config.Config) []speech.Voice {
 			v.Opus = speech.OptedOpus
 		}
 		if strings.TrimSpace(p.warm) != "" {
-			v.Warm = func(ctx context.Context, job *speech.Job) error {
+			v.Warm = func(ctx context.Context, job *speech.Job) (speech.Warmth, error) {
 				p.signal(ctx, job, "warm", p.warm, speech.Request{})
-				return nil
+				return speech.WarmSignalled, nil
 			}
 		}
 		if strings.TrimSpace(p.release) != "" {

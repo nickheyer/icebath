@@ -48,6 +48,8 @@ const (
 	KanbanServiceRemoveProcedure = "/icebath.plugins.kanban.v1.KanbanService/Remove"
 	// KanbanServiceEventsProcedure is the procedure name of the KanbanService's Events RPC.
 	KanbanServiceEventsProcedure = "/icebath.plugins.kanban.v1.KanbanService/Events"
+	// KanbanServiceWatchEventsProcedure is the procedure name of the KanbanService's WatchEvents RPC.
+	KanbanServiceWatchEventsProcedure = "/icebath.plugins.kanban.v1.KanbanService/WatchEvents"
 	// KanbanServiceCommandProcedure is the procedure name of the KanbanService's Command RPC.
 	KanbanServiceCommandProcedure = "/icebath.plugins.kanban.v1.KanbanService/Command"
 )
@@ -137,6 +139,13 @@ var (
 			Procedure:  KanbanServiceEventsProcedure,
 		}
 	})
+	kanbanServiceWatchEventsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_plugins_kanban_v1_kanban_proto.Services().ByName("KanbanService").Methods().ByName("WatchEvents"),
+			Procedure:  KanbanServiceWatchEventsProcedure,
+		}
+	})
 	kanbanServiceCommandSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -172,6 +181,9 @@ type KanbanServiceClient interface {
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
+	// Streams board events as they are written: first the events after the cursor (or none when the cursor is 0 and recent is false),
+	// then each new batch as it lands. Every message carries the cursor to resume from.
+	WatchEvents(context.Context, *v1.WatchEventsRequest) (KanbanServiceWatchEventsClientStream, error)
 	// Executes a /kanban CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
@@ -180,6 +192,27 @@ type KanbanServiceClient interface {
 // service. Multiple service clients may share a single connect.Client.
 func NewKanbanServiceClient(client *connect.Client) KanbanServiceClient {
 	return &kanbanServiceClient{client: client}
+}
+
+// KanbanServiceWatchEventsClientStream is the client stream for the KanbanService's WatchEvents
+// RPC.
+type KanbanServiceWatchEventsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s KanbanServiceWatchEventsClientStream) Receive() (*v1.EventsResponse, error) {
+	var res v1.EventsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s KanbanServiceWatchEventsClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // KanbanServiceHandler is an implementation of the icebath.plugins.kanban.v1.KanbanService service.
@@ -208,6 +241,9 @@ type KanbanServiceHandler interface {
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
+	// Streams board events as they are written: first the events after the cursor (or none when the cursor is 0 and recent is false),
+	// then each new batch as it lands. Every message carries the cursor to resume from.
+	WatchEvents(context.Context, *v1.WatchEventsRequest, KanbanServiceWatchEventsServerStream) error
 	// Executes a /kanban CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
@@ -229,8 +265,25 @@ func RegisterKanbanServiceHandler(server *connect.Server, svc KanbanServiceHandl
 		connect.Method{Spec: kanbanServiceAssignSpec(), Handler: adapter.assign},
 		connect.Method{Spec: kanbanServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: kanbanServiceEventsSpec(), Handler: adapter.events},
+		connect.Method{Spec: kanbanServiceWatchEventsSpec(), Handler: adapter.watchEvents},
 		connect.Method{Spec: kanbanServiceCommandSpec(), Handler: adapter.command},
 	)
+}
+
+// KanbanServiceWatchEventsServerStream is the server stream for the KanbanService's WatchEvents
+// RPC.
+type KanbanServiceWatchEventsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s KanbanServiceWatchEventsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s KanbanServiceWatchEventsServerStream) Send(res *v1.EventsResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedKanbanServiceHandler returns CodeUnimplemented from all methods.
@@ -282,6 +335,10 @@ func (UnimplementedKanbanServiceHandler) Remove(context.Context, *v1.RemoveReque
 
 func (UnimplementedKanbanServiceHandler) Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.Events is not implemented")
+}
+
+func (UnimplementedKanbanServiceHandler) WatchEvents(context.Context, *v1.WatchEventsRequest, KanbanServiceWatchEventsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.plugins.kanban.v1.KanbanService.WatchEvents is not implemented")
 }
 
 func (UnimplementedKanbanServiceHandler) Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error) {
@@ -386,6 +443,14 @@ func (c *kanbanServiceClient) Events(ctx context.Context, req *v1.EventsRequest)
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *kanbanServiceClient) WatchEvents(ctx context.Context, req *v1.WatchEventsRequest) (KanbanServiceWatchEventsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, kanbanServiceWatchEventsSpec(), req)
+	if err != nil {
+		return KanbanServiceWatchEventsClientStream{}, err
+	}
+	return KanbanServiceWatchEventsClientStream{stream: stream}, nil
 }
 
 func (c *kanbanServiceClient) Command(ctx context.Context, req *v1.CommandRequest) (*v1.CommandResponse, error) {
@@ -540,6 +605,14 @@ func (h kanbanServiceHandler) events(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h kanbanServiceHandler) watchEvents(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WatchEventsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.WatchEvents(ctx, &req, KanbanServiceWatchEventsServerStream{stream: stream})
 }
 
 func (h kanbanServiceHandler) command(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

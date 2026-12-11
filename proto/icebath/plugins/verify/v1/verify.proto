@@ -6,6 +6,8 @@ package icebath.plugins.verify.v1;
 service VerifyService {
   // Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
   rpc Run(RunRequest) returns (stream RunEvent);
+  // Reports the best known verification evidence for a working directory or session. Read-only: never runs a check.
+  rpc Status(StatusRequest) returns (StatusResponse);
 }
 
 message RunRequest {
@@ -95,4 +97,49 @@ message RunEvent {
     // Final report (emitted last); contains only the recipe when detect_only is true.
     Report report = 2;
   }
+}
+
+message StatusRequest {
+  // Profile for settings. Defaults to the active profile when empty.
+  string profile = 1;
+  // Session whose edits and checks count. Empty reads the "default" session's state for the workspace.
+  string session_id = 2;
+  // Absolute working directory whose workspace is checked. Defaults to the session's current directory.
+  string cwd = 3;
+}
+
+// Recorded verification event: a check command, ad-hoc check script, or verify run with its outcome.
+message Evidence {
+  int64 id = 1;
+  // Record time as an RFC 3339 UTC timestamp with microseconds.
+  string created_at = 2;
+  string session_id = 3;
+  // Directory the check ran in and the workspace root it counts for.
+  string cwd = 4;
+  string root = 5;
+  // Command as run, and the project's canonical check it matched.
+  string command = 6;
+  string canonical_command = 7;
+  // "verify", "test", "lint", "typecheck", "build", "format", "check", or "ad_hoc".
+  string kind = 8;
+  // "full" or "targeted".
+  string scope = 9;
+  // "passed" or "failed".
+  string status = 10;
+  int32 exit_code = 11;
+  // Trailing output excerpt.
+  string output_summary = 12;
+}
+
+message StatusResponse {
+  // "disabled" (verification tracking is off), "not_applicable" (no project workspace), "unverified", "stale" (edited since the
+  // last check), or the latest event's own status ("passed" or "failed").
+  string status = 1;
+  // Latest verification event that counts for the workspace; unset when there is none.
+  Evidence evidence = 2;
+  // Workspace root and session key; set once a workspace was identified.
+  string root = 3;
+  string session_id = 4;
+  // Paths changed since the last check, sorted.
+  repeated string changed_paths = 5;
 }

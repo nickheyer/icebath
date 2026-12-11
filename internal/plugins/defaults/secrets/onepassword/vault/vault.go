@@ -51,6 +51,10 @@ type manager struct {
 func (m *manager) Ready() bool { return m.service != "" }
 
 func (m *manager) op() (string, error) {
+	// A profile a plugin runs elsewhere runs no program its config names on this host: that backend writes the Program setting.
+	if away := m.cfg.Away(); away != nil {
+		return "", errors.New(away.Error())
+	}
 	if found := onepasswordsecrets.Find(m.cfg.GetString(onepasswordconfig.VaultBinary), m.cfg.Getenv("PATH")); found != "" {
 		return found, nil
 	}

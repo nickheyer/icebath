@@ -7,6 +7,7 @@ import (
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}
@@ -19,6 +20,7 @@ func (specs) Specs() []provider.Spec {
 	base := xaiconfig.BaseURL
 	return []provider.Spec{{
 		Name:               xaiconfig.Name,
+		Wording:            wording,
 		Rank:               6,
 		SignIn:             true,
 		ReservedTools:      []string{"tool_search"},
@@ -31,8 +33,10 @@ func (specs) Specs() []provider.Spec {
 		Description:        "xAI models via API key or Grok account",
 		BaseURL:            base,
 		BaseURLEnv:         xaiconfig.BaseURLEnv,
+		Lending:            &provider.Lending{Domain: xaiconfig.Domain, Overrides: []string{xaiconfig.IcebathBaseURLEnv, xaiconfig.BaseURLEnv}},
 		ModelsURL:          provider.ModelsURL(base),
 		Mode:               provider.ModeCodexResponses,
+		Endpoints:          []provider.Endpoint{{Hosts: []string{httpx.BaseHost(base)}, Mode: provider.ModeCodexResponses}},
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{xaiconfig.APIKeyEnv},
 		Aliases:            []string{"x-ai", "x.ai", "xai-oauth", "x-ai-oauth", "grok"},
@@ -54,4 +58,13 @@ func (specs) Specs() []provider.Spec {
 			{Key: xaiconfig.LastRefresh, Title: "Last renewed", About: "When the sign-in tokens were last renewed.", Default: "", Internal: true},
 		},
 	}}
+}
+
+// wording declares the error text xAI's servers send: the team spending limit code, image bytes it cannot decode, and an invalid key
+// answered with HTTP 400.
+var wording = []provider.Wording{
+	{Reason: provider.ReasonBilling, Codes: []string{spendingLimit}},
+	{Reason: provider.ReasonImageCorrupt, Phrases: []string{"invalid png image", "invalid jpeg image",
+		"downloaded response does not contain a valid jpg, png, webp, or ico image"}},
+	{Reason: provider.ReasonAuth, Phrases: []string{"incorrect api key provided"}},
 }

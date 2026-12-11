@@ -25,6 +25,7 @@ import (
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -92,7 +93,7 @@ var (
 	headingLine   = regexp.MustCompile(`(?m)^##\s`)
 	userAsked     = regexp.MustCompile(`(?i)\bUser\s+asked\s*:`)
 	taskSection   = regexp2.MustCompile(`(?ms)^`+regexp.QuoteMeta(contexts.TaskHeading)+`\s*\n.*?(?=^## |\z)`, regexp2.None)
-	replyPointer  = regexp.MustCompile(`(?s)\A(?:\[Triggering message id: [^\n]*\]\n\n)?\[Replying to(?: your previous message)?: ".*?"\]\n\n`)
+	replyPointer  = regexp.MustCompile(`(?s)\A(?:\[Triggering message id: [^\n]*\]\n\n)?\[Replying to[^\n]*: "(?:[^"\\\n]|\\.)*"\]\n\n`)
 	refusalOpener = regexp2.MustCompile(`(?i)^\s*(?:(?:sorry|i(?:['']m| am)\s+sorry|i\s+apologi[sz]e|as\s+an\s+ai)`+
 		`\s*[,;:]?\s*(?:but\s+)?)?(?:i|we)\s+`+
 		`(?:can(?:\s*not|['']t)|could\s*not|couldn['']t|won['']t|will\s+not|must\s+decline|`+
@@ -117,7 +118,7 @@ var anchorPatterns = []struct {
 
 // scaffolds lists internal system/scaffolding prefixes excluded from verbatim user quotes.
 var scaffolds = []string{"[System:", "[CONTEXT", "[PRIOR CONTEXT", "[IMPORTANT: Background", "[Your active task list", "[Planning state preserved",
-	"[ASYNC DELEGATION", "[OUT-OF-BAND", "Cronjob Response:"}
+	"[ASYNC DELEGATION", "[OUT-OF-BAND", "Cronjob Response:", "[Replying to an earlier scheduled delivery"}
 
 // terminalFailures defines summary error classes that abort compression regardless of abortOnFailure, in priority order.
 var terminalFailures = []struct{ flag, class, message string }{
@@ -790,7 +791,8 @@ func (c *compressor) summarize(ctx context.Context, env *contexts.Env, gen uint6
 	profile := profileOf(env)
 	focus = masked(profile, focus)
 	if c.previous != "" {
-		c.previous = masked(profile, c.previous)
+		// An earlier summary's archive list is rebuilt for the new summary, so lists never stack.
+		c.previous = tools.StripArchiveList(masked(profile, c.previous))
 	}
 	budget := c.summaryBudget(turns, aggressive)
 	names := strs.Unique(append(ghostedSkills(turns), contexts.PrunedSkills(c.previous)...))
@@ -1411,7 +1413,7 @@ func (c *compressor) staticSummary(profile string, turns []*sessionsv1.Message, 
 	}
 	previous := ""
 	if c.previous != "" {
-		previous = "\n\n## Previous Summary Snapshot\n" + contexts.Elide(masked(profile, strings.TrimSpace(c.previous)), fallbackPreviousMax) + "\n\n" +
+		previous = "\n\n## Previous Summary Snapshot\n" + contexts.Elide(masked(profile, tools.StripArchiveList(strings.TrimSpace(c.previous))), fallbackPreviousMax) + "\n\n" +
 			"The previous compaction summary above remains background " +
 			"continuity context because the latest LLM summary update failed."
 	}

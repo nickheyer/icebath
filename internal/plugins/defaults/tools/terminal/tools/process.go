@@ -33,9 +33,35 @@ var processSchema = tools.Schema(
 		"data":    tools.Property("string", "Stdin text for write/submit, or the purpose sentence for handoff."),
 		"timeout": map[string]any{"type": "integer", "minimum": 1, "description": "Max seconds for 'wait'."},
 		"offset":  tools.Property("integer", "Log line offset (default: last 200)."),
-		"limit":   map[string]any{"type": "integer", "minimum": 1, "description": "Max log lines."},
+		"acknowledge": tools.Property("boolean", "'poll' on an exited process: you handled its result, so skip its notify_on_complete "+
+			"turn."),
+		"limit": map[string]any{"type": "integer", "minimum": 1, "description": "Max log lines."},
 	},
 )
+
+var closeViewSchema = tools.Schema(
+	"Hide a background process's live output view in the clients showing it; the process keeps running. Views mirror "+
+		"terminal(background=true) runs. This does NOT kill the process: it only drops the view, the output keeps buffering, and the user "+
+		"can open the view again. Use it to tidy up when a background process's live output is no longer worth showing. To actually stop "+
+		"the process, use process_manage(action='kill') instead.",
+	[]string{"process_id"},
+	map[string]any{
+		"process_id": tools.Property("string", "The background process's session_id (from terminal(background=true) output or "+
+			"process_manage(action='list')) whose view should be closed."),
+	},
+)
+
+// closeView asks every client following a background process to stop showing it, without stopping the process.
+func (r *registrant) closeView(_ context.Context, call *tools.Call) string {
+	id := ""
+	if raw, ok := call.Args["process_id"]; ok && raw != nil {
+		id = strings.TrimSpace(fmt.Sprint(raw))
+	}
+	if id == "" {
+		return tools.ErrorResult(errors.New("process_id is required: the background process whose view to close."))
+	}
+	return tools.JSON(r.host.Jobs.Hide(call.Env.Config, call.SessionID, id))
+}
 
 // quietNote is appended to poll or wait results after auto-promoting a quiet process to notify on exit.
 const quietNote = "The process is still running and has produced no new output since your last check. icebath has turned on notify_on_complete " +
@@ -78,7 +104,11 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	}
 	switch action {
 	case "poll":
-		run = func() *terminal.Report { return jobs.Poll(cfg, call.SessionID, id) }
+		if acknowledged, _ := args["acknowledge"].(bool); acknowledged {
+			run = func() *terminal.Report { return jobs.Handled(cfg, call.SessionID, id) }
+		} else {
+			run = func() *terminal.Report { return jobs.Poll(cfg, call.SessionID, id) }
+		}
 	case "log":
 		limit := 200
 		if n := number(args, "limit"); n != nil {
@@ -114,6 +144,9 @@ func (r *registrant) process(ctx context.Context, call *tools.Call) string {
 	}
 	if action == "wait" || action == "poll" {
 		report = r.quiet(ctx, call, action, id, report)
+	} else if j := jobs.Get(cfg, call.SessionID, id); j != nil && cfg.GetBool(terminalconfig.WaitNotify) {
+		// Any other action on the process starts its count of quiet checks over.
+		jobs.Unquiet(j.ID)
 	}
 	switch action {
 	case "poll", "log", "wait", "kill":

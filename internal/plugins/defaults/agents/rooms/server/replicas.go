@@ -10,6 +10,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -20,10 +21,17 @@ func (v *Verbs) copyOf(ctx context.Context, id string, disbanded bool) (room.Rep
 		return room.Replica{}, false, nil
 	}
 	copied, err := v.store.Replica(ctx, id, disbanded)
-	if errors.Is(err, room.ErrNoRoom) {
+	switch {
+	case errors.Is(err, room.ErrNoRoom):
 		return room.Replica{}, false, nil
+	case err != nil:
+		return room.Replica{}, false, err
+	case !server.Reaches(ctx, copied.Profile):
+		// A ticket for one profile reaches only the replicas shared with that profile.
+		return room.Replica{}, false, refuse(room.ErrOwner, "%s is shared with profile %s, which this connection cannot act for.",
+			copied.Room.Name, copied.Profile)
 	}
-	return copied, err == nil, err
+	return copied, true, nil
 }
 
 // own returns the locally owned room for id, returning room.ErrOwner if unowned or room.ErrAuthority if hosted elsewhere.
@@ -132,6 +140,14 @@ type queuedChange struct {
 	Request    string `json:"request,omitempty"`
 	Choice     string `json:"choice,omitempty"`
 	File       string `json:"file,omitempty"`
+	// Purpose, Notes, Routing, and Lead carry a settings change; nil Routing or Lead keeps the host's value.
+	Purpose string  `json:"purpose,omitempty"`
+	Notes   string  `json:"notes,omitempty"`
+	Routing *string `json:"routing,omitempty"`
+	Lead    *string `json:"lead,omitempty"`
+	// Revision and Members carry a roster change against the room revision the replica showed.
+	Revision int64         `json:"revision,omitempty"`
+	Members  []room.Member `json:"members,omitempty"`
 }
 
 // downloadCopy returns a cached replica file if present, or queues a fetch request and asks the caller to retry.

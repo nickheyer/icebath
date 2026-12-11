@@ -315,7 +315,7 @@ func (p *providers) open(search string) tea.Cmd {
 		},
 		Facts: func(i int) []render.Fact {
 			if entry := shown[i].provider; entry != nil {
-				return providerFacts(entry)
+				return providerFacts(entry, p.kit.Env.Theme)
 			}
 			return nil
 		},
@@ -576,13 +576,13 @@ func (p *providers) describe(entry *providerv1.Provider) []string {
 }
 
 // providerFacts returns labeled summary facts for entry.
-func providerFacts(entry *providerv1.Provider) []render.Fact {
+func providerFacts(entry *providerv1.Provider, t theme.Theme) []render.Fact {
 	base := ""
 	if entry.GetOwn() {
 		base = entry.GetBaseUrl()
 	}
 	return []render.Fact{{Label: "Default model", Value: entry.GetDefaultModel()}, {Label: "Address", Value: base},
-		{Label: "Account use", Value: glance(entry.GetAccountUsage())}}
+		{Label: "Account use", Value: glance(entry.GetAccountUsage(), t)}}
 }
 
 // modeWords returns the display label for an API mode value.

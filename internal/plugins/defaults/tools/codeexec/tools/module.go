@@ -221,7 +221,9 @@ func module(tools []string, files bool) string {
 	return header + strings.Join(functions, "\n")
 }
 
-// cellSource implements persistent-kernel cell execution shared by local and remote runners.
+// cellSource implements persistent-kernel cell execution shared by local and remote runners. Each cell also names the project modules
+// edited on disk since the kernel imported them, since an imported module keeps the code it was loaded with, and reports the
+// directory the cell started in, which an earlier cell's os.chdir may have moved.
 const cellSource = `GLOBALS = {"__name__": "__main__", "__builtins__": __builtins__}
 
 
@@ -229,9 +231,50 @@ def _clip(text):
     return (text, False) if len(text) <= _CAPTURE_LIMIT else (text[:_CAPTURE_LIMIT], True)
 
 
+_MODULE_RECORDS = {}
+_STDLIB_PREFIX = os.path.dirname(os.__file__) + os.sep
+_INSTALLED_MARKERS = (os.sep + "site-packages" + os.sep, os.sep + "dist-packages" + os.sep)
+
+
+def _edited_modules(report):
+    edited = []
+    for name, module in list(sys.modules.items()):
+        try:
+            fields = object.__getattribute__(module, "__dict__")
+            path, spec = fields.get("__file__"), fields.get("__spec__")
+            if (not isinstance(name, str) or not isinstance(path, str) or not path.endswith(".py")
+                    or path.startswith(_STDLIB_PREFIX) or any(marker in path for marker in _INSTALLED_MARKERS)):
+                continue
+            mtime = os.stat(path).st_mtime_ns
+        except Exception:
+            continue
+        seen = _MODULE_RECORDS.get(name)
+        if report and seen is not None and seen[0] != mtime and seen[1] is spec:
+            edited.append(name)
+        if report or seen is None or seen[1] is not spec:
+            _MODULE_RECORDS[name] = (mtime, spec)
+    return sorted(edited)
+
+
+def _scan_edited_modules(report):
+    try:
+        return _edited_modules(report)
+    except Exception:
+        return []
+
+
+def _starting_directory():
+    try:
+        return os.getcwd()
+    except OSError:
+        return ""
+
+
 def run_cell(request, execution_count):
+    started_in = _starting_directory()
     out, err = io.StringIO(), io.StringIO()
     status, trace = "ok", ""
+    stale_modules = _scan_edited_modules(True)
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             exec(compile(request["code"], "<cell>", "exec"), GLOBALS)
@@ -239,13 +282,15 @@ def run_cell(request, execution_count):
         status, trace = "exit", "SystemExit: " + repr(exc.code)
     except BaseException:
         status, trace = "error", traceback.format_exc()
+    _scan_edited_modules(False)
     stdout_text, stdout_clipped = _clip(out.getvalue())
     stderr_text, stderr_clipped = _clip(err.getvalue())
     return {
+        "stale_modules": stale_modules,
         "id": request.get("id", ""), "status": status,
         "stdout": stdout_text, "stderr": stderr_text,
         "stdout_clipped": stdout_clipped, "stderr_clipped": stderr_clipped,
-        "traceback": trace, "execution_count": execution_count,
+        "traceback": trace, "execution_count": execution_count, "cwd": started_in,
     }, out.getvalue()
 `
 

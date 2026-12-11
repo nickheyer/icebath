@@ -295,10 +295,11 @@ func (c *Curator) Changes(cfg *config.Config, skill string, limit int) ([]skills
 	return c.scope(cfg).Entries(skill, limit)
 }
 
-// Revert rolls back a single skill change, recording the rollback as a new change.
-func (c *Curator) Revert(ctx context.Context, cfg *config.Config, id string) error {
-	if err := c.scope(cfg).Rollback(skills.As(ctx, skills.ActorUser), id); err != nil {
-		return errors.New(strs.Sentence(err.Error()))
+// Revert rolls back a single skill change, recording the rollback as a new change, and returns a sentence describing it.
+func (c *Curator) Revert(ctx context.Context, cfg *config.Config, id string) (string, error) {
+	rolled, err := c.scope(cfg).Rollback(skills.As(ctx, skills.ActorUser), id)
+	if err != nil {
+		return "", errors.New(strs.Sentence(err.Error()))
 	}
-	return nil
+	return rolled.Message(), nil
 }

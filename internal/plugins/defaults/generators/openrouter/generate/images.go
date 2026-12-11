@@ -17,8 +17,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
@@ -452,8 +452,28 @@ type attempt struct {
 	list                 generation.Listing
 }
 
-// viaImages calls /images/generations and returns true if the caller should fall back to /chat/completions.
-func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt) (generation.Result, bool) {
+// then says what follows a failed attempt.
+type then int
+
+const (
+	// stop returns the failure as it is.
+	stop then = iota
+	// onChat retries the same model on /chat/completions.
+	onChat
+	// onNext retries the next listed model when the model was chosen automatically: the failure is about this model or a transient
+	// condition (unavailable, gated, timed out, no image), not about the request or the account.
+	onNext
+)
+
+// handedOn lists the Image API statuses worth retrying on another model: 400 is the request itself and 401/403 are account-level,
+// while 502 is how the Image API reports an unbilled failure.
+var handedOn = map[int]bool{402: true, 404: true, 408: true, 409: true, 425: true, 429: true, 500: true, 502: true, 503: true, 504: true}
+
+// chainMost bounds how many listed models one automatically chosen request tries.
+const chainMost = 2
+
+// viaImages calls /images/generations and says whether a failure should move to /chat/completions or to the next listed model.
+func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt) (generation.Result, then) {
 	cfg := job.Config
 	call := generation.Call{Provider: openrouterconfig.Name, Model: a.model, Prompt: a.prompt, Aspect: a.shape}
 	limit := cfg.GetDuration(openrouterconfig.Timeout)
@@ -473,13 +493,16 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 		}
 		if failure.Kind != "http" {
 			failure = failure.Said(a.route.BaseURL, a.route.Shown())
-			return call.Fail(failure.Error, failure.Type), false
+			if failure.Kind == "timeout" {
+				return call.Fail(failure.Error, failure.Type), onNext
+			}
+			return call.Fail(failure.Error, failure.Type), stop
 		}
 		said := imageAPIMessage(failure.Status, []byte(failure.Message))
 		log.Error().Msgf("openrouter image API generation failed (%d) on %s: %s", failure.Status, a.model, said)
 		switch failure.Status {
 		case 401, 403:
-			return call.Fail(fmt.Sprintf("%s rejected the API key (%d): %s", label, failure.Status, said), "auth_error"), false
+			return call.Fail(fmt.Sprintf("%s rejected the API key (%d): %s", label, failure.Status, said), "auth_error"), stop
 		case 404:
 			generation.Learn(cfg, openrouterconfig.Name, a.model, func(l *generation.Model) {
 				if l.Extra == nil {
@@ -487,22 +510,26 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 				}
 				l.Extra["surface"] = "chat"
 			})
-			return call.Fail(fmt.Sprintf("Model '%s' is not on the OpenRouter Image API: %s", a.model, said), "model_access"), true
+			return call.Fail(fmt.Sprintf("Model '%s' is not on the OpenRouter Image API: %s", a.model, said), "model_access"), onChat
 		}
 		if try == 0 && learn(cfg, a.model, payload, issues(failure.Status, failure.Message, payload)) {
 			continue
 		}
-		if hint := accessHint(a.model, failure.Status, said); hint != "" {
-			return call.Fail(hint, "model_access"), false
+		after := stop
+		if handedOn[failure.Status] {
+			after = onNext
 		}
-		return call.Fail(fmt.Sprintf("%s image generation failed (%d): %s", label, failure.Status, said), "api_error"), false
+		if hint := accessHint(a.model, failure.Status, said); hint != "" {
+			return call.Fail(hint, "model_access"), after
+		}
+		return call.Fail(fmt.Sprintf("%s image generation failed (%d): %s", label, failure.Status, said), "api_error"), after
 	}
 	route := a.route
 	route.Model = a.model
 	job.Record(route, generation.Object(reply)["usage"])
 	entries := generation.List(reply, "data")
 	if len(entries) == 0 {
-		return call.Fail(fmt.Sprintf("%s did not return image data for '%s'.", label, a.model), "empty_response"), false
+		return call.Fail(fmt.Sprintf("%s did not return image data for '%s'.", label, a.model), "empty_response"), onNext
 	}
 	prefix := openrouterconfig.Name + "_" + slug(a.model)
 	var saved []string
@@ -516,14 +543,14 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 			path, err = job.Download(ctx, generation.Image, generation.Text(entry, "url"), generation.Fetch{Prefix: prefix, Origin: a.route.BaseURL})
 		}
 		if err != nil {
-			return call.Fail(fmt.Sprintf("Could not save generated image: %v", err), "io_error"), false
+			return call.Fail(fmt.Sprintf("Could not save generated image: %v", err), "io_error"), stop
 		}
 		if path != "" {
 			saved = append(saved, path)
 		}
 	}
 	if len(saved) == 0 {
-		return call.Fail(label+" response contained neither b64_json nor url.", "empty_response"), false
+		return call.Fail(label+" response contained neither b64_json nor url.", "empty_response"), stop
 	}
 	extra := map[string]any{"endpoint": "images/generations", "exact_aspect_ratio": payload["aspect_ratio"]}
 	for _, key := range []string{"resolution", "quality", "background", "output_format", "seed"} {
@@ -547,11 +574,12 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 		extra["notes"] = notes
 	}
 	spent(extra, reply)
-	return call.Made(saved[0], modality, extra), false
+	return call.Made(saved[0], modality, extra), stop
 }
 
-// viaChat generates an image via /chat/completions with image output modality.
-func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) generation.Result {
+// viaChat generates an image via /chat/completions with image output modality, reporting onNext for a failure another listed model may
+// not have.
+func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) (generation.Result, then) {
 	cfg := job.Config
 	call := generation.Call{Provider: openrouterconfig.Name, Model: a.model, Prompt: a.prompt, Aspect: a.shape}
 	var reply any
@@ -589,7 +617,10 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		}
 		failure = failure.Said(a.route.BaseURL, a.route.Shown())
 		if failure.Kind != "http" {
-			return call.Fail(failure.Error, failure.Type)
+			if failure.Kind == "timeout" {
+				return call.Fail(failure.Error, failure.Type), onNext
+			}
+			return call.Fail(failure.Error, failure.Type), stop
 		}
 		said := generation.Message(failure.Status, []byte(failure.Message))
 		log.Error().Msgf("openrouter image gen failed (%d) on %s: %s", failure.Status, a.model, said)
@@ -598,9 +629,9 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 			continue
 		}
 		if hint := accessHint(a.model, failure.Status, said); hint != "" {
-			return call.Fail(hint, "model_access")
+			return call.Fail(hint, "model_access"), onNext
 		}
-		return call.Fail(fmt.Sprintf("%s image generation failed (%d): %s", label, failure.Status, said), "api_error")
+		return call.Fail(fmt.Sprintf("%s image generation failed (%d): %s", label, failure.Status, said), "api_error"), stop
 	}
 	route := a.route
 	route.Model = a.model
@@ -614,7 +645,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		}
 	}
 	if len(images) == 0 {
-		return call.Fail(fmt.Sprintf("%s did not return an image. Ensure the model '%s' supports image output.", label, a.model), "empty_response")
+		return call.Fail(fmt.Sprintf("%s did not return an image. Ensure the model '%s' supports image output.", label, a.model), "empty_response"), onNext
 	}
 	prefix := openrouterconfig.Name + "_" + slug(a.model)
 	var path string
@@ -622,7 +653,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 	if first := images[0]; strings.HasPrefix(first, "data:") {
 		header, b64, _ := strings.Cut(first, ",")
 		if strings.TrimSpace(b64) == "" {
-			return call.Fail(fmt.Sprintf("%s returned an empty image data URI for '%s'.", label, a.model), "empty_response")
+			return call.Fail(fmt.Sprintf("%s returned an empty image data URI for '%s'.", label, a.model), "empty_response"), onNext
 		}
 		kind, _, _ := strings.Cut(strings.TrimPrefix(header, "data:"), ";")
 		path, err = job.Unpack(generation.Image, b64, prefix, extension(kind, "png"))
@@ -630,7 +661,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		path, err = job.Download(ctx, generation.Image, first, generation.Fetch{Prefix: prefix, Origin: a.route.BaseURL})
 	}
 	if err != nil {
-		return call.Fail(fmt.Sprintf("Could not save generated image: %v", err), "io_error")
+		return call.Fail(fmt.Sprintf("Could not save generated image: %v", err), "io_error"), stop
 	}
 	extra := map[string]any{"endpoint": "chat/completions", "exact_aspect_ratio": imageConfig["aspect_ratio"]}
 	modality := "text"
@@ -642,7 +673,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		extra["notes"] = notes
 	}
 	spent(extra, reply)
-	return call.Made(path, modality, extra)
+	return call.Made(path, modality, extra), stop
 }
 
 // draw generates an image via OpenRouter, routing to either the Images API or Chat API.
@@ -656,6 +687,8 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	list := s.imageList(cfg, route)
 	model := strings.TrimSpace(request.Model)
+	// Only an automatically chosen model hands a failure on to the next listed one; a configured model is exact.
+	chosen := model == "" && text(cfg, openrouterconfig.Model) == ""
 	if model == "" {
 		var err error
 		if model, err = generation.Choose(ctx, cfg, openrouterconfig.Model, list, shaping.Fits(cfg, openrouterconfig.Name, generation.Image)); err != nil {
@@ -672,21 +705,45 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 			". Refusing to silently fall back to text-to-image.", "io_error")
 	}
 	a := attempt{model: model, prompt: request.Prompt, shape: shape, parts: parts, unreadable: unreadable, route: route, list: list}
-	started := time.Now()
-	var result generation.Result
-	if surface(cfg, known(ctx, cfg, list, model)) == "images" {
-		var chat bool
-		if result, chat = s.viaImages(ctx, job, a); chat {
-			log.Info().Msgf("Model %s unavailable on OpenRouter Image API, falling back to chat", model)
-			result = s.viaChat(ctx, job, a)
+	tried := []string{model}
+	for {
+		started := time.Now()
+		result, after := s.tryModel(ctx, job, a)
+		if result.OK {
+			shaping.Worked(cfg, openrouterconfig.Name, a.model, generation.Image, time.Since(started))
+			return result
 		}
-	} else {
-		result = s.viaChat(ctx, job, a)
+		if after != onNext || !chosen || len(tried) >= chainMost {
+			return result
+		}
+		following := s.following(ctx, cfg, list, tried)
+		if following == "" {
+			return result
+		}
+		log.Info().Msgf("OpenRouter model %s failed (%s), retrying with %s", a.model, result.Type, following)
+		a.model, tried = following, append(tried, following)
 	}
-	if result.OK {
-		shaping.Worked(cfg, openrouterconfig.Name, model, generation.Image, time.Since(started))
+}
+
+// tryModel runs one model on the surface it is listed for, moving to /chat/completions when the Image API does not carry it.
+func (s *Services) tryModel(ctx context.Context, job *generation.Job, a attempt) (generation.Result, then) {
+	if surface(job.Config, known(ctx, job.Config, a.list, a.model)) != "images" {
+		return s.viaChat(ctx, job, a)
 	}
-	return result
+	result, after := s.viaImages(ctx, job, a)
+	if after == onChat {
+		log.Info().Msgf("Model %s unavailable on OpenRouter Image API, falling back to chat", a.model)
+		return s.viaChat(ctx, job, a)
+	}
+	return result, after
+}
+
+// following returns the next listed image model that fits and has not been tried, or "" when there is none.
+func (s *Services) following(ctx context.Context, cfg *config.Config, list generation.Listing, tried []string) string {
+	rows, _ := generation.Listed(ctx, cfg, list, false)
+	fits := shaping.Fits(cfg, openrouterconfig.Name, generation.Image)
+	model, _ := generation.FirstModel(rows, func(m generation.Model) bool { return !slices.Contains(tried, m.ID) && (fits == nil || fits(m)) })
+	return model.ID
 }
 
 // imageTakes returns edit support and reference limits for the active OpenRouter image model.

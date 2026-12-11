@@ -106,7 +106,10 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		keys[surface] = strings.Join([]string{settings.Profile(), env.Provider, env.Kind, env.Model, env.Cwd, passed, fmt.Sprint(focus,
 			env.OneShot, env.IgnoreRules), strings.Join(env.Tools, ","), strings.Join(env.Skills, ","),
 			fmt.Sprint(settings.Get(agentconfig.ToolUseEnforcement), settings.Get(agentconfig.ExecutionGuidance)),
-			fmt.Sprint(env.Facts.Extra[agentprompt.EditFormat])}, "\x00")
+			fmt.Sprint(env.Facts.Extra[agentprompt.EditFormat]),
+			// Session state a registrant's sections depend on, such as the user's own computer the session can act on: a stored prompt
+			// built for another computer, or for none, is never reused.
+			a.prompts.Key(env)}, "\x00")
 		return keys[surface]
 	}
 	r.mu.Lock()
@@ -144,7 +147,7 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		if record != nil {
 			surface = record.Surface
 		}
-		if built, stored = a.storedPrompt(ctx, store, settings, r.sessionID(), record, keyOn(surface), epoch, r.shell()); built != nil {
+		if built, stored = a.storedPrompt(ctx, store, settings, r.sessionID(), r.bareSettings(), record, keyOn(surface), epoch, r.shell()); built != nil {
 			r.mu.Lock()
 			r.system = built
 			r.mu.Unlock()
@@ -178,7 +181,7 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 		if err != nil {
 			return nil, nil, err
 		}
-		prefill, err := agentprompt.Prefill(settings, r.shell())
+		prefill, err := a.examples.of(session.GetId(), r.bareSettings(), settings, r.shell())
 		if err != nil {
 			notes = append(notes, err.Error())
 		}
@@ -217,8 +220,10 @@ func (a *Agent) unkeep(r *run) {
 	r.mu.Lock()
 	maps.DeleteFunc(r.kept, func(name, _ string) bool { return name != tools.KeptSearch && !agentprompt.SessionStart(name) })
 	r.mu.Unlock()
+	// A refresh asks for current sources, so the example messages are read again too (prefills.go).
+	a.examples.drop(r.sessionID())
 	if a.skills != nil {
-		a.skills.Forget()
+		a.skills.Refresh()
 	}
 }
 
@@ -347,9 +352,11 @@ func (a *Agent) Personality(ctx context.Context, id, name string) (string, error
 	if personality.Name != "" {
 		stored = personality.Name
 	}
-	// Update the profile default for new sessions.
-	if err := a.config.In(r.profileName()).Change(agentconfig.Personality, stored); err != nil {
-		return "", err
+	// Update the profile default for new sessions, unless the session ignores the profile's settings: then only the session changes.
+	if !r.ignoresSettings() {
+		if err := a.config.In(r.profileName()).Change(agentconfig.Personality, stored); err != nil {
+			return "", err
+		}
 	}
 	// Update the session-specific override as well.
 	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.Personality: personality.Name}); err != nil {

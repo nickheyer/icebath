@@ -12,6 +12,7 @@ import (
 	anypb "google.golang.org/protobuf/types/known/anypb"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	structpb "google.golang.org/protobuf/types/known/structpb"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -1629,7 +1630,10 @@ type Fetch struct {
 	Headers map[string]string      `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Body    []byte                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
 	// Request timeout; defaults to 30 seconds when unset.
-	Timeout       *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	Timeout *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Sign-in whose credential icebath attaches: an id the manifest declares under oauth, or a provider it lists under requires_auth. The
+	// request goes only to that sign-in's hosts, redirects come back unfollowed, and the extension never sees the credential.
+	SignIn        string `protobuf:"bytes,6,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1697,6 +1701,13 @@ func (x *Fetch) GetTimeout() *durationpb.Duration {
 		return x.Timeout
 	}
 	return nil
+}
+
+func (x *Fetch) GetSignIn() string {
+	if x != nil {
+		return x.SignIn
+	}
+	return ""
 }
 
 type Response struct {
@@ -4969,11 +4980,1043 @@ func (x *SessionWhere) GetLines() []string {
 	return nil
 }
 
+// Posts a display-only card into a conversation of the extension's profile without starting an agent reply (requires "cards" manifest
+// permission). Targets session or place (not both); with neither, targets the session the extension's current call serves. Sent via Ask;
+// returns CardPosted.
+type PostCard struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Chat target as in PlatformAct ("<app>" or "<app>:<chat>[:<thread>]").
+	Place string `protobuf:"bytes,2,opt,name=place,proto3" json:"place,omitempty"`
+	// Card id (1 to 64 letters, digits, dashes, or underscores) that makes an unchanged retry a duplicate; icebath picks one when empty.
+	Id string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
+	// Card text (1 to 2000 characters).
+	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
+	// Optional renderer directive that tells clients how to draw the card.
+	Directive     *CardDirective `protobuf:"bytes,5,opt,name=directive,proto3" json:"directive,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostCard) Reset() {
+	*x = PostCard{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostCard) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostCard) ProtoMessage() {}
+
+func (x *PostCard) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostCard.ProtoReflect.Descriptor instead.
+func (*PostCard) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *PostCard) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *PostCard) GetPlace() string {
+	if x != nil {
+		return x.Place
+	}
+	return ""
+}
+
+func (x *PostCard) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PostCard) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *PostCard) GetDirective() *CardDirective {
+	if x != nil {
+		return x.Directive
+	}
+	return nil
+}
+
+// Renderer directive of a card: a lowercase name and up to 16 string attributes (2048 characters in all).
+type CardDirective struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Attrs         map[string]string      `protobuf:"bytes,2,rep,name=attrs,proto3" json:"attrs,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CardDirective) Reset() {
+	*x = CardDirective{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CardDirective) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CardDirective) ProtoMessage() {}
+
+func (x *CardDirective) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CardDirective.ProtoReflect.Descriptor instead.
+func (*CardDirective) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *CardDirective) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CardDirective) GetAttrs() map[string]string {
+	if x != nil {
+		return x.Attrs
+	}
+	return nil
+}
+
+// Outcome of PostCard. A refusal sets error and leaves ok false.
+type CardPosted struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// "queued" for a new card, or "duplicate" for an unchanged retry of a card already posted.
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// Refusal code: consent_required, invalid_target, no_conversation, unavailable, invalid_card, rate_limited, card_conflict,
+	// group_not_allowed, refused, or post_failed.
+	Error  string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	Detail string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
+	// False when the card may have landed despite the error, so a retry with the same id and text is safe.
+	Certain       bool `protobuf:"varint,6,opt,name=certain,proto3" json:"certain,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CardPosted) Reset() {
+	*x = CardPosted{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CardPosted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CardPosted) ProtoMessage() {}
+
+func (x *CardPosted) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CardPosted.ProtoReflect.Descriptor instead.
+func (*CardPosted) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *CardPosted) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *CardPosted) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *CardPosted) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *CardPosted) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *CardPosted) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *CardPosted) GetCertain() bool {
+	if x != nil {
+		return x.Certain
+	}
+	return false
+}
+
+// Posts a message into the conversation of the session the extension's current call serves (a tool call, hook, or command run for that
+// session). Sent via Ask; returns MessagePosted.
+type PostMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PostMessage) Reset() {
+	*x = PostMessage{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PostMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PostMessage) ProtoMessage() {}
+
+func (x *PostMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PostMessage.ProtoReflect.Descriptor instead.
+func (*PostMessage) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *PostMessage) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// Replaces the text of a message PostMessage posted, or posts it anew where the chat cannot edit. Sent via Ask; returns MessagePosted.
+type EditMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EditMessage) Reset() {
+	*x = EditMessage{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EditMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EditMessage) ProtoMessage() {}
+
+func (x *EditMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EditMessage.ProtoReflect.Descriptor instead.
+func (*EditMessage) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *EditMessage) GetHandle() string {
+	if x != nil {
+		return x.Handle
+	}
+	return ""
+}
+
+func (x *EditMessage) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// Outcome of PostMessage or EditMessage. A refusal sets error and leaves ok false.
+type MessagePosted struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	// Handle for later edits, and the id of the message in its chat.
+	Handle  string `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// True when an existing message was replaced in place.
+	Edited bool `protobuf:"varint,4,opt,name=edited,proto3" json:"edited,omitempty"`
+	// True when the chat could not edit, so a new message was posted and the handle follows it.
+	Fallback bool `protobuf:"varint,5,opt,name=fallback,proto3" json:"fallback,omitempty"`
+	// Refusal code: no_conversation, unavailable, invalid_message, unknown_handle, or send_failed.
+	Error         string `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	Detail        string `protobuf:"bytes,7,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MessagePosted) Reset() {
+	*x = MessagePosted{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MessagePosted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MessagePosted) ProtoMessage() {}
+
+func (x *MessagePosted) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MessagePosted.ProtoReflect.Descriptor instead.
+func (*MessagePosted) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *MessagePosted) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *MessagePosted) GetHandle() string {
+	if x != nil {
+		return x.Handle
+	}
+	return ""
+}
+
+func (x *MessagePosted) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *MessagePosted) GetEdited() bool {
+	if x != nil {
+		return x.Edited
+	}
+	return false
+}
+
+func (x *MessagePosted) GetFallback() bool {
+	if x != nil {
+		return x.Fallback
+	}
+	return false
+}
+
+func (x *MessagePosted) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *MessagePosted) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+// Pushes the event <extension>.<event> to the clients watching a session, on that session's event stream so a reconnecting client replays
+// it. Sent via Ask; returns Found (on is true when a live client took it).
+type SessionEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session to reach; empty means the session the extension's current call serves.
+	Session string `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// Dot-separated segments of letters, digits, dashes, and underscores (at most 128 characters).
+	Event         string           `protobuf:"bytes,2,opt,name=event,proto3" json:"event,omitempty"`
+	Payload       *structpb.Struct `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionEvent) Reset() {
+	*x = SessionEvent{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionEvent) ProtoMessage() {}
+
+func (x *SessionEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionEvent.ProtoReflect.Descriptor instead.
+func (*SessionEvent) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *SessionEvent) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *SessionEvent) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *SessionEvent) GetPayload() *structpb.Struct {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+// Pushes the event <extension>.<event> to every client connected to icebath for the extension's profile. Sent via Ask; returns Count.
+type BroadcastEvent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Dot-separated segments of letters, digits, dashes, and underscores (at most 128 characters).
+	Event         string           `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	Payload       *structpb.Struct `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastEvent) Reset() {
+	*x = BroadcastEvent{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastEvent) ProtoMessage() {}
+
+func (x *BroadcastEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastEvent.ProtoReflect.Descriptor instead.
+func (*BroadcastEvent) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *BroadcastEvent) GetEvent() string {
+	if x != nil {
+		return x.Event
+	}
+	return ""
+}
+
+func (x *BroadcastEvent) GetPayload() *structpb.Struct {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+// Returns the scheduled job named exactly name, creating it when none exists (requires "jobs" manifest permission). An existing job is
+// returned as stored and its prompt and schedule are not changed. Sent via Ask; returns ScheduledJob.
+type EnsureJob struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Job name without leading or trailing spaces.
+	Name   string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Prompt string `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Schedule in any form the job scheduler accepts ("every 2h", "0 9 * * *", "30m").
+	Schedule string `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	// Number of runs before the job ends, or 0 to repeat without end.
+	Repeat int32 `protobuf:"varint,4,opt,name=repeat,proto3" json:"repeat,omitempty"`
+	// Delivery target for the job's output, or empty for the scheduler's default.
+	Deliver string `protobuf:"bytes,5,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	// Toolsets the job's runs may use, or empty for the profile's defaults.
+	Toolsets      []string `protobuf:"bytes,6,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnsureJob) Reset() {
+	*x = EnsureJob{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnsureJob) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnsureJob) ProtoMessage() {}
+
+func (x *EnsureJob) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnsureJob.ProtoReflect.Descriptor instead.
+func (*EnsureJob) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *EnsureJob) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *EnsureJob) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *EnsureJob) GetSchedule() string {
+	if x != nil {
+		return x.Schedule
+	}
+	return ""
+}
+
+func (x *EnsureJob) GetRepeat() int32 {
+	if x != nil {
+		return x.Repeat
+	}
+	return 0
+}
+
+func (x *EnsureJob) GetDeliver() string {
+	if x != nil {
+		return x.Deliver
+	}
+	return ""
+}
+
+func (x *EnsureJob) GetToolsets() []string {
+	if x != nil {
+		return x.Toolsets
+	}
+	return nil
+}
+
+// Scheduled job as the job scheduler stores it.
+type ScheduledJob struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Prompt   string                 `protobuf:"bytes,3,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	Schedule string                 `protobuf:"bytes,4,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	Enabled  bool                   `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Deliver  string                 `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
+	Repeat   int32                  `protobuf:"varint,7,opt,name=repeat,proto3" json:"repeat,omitempty"`
+	Toolsets []string               `protobuf:"bytes,8,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
+	// True when EnsureJob created the job.
+	Created       bool `protobuf:"varint,9,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScheduledJob) Reset() {
+	*x = ScheduledJob{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScheduledJob) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScheduledJob) ProtoMessage() {}
+
+func (x *ScheduledJob) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScheduledJob.ProtoReflect.Descriptor instead.
+func (*ScheduledJob) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ScheduledJob) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ScheduledJob) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ScheduledJob) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *ScheduledJob) GetSchedule() string {
+	if x != nil {
+		return x.Schedule
+	}
+	return ""
+}
+
+func (x *ScheduledJob) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *ScheduledJob) GetDeliver() string {
+	if x != nil {
+		return x.Deliver
+	}
+	return ""
+}
+
+func (x *ScheduledJob) GetRepeat() int32 {
+	if x != nil {
+		return x.Repeat
+	}
+	return 0
+}
+
+func (x *ScheduledJob) GetToolsets() []string {
+	if x != nil {
+		return x.Toolsets
+	}
+	return nil
+}
+
+func (x *ScheduledJob) GetCreated() bool {
+	if x != nil {
+		return x.Created
+	}
+	return false
+}
+
+// Lists the chat apps a job's output is delivered to right now, lower-cased and in order (requires "jobs" manifest permission). Sent via
+// Ask; returns JobDelivered.
+type JobDeliveries struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Job id; empty means the scheduled run the extension's current call serves, using that run's own delivery settings.
+	Job           string `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobDeliveries) Reset() {
+	*x = JobDeliveries{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobDeliveries) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobDeliveries) ProtoMessage() {}
+
+func (x *JobDeliveries) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobDeliveries.ProtoReflect.Descriptor instead.
+func (*JobDeliveries) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *JobDeliveries) GetJob() string {
+	if x != nil {
+		return x.Job
+	}
+	return ""
+}
+
+type JobDelivered struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when no such job exists, or when job is empty and the current call serves no scheduled run.
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// Chat app names; empty when the job delivers nowhere.
+	Apps          []string `protobuf:"bytes,2,rep,name=apps,proto3" json:"apps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobDelivered) Reset() {
+	*x = JobDelivered{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobDelivered) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobDelivered) ProtoMessage() {}
+
+func (x *JobDelivered) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobDelivered.ProtoReflect.Descriptor instead.
+func (*JobDelivered) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *JobDelivered) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *JobDelivered) GetApps() []string {
+	if x != nil {
+		return x.Apps
+	}
+	return nil
+}
+
+// Reports whether the profile lets a scheduled run schedule jobs itself (requires "jobs" manifest permission). Sent via Ask; returns Found.
+type JobScheduling struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobScheduling) Reset() {
+	*x = JobScheduling{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobScheduling) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobScheduling) ProtoMessage() {}
+
+func (x *JobScheduling) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobScheduling.ProtoReflect.Descriptor instead.
+func (*JobScheduling) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{83}
+}
+
+// Reports the unattended run, such as a scheduled job's run, that the extension's current call acts for. A call made for a delegated
+// subagent of the run, or outside any run, acts for none. Sent via Ask; returns RunServed.
+type CurrentRun struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CurrentRun) Reset() {
+	*x = CurrentRun{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CurrentRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CurrentRun) ProtoMessage() {}
+
+func (x *CurrentRun) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CurrentRun.ProtoReflect.Descriptor instead.
+func (*CurrentRun) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{84}
+}
+
+// Unattended run a call acts for, with its delivery targets as they stood when the run began.
+type RunServed struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the current call acts for no run; every other field is then empty.
+	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	// Run id, unique per run.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// What started the run (such as "cron") and what it runs for (such as the job id).
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	Origin string `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
+	// User-visible label of the run, such as the job's name.
+	Title   string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
+	Profile string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Scheduled instant the run serves; unset for a run off the schedule, such as a manual run.
+	Scheduled *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=scheduled,proto3" json:"scheduled,omitempty"`
+	// When the run began running after its claim; unset while it waits for a slot.
+	Started *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=started,proto3" json:"started,omitempty"`
+	// Chat apps the run delivers to, lower-cased and once each in target order; local delivery is not listed.
+	Apps          []string `protobuf:"bytes,9,rep,name=apps,proto3" json:"apps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunServed) Reset() {
+	*x = RunServed{}
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunServed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunServed) ProtoMessage() {}
+
+func (x *RunServed) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_extensions_protocol_v1_protocol_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunServed.ProtoReflect.Descriptor instead.
+func (*RunServed) Descriptor() ([]byte, []int) {
+	return file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *RunServed) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *RunServed) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RunServed) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *RunServed) GetOrigin() string {
+	if x != nil {
+		return x.Origin
+	}
+	return ""
+}
+
+func (x *RunServed) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *RunServed) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *RunServed) GetScheduled() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Scheduled
+	}
+	return nil
+}
+
+func (x *RunServed) GetStarted() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Started
+	}
+	return nil
+}
+
+func (x *RunServed) GetApps() []string {
+	if x != nil {
+		return x.Apps
+	}
+	return nil
+}
+
 var File_icebath_extensions_protocol_v1_protocol_proto protoreflect.FileDescriptor
 
 const file_icebath_extensions_protocol_v1_protocol_proto_rawDesc = "" +
 	"\n" +
-	"-icebath/extensions/protocol/v1/protocol.proto\x12\x1eicebath.extensions.protocol.v1\x1a\x19google/protobuf/any.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\"\xa4\n" +
+	"-icebath/extensions/protocol/v1/protocol.proto\x12\x1eicebath.extensions.protocol.v1\x1a\x19google/protobuf/any.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa4\n" +
 	"\n" +
 	"\x05Frame\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12:\n" +
@@ -5066,13 +6109,14 @@ const file_icebath_extensions_protocol_v1_protocol_proto_rawDesc = "" +
 	"\x04size\x18\x03 \x01(\x03R\x04size\" \n" +
 	"\n" +
 	"RemoveFile\x12\x12\n" +
-	"\x04path\x18\x01 \x01(\tR\x04path\"\x84\x02\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\"\x9d\x02\n" +
 	"\x05Fetch\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12L\n" +
 	"\aheaders\x18\x03 \x03(\v22.icebath.extensions.protocol.v1.Fetch.HeadersEntryR\aheaders\x12\x12\n" +
 	"\x04body\x18\x04 \x01(\fR\x04body\x123\n" +
-	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x1a:\n" +
+	"\atimeout\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x17\n" +
+	"\asign_in\x18\x06 \x01(\tR\x06signIn\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc3\x01\n" +
@@ -5334,7 +6378,83 @@ const file_icebath_extensions_protocol_v1_protocol_proto_rawDesc = "" +
 	"project_id\x18\x06 \x01(\tR\tprojectId\x12\x18\n" +
 	"\aproject\x18\a \x01(\tR\aproject\x12%\n" +
 	"\x0eproject_folder\x18\b \x01(\tR\rprojectFolder\x12\x14\n" +
-	"\x05lines\x18\t \x03(\tR\x05lines*x\n" +
+	"\x05lines\x18\t \x03(\tR\x05lines\"\xab\x01\n" +
+	"\bPostCard\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x14\n" +
+	"\x05place\x18\x02 \x01(\tR\x05place\x12\x0e\n" +
+	"\x02id\x18\x03 \x01(\tR\x02id\x12\x12\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\x12K\n" +
+	"\tdirective\x18\x05 \x01(\v2-.icebath.extensions.protocol.v1.CardDirectiveR\tdirective\"\xad\x01\n" +
+	"\rCardDirective\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12N\n" +
+	"\x05attrs\x18\x02 \x03(\v28.icebath.extensions.protocol.v1.CardDirective.AttrsEntryR\x05attrs\x1a8\n" +
+	"\n" +
+	"AttrsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8c\x01\n" +
+	"\n" +
+	"CardPosted\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12\x16\n" +
+	"\x06detail\x18\x05 \x01(\tR\x06detail\x12\x18\n" +
+	"\acertain\x18\x06 \x01(\bR\acertain\"!\n" +
+	"\vPostMessage\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"9\n" +
+	"\vEditMessage\x12\x16\n" +
+	"\x06handle\x18\x01 \x01(\tR\x06handle\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"\xb3\x01\n" +
+	"\rMessagePosted\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
+	"\x06handle\x18\x02 \x01(\tR\x06handle\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12\x16\n" +
+	"\x06edited\x18\x04 \x01(\bR\x06edited\x12\x1a\n" +
+	"\bfallback\x18\x05 \x01(\bR\bfallback\x12\x14\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\x12\x16\n" +
+	"\x06detail\x18\a \x01(\tR\x06detail\"q\n" +
+	"\fSessionEvent\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x14\n" +
+	"\x05event\x18\x02 \x01(\tR\x05event\x121\n" +
+	"\apayload\x18\x03 \x01(\v2\x17.google.protobuf.StructR\apayload\"Y\n" +
+	"\x0eBroadcastEvent\x12\x14\n" +
+	"\x05event\x18\x01 \x01(\tR\x05event\x121\n" +
+	"\apayload\x18\x02 \x01(\v2\x17.google.protobuf.StructR\apayload\"\xa1\x01\n" +
+	"\tEnsureJob\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x1a\n" +
+	"\bschedule\x18\x03 \x01(\tR\bschedule\x12\x16\n" +
+	"\x06repeat\x18\x04 \x01(\x05R\x06repeat\x12\x18\n" +
+	"\adeliver\x18\x05 \x01(\tR\adeliver\x12\x1a\n" +
+	"\btoolsets\x18\x06 \x03(\tR\btoolsets\"\xe8\x01\n" +
+	"\fScheduledJob\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06prompt\x18\x03 \x01(\tR\x06prompt\x12\x1a\n" +
+	"\bschedule\x18\x04 \x01(\tR\bschedule\x12\x18\n" +
+	"\aenabled\x18\x05 \x01(\bR\aenabled\x12\x18\n" +
+	"\adeliver\x18\x06 \x01(\tR\adeliver\x12\x16\n" +
+	"\x06repeat\x18\a \x01(\x05R\x06repeat\x12\x1a\n" +
+	"\btoolsets\x18\b \x03(\tR\btoolsets\x12\x18\n" +
+	"\acreated\x18\t \x01(\bR\acreated\"!\n" +
+	"\rJobDeliveries\x12\x10\n" +
+	"\x03job\x18\x01 \x01(\tR\x03job\"8\n" +
+	"\fJobDelivered\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x12\n" +
+	"\x04apps\x18\x02 \x03(\tR\x04apps\"\x0f\n" +
+	"\rJobScheduling\"\f\n" +
+	"\n" +
+	"CurrentRun\"\x95\x02\n" +
+	"\tRunServed\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12\x16\n" +
+	"\x06origin\x18\x04 \x01(\tR\x06origin\x12\x14\n" +
+	"\x05title\x18\x05 \x01(\tR\x05title\x12\x18\n" +
+	"\aprofile\x18\x06 \x01(\tR\aprofile\x128\n" +
+	"\tscheduled\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tscheduled\x124\n" +
+	"\astarted\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x12\x12\n" +
+	"\x04apps\x18\t \x03(\tR\x04apps*x\n" +
 	"\x04Code\x12\x14\n" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vCODE_DENIED\x10\x01\x12\x10\n" +
@@ -5365,88 +6485,105 @@ func file_icebath_extensions_protocol_v1_protocol_proto_rawDescGZIP() []byte {
 }
 
 var file_icebath_extensions_protocol_v1_protocol_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_icebath_extensions_protocol_v1_protocol_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
+var file_icebath_extensions_protocol_v1_protocol_proto_msgTypes = make([]protoimpl.MessageInfo, 90)
 var file_icebath_extensions_protocol_v1_protocol_proto_goTypes = []any{
-	(Code)(0),                    // 0: icebath.extensions.protocol.v1.Code
-	(Level)(0),                   // 1: icebath.extensions.protocol.v1.Level
-	(*Frame)(nil),                // 2: icebath.extensions.protocol.v1.Frame
-	(*Load)(nil),                 // 3: icebath.extensions.protocol.v1.Load
-	(*Unload)(nil),               // 4: icebath.extensions.protocol.v1.Unload
-	(*Registrations)(nil),        // 5: icebath.extensions.protocol.v1.Registrations
-	(*Registration)(nil),         // 6: icebath.extensions.protocol.v1.Registration
-	(*Changed)(nil),              // 7: icebath.extensions.protocol.v1.Changed
-	(*Call)(nil),                 // 8: icebath.extensions.protocol.v1.Call
-	(*Ask)(nil),                  // 9: icebath.extensions.protocol.v1.Ask
-	(*Reply)(nil),                // 10: icebath.extensions.protocol.v1.Reply
-	(*Error)(nil),                // 11: icebath.extensions.protocol.v1.Error
-	(*Cancel)(nil),               // 12: icebath.extensions.protocol.v1.Cancel
-	(*GetSetting)(nil),           // 13: icebath.extensions.protocol.v1.GetSetting
-	(*Setting)(nil),              // 14: icebath.extensions.protocol.v1.Setting
-	(*SetSetting)(nil),           // 15: icebath.extensions.protocol.v1.SetSetting
-	(*GetEnv)(nil),               // 16: icebath.extensions.protocol.v1.GetEnv
-	(*Variable)(nil),             // 17: icebath.extensions.protocol.v1.Variable
-	(*ReadFile)(nil),             // 18: icebath.extensions.protocol.v1.ReadFile
-	(*File)(nil),                 // 19: icebath.extensions.protocol.v1.File
-	(*WriteFile)(nil),            // 20: icebath.extensions.protocol.v1.WriteFile
-	(*ListFolder)(nil),           // 21: icebath.extensions.protocol.v1.ListFolder
-	(*Folder)(nil),               // 22: icebath.extensions.protocol.v1.Folder
-	(*FolderEntry)(nil),          // 23: icebath.extensions.protocol.v1.FolderEntry
-	(*RemoveFile)(nil),           // 24: icebath.extensions.protocol.v1.RemoveFile
-	(*Fetch)(nil),                // 25: icebath.extensions.protocol.v1.Fetch
-	(*Response)(nil),             // 26: icebath.extensions.protocol.v1.Response
-	(*RunTool)(nil),              // 27: icebath.extensions.protocol.v1.RunTool
-	(*Send)(nil),                 // 28: icebath.extensions.protocol.v1.Send
-	(*Complete)(nil),             // 29: icebath.extensions.protocol.v1.Complete
-	(*CompleteImage)(nil),        // 30: icebath.extensions.protocol.v1.CompleteImage
-	(*CompleteAnswer)(nil),       // 31: icebath.extensions.protocol.v1.CompleteAnswer
-	(*Text)(nil),                 // 32: icebath.extensions.protocol.v1.Text
-	(*Emit)(nil),                 // 33: icebath.extensions.protocol.v1.Emit
-	(*Count)(nil),                // 34: icebath.extensions.protocol.v1.Count
-	(*Lookup)(nil),               // 35: icebath.extensions.protocol.v1.Lookup
-	(*Found)(nil),                // 36: icebath.extensions.protocol.v1.Found
-	(*Log)(nil),                  // 37: icebath.extensions.protocol.v1.Log
-	(*AskUser)(nil),              // 38: icebath.extensions.protocol.v1.AskUser
-	(*UserQuestion)(nil),         // 39: icebath.extensions.protocol.v1.UserQuestion
-	(*UserAnswers)(nil),          // 40: icebath.extensions.protocol.v1.UserAnswers
-	(*UserAnswer)(nil),           // 41: icebath.extensions.protocol.v1.UserAnswer
-	(*SideQuestion)(nil),         // 42: icebath.extensions.protocol.v1.SideQuestion
-	(*SideAnswer)(nil),           // 43: icebath.extensions.protocol.v1.SideAnswer
-	(*DelegationMethods)(nil),    // 44: icebath.extensions.protocol.v1.DelegationMethods
-	(*DelegationMethodList)(nil), // 45: icebath.extensions.protocol.v1.DelegationMethodList
-	(*DelegationMethod)(nil),     // 46: icebath.extensions.protocol.v1.DelegationMethod
-	(*SetDelegationMethod)(nil),  // 47: icebath.extensions.protocol.v1.SetDelegationMethod
-	(*SessionFork)(nil),          // 48: icebath.extensions.protocol.v1.SessionFork
-	(*Fork)(nil),                 // 49: icebath.extensions.protocol.v1.Fork
-	(*ForkLook)(nil),             // 50: icebath.extensions.protocol.v1.ForkLook
-	(*ForkWait)(nil),             // 51: icebath.extensions.protocol.v1.ForkWait
-	(*ForkCancel)(nil),           // 52: icebath.extensions.protocol.v1.ForkCancel
-	(*McpCall)(nil),              // 53: icebath.extensions.protocol.v1.McpCall
-	(*McpResult)(nil),            // 54: icebath.extensions.protocol.v1.McpResult
-	(*McpList)(nil),              // 55: icebath.extensions.protocol.v1.McpList
-	(*McpTools)(nil),             // 56: icebath.extensions.protocol.v1.McpTools
-	(*McpTool)(nil),              // 57: icebath.extensions.protocol.v1.McpTool
-	(*SubagentStart)(nil),        // 58: icebath.extensions.protocol.v1.SubagentStart
-	(*SubagentLook)(nil),         // 59: icebath.extensions.protocol.v1.SubagentLook
-	(*SubagentWait)(nil),         // 60: icebath.extensions.protocol.v1.SubagentWait
-	(*SubagentSteer)(nil),        // 61: icebath.extensions.protocol.v1.SubagentSteer
-	(*SubagentSteered)(nil),      // 62: icebath.extensions.protocol.v1.SubagentSteered
-	(*SubagentStop)(nil),         // 63: icebath.extensions.protocol.v1.SubagentStop
-	(*Subagent)(nil),             // 64: icebath.extensions.protocol.v1.Subagent
-	(*PlatformAct)(nil),          // 65: icebath.extensions.protocol.v1.PlatformAct
-	(*PlatformActed)(nil),        // 66: icebath.extensions.protocol.v1.PlatformActed
-	(*PlatformPlace)(nil),        // 67: icebath.extensions.protocol.v1.PlatformPlace
-	(*PlatformMessage)(nil),      // 68: icebath.extensions.protocol.v1.PlatformMessage
-	(*InjectMessage)(nil),        // 69: icebath.extensions.protocol.v1.InjectMessage
-	(*SessionFolder)(nil),        // 70: icebath.extensions.protocol.v1.SessionFolder
-	(*SessionCd)(nil),            // 71: icebath.extensions.protocol.v1.SessionCd
-	(*SessionWhere)(nil),         // 72: icebath.extensions.protocol.v1.SessionWhere
-	nil,                          // 73: icebath.extensions.protocol.v1.Fetch.HeadersEntry
-	nil,                          // 74: icebath.extensions.protocol.v1.Response.HeadersEntry
-	nil,                          // 75: icebath.extensions.protocol.v1.UserAnswers.AnswersEntry
-	(*anypb.Any)(nil),            // 76: google.protobuf.Any
-	(*structpb.Value)(nil),       // 77: google.protobuf.Value
-	(*durationpb.Duration)(nil),  // 78: google.protobuf.Duration
-	(*structpb.Struct)(nil),      // 79: google.protobuf.Struct
+	(Code)(0),                     // 0: icebath.extensions.protocol.v1.Code
+	(Level)(0),                    // 1: icebath.extensions.protocol.v1.Level
+	(*Frame)(nil),                 // 2: icebath.extensions.protocol.v1.Frame
+	(*Load)(nil),                  // 3: icebath.extensions.protocol.v1.Load
+	(*Unload)(nil),                // 4: icebath.extensions.protocol.v1.Unload
+	(*Registrations)(nil),         // 5: icebath.extensions.protocol.v1.Registrations
+	(*Registration)(nil),          // 6: icebath.extensions.protocol.v1.Registration
+	(*Changed)(nil),               // 7: icebath.extensions.protocol.v1.Changed
+	(*Call)(nil),                  // 8: icebath.extensions.protocol.v1.Call
+	(*Ask)(nil),                   // 9: icebath.extensions.protocol.v1.Ask
+	(*Reply)(nil),                 // 10: icebath.extensions.protocol.v1.Reply
+	(*Error)(nil),                 // 11: icebath.extensions.protocol.v1.Error
+	(*Cancel)(nil),                // 12: icebath.extensions.protocol.v1.Cancel
+	(*GetSetting)(nil),            // 13: icebath.extensions.protocol.v1.GetSetting
+	(*Setting)(nil),               // 14: icebath.extensions.protocol.v1.Setting
+	(*SetSetting)(nil),            // 15: icebath.extensions.protocol.v1.SetSetting
+	(*GetEnv)(nil),                // 16: icebath.extensions.protocol.v1.GetEnv
+	(*Variable)(nil),              // 17: icebath.extensions.protocol.v1.Variable
+	(*ReadFile)(nil),              // 18: icebath.extensions.protocol.v1.ReadFile
+	(*File)(nil),                  // 19: icebath.extensions.protocol.v1.File
+	(*WriteFile)(nil),             // 20: icebath.extensions.protocol.v1.WriteFile
+	(*ListFolder)(nil),            // 21: icebath.extensions.protocol.v1.ListFolder
+	(*Folder)(nil),                // 22: icebath.extensions.protocol.v1.Folder
+	(*FolderEntry)(nil),           // 23: icebath.extensions.protocol.v1.FolderEntry
+	(*RemoveFile)(nil),            // 24: icebath.extensions.protocol.v1.RemoveFile
+	(*Fetch)(nil),                 // 25: icebath.extensions.protocol.v1.Fetch
+	(*Response)(nil),              // 26: icebath.extensions.protocol.v1.Response
+	(*RunTool)(nil),               // 27: icebath.extensions.protocol.v1.RunTool
+	(*Send)(nil),                  // 28: icebath.extensions.protocol.v1.Send
+	(*Complete)(nil),              // 29: icebath.extensions.protocol.v1.Complete
+	(*CompleteImage)(nil),         // 30: icebath.extensions.protocol.v1.CompleteImage
+	(*CompleteAnswer)(nil),        // 31: icebath.extensions.protocol.v1.CompleteAnswer
+	(*Text)(nil),                  // 32: icebath.extensions.protocol.v1.Text
+	(*Emit)(nil),                  // 33: icebath.extensions.protocol.v1.Emit
+	(*Count)(nil),                 // 34: icebath.extensions.protocol.v1.Count
+	(*Lookup)(nil),                // 35: icebath.extensions.protocol.v1.Lookup
+	(*Found)(nil),                 // 36: icebath.extensions.protocol.v1.Found
+	(*Log)(nil),                   // 37: icebath.extensions.protocol.v1.Log
+	(*AskUser)(nil),               // 38: icebath.extensions.protocol.v1.AskUser
+	(*UserQuestion)(nil),          // 39: icebath.extensions.protocol.v1.UserQuestion
+	(*UserAnswers)(nil),           // 40: icebath.extensions.protocol.v1.UserAnswers
+	(*UserAnswer)(nil),            // 41: icebath.extensions.protocol.v1.UserAnswer
+	(*SideQuestion)(nil),          // 42: icebath.extensions.protocol.v1.SideQuestion
+	(*SideAnswer)(nil),            // 43: icebath.extensions.protocol.v1.SideAnswer
+	(*DelegationMethods)(nil),     // 44: icebath.extensions.protocol.v1.DelegationMethods
+	(*DelegationMethodList)(nil),  // 45: icebath.extensions.protocol.v1.DelegationMethodList
+	(*DelegationMethod)(nil),      // 46: icebath.extensions.protocol.v1.DelegationMethod
+	(*SetDelegationMethod)(nil),   // 47: icebath.extensions.protocol.v1.SetDelegationMethod
+	(*SessionFork)(nil),           // 48: icebath.extensions.protocol.v1.SessionFork
+	(*Fork)(nil),                  // 49: icebath.extensions.protocol.v1.Fork
+	(*ForkLook)(nil),              // 50: icebath.extensions.protocol.v1.ForkLook
+	(*ForkWait)(nil),              // 51: icebath.extensions.protocol.v1.ForkWait
+	(*ForkCancel)(nil),            // 52: icebath.extensions.protocol.v1.ForkCancel
+	(*McpCall)(nil),               // 53: icebath.extensions.protocol.v1.McpCall
+	(*McpResult)(nil),             // 54: icebath.extensions.protocol.v1.McpResult
+	(*McpList)(nil),               // 55: icebath.extensions.protocol.v1.McpList
+	(*McpTools)(nil),              // 56: icebath.extensions.protocol.v1.McpTools
+	(*McpTool)(nil),               // 57: icebath.extensions.protocol.v1.McpTool
+	(*SubagentStart)(nil),         // 58: icebath.extensions.protocol.v1.SubagentStart
+	(*SubagentLook)(nil),          // 59: icebath.extensions.protocol.v1.SubagentLook
+	(*SubagentWait)(nil),          // 60: icebath.extensions.protocol.v1.SubagentWait
+	(*SubagentSteer)(nil),         // 61: icebath.extensions.protocol.v1.SubagentSteer
+	(*SubagentSteered)(nil),       // 62: icebath.extensions.protocol.v1.SubagentSteered
+	(*SubagentStop)(nil),          // 63: icebath.extensions.protocol.v1.SubagentStop
+	(*Subagent)(nil),              // 64: icebath.extensions.protocol.v1.Subagent
+	(*PlatformAct)(nil),           // 65: icebath.extensions.protocol.v1.PlatformAct
+	(*PlatformActed)(nil),         // 66: icebath.extensions.protocol.v1.PlatformActed
+	(*PlatformPlace)(nil),         // 67: icebath.extensions.protocol.v1.PlatformPlace
+	(*PlatformMessage)(nil),       // 68: icebath.extensions.protocol.v1.PlatformMessage
+	(*InjectMessage)(nil),         // 69: icebath.extensions.protocol.v1.InjectMessage
+	(*SessionFolder)(nil),         // 70: icebath.extensions.protocol.v1.SessionFolder
+	(*SessionCd)(nil),             // 71: icebath.extensions.protocol.v1.SessionCd
+	(*SessionWhere)(nil),          // 72: icebath.extensions.protocol.v1.SessionWhere
+	(*PostCard)(nil),              // 73: icebath.extensions.protocol.v1.PostCard
+	(*CardDirective)(nil),         // 74: icebath.extensions.protocol.v1.CardDirective
+	(*CardPosted)(nil),            // 75: icebath.extensions.protocol.v1.CardPosted
+	(*PostMessage)(nil),           // 76: icebath.extensions.protocol.v1.PostMessage
+	(*EditMessage)(nil),           // 77: icebath.extensions.protocol.v1.EditMessage
+	(*MessagePosted)(nil),         // 78: icebath.extensions.protocol.v1.MessagePosted
+	(*SessionEvent)(nil),          // 79: icebath.extensions.protocol.v1.SessionEvent
+	(*BroadcastEvent)(nil),        // 80: icebath.extensions.protocol.v1.BroadcastEvent
+	(*EnsureJob)(nil),             // 81: icebath.extensions.protocol.v1.EnsureJob
+	(*ScheduledJob)(nil),          // 82: icebath.extensions.protocol.v1.ScheduledJob
+	(*JobDeliveries)(nil),         // 83: icebath.extensions.protocol.v1.JobDeliveries
+	(*JobDelivered)(nil),          // 84: icebath.extensions.protocol.v1.JobDelivered
+	(*JobScheduling)(nil),         // 85: icebath.extensions.protocol.v1.JobScheduling
+	(*CurrentRun)(nil),            // 86: icebath.extensions.protocol.v1.CurrentRun
+	(*RunServed)(nil),             // 87: icebath.extensions.protocol.v1.RunServed
+	nil,                           // 88: icebath.extensions.protocol.v1.Fetch.HeadersEntry
+	nil,                           // 89: icebath.extensions.protocol.v1.Response.HeadersEntry
+	nil,                           // 90: icebath.extensions.protocol.v1.UserAnswers.AnswersEntry
+	nil,                           // 91: icebath.extensions.protocol.v1.CardDirective.AttrsEntry
+	(*anypb.Any)(nil),             // 92: google.protobuf.Any
+	(*structpb.Value)(nil),        // 93: google.protobuf.Value
+	(*durationpb.Duration)(nil),   // 94: google.protobuf.Duration
+	(*structpb.Struct)(nil),       // 95: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil), // 96: google.protobuf.Timestamp
 }
 var file_icebath_extensions_protocol_v1_protocol_proto_depIdxs = []int32{
 	3,  // 0: icebath.extensions.protocol.v1.Frame.load:type_name -> icebath.extensions.protocol.v1.Load
@@ -5468,47 +6605,53 @@ var file_icebath_extensions_protocol_v1_protocol_proto_depIdxs = []int32{
 	10, // 16: icebath.extensions.protocol.v1.Frame.reply:type_name -> icebath.extensions.protocol.v1.Reply
 	12, // 17: icebath.extensions.protocol.v1.Frame.cancel:type_name -> icebath.extensions.protocol.v1.Cancel
 	6,  // 18: icebath.extensions.protocol.v1.Registrations.registrations:type_name -> icebath.extensions.protocol.v1.Registration
-	76, // 19: icebath.extensions.protocol.v1.Registration.spec:type_name -> google.protobuf.Any
+	92, // 19: icebath.extensions.protocol.v1.Registration.spec:type_name -> google.protobuf.Any
 	5,  // 20: icebath.extensions.protocol.v1.Changed.registrations:type_name -> icebath.extensions.protocol.v1.Registrations
-	76, // 21: icebath.extensions.protocol.v1.Call.request:type_name -> google.protobuf.Any
-	76, // 22: icebath.extensions.protocol.v1.Ask.request:type_name -> google.protobuf.Any
-	76, // 23: icebath.extensions.protocol.v1.Reply.result:type_name -> google.protobuf.Any
+	92, // 21: icebath.extensions.protocol.v1.Call.request:type_name -> google.protobuf.Any
+	92, // 22: icebath.extensions.protocol.v1.Ask.request:type_name -> google.protobuf.Any
+	92, // 23: icebath.extensions.protocol.v1.Reply.result:type_name -> google.protobuf.Any
 	11, // 24: icebath.extensions.protocol.v1.Reply.error:type_name -> icebath.extensions.protocol.v1.Error
 	0,  // 25: icebath.extensions.protocol.v1.Error.code:type_name -> icebath.extensions.protocol.v1.Code
-	77, // 26: icebath.extensions.protocol.v1.Setting.value:type_name -> google.protobuf.Value
-	77, // 27: icebath.extensions.protocol.v1.SetSetting.value:type_name -> google.protobuf.Value
+	93, // 26: icebath.extensions.protocol.v1.Setting.value:type_name -> google.protobuf.Value
+	93, // 27: icebath.extensions.protocol.v1.SetSetting.value:type_name -> google.protobuf.Value
 	23, // 28: icebath.extensions.protocol.v1.Folder.entries:type_name -> icebath.extensions.protocol.v1.FolderEntry
-	73, // 29: icebath.extensions.protocol.v1.Fetch.headers:type_name -> icebath.extensions.protocol.v1.Fetch.HeadersEntry
-	78, // 30: icebath.extensions.protocol.v1.Fetch.timeout:type_name -> google.protobuf.Duration
-	74, // 31: icebath.extensions.protocol.v1.Response.headers:type_name -> icebath.extensions.protocol.v1.Response.HeadersEntry
-	79, // 32: icebath.extensions.protocol.v1.RunTool.args:type_name -> google.protobuf.Struct
-	78, // 33: icebath.extensions.protocol.v1.RunTool.timeout:type_name -> google.protobuf.Duration
-	78, // 34: icebath.extensions.protocol.v1.Complete.timeout:type_name -> google.protobuf.Duration
-	79, // 35: icebath.extensions.protocol.v1.Complete.schema:type_name -> google.protobuf.Struct
+	88, // 29: icebath.extensions.protocol.v1.Fetch.headers:type_name -> icebath.extensions.protocol.v1.Fetch.HeadersEntry
+	94, // 30: icebath.extensions.protocol.v1.Fetch.timeout:type_name -> google.protobuf.Duration
+	89, // 31: icebath.extensions.protocol.v1.Response.headers:type_name -> icebath.extensions.protocol.v1.Response.HeadersEntry
+	95, // 32: icebath.extensions.protocol.v1.RunTool.args:type_name -> google.protobuf.Struct
+	94, // 33: icebath.extensions.protocol.v1.RunTool.timeout:type_name -> google.protobuf.Duration
+	94, // 34: icebath.extensions.protocol.v1.Complete.timeout:type_name -> google.protobuf.Duration
+	95, // 35: icebath.extensions.protocol.v1.Complete.schema:type_name -> google.protobuf.Struct
 	30, // 36: icebath.extensions.protocol.v1.Complete.images:type_name -> icebath.extensions.protocol.v1.CompleteImage
-	77, // 37: icebath.extensions.protocol.v1.CompleteAnswer.json:type_name -> google.protobuf.Value
+	93, // 37: icebath.extensions.protocol.v1.CompleteAnswer.json:type_name -> google.protobuf.Value
 	1,  // 38: icebath.extensions.protocol.v1.Log.level:type_name -> icebath.extensions.protocol.v1.Level
 	39, // 39: icebath.extensions.protocol.v1.AskUser.questions:type_name -> icebath.extensions.protocol.v1.UserQuestion
-	78, // 40: icebath.extensions.protocol.v1.AskUser.timeout:type_name -> google.protobuf.Duration
-	75, // 41: icebath.extensions.protocol.v1.UserAnswers.answers:type_name -> icebath.extensions.protocol.v1.UserAnswers.AnswersEntry
-	78, // 42: icebath.extensions.protocol.v1.SideQuestion.timeout:type_name -> google.protobuf.Duration
+	94, // 40: icebath.extensions.protocol.v1.AskUser.timeout:type_name -> google.protobuf.Duration
+	90, // 41: icebath.extensions.protocol.v1.UserAnswers.answers:type_name -> icebath.extensions.protocol.v1.UserAnswers.AnswersEntry
+	94, // 42: icebath.extensions.protocol.v1.SideQuestion.timeout:type_name -> google.protobuf.Duration
 	46, // 43: icebath.extensions.protocol.v1.DelegationMethodList.methods:type_name -> icebath.extensions.protocol.v1.DelegationMethod
-	79, // 44: icebath.extensions.protocol.v1.McpCall.arguments:type_name -> google.protobuf.Struct
-	78, // 45: icebath.extensions.protocol.v1.McpCall.timeout:type_name -> google.protobuf.Duration
-	77, // 46: icebath.extensions.protocol.v1.McpResult.structured:type_name -> google.protobuf.Value
+	95, // 44: icebath.extensions.protocol.v1.McpCall.arguments:type_name -> google.protobuf.Struct
+	94, // 45: icebath.extensions.protocol.v1.McpCall.timeout:type_name -> google.protobuf.Duration
+	93, // 46: icebath.extensions.protocol.v1.McpResult.structured:type_name -> google.protobuf.Value
 	57, // 47: icebath.extensions.protocol.v1.McpTools.tools:type_name -> icebath.extensions.protocol.v1.McpTool
-	79, // 48: icebath.extensions.protocol.v1.SubagentStart.output_schema:type_name -> google.protobuf.Struct
-	78, // 49: icebath.extensions.protocol.v1.SubagentWait.timeout:type_name -> google.protobuf.Duration
-	78, // 50: icebath.extensions.protocol.v1.PlatformAct.timeout:type_name -> google.protobuf.Duration
+	95, // 48: icebath.extensions.protocol.v1.SubagentStart.output_schema:type_name -> google.protobuf.Struct
+	94, // 49: icebath.extensions.protocol.v1.SubagentWait.timeout:type_name -> google.protobuf.Duration
+	94, // 50: icebath.extensions.protocol.v1.PlatformAct.timeout:type_name -> google.protobuf.Duration
 	67, // 51: icebath.extensions.protocol.v1.PlatformActed.place:type_name -> icebath.extensions.protocol.v1.PlatformPlace
 	67, // 52: icebath.extensions.protocol.v1.PlatformActed.places:type_name -> icebath.extensions.protocol.v1.PlatformPlace
 	68, // 53: icebath.extensions.protocol.v1.PlatformActed.history:type_name -> icebath.extensions.protocol.v1.PlatformMessage
-	41, // 54: icebath.extensions.protocol.v1.UserAnswers.AnswersEntry.value:type_name -> icebath.extensions.protocol.v1.UserAnswer
-	55, // [55:55] is the sub-list for method output_type
-	55, // [55:55] is the sub-list for method input_type
-	55, // [55:55] is the sub-list for extension type_name
-	55, // [55:55] is the sub-list for extension extendee
-	0,  // [0:55] is the sub-list for field type_name
+	74, // 54: icebath.extensions.protocol.v1.PostCard.directive:type_name -> icebath.extensions.protocol.v1.CardDirective
+	91, // 55: icebath.extensions.protocol.v1.CardDirective.attrs:type_name -> icebath.extensions.protocol.v1.CardDirective.AttrsEntry
+	95, // 56: icebath.extensions.protocol.v1.SessionEvent.payload:type_name -> google.protobuf.Struct
+	95, // 57: icebath.extensions.protocol.v1.BroadcastEvent.payload:type_name -> google.protobuf.Struct
+	96, // 58: icebath.extensions.protocol.v1.RunServed.scheduled:type_name -> google.protobuf.Timestamp
+	96, // 59: icebath.extensions.protocol.v1.RunServed.started:type_name -> google.protobuf.Timestamp
+	41, // 60: icebath.extensions.protocol.v1.UserAnswers.AnswersEntry.value:type_name -> icebath.extensions.protocol.v1.UserAnswer
+	61, // [61:61] is the sub-list for method output_type
+	61, // [61:61] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_icebath_extensions_protocol_v1_protocol_proto_init() }
@@ -5544,7 +6687,7 @@ func file_icebath_extensions_protocol_v1_protocol_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_extensions_protocol_v1_protocol_proto_rawDesc), len(file_icebath_extensions_protocol_v1_protocol_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   74,
+			NumMessages:   90,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

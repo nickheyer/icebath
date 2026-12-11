@@ -60,6 +60,10 @@ type manager struct {
 func (manager) Ready() bool { return false }
 
 func (m manager) bw() (string, error) {
+	// A profile a plugin runs elsewhere runs no program its config names on this host: that backend writes the Program setting.
+	if away := m.cfg.Away(); away != nil {
+		return "", errors.New(away.Error())
+	}
 	if found := binary(m.cfg); found != "" {
 		return found, nil
 	}

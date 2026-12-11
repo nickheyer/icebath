@@ -154,7 +154,7 @@ func TestAStaleMessageIsRefusedAsExpired(t *testing.T) {
 	}
 }
 
-// Verifies that answers and notes never expire, while messages, results, and failures expire only while queued without a run.
+// Verifies that answers, notes, results, and failures never expire, while messages expire only while queued without a run.
 func TestAnAnswerNeverExpires(t *testing.T) {
 	r := mailRelay(t)
 	now := time.Now()
@@ -163,8 +163,8 @@ func TestAnAnswerNeverExpires(t *testing.T) {
 		expires  bool
 	}{
 		{mail.Message, true},
-		{mail.Result, true},
-		{mail.Failure, true},
+		{mail.Result, false},
+		{mail.Failure, false},
 		{mail.Answer, false},
 		{mail.Note, false},
 	} {

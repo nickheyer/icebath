@@ -2520,6 +2520,110 @@ func (x *Event) GetRun() int64 {
 	return 0
 }
 
+type WatchEventsRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
+	// Filter by task ID; streams events for all tasks when empty.
+	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
+	// Exclusive event ID cursor to resume from; 0 starts at the newest event.
+	After int64 `protobuf:"varint,4,opt,name=after,proto3" json:"after,omitempty"`
+	// Optional filters by assignee, tenant, and event kind.
+	Assignee string   `protobuf:"bytes,5,opt,name=assignee,proto3" json:"assignee,omitempty"`
+	Tenant   string   `protobuf:"bytes,6,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	Kinds    []string `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// With a 0 cursor, sends the most recent page first instead of starting empty; with a task filter, sends that task's whole history.
+	Recent        bool `protobuf:"varint,8,opt,name=recent,proto3" json:"recent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchEventsRequest) Reset() {
+	*x = WatchEventsRequest{}
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchEventsRequest) ProtoMessage() {}
+
+func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchEventsRequest.ProtoReflect.Descriptor instead.
+func (*WatchEventsRequest) Descriptor() ([]byte, []int) {
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *WatchEventsRequest) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *WatchEventsRequest) GetBoard() string {
+	if x != nil {
+		return x.Board
+	}
+	return ""
+}
+
+func (x *WatchEventsRequest) GetTask() string {
+	if x != nil {
+		return x.Task
+	}
+	return ""
+}
+
+func (x *WatchEventsRequest) GetAfter() int64 {
+	if x != nil {
+		return x.After
+	}
+	return 0
+}
+
+func (x *WatchEventsRequest) GetAssignee() string {
+	if x != nil {
+		return x.Assignee
+	}
+	return ""
+}
+
+func (x *WatchEventsRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *WatchEventsRequest) GetKinds() []string {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
+func (x *WatchEventsRequest) GetRecent() bool {
+	if x != nil {
+		return x.Recent
+	}
+	return false
+}
+
 type EventsResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Events []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
@@ -2531,7 +2635,7 @@ type EventsResponse struct {
 
 func (x *EventsResponse) Reset() {
 	*x = EventsResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2543,7 +2647,7 @@ func (x *EventsResponse) String() string {
 func (*EventsResponse) ProtoMessage() {}
 
 func (x *EventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[27]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2556,7 +2660,7 @@ func (x *EventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsResponse.ProtoReflect.Descriptor instead.
 func (*EventsResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{27}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EventsResponse) GetEvents() []*Event {
@@ -2588,7 +2692,7 @@ type CommandRequest struct {
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2600,7 +2704,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[28]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2613,7 +2717,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{28}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CommandRequest) GetProfile() string {
@@ -2656,7 +2760,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2668,7 +2772,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[29]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2681,7 +2785,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{29}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CommandResponse) GetOk() bool {
@@ -2708,7 +2812,7 @@ type Folders struct {
 
 func (x *Folders) Reset() {
 	*x = Folders{}
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2720,7 +2824,7 @@ func (x *Folders) String() string {
 func (*Folders) ProtoMessage() {}
 
 func (x *Folders) ProtoReflect() protoreflect.Message {
-	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[30]
+	mi := &file_icebath_plugins_kanban_v1_kanban_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2733,7 +2837,7 @@ func (x *Folders) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Folders.ProtoReflect.Descriptor instead.
 func (*Folders) Descriptor() ([]byte, []int) {
-	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{30}
+	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Folders) GetFolders() []string {
@@ -2979,7 +3083,16 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\apayload\x18\x05 \x01(\tR\apayload\x12*\n" +
 	"\x02at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1a\n" +
 	"\bassignee\x18\a \x01(\tR\bassignee\x12\x10\n" +
-	"\x03run\x18\b \x01(\x03R\x03run\"b\n" +
+	"\x03run\x18\b \x01(\x03R\x03run\"\xd0\x01\n" +
+	"\x12WatchEventsRequest\x12\x18\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x14\n" +
+	"\x05board\x18\x02 \x01(\tR\x05board\x12\x12\n" +
+	"\x04task\x18\x03 \x01(\tR\x04task\x12\x14\n" +
+	"\x05after\x18\x04 \x01(\x03R\x05after\x12\x1a\n" +
+	"\bassignee\x18\x05 \x01(\tR\bassignee\x12\x16\n" +
+	"\x06tenant\x18\x06 \x01(\tR\x06tenant\x12\x14\n" +
+	"\x05kinds\x18\a \x03(\tR\x05kinds\x12\x16\n" +
+	"\x06recent\x18\b \x01(\bR\x06recent\"b\n" +
 	"\x0eEventsResponse\x128\n" +
 	"\x06events\x18\x01 \x03(\v2 .icebath.plugins.kanban.v1.EventR\x06events\x12\x16\n" +
 	"\x06cursor\x18\x02 \x01(\x03R\x06cursor\"p\n" +
@@ -2992,7 +3105,8 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"#\n" +
 	"\aFolders\x12\x18\n" +
-	"\afolders\x18\x01 \x03(\tR\afolders2\xe2\t\n" +
+	"\afolders\x18\x01 \x03(\tR\afolders2\xcd\n" +
+	"\n" +
 	"\rKanbanService\x12]\n" +
 	"\x06Boards\x12(.icebath.plugins.kanban.v1.BoardsRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\x12c\n" +
 	"\tSaveBoard\x12+.icebath.plugins.kanban.v1.SaveBoardRequest\x1a).icebath.plugins.kanban.v1.BoardsResponse\x12a\n" +
@@ -3005,7 +3119,8 @@ const file_icebath_plugins_kanban_v1_kanban_proto_rawDesc = "" +
 	"\aComment\x12).icebath.plugins.kanban.v1.CommentRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12[\n" +
 	"\x06Assign\x12(.icebath.plugins.kanban.v1.AssignRequest\x1a'.icebath.plugins.kanban.v1.TaskResponse\x12]\n" +
 	"\x06Remove\x12(.icebath.plugins.kanban.v1.RemoveRequest\x1a).icebath.plugins.kanban.v1.RemoveResponse\x12]\n" +
-	"\x06Events\x12(.icebath.plugins.kanban.v1.EventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse\x12`\n" +
+	"\x06Events\x12(.icebath.plugins.kanban.v1.EventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse\x12i\n" +
+	"\vWatchEvents\x12-.icebath.plugins.kanban.v1.WatchEventsRequest\x1a).icebath.plugins.kanban.v1.EventsResponse0\x01\x12`\n" +
 	"\aCommand\x12).icebath.plugins.kanban.v1.CommandRequest\x1a*.icebath.plugins.kanban.v1.CommandResponseB\xff\x01\n" +
 	"\x1dcom.icebath.plugins.kanban.v1B\vKanbanProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/kanban/v1;kanbanv1\xa2\x02\x03IPK\xaa\x02\x19Icebath.Plugins.Kanban.V1\xca\x02\x19Icebath\\Plugins\\Kanban\\V1\xe2\x02%Icebath\\Plugins\\Kanban\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Kanban::V1b\x06proto3"
 
@@ -3021,7 +3136,7 @@ func file_icebath_plugins_kanban_v1_kanban_proto_rawDescGZIP() []byte {
 	return file_icebath_plugins_kanban_v1_kanban_proto_rawDescData
 }
 
-var file_icebath_plugins_kanban_v1_kanban_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_icebath_plugins_kanban_v1_kanban_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_icebath_plugins_kanban_v1_kanban_proto_goTypes = []any{
 	(*BoardsRequest)(nil),         // 0: icebath.plugins.kanban.v1.BoardsRequest
 	(*Board)(nil),                 // 1: icebath.plugins.kanban.v1.Board
@@ -3050,29 +3165,30 @@ var file_icebath_plugins_kanban_v1_kanban_proto_goTypes = []any{
 	(*RemoveResponse)(nil),        // 24: icebath.plugins.kanban.v1.RemoveResponse
 	(*EventsRequest)(nil),         // 25: icebath.plugins.kanban.v1.EventsRequest
 	(*Event)(nil),                 // 26: icebath.plugins.kanban.v1.Event
-	(*EventsResponse)(nil),        // 27: icebath.plugins.kanban.v1.EventsResponse
-	(*CommandRequest)(nil),        // 28: icebath.plugins.kanban.v1.CommandRequest
-	(*CommandResponse)(nil),       // 29: icebath.plugins.kanban.v1.CommandResponse
-	(*Folders)(nil),               // 30: icebath.plugins.kanban.v1.Folders
-	nil,                           // 31: icebath.plugins.kanban.v1.Board.CountsEntry
-	(*timestamppb.Timestamp)(nil), // 32: google.protobuf.Timestamp
+	(*WatchEventsRequest)(nil),    // 27: icebath.plugins.kanban.v1.WatchEventsRequest
+	(*EventsResponse)(nil),        // 28: icebath.plugins.kanban.v1.EventsResponse
+	(*CommandRequest)(nil),        // 29: icebath.plugins.kanban.v1.CommandRequest
+	(*CommandResponse)(nil),       // 30: icebath.plugins.kanban.v1.CommandResponse
+	(*Folders)(nil),               // 31: icebath.plugins.kanban.v1.Folders
+	nil,                           // 32: icebath.plugins.kanban.v1.Board.CountsEntry
+	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
 }
 var file_icebath_plugins_kanban_v1_kanban_proto_depIdxs = []int32{
-	31, // 0: icebath.plugins.kanban.v1.Board.counts:type_name -> icebath.plugins.kanban.v1.Board.CountsEntry
+	32, // 0: icebath.plugins.kanban.v1.Board.counts:type_name -> icebath.plugins.kanban.v1.Board.CountsEntry
 	1,  // 1: icebath.plugins.kanban.v1.BoardsResponse.boards:type_name -> icebath.plugins.kanban.v1.Board
 	2,  // 2: icebath.plugins.kanban.v1.BoardsResponse.projects:type_name -> icebath.plugins.kanban.v1.Project
-	30, // 3: icebath.plugins.kanban.v1.SaveBoardRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
-	32, // 4: icebath.plugins.kanban.v1.Row.created:type_name -> google.protobuf.Timestamp
-	32, // 5: icebath.plugins.kanban.v1.Row.started:type_name -> google.protobuf.Timestamp
-	32, // 6: icebath.plugins.kanban.v1.Row.completed:type_name -> google.protobuf.Timestamp
-	32, // 7: icebath.plugins.kanban.v1.Row.until:type_name -> google.protobuf.Timestamp
+	31, // 3: icebath.plugins.kanban.v1.SaveBoardRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
+	33, // 4: icebath.plugins.kanban.v1.Row.created:type_name -> google.protobuf.Timestamp
+	33, // 5: icebath.plugins.kanban.v1.Row.started:type_name -> google.protobuf.Timestamp
+	33, // 6: icebath.plugins.kanban.v1.Row.completed:type_name -> google.protobuf.Timestamp
+	33, // 7: icebath.plugins.kanban.v1.Row.until:type_name -> google.protobuf.Timestamp
 	7,  // 8: icebath.plugins.kanban.v1.TasksResponse.columns:type_name -> icebath.plugins.kanban.v1.Column
 	8,  // 9: icebath.plugins.kanban.v1.TasksResponse.tasks:type_name -> icebath.plugins.kanban.v1.Row
 	2,  // 10: icebath.plugins.kanban.v1.TasksResponse.projects:type_name -> icebath.plugins.kanban.v1.Project
-	32, // 11: icebath.plugins.kanban.v1.Comment.at:type_name -> google.protobuf.Timestamp
-	32, // 12: icebath.plugins.kanban.v1.Run.started:type_name -> google.protobuf.Timestamp
-	32, // 13: icebath.plugins.kanban.v1.Run.ended:type_name -> google.protobuf.Timestamp
-	32, // 14: icebath.plugins.kanban.v1.Attachment.at:type_name -> google.protobuf.Timestamp
+	33, // 11: icebath.plugins.kanban.v1.Comment.at:type_name -> google.protobuf.Timestamp
+	33, // 12: icebath.plugins.kanban.v1.Run.started:type_name -> google.protobuf.Timestamp
+	33, // 13: icebath.plugins.kanban.v1.Run.ended:type_name -> google.protobuf.Timestamp
+	33, // 14: icebath.plugins.kanban.v1.Attachment.at:type_name -> google.protobuf.Timestamp
 	15, // 15: icebath.plugins.kanban.v1.Warning.actions:type_name -> icebath.plugins.kanban.v1.Action
 	8,  // 16: icebath.plugins.kanban.v1.TaskResponse.task:type_name -> icebath.plugins.kanban.v1.Row
 	8,  // 17: icebath.plugins.kanban.v1.TaskResponse.parents:type_name -> icebath.plugins.kanban.v1.Row
@@ -3082,9 +3198,9 @@ var file_icebath_plugins_kanban_v1_kanban_proto_depIdxs = []int32{
 	14, // 21: icebath.plugins.kanban.v1.TaskResponse.attachments:type_name -> icebath.plugins.kanban.v1.Attachment
 	16, // 22: icebath.plugins.kanban.v1.TaskResponse.warnings:type_name -> icebath.plugins.kanban.v1.Warning
 	17, // 23: icebath.plugins.kanban.v1.TaskResponse.moves:type_name -> icebath.plugins.kanban.v1.Move
-	30, // 24: icebath.plugins.kanban.v1.SaveRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
-	32, // 25: icebath.plugins.kanban.v1.MoveRequest.until:type_name -> google.protobuf.Timestamp
-	32, // 26: icebath.plugins.kanban.v1.Event.at:type_name -> google.protobuf.Timestamp
+	31, // 24: icebath.plugins.kanban.v1.SaveRequest.writable:type_name -> icebath.plugins.kanban.v1.Folders
+	33, // 25: icebath.plugins.kanban.v1.MoveRequest.until:type_name -> google.protobuf.Timestamp
+	33, // 26: icebath.plugins.kanban.v1.Event.at:type_name -> google.protobuf.Timestamp
 	26, // 27: icebath.plugins.kanban.v1.EventsResponse.events:type_name -> icebath.plugins.kanban.v1.Event
 	0,  // 28: icebath.plugins.kanban.v1.KanbanService.Boards:input_type -> icebath.plugins.kanban.v1.BoardsRequest
 	4,  // 29: icebath.plugins.kanban.v1.KanbanService.SaveBoard:input_type -> icebath.plugins.kanban.v1.SaveBoardRequest
@@ -3098,22 +3214,24 @@ var file_icebath_plugins_kanban_v1_kanban_proto_depIdxs = []int32{
 	22, // 37: icebath.plugins.kanban.v1.KanbanService.Assign:input_type -> icebath.plugins.kanban.v1.AssignRequest
 	23, // 38: icebath.plugins.kanban.v1.KanbanService.Remove:input_type -> icebath.plugins.kanban.v1.RemoveRequest
 	25, // 39: icebath.plugins.kanban.v1.KanbanService.Events:input_type -> icebath.plugins.kanban.v1.EventsRequest
-	28, // 40: icebath.plugins.kanban.v1.KanbanService.Command:input_type -> icebath.plugins.kanban.v1.CommandRequest
-	3,  // 41: icebath.plugins.kanban.v1.KanbanService.Boards:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	3,  // 42: icebath.plugins.kanban.v1.KanbanService.SaveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	3,  // 43: icebath.plugins.kanban.v1.KanbanService.UseBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	3,  // 44: icebath.plugins.kanban.v1.KanbanService.RemoveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
-	10, // 45: icebath.plugins.kanban.v1.KanbanService.Tasks:output_type -> icebath.plugins.kanban.v1.TasksResponse
-	18, // 46: icebath.plugins.kanban.v1.KanbanService.Task:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 47: icebath.plugins.kanban.v1.KanbanService.Save:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 48: icebath.plugins.kanban.v1.KanbanService.Move:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 49: icebath.plugins.kanban.v1.KanbanService.Comment:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	18, // 50: icebath.plugins.kanban.v1.KanbanService.Assign:output_type -> icebath.plugins.kanban.v1.TaskResponse
-	24, // 51: icebath.plugins.kanban.v1.KanbanService.Remove:output_type -> icebath.plugins.kanban.v1.RemoveResponse
-	27, // 52: icebath.plugins.kanban.v1.KanbanService.Events:output_type -> icebath.plugins.kanban.v1.EventsResponse
-	29, // 53: icebath.plugins.kanban.v1.KanbanService.Command:output_type -> icebath.plugins.kanban.v1.CommandResponse
-	41, // [41:54] is the sub-list for method output_type
-	28, // [28:41] is the sub-list for method input_type
+	27, // 40: icebath.plugins.kanban.v1.KanbanService.WatchEvents:input_type -> icebath.plugins.kanban.v1.WatchEventsRequest
+	29, // 41: icebath.plugins.kanban.v1.KanbanService.Command:input_type -> icebath.plugins.kanban.v1.CommandRequest
+	3,  // 42: icebath.plugins.kanban.v1.KanbanService.Boards:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,  // 43: icebath.plugins.kanban.v1.KanbanService.SaveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,  // 44: icebath.plugins.kanban.v1.KanbanService.UseBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	3,  // 45: icebath.plugins.kanban.v1.KanbanService.RemoveBoard:output_type -> icebath.plugins.kanban.v1.BoardsResponse
+	10, // 46: icebath.plugins.kanban.v1.KanbanService.Tasks:output_type -> icebath.plugins.kanban.v1.TasksResponse
+	18, // 47: icebath.plugins.kanban.v1.KanbanService.Task:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	18, // 48: icebath.plugins.kanban.v1.KanbanService.Save:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	18, // 49: icebath.plugins.kanban.v1.KanbanService.Move:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	18, // 50: icebath.plugins.kanban.v1.KanbanService.Comment:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	18, // 51: icebath.plugins.kanban.v1.KanbanService.Assign:output_type -> icebath.plugins.kanban.v1.TaskResponse
+	24, // 52: icebath.plugins.kanban.v1.KanbanService.Remove:output_type -> icebath.plugins.kanban.v1.RemoveResponse
+	28, // 53: icebath.plugins.kanban.v1.KanbanService.Events:output_type -> icebath.plugins.kanban.v1.EventsResponse
+	28, // 54: icebath.plugins.kanban.v1.KanbanService.WatchEvents:output_type -> icebath.plugins.kanban.v1.EventsResponse
+	30, // 55: icebath.plugins.kanban.v1.KanbanService.Command:output_type -> icebath.plugins.kanban.v1.CommandResponse
+	42, // [42:56] is the sub-list for method output_type
+	28, // [28:42] is the sub-list for method input_type
 	28, // [28:28] is the sub-list for extension type_name
 	28, // [28:28] is the sub-list for extension extendee
 	0,  // [0:28] is the sub-list for field type_name
@@ -3132,7 +3250,7 @@ func file_icebath_plugins_kanban_v1_kanban_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_icebath_plugins_kanban_v1_kanban_proto_rawDesc), len(file_icebath_plugins_kanban_v1_kanban_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   32,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

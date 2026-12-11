@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,7 +19,9 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // githubTimeout is the HTTP timeout for GitHub API requests.
@@ -126,9 +129,56 @@ type github struct {
 	token string
 }
 
-// newGithub constructs a GitHub client with any configured auth token.
-func newGithub(r repo, env httpx.Env) *github {
-	return &github{repo: r, env: env, token: cmp.Or(strings.TrimSpace(env("ICEBATH_GITHUB_TOKEN")), strings.TrimSpace(env("GITHUB_TOKEN")))}
+// hosted reports whether r is served by github.com, whose credentials GITHUB_TOKEN, GH_TOKEN and the gh command hold.
+func (r repo) hosted() bool {
+	return strings.HasPrefix(r.API, "https://api.github.com/")
+}
+
+// github returns a client for r that authenticates with the first credential found: ICEBATH_GITHUB_TOKEN for any host, then for
+// github.com GITHUB_TOKEN, GH_TOKEN and the gh command's sign-in. Authenticated requests get the token's hourly budget instead of the
+// anonymous one that everyone behind the same network address shares.
+func (u *Updater) github(r repo) *github {
+	env := httpx.Env(u.config.Getenv)
+	g := &github{repo: r, env: env, token: strings.TrimSpace(env("ICEBATH_GITHUB_TOKEN"))}
+	if g.token == "" && r.hosted() {
+		g.token = cmp.Or(strings.TrimSpace(env("GITHUB_TOKEN")), strings.TrimSpace(env("GH_TOKEN")))
+	}
+	if g.token == "" && r.hosted() {
+		u.signin.Do(func() { u.signedIn = ghToken(env) })
+		g.token = u.signedIn
+	}
+	return g
+}
+
+// ghTimeout bounds the gh command asked for its sign-in token.
+const ghTimeout = 3 * time.Second
+
+// ghToken returns the token of the gh command's own sign-in, or empty when gh is missing, signed out or slow. The exported token
+// variables are dropped so gh answers with its stored sign-in rather than echoing them.
+func ghToken(env httpx.Env) string {
+	machine := proc.Machine("XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GH_HOST")
+	for _, name := range []string{"XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GH_HOST"} {
+		if value := env(name); value != "" {
+			machine[name] = value
+		}
+	}
+	gh := packages.Lookup("gh", machine)
+	if _, err := exec.LookPath(gh); err != nil {
+		return ""
+	}
+	machine["GH_PROMPT_DISABLED"] = "1"
+	delete(machine, "GH_TOKEN")
+	delete(machine, "GITHUB_TOKEN")
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, gh, "auth", "token")
+	cmd.Env, cmd.Stdin = proc.Environ(machine), nil
+	proc.HideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // githubError represents an HTTP error response from GitHub.
@@ -139,10 +189,13 @@ type githubError struct {
 
 func (e *githubError) Error() string { return e.text }
 
-// get fetches a GitHub URL, retrying API calls without the token on 401.
+// get fetches a GitHub URL, retrying API calls without the token on 401. A rate limit reached by the anonymous retry is worded as
+// the anonymous budget, since the rejected token no longer counts.
 func (g *github) get(ctx context.Context, address string, api bool, limit int64) ([]byte, error) {
-	body, status, header, err := g.fetch(ctx, address, api, api && g.token != "", limit)
-	if status == http.StatusUnauthorized && api && g.token != "" {
+	authenticated := api && g.token != ""
+	body, status, header, err := g.fetch(ctx, address, api, authenticated, limit)
+	if status == http.StatusUnauthorized && authenticated {
+		authenticated = false
 		body, status, header, err = g.fetch(ctx, address, api, false, limit)
 	}
 	if err != nil {
@@ -157,17 +210,12 @@ func (g *github) get(ctx context.Context, address string, api bool, limit int64)
 	}
 	switch {
 	case status == http.StatusForbidden && header.Get("X-RateLimit-Remaining") == "0", status == http.StatusTooManyRequests:
-		reset := ""
-		if seconds, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-			reset = " until " + time.Unix(seconds, 0).Format("15:04")
-		}
-		advice := "Set GITHUB_TOKEN in the profile .env file for a higher rate limit."
-		if g.token != "" {
-			advice = "Wait for the rate limit to reset."
-		}
-		return nil, &githubError{status: status, text: "GitHub rate limit exceeded" + reset + ". " + advice}
+		return nil, &githubError{status: status, text: limited(status, header, authenticated, time.Now())}
 	case status == http.StatusNotFound:
 		return nil, &githubError{status: status, text: "GitHub returned 404 Not Found for " + address + "."}
+	case status >= 500:
+		return nil, &githubError{status: status, text: fmt.Sprintf("GitHub is having trouble (HTTP %d from %s). Check githubstatus.com "+
+			"and try again later.", status, hostOf(address))}
 	case status < 200 || status > 299:
 		said := ""
 		var answer any
@@ -177,6 +225,43 @@ func (g *github) get(ctx context.Context, address string, api bool, limit int64)
 		return nil, &githubError{status: status, text: strings.TrimSpace(fmt.Sprintf("GitHub returned HTTP %d for %s. %s", status, address, said))}
 	}
 	return body, nil
+}
+
+// limited explains a rate-limited GitHub answer: when the budget resets, and for an anonymous request that the hourly limit is shared by
+// everyone behind the same network address and how to lift it.
+func limited(status int, header http.Header, authenticated bool, now time.Time) string {
+	when := "within an hour"
+	if seconds, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+		when = soon(time.Unix(seconds, 0).Sub(now))
+	} else if seconds, err := strconv.ParseInt(header.Get("Retry-After"), 10, 64); err == nil {
+		when = soon(time.Duration(seconds) * time.Second)
+	}
+	if authenticated {
+		return fmt.Sprintf("GitHub API rate limit reached for your token (HTTP %d). It resets %s.", status, when)
+	}
+	return fmt.Sprintf("GitHub API rate limit reached (HTTP %d). Anonymous requests are limited to 60 an hour per network address, "+
+		"shared with everyone behind the same connection. It resets %s. Set GITHUB_TOKEN in the environment, or sign in with the gh "+
+		"command, to lift the limit.", status, when)
+}
+
+// soon words a wait rounded up to whole minutes.
+func soon(wait time.Duration) string {
+	minutes := int((wait + time.Minute - time.Second) / time.Minute)
+	switch {
+	case minutes < 1:
+		return "within a minute"
+	case minutes == 1:
+		return "in about a minute"
+	}
+	return fmt.Sprintf("in about %d minutes", minutes)
+}
+
+// hostOf returns the host of address, or address itself when it does not parse.
+func hostOf(address string) string {
+	if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	return address
 }
 
 // fetch executes a single GitHub HTTP request up to limit bytes.

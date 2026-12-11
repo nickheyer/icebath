@@ -27,6 +27,8 @@ const (
 	DiscoverLimit = Key + ".discover_timeout"
 	// PhotoWait is how long consecutive photos are batched before dispatching a single message.
 	PhotoWait = Key + ".media_batch_delay"
+	// TextWait caps how long a text waits for its sender's next text or media before dispatching, 0 sending texts at once.
+	TextWait = Key + ".text_batch_delay"
 	// Bot short-description status indicator settings.
 	Status        = Key + ".status_indicator"
 	StatusOnline  = Key + ".status_online_text"
@@ -48,6 +50,10 @@ const (
 	// Maximum slash-menu commands and priority command ordering.
 	MenuSize  = Key + ".menu_size"
 	MenuFirst = Key + ".menu_first"
+	// Keep the reply quote on replies split across several messages.
+	AnchorSplit = Key + ".anchor_split"
+	// Host folder where a self-hosted Bot API server's file storage is mounted.
+	LocalRoot = Key + ".local_bot_api_root"
 )
 
 // Field keys for managed topic entries.

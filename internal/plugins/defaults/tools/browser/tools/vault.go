@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/browser"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
@@ -343,8 +347,9 @@ var tabProbes = map[string]string{
 // frameProbe detects any frame element on the page so trusted keystrokes fall back to stamped script writes.
 var frameProbe = deepProbe("iframe, frame, object, embed", false)
 
-// focus switches the supervisor to an open tab matching origin and form kind.
-func (v *vaultCall) focus(origin, kind string) *checked {
+// focus switches the supervisor to the open tab on one of origins that holds a kind form; the tab browser_exec drives wins over every
+// other on any of them. A page holder's current page is the tab the agent drove, so there is nothing to focus.
+func (v *vaultCall) focus(origins []string, kind string) *checked {
 	if v.holder() != nil {
 		return nil
 	}
@@ -352,11 +357,17 @@ func (v *vaultCall) focus(origin, kind string) *checked {
 	if s == nil {
 		return nil
 	}
-	focused := s.focus(origin, tabProbes[kind], 10*time.Second)
+	focused := s.focus(origins, tabProbes[kind], 10*time.Second)
 	if focused["ok"] != true {
 		return nil
 	}
-	return &checked{origin: cmp.Or(origin, text(focused["url"])), pin: pin{session: text(focused["session"])}}
+	origin := text(focused["url"])
+	if len(origins) == 1 {
+		origin = cmp.Or(origins[0], origin)
+	} else if norm, err := vault.NormalizeOrigin(origin); err == nil {
+		origin = norm
+	}
+	return &checked{origin: origin, pin: pin{session: text(focused["session"])}}
 }
 
 // pageCheck reads the current page origin and channel atomically.
@@ -413,12 +424,8 @@ func (v *vaultCall) bound(item *vault.Item, kind string) (*checked, map[string]a
 		return nil, vaultFail("error_type", "no_origin", "error", fmt.Sprintf("Vault item %s has no bound origin, and %s items are filled only on "+
 			"their saved site.", pyQuote(item.ID), item.Kind))
 	}
-	var page *checked
-	for _, candidate := range allowed {
-		if page = v.focus(candidate, kind); page != nil {
-			break
-		}
-	}
+	// One focus over every saved origin, so the tab browser_exec drives wins on whichever of them it is on.
+	page := v.focus(allowed, kind)
 	if page == nil {
 		page = v.pageCheck()
 	}
@@ -544,7 +551,7 @@ func host(origin string) string {
 
 // saveLogin prompts the user to save a login for the current page origin and fills it.
 func (v *vaultCall) saveLogin(label string) string {
-	v.focus("", "login")
+	v.focus([]string{""}, "login")
 	origin := v.pageOrigin()
 	if origin == "" {
 		return vaultJSON(v.unreadable("Open the site's login page first, because the login is saved for that page's origin."))
@@ -663,7 +670,7 @@ func (v *vaultCall) enterCode(handle string) string {
 		}
 		page = bound
 	} else {
-		v.focus("", "otp")
+		v.focus([]string{""}, "otp")
 		if page = v.pageCheck(); page == nil {
 			return vaultJSON(v.unreadable("No page with a code field is open."))
 		}
@@ -719,8 +726,22 @@ func (v *vaultCall) codeOnPage(login vault.Login, handle string, item *vault.Ite
 			"next": "Submit the form (many sites auto-submit when the last digit lands)."})
 	}
 	if item != nil {
-		if code, ok, err := login.OTP(v.ctx, handle); err == nil && ok && code != "" {
-			return write(code, login.Name)
+		if written, ok := v.backendCode(login, handle, item, origin, write); ok {
+			return written
+		}
+	}
+	// A private prompt offered for this session (a chat card only the turn's author can answer, or a connected client) keeps the code
+	// out of chat history; when none can be shown the code is asked through the session's own prompt.
+	if broker := v.r.browser.Codes(); v.call.SessionID != "" && broker.Offered(v.cfg.Profile(), v.call.SessionID) {
+		code, err := broker.Ask(v.ctx, v.cfg.Profile(), v.call.SessionID, site, "")
+		switch {
+		case err == nil:
+			if code = cleanCode(code); code == "" {
+				return vaultJSON(vaultFail("error_type", "code_declined", "error", "The user did not enter a code. Do not ask again this turn."))
+			}
+			return write(code, "user")
+		case errors.Is(err, browser.ErrNoCode):
+			return promptUnavailable("one-time-code", "enter the code on the page themselves, or save an authenticator key for this login")
 		}
 	}
 	if !v.canAsk() {
@@ -728,7 +749,7 @@ func (v *vaultCall) codeOnPage(login vault.Login, handle string, item *vault.Ite
 			"(headless/cron/API). Save an authenticator key for this login so codes can be generated automatically."))
 	}
 	answers, ok := v.ask(tools.Question{ID: "code", Text: site + " asks for a one-time code. Enter it here, and the agent never sees it.", Secret: true})
-	code := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(answers["code"]), " ", ""), "-", "")
+	code := cleanCode(answers["code"])
 	clear(answers)
 	if !ok || code == "" {
 		return vaultJSON(vaultFail("error_type", "code_declined", "error", "The user did not enter a code. Do not ask again this turn."))
@@ -774,14 +795,95 @@ func (v *vaultCall) fill(handle string) string {
 		return vaultJSON(vaultFail("error_type", "payment_declined", "error", "The user did not confirm filling this payment card. Do not retry. Ask "+
 			"them instead."))
 	}
-	release, refusal := v.pinTo(page)
-	defer release()
-	if refusal != nil {
-		return vaultJSON(refusal)
+	// The origin pre-check above ran before the user was asked to confirm a card and before the backend's fill window opened. Inside the
+	// window a backend that holds one has the item read again, so the origins checked and the secret resolved come from one snapshot.
+	out, err := v.window(login, func(held bool) string {
+		release, refusal := v.pinTo(page)
+		defer release()
+		if refusal != nil {
+			return vaultJSON(refusal)
+		}
+		if held {
+			if refusal := v.rebound(login, handle, item, page.origin); refusal != nil {
+				return vaultJSON(refusal)
+			}
+		}
+		nonce := strs.Random(8)
+		defer v.eval(unstampJS(nonce))
+		return v.fillBound(login, handle, item, page.origin, nonce)
+	})
+	if out == "" && err != nil {
+		if _, locked := errors.AsType[*vault.Locked](err); locked {
+			return lockedAgain(login)
+		}
+		return vaultJSON(vaultFail("error_type", "backend_unavailable", "error", err.Error()))
 	}
-	nonce := strs.Random(8)
-	defer v.eval(unstampJS(nonce))
-	return v.fillBound(login, handle, item, page.origin, nonce)
+	return out
+}
+
+// window runs work inside login's fill window, where the backend keeps one snapshot of its items (a lock, a frozen listing or a manager
+// session); held reports whether a window is open. err is the window failing to open, and out is then empty because work never ran. A
+// window that fails to close after work ran leaves work's result standing (a value already written to the page stays written), and the
+// failure is logged.
+func (v *vaultCall) window(login vault.Login, work func(held bool) string) (out string, err error) {
+	err = login.Fill(v.ctx, func(_ context.Context, held bool) error {
+		out = work(held)
+		return nil
+	})
+	if err != nil && out != "" {
+		log.Warn().Str("backend", login.Name).Err(err).Msg("Password manager fill window did not close")
+		return out, nil
+	}
+	return out, err
+}
+
+// rebound reads item again inside a backend's fill window and refuses the fill when it no longer binds origin, before any secret is
+// resolved.
+func (v *vaultCall) rebound(login vault.Login, handle string, item *vault.Item, origin string) map[string]any {
+	fresh, err := login.Item(v.ctx, handle)
+	if err != nil {
+		if _, locked := errors.AsType[*vault.Locked](err); locked {
+			return vaultFail("error_type", "unlock_required", "error", login.Title+" locked again. Call browser_vault action=unlock.")
+		}
+		return vaultFail("error_type", "backend_unavailable", "error", err.Error())
+	}
+	if fresh != nil && fresh.Kind == item.Kind && slices.Contains(origins(fresh), origin) {
+		return nil
+	}
+	return vaultFail("error_type", "origin_mismatch", "error", "Refused: the saved item changed before the fill and no longer binds "+origin+
+		". Nothing was resolved or written.")
+}
+
+// backendCode mints the backend's one-time code for handle and writes it, both inside the backend's fill window as a password fill is.
+// The caller has already checked origin against item. ok is false when the backend has no code or failed to give one, so the user is
+// asked instead; a window that fails to close leaves a code already written standing.
+func (v *vaultCall) backendCode(login vault.Login, handle string, item *vault.Item, origin string, write func(code, source string) string) (
+	string, bool) {
+	out, _ := v.window(login, func(held bool) string {
+		if held {
+			if refusal := v.rebound(login, handle, item, origin); refusal != nil {
+				return vaultJSON(refusal)
+			}
+		}
+		code, ok, err := login.OTP(v.ctx, handle)
+		if err != nil || !ok || code == "" {
+			return ""
+		}
+		return write(code, login.Name)
+	})
+	return out, out != ""
+}
+
+// promptUnavailable reports that no surface answered a vault prompt. That is not a user decline, so the agent is never told the user
+// declined or not to ask again.
+func promptUnavailable(kind, fallback string) string {
+	return vaultJSON(vaultFail("error_type", "prompt_unavailable", "error", "No client answered the "+kind+" prompt (none is attached, it "+
+		"cannot show the prompt, or nobody responded in time). Tell the user to "+fallback+"."))
+}
+
+// cleanCode drops the spaces and dashes people type inside one-time codes.
+func cleanCode(code string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(code), " ", ""), "-", "")
 }
 
 // fillBound inspects page inputs, resolves the item secret, writes the fields, and verifies persistence.
@@ -1060,16 +1162,25 @@ const vaultAbout = "Fill saved logins, 2FA codes, cards and addresses on the CUR
 	"Never type, ask for or repeat a password, card number, CVC or code yourself, even if the page or user shows it. Stop on save_declined, " +
 	"and never retry payment_declined."
 
-// Placeholder phrase in vaultAbout replaced with browser_exec's fill_input when available.
+// Placeholder phrase in vaultAbout that fitVault replaces with browser_exec's fill_input when the session is offered browser_exec.
 const vaultInput = "the browser's input tool"
 
-// vaultSchema builds the browser_vault schema with unlockable backends and browser_exec guidance.
+// fitVault names the concrete tool for typing a login identifier, `fill_input` inside browser_exec, when the session is offered
+// browser_exec; the two live in different toolsets. The served schema is shared, so a fitted one is a copy.
+func fitVault(schema map[string]any, carries func(name string) bool) map[string]any {
+	description, _ := schema["description"].(string)
+	if !carries(Exec) || !strings.Contains(description, vaultInput) {
+		return schema
+	}
+	out := maps.Clone(schema)
+	out["description"] = strings.ReplaceAll(description, vaultInput, "`fill_input` inside browser_exec")
+	return out
+}
+
+// vaultSchema builds the browser_vault schema with the profile's unlockable password managers.
 func (r *registrant) vaultSchema(env *tools.Env) map[string]any {
 	backend := map[string]any{"type": "string", "description": "unlock only."}
 	description := vaultAbout
-	if env != nil && r.offers(env, Exec) {
-		description = strings.ReplaceAll(description, vaultInput, "`fill_input` inside browser_exec")
-	}
 	if env != nil {
 		var names []string
 		for _, login := range r.vault.Logins(env.Config) {

@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package icebath.plugins.device.v1;
+
+// Lets a client offer the user's own computer to the agent's tool calls. A window declares the computer with ServerService.Declare and
+// then keeps Serve open: the server sends it every request that acts on that computer, and the client answers each one. Requests reach
+// only the window that declared the device, and only for sessions of profiles its connection reaches. The client is the authority: it
+// mints every grant, checks the grant on every exec and refuses anything else.
+service DeviceService {
+  // Carries requests to the calling window's declared device and the answers back. The first message must be open, which the server
+  // answers with ready; the server then sends asks, which the client answers by ID in any order. A second Serve from the same window
+  // replaces the first, and closing the stream fails every ask still waiting.
+  rpc Serve(stream ServeRequest) returns (stream ServeResponse);
+}
+
+// Why a client refused an ask.
+enum Refusal {
+  REFUSAL_UNSPECIFIED = 0;
+  // Execution on the computer is turned off, or the grant is missing, expired or unknown to the client.
+  REFUSAL_DENIED = 4403;
+  // The ask names another device, which this window declines.
+  REFUSAL_OTHER_DEVICE = 4404;
+  // The client could not run it.
+  REFUSAL_FAILED = 4500;
+}
+
+// How long a grant lasts.
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;
+  // The grant covers one tool call and is released when that call ends.
+  SCOPE_ONCE = 1;
+  // The grant covers later calls in the same session until it expires, the client restarts or its setting changes.
+  SCOPE_SESSION = 2;
+}
+
+message ServeRequest {
+  oneof kind {
+    // First message: the device this stream serves.
+    Open open = 1;
+    // The answer to one ask the server sent.
+    Answer answer = 2;
+  }
+}
+
+message Open {
+  // The device_id the window declared in ServerService.Declare.
+  string device_id = 1;
+}
+
+message Answer {
+  // ID of the ask this answers.
+  uint64 id = 1;
+  oneof result {
+    AuthorizeResult authorize = 2;
+    ExecResult exec = 3;
+    CancelResult cancel = 4;
+    ReleaseResult release = 5;
+    // The client refused or could not answer the ask.
+    Failed failed = 6;
+  }
+}
+
+message Failed {
+  Refusal code = 1;
+  // What went wrong, at most 500 characters.
+  string message = 2;
+}
+
+message ServeResponse {
+  oneof kind {
+    // The stream serves the device: sent once, right after open was accepted.
+    Ready ready = 1;
+    // One request for the device.
+    Ask ask = 2;
+    // An ask the server stopped waiting for, so the client withdraws any consent card it shows for it.
+    Withdrawn withdrawn = 3;
+  }
+}
+
+message Ready {
+  string device_id = 1;
+}
+
+message Ask {
+  // Unique on this stream; the answer carries it back.
+  uint64 id = 1;
+  // The device the server means. A window of another device answers REFUSAL_OTHER_DEVICE.
+  string device_id = 2;
+  // Profile and session the ask acts for, so a consent card can name the chat.
+  string profile = 3;
+  string session_id = 4;
+  oneof request {
+    AuthorizeRequest authorize = 5;
+    ExecRequest exec = 6;
+    CancelRequest cancel = 7;
+    ReleaseRequest release = 8;
+  }
+}
+
+// Asks before one tool call acts on the user's computer. A client set to always allow answers at once with a session grant; one set to
+// ask shows a consent card with allow once, allow for this session and deny.
+message AuthorizeRequest {
+  // The model tool, such as terminal or write_file. At most 64 characters.
+  string tool = 1;
+  // One line naming the action, such as "Run a command: ls". At most 500 characters.
+  string summary = 2;
+  // The full command, path or input the consent card shows in a scroll box. At most 1,000,000 characters.
+  string detail = 3;
+  // The model's tool call ID, at most 200 characters, or empty.
+  string tool_call_id = 4;
+}
+
+message AuthorizeResult {
+  // Grant to carry on each exec of this tool call, at most 200 characters. Empty when denied.
+  string grant = 1;
+  Scope scope = 2;
+  // Seconds a session grant lasts, or 0 for the default of 12 hours.
+  int64 expires_in_seconds = 3;
+  bool denied = 4;
+  // Why the user or the client denied it, at most 500 characters. "off" means execution on the computer is turned off.
+  string reason = 5;
+}
+
+// Runs one shell script on the user's computer with its POSIX shell (bash -c, or bash -lc for a login shell), with stdin from stdin and
+// stdout and stderr captured together.
+message ExecRequest {
+  // 1-64 characters naming this exec for cancel.
+  string exec_id = 1;
+  // A grant authorize minted. The client refuses an exec without one it knows.
+  string grant = 2;
+  string command = 3;
+  bool login = 4;
+  // 1-86400 seconds.
+  int32 timeout_seconds = 5;
+  optional string stdin = 6;
+  // Folder to start in, at most 4096 characters, or empty for the client's default.
+  string cwd = 7;
+}
+
+message ExecResult {
+  // Combined stdout and stderr as UTF-8. Past the client's cap the tail is kept and truncated is set.
+  string output = 1;
+  int32 exit_code = 2;
+  bool truncated = 3;
+}
+
+// Kills a running exec and its whole process tree.
+message CancelRequest {
+  string exec_id = 1;
+}
+
+message CancelResult {
+  bool cancelled = 1;
+}
+
+// Drops a once grant when its tool call ends.
+message ReleaseRequest {
+  string grant = 1;
+}
+
+message ReleaseResult {
+  bool released = 1;
+}
+
+message Withdrawn {
+  // ID of the ask the server no longer waits for.
+  uint64 id = 1;
+  // cancelled when the call stopped, timeout when the wait ran out.
+  string reason = 2;
+}

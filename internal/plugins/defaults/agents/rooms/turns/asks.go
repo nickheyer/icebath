@@ -23,6 +23,9 @@ const maxTold = 4000
 
 // watch receives live runner steps, notifies the worker of prompt or session updates, and forwards activity events to hooks.
 func (a *attempt) watch(step runner.Step) {
+	if a.tally.Note(step) {
+		a.runtime.budge()
+	}
 	if step.Prompted || step.Continued != "" {
 		a.mu.Lock()
 		if step.Prompted {

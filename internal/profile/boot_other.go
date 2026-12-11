@@ -29,6 +29,9 @@ func (p *Profiles) Prepared() (Boot, bool) {
 // record is a no-op on non-Linux platforms.
 func (p *Profiles) record() {}
 
+// leftBoot is a no-op on non-Linux platforms.
+func (p *Profiles) leftBoot() {}
+
 // Mounted returns false on non-Linux platforms.
 func Mounted(string) bool {
 	return false

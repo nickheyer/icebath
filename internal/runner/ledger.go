@@ -768,6 +768,48 @@ func (r *Runner) Missed(cfg *config.Config, source, origin, title string, count 
 	})
 }
 
+// Opened reports whether a run of origin from source exists or was accounted for since since, and whether one is live. A run is live
+// when it is active in this process or has a live record in any process, including a run cut off by an exit and waiting for recovery.
+// It was accounted for when a ledger attempt was claimed at or after since (missed occurrences included) or an ended record started at
+// or after since. A scheduler hands an occurrence back to its job only when opened is false, so nothing it would do can have happened.
+// opened is true when the ledger cannot be read, because a replay must never run work that may already have run.
+func (r *Runner) Opened(cfg *config.Config, source, origin string, since time.Time) (opened, live bool) {
+	profile := cfg.Profile()
+	matches := func(record Record) bool { return record.Source == source && record.Origin == origin }
+	r.mu.Lock()
+	for _, run := range r.live {
+		if run.Profile == profile && run.Source == source && run.Origin == origin {
+			r.mu.Unlock()
+			return true, true
+		}
+	}
+	r.mu.Unlock()
+	records, _ := filepath.Glob(filepath.Join(r.folder(profile), "live", "*"+recordExt))
+	for _, path := range records {
+		if record, ok := readRecord(path); ok && matches(record) {
+			return true, true
+		}
+	}
+	if fsx.IsFile(filepath.Join(r.folder(profile), ledgerFile)) {
+		db, err := r.ledger(profile)
+		if err != nil {
+			return true, false
+		}
+		var found int
+		err = db.QueryRow("SELECT COUNT(*) FROM attempts WHERE kind = ? AND source = ? AND origin = ? AND claimed_at >= ?", KindRun, source, origin,
+			stamp(since)).Scan(&found)
+		if err != nil || found > 0 {
+			return true, false
+		}
+	}
+	for _, file := range r.endedFiles(profile) {
+		if record, ok := r.readings.record(file); ok && matches(record) && !record.Started.Before(since) {
+			return true, false
+		}
+	}
+	return false, false
+}
+
 // prune deletes ended attempts beyond the profile's age and count retention limits, oldest first, and finished deliveries beyond
 // the same limits. A delivery that waits, or that icebath sends now, is never deleted.
 func (r *Runner) prune(cfg *config.Config) {

@@ -3,8 +3,11 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -217,12 +220,32 @@ func (s *service) Importable(ctx context.Context, request *sessionsv1.Importable
 	}
 	root := importer.Root(cfg.Getenv)
 	response := &sessionsv1.ImportableResponse{Folder: root}
-	for _, f := range importer.Discover(root, int(request.GetLimit())) {
+	response.Host, _ = os.Hostname()
+	var found []*sessions.Imported
+	if limit, offset := int(request.GetLimit()), int(request.GetOffset()); limit <= 0 && offset <= 0 {
+		found = importer.Discover(root, 0)
+	} else {
+		if limit <= 0 {
+			limit = importablePage
+		}
+		next, unreadable := 0, 0
+		found, next, unreadable = importer.Page(root, offset, min(limit, importableMost))
+		response.NextOffset, response.Unreadable = int32(next), int32(unreadable)
+	}
+	for _, f := range found {
 		response.Sessions = append(response.Sessions, &sessionsv1.Importable{Path: f.Path, Title: f.Title, Directory: f.Directory,
-			Modified: timestamppb.New(f.Modified), Messages: int32(f.Turns())})
+			Modified: timestamppb.New(f.Modified), Messages: int32(f.Turns()), Excerpt: f.Excerpt(importableExcerpt),
+			Handle: sessions.Handle(importer.Name, f.Path)})
 	}
 	return response, nil
 }
+
+// Limits of a page of importable conversations: the default and the largest page, and the characters kept of each excerpt.
+const (
+	importablePage    = 50
+	importableMost    = 200
+	importableExcerpt = 200
+)
 
 // Adopt imports a session file using the specified or matching importer, returning Choices if ambiguous.
 func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (*sessionsv1.AdoptResponse, error) {
@@ -230,35 +253,12 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(request.GetPath())))
-	if !fsx.IsFile(path) {
-		return nil, connect.NewError(connect.CodeNotFound, "File not found: "+request.GetPath()+".")
-	}
-	claimed := s.sessions.Claim(path, cfg.Getenv)
-	if name := request.GetImporter(); name != "" {
-		importer, ok := s.sessions.Importer(name)
-		if !ok {
-			return nil, connect.NewError(connect.CodeNotFound, "No session importer registered for "+name+".")
-		}
-		claimed = []sessions.Importer{importer}
-	}
-	if len(claimed) != 1 {
-		if len(claimed) == 0 {
-			claimed = s.sessions.Importers()
-		}
-		response := &sessionsv1.AdoptResponse{}
-		for _, importer := range claimed {
-			response.Choices = append(response.Choices, described(importer, cfg))
-		}
-		return response, nil
-	}
-	importer := claimed[0]
-	f, err := importer.Parse(path)
+	importer, f, choices, err := s.foreign(ctx, cfg, request.GetHandle(), request.GetPath(), request.GetImporter())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "Cannot read "+path+". "+strs.Sentence(err.Error()))
+		return nil, err
 	}
-	if f.Turns() == 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, path+" has no messages.")
+	if f == nil {
+		return &sessionsv1.AdoptResponse{Choices: choices}, nil
 	}
 	imported, err := s.Import(ctx, &sessionsv1.ImportRequest{Transcripts: []*sessionsv1.Transcript{f.Transcript(importer.Title, cfg.Profile())},
 		Once: true})
@@ -273,6 +273,135 @@ func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (
 		response.SessionId = imported.GetIds()[0]
 	default:
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "Session was not imported.")
+	}
+	return response, nil
+}
+
+// foreign reads the session file another agent wrote, named by handle or by the path written, with the named importer or the one that
+// claims the path. When no single importer claims the path it reads nothing and returns the candidates to choose from. A request from
+// the network may only name a file an importer lists in its folder, so a remote client cannot make the server read any other file.
+func (s *service) foreign(ctx context.Context, cfg *config.Config, handle, written, name string) (sessions.Importer, *sessions.Imported,
+	[]*sessionsv1.Importer, error) {
+	if handle = strings.TrimSpace(handle); handle != "" {
+		if len(handle) != sha256.Size*2 {
+			return sessions.Importer{}, nil, nil, connect.NewError(connect.CodeInvalidArgument, "Unknown session. Refresh the list and try again.")
+		}
+		importer, path, ok := s.sessions.Handled(handle, cfg.Getenv)
+		if !ok {
+			return sessions.Importer{}, nil, nil, connect.NewError(connect.CodeNotFound, "That session is no longer available. Refresh the list and try again.")
+		}
+		f, err := s.readForeign(importer, path)
+		return importer, f, nil, err
+	}
+	path := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(written)))
+	// The remote check runs before the file is looked at, so a remote client cannot learn whether a file outside the folders exists.
+	if server.Remote(ctx) && !slices.ContainsFunc(s.sessions.Importers(), func(importer sessions.Importer) bool {
+		return importer.Listing(path, importer.Root(cfg.Getenv))
+	}) {
+		return sessions.Importer{}, nil, nil, connect.NewError(connect.CodePermissionDenied, "A remote client can only read session files "+
+			"listed in an importer's folder. Pick the session from the list of importable sessions instead.")
+	}
+	if !fsx.IsFile(path) {
+		return sessions.Importer{}, nil, nil, connect.NewError(connect.CodeNotFound, "File not found: "+written+".")
+	}
+	claimed := s.sessions.Claim(path, cfg.Getenv)
+	if name != "" {
+		importer, ok := s.sessions.Importer(name)
+		if !ok {
+			return sessions.Importer{}, nil, nil, connect.NewError(connect.CodeNotFound, "No session importer registered for "+name+".")
+		}
+		claimed = []sessions.Importer{importer}
+	}
+	if len(claimed) != 1 {
+		if len(claimed) == 0 {
+			claimed = s.sessions.Importers()
+		}
+		var choices []*sessionsv1.Importer
+		for _, importer := range claimed {
+			choices = append(choices, described(importer, cfg))
+		}
+		return sessions.Importer{}, nil, choices, nil
+	}
+	importer := claimed[0]
+	f, err := s.readForeign(importer, path)
+	return importer, f, nil, err
+}
+
+// readForeign parses the session file at path with importer, refusing files over the size limit and files without messages.
+func (s *service) readForeign(importer sessions.Importer, path string) (*sessions.Imported, error) {
+	f, err := importer.Read(path)
+	switch {
+	case errors.Is(err, sessions.ErrForeignLarge):
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	case err != nil:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Cannot read "+path+". "+strs.Sentence(err.Error()))
+	case f.Turns() == 0:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, path+" has no readable conversation messages.")
+	}
+	return f, nil
+}
+
+// Limits of a foreign transcript preview: the default and the largest page, and the characters kept of each message.
+const (
+	previewPage  = 40
+	previewMost  = 200
+	previewChars = 8000
+)
+
+// Preview reads a page of the user and assistant messages of another agent's session file without importing it, and says whether
+// the file was imported into the profile before. Pages are bounded and long messages are cut, so a client never has to hold a whole
+// foreign transcript to show a preview. A negative offset counts from the end.
+func (s *service) Preview(ctx context.Context, request *sessionsv1.PreviewRequest) (*sessionsv1.PreviewResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	importer, f, choices, err := s.foreign(ctx, cfg, request.GetHandle(), request.GetPath(), request.GetImporter())
+	if err != nil {
+		return nil, err
+	}
+	if f == nil {
+		return &sessionsv1.PreviewResponse{Choices: choices}, nil
+	}
+	var turns []*sessionsv1.Message
+	for _, m := range f.Messages {
+		spoken := m.GetRole() == sessionsv1.Role_ROLE_USER || m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT
+		if spoken && strings.TrimSpace(m.GetText()) != "" {
+			turns = append(turns, m)
+		}
+	}
+	limit := int(request.GetLimit())
+	switch {
+	case limit <= 0:
+		limit = previewPage
+	case limit > previewMost:
+		limit = previewMost
+	}
+	offset := int(request.GetOffset())
+	if offset < 0 {
+		offset = max(len(turns)+offset, 0)
+	}
+	offset = min(offset, len(turns))
+	page := turns[offset:min(offset+limit, len(turns))]
+	response := &sessionsv1.PreviewResponse{Total: int32(len(turns)), Offset: int32(offset), Truncated: len(page) < len(turns),
+		Directory: f.Directory, Title: f.Title, Importer: described(importer, cfg), Modified: timestamppb.New(f.Modified)}
+	for _, m := range page {
+		shown := &sessionsv1.Message{Role: m.GetRole(), Text: m.GetText(), Time: m.GetTime()}
+		if cut := strs.Head(shown.GetText(), previewChars); cut != shown.GetText() {
+			shown.Text, response.Truncated = cut, true
+		}
+		response.Messages = append(response.Messages, shown)
+	}
+	store, err := s.store()
+	if err != nil {
+		return nil, err
+	}
+	held, ok, err := s.held(ctx, store, map[[2]string]*sessions.Held{}, f.Transcript(importer.Title, cfg.Profile()))
+	if err != nil {
+		return nil, failure(err)
+	}
+	if ok {
+		response.Imported = held
 	}
 	return response, nil
 }

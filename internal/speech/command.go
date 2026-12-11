@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -205,6 +206,10 @@ func (o *output) text() string {
 // Shell runs command in a tracked process group with filtered credentials and passthrough env vars,
 // killing the process tree if idle past timeout.
 func (j *Job) Shell(ctx context.Context, command string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
+	// A profile a plugin runs elsewhere starts none of the commands its config names on this host.
+	if away := j.Config.Away(); away != nil {
+		return "", "", errors.New(away.Error())
+	}
 	extra := map[string]string{}
 	for _, name := range passthrough {
 		if value, ok := j.Config.LookupEnv(name); ok {

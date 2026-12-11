@@ -293,6 +293,7 @@ const hint = "You are on Signal. Bold, italic, strikethrough, and code render na
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	registry.Register(gateway.Platform{
 		Name:      signalconfig.Name,
+		IDFree:    true,
 		Title:     "Signal",
 		About:     "A Signal account kept by signal-cli",
 		Limit:     messageLimit,
@@ -396,10 +397,11 @@ func (a *account) request(ctx context.Context, method string, params map[string]
 		if after, ok := throttling(answer.Error.Code, answer.Error.Message, answer.Error.Data); ok {
 			return &throttled{err: err, after: after}
 		}
-		// Unregistered users and missing groups are permanent failures.
+		// Unregistered users and groups the account left or that are gone are lost for good, so scheduled deliveries stop trying them
+		// until they are reached again.
 		if said := strings.ToLower(answer.Error.Message); strings.Contains(said, "unregistered") || strings.Contains(said, "not a member") ||
 			strings.Contains(said, "group not found") {
-			return gateway.Refuse(err)
+			return gateway.RefuseGone(err)
 		}
 		return err
 	}
@@ -1045,9 +1047,9 @@ func (a *account) post(ctx context.Context, place gateway.Chat, params map[strin
 		}
 		if len(missed) > 0 && len(missed) == len(sent.Results) {
 			err := fmt.Errorf("Signal failed to deliver message to all recipients: %s.", strings.Join(missed, ", "))
-			// Unregistered recipients cannot succeed on retry.
+			// Unregistered recipients cannot succeed on retry: the chat is lost for good.
 			if strings.Contains(strings.Join(missed, " "), "unregistered") {
-				return "", gateway.Refuse(err)
+				return "", gateway.RefuseGone(err)
 			}
 			return "", err
 		}
@@ -1271,3 +1273,7 @@ func (a *account) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	}
 	return out, nil
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a chat with one contact; groups arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (a *account) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

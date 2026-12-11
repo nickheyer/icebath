@@ -226,8 +226,15 @@ func On(cfg *config.Config, name string) bool {
 	return cfg.GetBool(extensionsconfig.Of(name, extensionsconfig.Enabled))
 }
 
-// Turn enables or disables extension name in cfg and notifies active sessions.
+// Turn enables or disables extension name in cfg and notifies active sessions. Enabling an extension the catalog recalled is refused, so
+// code the catalog pulled is not activated again.
 func (h *Extensions) Turn(cfg *config.Config, name string, on bool) error {
+	if e, ok := h.Extension(cfg, name); ok && on {
+		_, removed, _ := h.Offered(h.ctx, cfg, false)
+		if gone, recalled := pulled(removed, cmp.Or(e.Record.Entry, e.Name), e.Record.URL); recalled {
+			return errors.New(gone.told(e.Title()) + " Remove it with /extensions remove " + e.Name + ", or reinstall it from a source you trust.")
+		}
+	}
 	if err := cfg.Set(extensionsconfig.Of(name, extensionsconfig.Enabled), on); err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               commandcodeconfig.ChatName,
+		Wording:            wording,
 		Shape:              shape,
 		DisplayName:        commandcodeconfig.ChatTitle,
 		Description:        "Multiple providers behind a single API key",
@@ -42,3 +43,7 @@ func (specs) Specs() []provider.Spec {
 		ModelsDevID:        commandcodeconfig.ChatName,
 	}}
 }
+
+// wording declares the answer Command Code's gateway sends when the upstream model is unavailable, while the key is fine.
+var wording = []provider.Wording{{Reason: provider.ReasonOverloaded,
+	Phrases: []string{"upstream model provider is temporarily unavailable. please try again in a moment."}}}

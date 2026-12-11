@@ -1,6 +1,10 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+import (
+	"time"
+
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+)
 
 // Platform identifier recorded as the session source.
 const Name = "matrix"
@@ -32,6 +36,15 @@ const (
 	Longest = Key + ".max_message_length"
 	// Discard unread backlog queued while offline.
 	SkipMissed = Key + ".skip_missed"
+	// How far back messages sent while offline are answered after a restart.
+	CatchUpWindow = Key + ".catch_up_window"
+)
+
+// Catch-up bounds: the widest window, and the most offline messages answered per room and in total after a restart.
+const (
+	MostCatchUp  = 24 * time.Hour
+	CatchUpRoom  = 20
+	CatchUpTotal = 100
 )
 
 // MessageLimit is the maximum bytes per Matrix message.

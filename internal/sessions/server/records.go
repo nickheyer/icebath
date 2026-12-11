@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,8 +103,8 @@ func (w Writer) mutate(ctx context.Context, store sessions.Store, session *sessi
 // a receipt, derives the session ID from request_id, freezes the create request and filtered client environment in policy, and stores the
 // client's working directory. Duplicate requests with the same request_id return the original session, whereas mismatched parameters fail.
 func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest) (*sessionsv1.CreateResponse, error) {
-	if !filepath.IsAbs(request.GetDirectory()) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "A new session's directory must be an absolute path, such as /home/you/project.")
+	if err := s.placeable(ctx, request); err != nil {
+		return nil, err
 	}
 	store, err := s.store()
 	if err != nil {
@@ -234,6 +235,9 @@ func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*s
 	if err != nil {
 		return nil, err
 	}
+	if err := paged(filter); err != nil {
+		return nil, err
+	}
 	// Read the revision/digest before rows so concurrent changes advance the stamp for subsequent reads.
 	response := &sessionsv1.ListResponse{}
 	if revision, cookie, kept, err := store.ListRevision(ctx, sessions.ListWait); err == nil && kept {
@@ -249,7 +253,10 @@ func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*s
 	}
 	// Flag sessions belonging to conversations with an active turn in any live process.
 	MarkRunning(ctx, store, filter.GetProfile(), list...)
-	response.Sessions, response.More = list, more
+	if filter.GetPicker() {
+		fillPicker(ctx, store, list)
+	}
+	response.Sessions, response.More, response.NextCursor = list, more, nextCursor(filter, more)
 	return response, nil
 }
 
@@ -466,6 +473,17 @@ func (s *service) Branch(ctx context.Context, request *sessionsv1.BranchRequest)
 // messages strictly before `before`, replaying the branched session on retries. Without request_id, it delegates to store.Branch.
 func (w Writer) Branch(ctx context.Context, store sessions.Store, session *sessionsv1.Session,
 	request *sessionsv1.BranchRequest) (*sessionsv1.BranchResponse, error) {
+	// A branch copies what was said, so a session nobody has written in yet, or a cut before its first message, has nothing to copy.
+	said, err := store.Conversation(ctx, session.GetId(), sessions.Display, true)
+	if err != nil {
+		return nil, failure(err)
+	}
+	if !slices.ContainsFunc(said, func(m *sessionsv1.Message) bool {
+		spoken := m.GetRole() == sessionsv1.Role_ROLE_USER || m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT
+		return spoken && strings.TrimSpace(m.GetText()) != "" && (request.GetBefore() <= 0 || m.GetId() < request.GetBefore())
+	}) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "There is nothing to branch yet. Send a message first.")
+	}
 	if request.GetRequestId() == "" {
 		branched, err := store.Branch(ctx, request)
 		if err != nil {
@@ -502,4 +520,28 @@ func (w Writer) Branch(ctx context.Context, store sessions.Store, session *sessi
 		return nil, failure(err)
 	}
 	return &sessionsv1.BranchResponse{Session: branched}, nil
+}
+
+// placeable checks the directory of a new session. A local backend needs an absolute path on this machine; a profile whose terminal runs
+// on a remote machine takes the folder as the remote shell resolves it (an absolute POSIX path, ~ or ~/...), which this machine never
+// checks or expands.
+func (s *service) placeable(ctx context.Context, request *sessionsv1.CreateRequest) error {
+	directory := request.GetDirectory()
+	if filepath.IsAbs(directory) {
+		return nil
+	}
+	if s.terminal != nil {
+		cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+		if err != nil {
+			return err
+		}
+		if backend, err := s.terminal.Configured(cfg); err == nil && backend.Remote {
+			if directory == "~" || strings.HasPrefix(directory, "~/") || strings.HasPrefix(directory, "/") {
+				return nil
+			}
+			return connect.NewError(connect.CodeInvalidArgument, "A folder on the remote machine is written as an absolute path or starts "+
+				"with ~, such as ~/code/site.")
+		}
+	}
+	return connect.NewError(connect.CodeInvalidArgument, "A new session's directory must be an absolute path, such as /home/you/project.")
 }

@@ -23,6 +23,10 @@ type Reason string
 const (
 	Updating     Reason = "update"
 	Uninstalling Reason = "uninstall"
+	// A person or a newer icebath asked the server of a settings folder to stop.
+	Stopping Reason = "stop"
+	// The server of a settings folder is asked to stop so that its service manager starts it again.
+	Restarting Reason = "restart"
 )
 
 // Want specifies the action requested from a target process.
@@ -35,6 +39,15 @@ const (
 	Notice Want = "notice"
 	// Exempt from the request (the requester, spared windows, or service-managed servers).
 	Spare Want = "spare"
+	// Finish active work and then exit. A process still busy when Go is signaled holds the exit itself and takes it at its first idle
+	// moment, so no reply or run is cut off; the update asks it of a server started by hand.
+	Idle Want = "idle"
+	// Report the active work under way and change nothing. The process tells nobody about the request, which only asks what stopping
+	// it would interrupt.
+	Report Want = "report"
+	// Restart through the process's own service manager once its active work finishes, serving until then. A process that cannot
+	// restart itself acks Noticed, and the requester restarts it from outside.
+	Restart Want = "restart"
 )
 
 // Ask describes a coordination request to icebath processes matching Install and Settings (empty matches any; the requester is always spared).
@@ -72,6 +85,10 @@ const (
 	Ending = "ending"
 	// Process received the final Go or cancellation message.
 	Noticed = "noticed"
+	// Process heard Go for Idle while still busy and exits at its first idle moment.
+	Draining = "draining"
+	// Process heard Go for Restart and restarts through its service manager at its first idle moment.
+	Restarts = "restarts"
 )
 
 // Told stores the latest coordination notice received by a process for display in its UI.
@@ -236,10 +253,16 @@ func (a *Asked) Wait(ctx context.Context) []Ack {
 	for {
 		settled := true
 		for _, p := range a.processes {
-			if a.Want(p) != End || !p.Live() {
+			want := a.Want(p)
+			if want != End && want != Idle && want != Report || !p.Live() {
 				continue
 			}
-			if ack, ok := a.Ack(p); !ok || ack.State != Ready && ack.State != Ending {
+			// A report is settled by any answer, an end only once the process is ready to go.
+			switch ack, ok := a.Ack(p); {
+			case !ok:
+				settled = false
+			case want == Report:
+			case ack.State != Ready && ack.State != Ending && ack.State != Draining:
 				settled = false
 			}
 		}
@@ -312,13 +335,18 @@ func (p *Presence) answer() {
 		if !held(r.By) {
 			// Requester exited before finishing; clean up the stale request.
 			removeAsk(id)
-			if had {
+			if had && prev.Want != Report {
 				p.tell(Told{Reason: r.Reason, Want: prev.Want, Done: true, Off: true, Words: "The " + string(r.Reason) +
 					" process stopped before finishing, so no changes were made."})
 			}
 			continue
 		}
 		want := r.wantOf(self.PID)
+		// A supervised server is spared from an update request because its service manager restarts it once the update is in place.
+		// The request going ahead is the last word this process hears before that stop, so the stop is marked as a planned restart.
+		if want == Spare && r.names(self) && r.Reason == Updating && r.State == going && self.Purpose == Server && self.Supervisor.Kind != "" {
+			p.restart(id)
+		}
 		if !r.names(self) || want == Spare {
 			continue
 		}
@@ -327,28 +355,36 @@ func (p *Presence) answer() {
 		switch r.State {
 		case asking:
 			ack.State = Ready
-			if want == End && p.busy != nil {
+			if (want == End || want == Idle || want == Report || want == Restart) && p.busy != nil {
 				if ack.Doing = p.busy(); ack.Doing != "" {
 					ack.State = Busy
 				}
 			}
-			if !had {
+			if !had && want != Report {
 				p.tell(Told{Reason: r.Reason, Want: want, Words: r.Coming, Until: r.Until})
 			}
 			if had && prev.State == ack.State && prev.Doing == ack.Doing {
 				continue
 			}
 		case going:
-			if had && (prev.State == Ending || prev.State == Noticed) {
+			if want == Report || had && (prev.State == Ending || prev.State == Noticed || prev.State == Draining || prev.State == Restarts) {
 				continue
 			}
 			ack.State = Noticed
-			if want == End {
+			switch {
+			case want == End, want == Idle && !p.working():
 				ack.State = Ending
+			case want == Idle:
+				// The end waits for the first idle moment and outlives the request, which the requester closes once its grace runs out.
+				ack.State = Draining
+				p.pend(r.Words)
+			case want == Restart && p.restartsItself(r.Words):
+				// The restart waits for the first idle moment in this process and goes through its own service manager.
+				ack.State = Restarts
 			}
 			p.tell(Told{Reason: r.Reason, Want: want, Words: r.Words, Done: true})
 		case off:
-			if had && prev.State == Noticed {
+			if want == Report || had && prev.State == Noticed {
 				continue
 			}
 			ack.State = Noticed
@@ -367,6 +403,9 @@ func (p *Presence) answer() {
 			log.Debug().Err(err).Msg("Failed to write coordination acknowledgment")
 		}
 		if ack.State == Ending {
+			if r.Reason == Restarting {
+				p.restart(id)
+			}
 			p.End(r.Words)
 		}
 	}

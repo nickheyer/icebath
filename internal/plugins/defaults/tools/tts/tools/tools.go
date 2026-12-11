@@ -39,6 +39,8 @@ func (r *registrant) Tools() []tools.Def {
 		Icon: tools.IconRecord, Subject: "text",
 		Schema:  schema("the profile's audio cache", nil, 0),
 		Dynamic: r.schema,
+		// Advertised only for voice providers with per-call voice selection; the handler explains when one is not.
+		Accepts: []string{"voice_id", "find_voices"},
 		Handler: r.speak,
 		// Check readiness without network probes or token renewal; speaking refreshes credentials as needed.
 		Check:     func(env *tools.Env) bool { return r.speech.Reading(env.Config).CanSpeak() },
@@ -128,7 +130,15 @@ func (r *registrant) speak(ctx context.Context, call *tools.Call) string {
 		}
 		request.Speed = &speed
 	}
-	return job.TextToSpeech(ctx, request).Result()
+	spoken := job.TextToSpeech(ctx, request)
+	// The clip is for the person: a chat sends it when the reply does not, as a voice message where it is one.
+	if spoken.Success {
+		call.Made, call.Voice = spoken.FilePaths, spoken.VoiceCompatible
+		if len(call.Made) == 0 && spoken.FilePath != "" {
+			call.Made = []string{spoken.FilePath}
+		}
+	}
+	return spoken.Result()
 }
 
 // number returns the model's speed argument from a number, a boolean, or text that parses as a number.

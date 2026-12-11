@@ -221,9 +221,11 @@ type supervisor struct {
 	conn      *browser.DevTools
 	seq       int
 	dogs      map[string]*time.Timer
-	stopped   bool
-	stop      chan struct{}
-	done      chan struct{}
+	// Target of the tab the task's browser_exec helper last drove, or empty when unknown; focus prefers it.
+	driven  string
+	stopped bool
+	stop    chan struct{}
+	done    chan struct{}
 	// Signals completion or failure of the initial attach.
 	ready chan error
 }
@@ -971,8 +973,19 @@ func (s *supervisor) insertText(text, session string, document int, timeout time
 	return map[string]any{"ok": true}
 }
 
-// focus attaches to an open HTTP/HTTPS page matching origin and optionally accept.
-func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[string]any {
+// setDriven records the target the task's browser_exec helper drives, or empty when it is unknown.
+func (s *supervisor) setDriven(target string) {
+	s.mu.Lock()
+	s.driven = target
+	s.mu.Unlock()
+}
+
+// focus re-attaches the page session to an open http(s) tab on one of origins (an empty origin matches any site). The first page target
+// the initial attach picked is often not where a login form is, because browser_exec opens its own tabs. With accept, the first matching
+// tab where the expression is truthy wins, so a login and a checkout tab on one site resolve to the right one. When the tab browser_exec
+// drives is on one of the origins it is the only candidate, probe or not: on a shared browser another matching tab can be another
+// session's or a stale one, and that holds across all origins at once. On failure the previous session stays.
+func (s *supervisor) focus(origins []string, accept string, timeout time.Duration) map[string]any {
 	conn := s.connection()
 	if conn == nil {
 		return failed("supervisor loop is not running")
@@ -985,26 +998,35 @@ func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[str
 		TargetInfos []targetInfo `json:"targetInfos"`
 	}
 	json.Unmarshal(raw, &listed)
+	anySite := slices.Contains(origins, "")
 	type candidate struct{ target, url string }
 	var candidates []candidate
 	for _, t := range listed.TargetInfos {
 		if t.Type != "page" || !strings.HasPrefix(t.URL, "http://") && !strings.HasPrefix(t.URL, "https://") || t.TargetID == "" {
 			continue
 		}
-		if origin != "" {
-			if norm, err := vault.NormalizeOrigin(t.URL); err != nil || norm != origin {
+		if !anySite {
+			if norm, err := vault.NormalizeOrigin(t.URL); err != nil || !slices.Contains(origins, norm) {
 				continue
 			}
 		}
 		candidates = append(candidates, candidate{t.TargetID, t.URL})
+	}
+	s.mu.Lock()
+	driven := s.driven
+	s.mu.Unlock()
+	probe := accept
+	if i := slices.IndexFunc(candidates, func(c candidate) bool { return driven != "" && c.target == driven }); i >= 0 {
+		// Focus our own tab even before its form renders rather than let the probe fall through to another session's tab.
+		candidates, probe = candidates[i:i+1], ""
 	}
 	for _, c := range candidates {
 		session, err := s.attach(conn, c.target, timeout)
 		if err != nil {
 			return failed(err.Error())
 		}
-		if accept != "" {
-			probe, err := s.call(conn, "Runtime.evaluate", map[string]any{"expression": accept, "returnByValue": true}, session, timeout)
+		if probe != "" {
+			result, err := s.call(conn, "Runtime.evaluate", map[string]any{"expression": probe, "returnByValue": true}, session, timeout)
 			if err != nil {
 				return failed(err.Error())
 			}
@@ -1013,7 +1035,7 @@ func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[str
 					Value any `json:"value"`
 				} `json:"result"`
 			}
-			json.Unmarshal(probe, &got)
+			json.Unmarshal(result, &got)
 			if !config.Truthy(got.Result.Value) {
 				if _, err := s.call(conn, "Target.detachFromTarget", map[string]any{"sessionId": session}, "", timeout); err != nil {
 					return failed(err.Error())
@@ -1026,12 +1048,43 @@ func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[str
 		s.mu.Unlock()
 		return map[string]any{"ok": true, "url": c.url, "session": session}
 	}
-	where := cmp.Or(origin, "any site")
+	named := slices.DeleteFunc(slices.Clone(origins), func(o string) bool { return o == "" })
+	where := cmp.Or(strings.Join(named, ", "), "any site")
 	suffix := ""
 	if accept != "" && len(candidates) > 0 {
 		suffix = " with the expected form"
 	}
 	return failed("no open page on " + where + suffix)
+}
+
+// live reports whether conn is still the supervisor's attached connection.
+func (s *supervisor) live(conn *browser.DevTools) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active && !s.stopped && s.conn == conn
+}
+
+// pinned reports whether a captured connection is still the live one of a supervisor that is still registered for its task.
+type pinned struct {
+	r *supervisors
+	s *supervisor
+}
+
+func (p pinned) Pins(conn *browser.DevTools) bool { return p.r.get(p.s.task) == p.s && p.s.live(conn) }
+
+// capture pins task's running supervisor and its current page session; it never starts, reconnects or refocuses one.
+func (r *supervisors) capture(task string) (*browser.Captured, error) {
+	s := r.get(task)
+	if s == nil || !s.healthy() {
+		return nil, fmt.Errorf("No browser supervisor is running for task %q. %w", task, browser.ErrCaptureGone)
+	}
+	s.mu.Lock()
+	conn, page, attached := s.conn, s.page, s.active && !s.stopped
+	s.mu.Unlock()
+	if !attached || conn == nil || page == "" {
+		return nil, fmt.Errorf("The browser supervisor for task %q has no attached page. %w", task, browser.ErrCaptureGone)
+	}
+	return browser.NewCaptured(pinned{r, s}, conn, task, s.cdp, page), nil
 }
 
 // supervisors tracks active supervisors keyed by task.

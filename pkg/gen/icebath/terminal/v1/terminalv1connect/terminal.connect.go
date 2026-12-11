@@ -34,6 +34,8 @@ const (
 	ProcessServiceKillProcedure = "/icebath.terminal.v1.ProcessService/Kill"
 	// ProcessServiceStopProcedure is the procedure name of the ProcessService's Stop RPC.
 	ProcessServiceStopProcedure = "/icebath.terminal.v1.ProcessService/Stop"
+	// ProcessServiceFollowProcedure is the procedure name of the ProcessService's Follow RPC.
+	ProcessServiceFollowProcedure = "/icebath.terminal.v1.ProcessService/Follow"
 	// BackendServiceBackendsProcedure is the procedure name of the BackendService's Backends RPC.
 	BackendServiceBackendsProcedure = "/icebath.terminal.v1.BackendService/Backends"
 	// BackendServicePrepareProcedure is the procedure name of the BackendService's Prepare RPC.
@@ -68,6 +70,13 @@ var (
 			Procedure:  ProcessServiceStopProcedure,
 		}
 	})
+	processServiceFollowSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_terminal_v1_terminal_proto.Services().ByName("ProcessService").Methods().ByName("Follow"),
+			Procedure:  ProcessServiceFollowProcedure,
+		}
+	})
 )
 
 // ProcessServiceClient is a client for the icebath.terminal.v1.ProcessService service.
@@ -75,6 +84,9 @@ type ProcessServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Kill(context.Context, *v1.KillRequest) (*v1.KillResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
+	// Streams the output a background process writes from an offset on, ending when the process ends or when the agent asks clients to
+	// stop showing it. A client that disconnects ends the stream.
+	Follow(context.Context, *v1.FollowRequest) (ProcessServiceFollowClientStream, error)
 }
 
 // NewProcessServiceClient constructs a client for the icebath.terminal.v1.ProcessService service.
@@ -83,11 +95,34 @@ func NewProcessServiceClient(client *connect.Client) ProcessServiceClient {
 	return &processServiceClient{client: client}
 }
 
+// ProcessServiceFollowClientStream is the client stream for the ProcessService's Follow RPC.
+type ProcessServiceFollowClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ProcessServiceFollowClientStream) Receive() (*v1.FollowResponse, error) {
+	var res v1.FollowResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ProcessServiceFollowClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // ProcessServiceHandler is an implementation of the icebath.terminal.v1.ProcessService service.
 type ProcessServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Kill(context.Context, *v1.KillRequest) (*v1.KillResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
+	// Streams the output a background process writes from an offset on, ending when the process ends or when the agent asks clients to
+	// stop showing it. A client that disconnects ends the stream.
+	Follow(context.Context, *v1.FollowRequest, ProcessServiceFollowServerStream) error
 }
 
 // RegisterProcessServiceHandler registers svc as the icebath.terminal.v1.ProcessService
@@ -98,7 +133,23 @@ func RegisterProcessServiceHandler(server *connect.Server, svc ProcessServiceHan
 		connect.Method{Spec: processServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: processServiceKillSpec(), Handler: adapter.kill},
 		connect.Method{Spec: processServiceStopSpec(), Handler: adapter.stop},
+		connect.Method{Spec: processServiceFollowSpec(), Handler: adapter.follow},
 	)
+}
+
+// ProcessServiceFollowServerStream is the server stream for the ProcessService's Follow RPC.
+type ProcessServiceFollowServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ProcessServiceFollowServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ProcessServiceFollowServerStream) Send(res *v1.FollowResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedProcessServiceHandler returns CodeUnimplemented from all methods.
@@ -114,6 +165,10 @@ func (UnimplementedProcessServiceHandler) Kill(context.Context, *v1.KillRequest)
 
 func (UnimplementedProcessServiceHandler) Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.terminal.v1.ProcessService.Stop is not implemented")
+}
+
+func (UnimplementedProcessServiceHandler) Follow(context.Context, *v1.FollowRequest, ProcessServiceFollowServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.terminal.v1.ProcessService.Follow is not implemented")
 }
 
 type processServiceClient struct {
@@ -142,6 +197,14 @@ func (c *processServiceClient) Stop(ctx context.Context, req *v1.StopRequest) (*
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *processServiceClient) Follow(ctx context.Context, req *v1.FollowRequest) (ProcessServiceFollowClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, processServiceFollowSpec(), req)
+	if err != nil {
+		return ProcessServiceFollowClientStream{}, err
+	}
+	return ProcessServiceFollowClientStream{stream: stream}, nil
 }
 
 type processServiceHandler struct{ svc ProcessServiceHandler }
@@ -180,6 +243,14 @@ func (h processServiceHandler) stop(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h processServiceHandler) follow(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.FollowRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Follow(ctx, &req, ProcessServiceFollowServerStream{stream: stream})
 }
 
 var (

@@ -38,9 +38,6 @@ var blockedDevices = strs.Set("/dev/zero", "/dev/random", "/dev/urandom", "/dev/
 // Procfs path suffixes that expose process secrets, arguments, or memory.
 var blockedProc = []string{"/fd/0", "/fd/1", "/fd/2", "/environ", "/cmdline", "/maps", "/smaps", "/smaps_rollup", "/numa_maps", "/mem", "/auxv", "/pagemap"}
 
-// Home subdirectories containing credentials that file tools must never modify.
-var credentialDirs = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
-
 // Protected icebath subdirectories and their denial messages for directory and file reads.
 var readDenied = []struct{ dir, folder, file string }{
 	{"mcp-tokens", "is the icebath MCP token directory and cannot be read directly.", "is an icebath MCP token file and cannot be read directly."},
@@ -110,9 +107,9 @@ func blockedDevice(p string) bool {
 
 // device reports whether raw or any symlink target along its host resolution chain is a blocked device.
 func (o *ops) device(raw string) bool {
-	text := o.hostTilde(raw)
-	if !o.host {
-		text = raw
+	text := raw
+	if o.host {
+		text = o.hostTilde(raw)
 	}
 	if !filepath.IsAbs(text) && !strings.HasPrefix(text, "/") {
 		text = join(o.base, text)
@@ -181,14 +178,6 @@ func (o *ops) readBlock(raw, resolved string) string {
 			reason = "is an internal icebath cache file and cannot be read directly to prevent prompt injection. Use the skills_list or skill_view tools instead."
 		}
 	}
-	for _, name := range terminal.CredentialStores {
-		for _, dir := range dirs {
-			if reason == "" && p == fsx.Fold(fsx.Resolved(filepath.Join(dir, filepath.FromSlash(name)))) {
-				reason = "is an icebath credential store and cannot be read directly. Provider tools consume these credentials through internal channels." +
-					defenseInDepth
-			}
-		}
-	}
 	for _, denied := range readDenied {
 		for _, dir := range dirs {
 			blocked := fsx.Fold(fsx.Resolved(filepath.Join(dir, denied.dir)))
@@ -200,7 +189,15 @@ func (o *ops) readBlock(raw, resolved string) string {
 			}
 		}
 	}
-	if reason == "" && redact.EnvFiles[strings.ToLower(filepath.Base(p))] {
+	secrets := o.cfg.Secrets()
+	if reason == "" && secrets.Held(p, nil, dirs) {
+		reason = "is an icebath credential store and cannot be read directly. Provider tools consume these credentials through internal channels." +
+			defenseInDepth
+	}
+	if homes := o.homes(raw); reason == "" && !o.sshConfig(homes, p) && secrets.Held(p, homes, nil) {
+		reason = "holds the credentials of a command-line tool or another application and cannot be read directly." + defenseInDepth
+	}
+	if reason == "" && redact.EnvFile(filepath.Base(p)) {
 		reason = "is a secret-bearing environment file and cannot be read to prevent credential leakage. If you need to check the file structure, read " +
 			".env.example instead." + defenseInDepth
 	}
@@ -230,7 +227,7 @@ func (o *ops) unwritable(p, verb string, entry bool) string {
 func (o *ops) secretFile(resolved string) (secret, forced bool) {
 	p := o.canonical(resolved)
 	inside := func(path, root string) bool { return fsx.Within(o.canonical(path), root) }
-	secret = redact.SecretFile(resolved, o.icebath(), inside)
+	secret = redact.SecretFile(resolved, o.icebath(), inside) || o.cfg.Secrets().Marked(resolved)
 	if !secret || !strings.EqualFold(filepath.Base(p), "config.yaml") {
 		return secret, false
 	}
@@ -262,7 +259,8 @@ func (o *ops) homes(raw string) []string {
 			homes[home] = true
 		}
 	}
-	if len(raw) > 1 && raw[0] == '~' && raw[1] != '/' && raw[1] != '\\' {
+	// A ~user path names a host account only when the files are this computer's; a sandbox's accounts are never looked up here.
+	if o.host && len(raw) > 1 && raw[0] == '~' && raw[1] != '/' && raw[1] != '\\' {
 		name, _, _ := strings.Cut(strings.ReplaceAll(raw[1:], `\`, "/"), "/")
 		if expanded := o.hostTilde("~" + name); !strings.HasPrefix(expanded, "~") {
 			homes[expanded] = true
@@ -378,26 +376,24 @@ func (o *ops) hostPath(p string) string {
 	return terminal.Unmounted(p, host, mount)
 }
 
-// denial returns "credential" if resolved path p matches a protected credential file or directory using platform case folding.
+// sshConfig reports whether p, folded, is the SSH client configuration of one of homes. It holds no key and editing it is routine, so it is
+// not refused as a credential: writing it asks for approval instead.
+func (o *ops) sshConfig(homes []string, p string) bool {
+	p = fsx.Fold(p)
+	return slices.ContainsFunc(homes, func(home string) bool { return p == fsx.Fold(fsx.Resolved(filepath.Join(home, ".ssh", "config"))) })
+}
+
+// denial returns "credential" if resolved path p is a credential location of homes or of icebath's folders, a session store, or a
+// system account file, using platform case folding.
 func (o *ops) denial(homes []string, p string) string {
 	p = fsx.Fold(p)
 	key := func(path string) string { return fsx.Fold(fsx.Resolved(path)) }
-	for _, home := range homes {
-		if p == key(filepath.Join(home, ".ssh", "config")) {
-			return ""
-		}
+	if o.sshConfig(homes, p) {
+		return ""
 	}
-	for _, home := range homes {
-		for _, name := range []string{".ssh/authorized_keys", ".ssh/id_rsa", ".ssh/id_ed25519", ".netrc", ".pgpass", ".npmrc", ".pypirc", ".git-credentials"} {
-			if p == key(filepath.Join(home, filepath.FromSlash(name))) {
-				return "credential"
-			}
-		}
-		for _, dir := range credentialDirs {
-			if fsx.Below(p, key(filepath.Join(home, filepath.FromSlash(dir)))) {
-				return "credential"
-			}
-		}
+	dirs := o.icebath()
+	if o.cfg.Secrets().Held(p, homes, dirs) {
+		return "credential"
 	}
 	for _, system := range []string{"/etc/sudoers", "/etc/passwd", "/etc/shadow"} {
 		if p == key(system) {
@@ -409,13 +405,7 @@ func (o *ops) denial(homes []string, p string) string {
 			return "credential"
 		}
 	}
-	for _, dir := range o.icebath() {
-		for _, name := range append([]string{".env", ".op.env", ".anthropic_oauth.json", "auth/google_oauth.json", "google_token.json",
-			"google_client_secret.json", "google_oauth_pending.json"}, terminal.SecretCaches...) {
-			if p == key(filepath.Join(dir, filepath.FromSlash(name))) {
-				return "credential"
-			}
-		}
+	for _, dir := range dirs {
 		for _, sub := range config.ProtectedStores {
 			if fsx.Within(p, key(filepath.Join(dir, filepath.FromSlash(sub)))) {
 				return "credential"
@@ -467,7 +457,7 @@ func (o *ops) sensitive(raw, resolved string) string {
 		return "Refusing to write to " + raw + ": it climbs above the sandbox home and the remote home could not be detected, so its target cannot be " +
 			"checked. Pass an absolute path."
 	}
-	candidates := []string{resolved, hostClean(o.hostTilde(raw))}
+	candidates := []string{resolved, o.lexical(raw)}
 	for _, c := range candidates {
 		key := fsx.Fold(c)
 		if sensitiveExact[key] || slices.ContainsFunc(sensitivePrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
@@ -517,7 +507,7 @@ func (o *ops) instructionFile(raw, resolved string) string {
 	if !o.cfg.GetBool(filesconfig.ProtectInstructions) {
 		return ""
 	}
-	normalized := hostClean(o.hostTilde(raw))
+	normalized := o.lexical(raw)
 	target := o.canonical(resolved)
 	var extra []string
 	for _, pattern := range o.cfg.GetStringSlice(filesconfig.ExtraInstructions) {
@@ -801,6 +791,11 @@ func displayText(content string) bool {
 
 // outside returns a warning if a relative path resolved outside the active workspace directory.
 func (o *ops) outside(raw, resolved string) string {
+	// A shell that takes paths in its own form is the user's own computer: a path there resolves against that computer's own folder,
+	// its only workspace, so nothing lands in a different checkout of this machine.
+	if _, ok := o.env.(shellPather); ok && !o.host {
+		return ""
+	}
 	if o.host && filepath.IsAbs(o.hostTilde(raw)) || !o.host && (strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~")) {
 		return ""
 	}

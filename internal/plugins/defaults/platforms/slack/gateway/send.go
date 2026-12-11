@@ -42,12 +42,26 @@ var final = map[string]bool{"channel_not_found": true, "not_in_channel": true, "
 	"restricted_action_non_threadable_channel": true, "invalid_name": true, "cant_update_message": true, "cant_delete_message": true,
 	"edit_window_closed": true, "is_inactive": true, "file_not_found": true, "file_deleted": true}
 
+// lost lists Slack error codes proving the app lost a whole conversation for good: it no longer exists or was archived, the app is
+// not in it, the person is gone or takes no direct messages from apps, or the workspace forbids the app to post there.
+var lost = map[string]bool{"channel_not_found": true, "not_in_channel": true, "is_archived": true, "user_not_found": true,
+	"cannot_dm_bot": true, "restricted_action": true, "account_inactive": true, "is_inactive": true}
+
 // settled wraps permanent Slack API errors as gateway.Refusal so the gateway stops retrying.
 func settled(err error) error {
 	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && final[refused.Err] {
 		return gateway.Refuse(fmt.Errorf("Slack refused request: %s", refused.Err))
 	}
 	return err
+}
+
+// settledSend is settled for a message send: a refusal proving the app lost the conversation is marked gone, so scheduled deliveries
+// stop trying it until it is reached again.
+func settledSend(err error) error {
+	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && lost[refused.Err] {
+		return gateway.RefuseGone(fmt.Errorf("Slack refused request: %s", refused.Err))
+	}
+	return settled(err)
 }
 
 // escaped escapes &, <, and > for Slack mrkdwn.
@@ -99,12 +113,17 @@ func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			return sent, err
 		}
 	}
+	// User and @handle targets post to the person's direct message channel.
+	place, err := a.reach(ctx, place)
+	if err != nil {
+		return gateway.Sent{}, settledSend(err)
+	}
 	// Final and interim non-growing replies replace any active draft message.
 	if (out.Role == gateway.Answer || out.Role == gateway.Interim) && !out.Growing {
 		a.drop(ctx, place)
 	}
 	var sent gateway.Sent
-	err := a.through(place, func(w workspace) error {
+	err = a.through(place, func(w workspace) error {
 		sent = gateway.Sent{}
 		if text := shownWith(out); text != "" {
 			// Only final answers and interim updates may broadcast to the parent channel, while progress lines stay in the thread.
@@ -124,7 +143,7 @@ func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 		}
 		return nil
 	})
-	return sent, settled(err)
+	return sent, settledSend(err)
 }
 
 // shownWith returns the message text or a fallback prompt when only interactive blocks are present.
@@ -617,3 +636,7 @@ func (a *app) title(ctx context.Context, place gateway.Chat, name string) error 
 	return w.api.SetAssistantThreadsTitleContext(ctx, slack.AssistantThreadsSetTitleParameters{ChannelID: place.ID, ThreadTS: place.Thread,
 		Title: name})
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (an im with one person; multi-person DMs arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (a *app) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

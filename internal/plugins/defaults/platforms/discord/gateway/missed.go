@@ -16,7 +16,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -46,6 +45,8 @@ type ledger struct {
 	Seen map[string]seen `json:"seen"`
 	// Messages forwarded by catch-up, keyed by message ID.
 	Handed map[string]*handed `json:"handed"`
+	// IDs of the bot's status messages (progress lines and notices), oldest first, which history read for context skips (noise.go).
+	Status []string `json:"status,omitempty"`
 }
 
 // seen records the latest message ID seen in a channel and whether it is a DM.
@@ -329,17 +330,28 @@ func (b *bot) ready(r *discordgo.Ready) {
 			pending[guild.ID] = true
 		}
 	}
+	streamed := make(chan struct{})
+	if len(pending) == 0 {
+		close(streamed)
+	}
 	b.mu.Lock()
-	b.pending = pending
+	b.pending, b.streamed = pending, streamed
 	b.mu.Unlock()
 	go b.catchUp(b.link.Context())
 }
 
-// told removes guild from the pending unavailable-guild set.
+// told removes guild from the pending unavailable-guild set, and wakes catch-up once every guild has streamed in.
 func (b *bot) told(guild string) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	delete(b.pending, guild)
-	b.mu.Unlock()
+	if len(b.pending) == 0 && b.streamed != nil {
+		select {
+		case <-b.streamed:
+		default:
+			close(b.streamed)
+		}
+	}
 }
 
 // catchUp replays unseen and unanswered messages sent while the bot was offline.
@@ -350,13 +362,17 @@ func (b *bot) catchUp(ctx context.Context) {
 		return
 	}
 	defer b.catching.Store(false)
-	for until := time.Now().Add(readyWait); time.Now().Before(until); {
-		b.mu.Lock()
-		waiting := len(b.pending)
-		b.mu.Unlock()
-		if waiting == 0 || !wire.Sleep(ctx, 250*time.Millisecond) {
-			break
+	b.mu.Lock()
+	streamed := b.streamed
+	b.mu.Unlock()
+	if streamed != nil {
+		timer := time.NewTimer(readyWait)
+		select {
+		case <-streamed:
+		case <-timer.C:
+		case <-ctx.Done():
 		}
+		timer.Stop()
 	}
 	if ctx.Err() != nil {
 		return
@@ -369,6 +385,7 @@ func (b *bot) catchUp(ctx context.Context) {
 	mention := cfg.GetBool(accessconfig.Of(discordconfig.Key, accessconfig.RequireMention))
 	found := append(b.unanswered(ctx, since, tries), b.unseen(ctx, since, read)...)
 	self, passed, called := b.self(), 0, 0
+	members := map[string]*discordgo.Member{}
 	for _, m := range found {
 		if ctx.Err() != nil || called >= most {
 			break
@@ -377,15 +394,21 @@ func (b *bot) catchUp(ctx context.Context) {
 		if m.Author == nil || m.Author.ID == self || !authored(m) {
 			continue
 		}
-		// Channel history responses omit Member, so hydrate it so access rules can inspect sender roles.
+		// Channel history responses omit Member. A recovered message acts on what its author may do now, so the member is fetched
+		// fresh (once per author per catch-up) and a role removed while the bot was away is revoked; a failed fetch leaves no roles,
+		// which fails closed for role rules.
 		if m.Member == nil && m.GuildID != "" {
-			if member, err := b.session.State.Member(m.GuildID, m.Author.ID); err == nil {
-				m.Member = member
-			} else if member, err := b.session.GuildMember(m.GuildID, m.Author.ID, discordgo.WithContext(ctx)); err == nil {
-				member.GuildID = m.GuildID
-				b.session.State.MemberAdd(member)
-				m.Member = member
+			key := m.GuildID + ":" + m.Author.ID
+			member, known := members[key]
+			if !known {
+				if fetched, err := b.session.GuildMember(m.GuildID, m.Author.ID, discordgo.WithContext(ctx)); err == nil {
+					fetched.GuildID = m.GuildID
+					b.session.State.MemberAdd(fetched)
+					member = fetched
+				}
+				members[key] = member
 			}
+			m.Member = member
 		}
 		out, ok := b.message(m, false)
 		if !ok {
@@ -528,13 +551,27 @@ func (b *bot) catchable() []*discordgo.Channel {
 	return out
 }
 
-// serverChannels returns shallow copies of message-capable channels across all cached guilds.
+// Channels the bot cannot see arrive with this flag set and this name in place of their own; reading or sending there always fails.
+const (
+	cloakedFlag = discordgo.ChannelFlags(1 << 17)
+	cloakedName = "___hidden___"
+)
+
+// cloaked reports whether channel is a placeholder for a channel the bot cannot see, judged by its flag first and its name otherwise.
+func cloaked(channel *discordgo.Channel) bool {
+	return channel.Flags&cloakedFlag != 0 || channel.Name == cloakedName
+}
+
+// serverChannels returns shallow copies of message-capable channels across all cached guilds, leaving out channels the bot cannot see.
 func (b *bot) serverChannels() []*discordgo.Channel {
 	b.session.State.RLock()
 	defer b.session.State.RUnlock()
 	var out []*discordgo.Channel
 	for _, guild := range b.session.State.Guilds {
 		for _, channel := range guild.Channels {
+			if cloaked(channel) {
+				continue
+			}
 			switch channel.Type {
 			case discordgo.ChannelTypeGuildText, discordgo.ChannelTypeGuildNews, discordgo.ChannelTypeGuildForum,
 				discordgo.ChannelTypeGuildMedia:

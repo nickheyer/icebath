@@ -268,7 +268,7 @@ func (b *bridge) arrived(e event) {
 			b.mu.Lock()
 			delete(b.awaiting, chat.ID)
 			b.mu.Unlock()
-			b.link.Log().Info().Str("chat", chat.ID).Str("message", e.ID).Msg("Timed out waiting for iMessage attachment")
+			b.link.Log().Info().Str("chat", b.link.Hashed(chat.ID)).Str("message", e.ID).Msg("Timed out waiting for iMessage attachment")
 		})
 		b.mu.Unlock()
 		return
@@ -282,7 +282,7 @@ func (b *bridge) arrived(e event) {
 	b.mu.Unlock()
 	// Suppress link-preview attachments arriving shortly after a standalone link.
 	if seen && time.Since(recent) < previewFor && c.preview() {
-		b.link.Log().Info().Str("chat", chat.ID).Msg("Skipped iMessage link-preview attachments")
+		b.link.Log().Info().Str("chat", b.link.Hashed(chat.ID)).Msg("Skipped iMessage link-preview attachments")
 		return
 	}
 	b.mu.Lock()
@@ -318,6 +318,17 @@ func (b *bridge) arrived(e event) {
 	}
 	out.Text, out.Files = b.said(c)
 	out.Text = strings.TrimSpace(out.Text)
+	// A mention word names the bot in a group chat; a leading one is stripped when the message says more after it.
+	if chat.Kind == gateway.Group {
+		if at := b.mention(out.Text); at != nil {
+			out.Mentioned = true
+			if strings.TrimSpace(out.Text[:at[0]]) == "" {
+				if rest := strings.TrimLeft(out.Text[at[1]:], " ,:-"); rest != "" {
+					out.Text = rest
+				}
+			}
+		}
+	}
 	if out.Text == "" && len(out.Files) == 0 {
 		return
 	}

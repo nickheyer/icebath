@@ -109,6 +109,10 @@ func (r runtimes) ViewerCloses(ctx context.Context) ([]authority.StoredClose, er
 	return r.s.ViewerCloses(ctx)
 }
 
+func (r runtimes) Abandoned(ctx context.Context) ([]string, error) {
+	return r.s.Abandoned(ctx)
+}
+
 func (r runtimes) PendingLedgerStatus(ctx context.Context, key string) (string, error) {
 	return r.s.PendingLedgerStatus(ctx, key)
 }

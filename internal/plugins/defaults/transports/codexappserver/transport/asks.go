@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -29,6 +30,13 @@ type listener struct {
 }
 
 func (l listener) Notification(_ context.Context, method string, params json.RawMessage) {
+	// A panic while handling the app server's message stops that app server, so the turn waiting on it ends with a
+	// *transport.CrashError instead of icebath ending or the turn waiting out its silence limit.
+	defer func() {
+		if p := recover(); p != nil {
+			l.t.crashed(l.gen, transport.Crashed("reading the Codex app server's messages", p))
+		}
+	}()
 	l.t.told(l.gen, method, params)
 }
 
@@ -38,10 +46,29 @@ func (l listener) Request(ctx context.Context, method string, params json.RawMes
 
 // told processes incoming app server notifications, updating token/rate-limit state and forwarding active-turn events.
 func (t *thread) told(gen int, method string, params json.RawMessage) {
+	if box, turning := t.noted(gen, method, params); turning && box != nil {
+		box.put(incoming{method: method, params: params})
+	}
+}
+
+// crashed stops the app server of generation gen after a panic while handling its messages, so the turn waiting on it ends with crash.
+func (t *thread) crashed(gen int, crash *transport.CrashError) {
 	t.mu.Lock()
+	prog := t.prog
+	current := gen == t.gen
+	t.mu.Unlock()
+	if current && prog != nil {
+		prog.Crashed(crash)
+	}
+}
+
+// noted applies an app server notification to the thread's usage, rate limit and pending request state under its lock, and returns
+// the active turn's inbox and whether a turn is running. The deferred unlock keeps the thread usable if handling the message panics.
+func (t *thread) noted(gen int, method string, params json.RawMessage) (*inbox, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if gen != t.gen {
-		t.mu.Unlock()
-		return
+		return nil, false
 	}
 	switch method {
 	case appserver.NoticeTokenUsage:
@@ -73,11 +100,7 @@ func (t *thread) told(gen int, method string, params json.RawMessage) {
 			}
 		}
 	}
-	inbox, turning := t.inbox, t.turn != ""
-	t.mu.Unlock()
-	if turning && inbox != nil {
-		inbox.put(incoming{method: method, params: params})
-	}
+	return t.inbox, t.turn != ""
 }
 
 // less returns a - b clamped to zero per token counter.

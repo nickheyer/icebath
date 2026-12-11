@@ -65,25 +65,25 @@ var starters = map[string]string{StartedWake: "a Kanban notification", StartedPr
 // Authority records who may answer an approval prompt in chat contexts.
 type Authority struct {
 	RequesterID, RequesterName, ChatType string
-	// Approvers lists authorized user IDs, or ["*"] when any chat member may approve.
+	// Approvers lists authorized user IDs, ["*"] when any chat member may approve, or none when only the requester and admins may.
 	Approvers []string
 	// ApproversOnly restricts approval to configured approvers, excluding the requester.
 	ApproversOnly bool
 }
 
-// Authority resolves the requester and configured approvers for prompts raised in this context.
+// Authority resolves the requester and configured approvers for prompts raised in this context. The approvers setting defaults to the
+// wildcard (any chat member answers); a list without it narrows answers to the requester, the listed approvers and the chat's admins, and
+// an empty list to the requester and the admins alone. A context with no configuration keeps the wildcard.
 func (c Context) Authority() Authority {
-	out := Authority{RequesterID: c.Asker.ID, RequesterName: c.Asker.Name, ChatType: c.Asker.Chat}
+	out := Authority{RequesterID: c.Asker.ID, RequesterName: c.Asker.Name, ChatType: c.Asker.Chat, Approvers: []string{"*"}}
 	if c.Config != nil {
+		out.Approvers = []string{}
 		for _, id := range c.Config.GetStringSlice(approvalsconfig.Approvers) {
 			if id = strings.TrimSpace(id); id != "" && !slices.Contains(out.Approvers, id) {
 				out.Approvers = append(out.Approvers, id)
 			}
 		}
 		out.ApproversOnly = c.Config.GetBool(approvalsconfig.ApproversOnly)
-	}
-	if len(out.Approvers) == 0 {
-		out.Approvers = []string{"*"}
 	}
 	return out
 }

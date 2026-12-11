@@ -73,6 +73,9 @@ func (j *Job) Worker(extra, script string, env map[string]string) (*Worker, erro
 		for lines.Scan() {
 			log.Debug().Msgf("[%s] %s", extra, lines.Text())
 		}
+		if err := lines.Err(); err != nil {
+			log.Debug().Msgf("[%s] stopped reading worker errors: %s", extra, err)
+		}
 	}()
 	return &Worker{cmd: cmd, stdin: stdin, out: bufio.NewReader(stdout)}, nil
 }

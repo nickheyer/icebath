@@ -102,12 +102,11 @@ func shown() config.Section {
 					config.Option{Value: display.DetailCustom, Title: "Custom", About: "Customize tool and reasoning display"},
 				)},
 			{Key: ToolProgress, Title: "Tool lines", About: "Tool calls to show during a reply.",
-				Default: display.ProgressAll, Slash: "verbose", Advanced: true, Options: config.Options(
-					config.Option{Value: display.ProgressOff, Title: "Off", About: "No tool lines"},
-					config.Option{Value: display.ProgressNew, Title: "New", About: "A line only when the tool changes"},
-					config.Option{Value: display.ProgressAll, Title: "All", About: "A line for every call"},
-					config.Option{Value: display.ProgressVerbose, Title: "Verbose", About: "Expand every call's inputs and outputs"},
-				)},
+				Default: display.ProgressAll, Slash: "verbose", Advanced: true, Options: progressOptions},
+			{Key: FocusView, Title: "Focus view", About: "Show only your prompt and the final reply, and count hidden tool lines.",
+				Default: false, Slash: "verbose"},
+			{Key: FocusSaved, Title: "Tool lines after focus", About: "Tool line mode that turning focus view off restores.",
+				Default: display.ProgressAll, Internal: true, Options: progressOptions},
 			{Key: StatusBar, Title: "Status line", About: "Where to show the session's model, context usage and cost.",
 				Default: display.StatusBottom, Slash: "statusbar", Options: config.Options(
 					config.Option{Value: display.StatusTop, Title: "Bar", About: "Top bar, with the rest in the focused window when the bar is full"},
@@ -149,5 +148,15 @@ func parts() []config.Option {
 		{Value: PartTools, Title: "Tool calls", About: "Tool calls and results"},
 		{Value: PartSubagents, Title: "Subagents", About: "Subagents working on the reply"},
 		{Value: PartActivity, Title: "Activity", About: "Current agent activity"},
+	}
+}
+
+// progressOptions lists the tool line modes, shared by the tool line setting and the mode focus view restores.
+func progressOptions() []config.Option {
+	return []config.Option{
+		{Value: display.ProgressOff, Title: "Off", About: "No tool lines"},
+		{Value: display.ProgressNew, Title: "New", About: "A line only when the tool changes"},
+		{Value: display.ProgressAll, Title: "All", About: "A line for every call"},
+		{Value: display.ProgressVerbose, Title: "Verbose", About: "Expand every call's inputs and outputs"},
 	}
 }

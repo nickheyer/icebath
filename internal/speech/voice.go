@@ -34,10 +34,14 @@ type Voice struct {
 	Opus Opus
 	// Format overrides the output extension when the voice only writes a fixed format (such as wav).
 	Format string
-	// Warm and Release preload and unload resident model state when non-nil.
-	Warm, Release func(ctx context.Context, job *Job) error
+	// Warm preloads resident model state when non-nil and reports whether it loaded, found it loaded, or signalled a program.
+	Warm func(ctx context.Context, job *Job) (Warmth, error)
+	// Release unloads resident model state when non-nil.
+	Release func(ctx context.Context, job *Job) error
 	// Resident keeps models loaded in memory between requests until all warm leases expire.
 	Resident bool
+	// Direct resolves the route a client may call itself with the profile's credentials, or nil when the voice only runs here.
+	Direct func(ctx context.Context, job *Job) Route
 	// Picker enables per-call voice selection and search by the model.
 	Picker *Picker
 	// Catalog provides dynamic voice lists for settings choices and model selection.

@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/termux"
 )
@@ -27,6 +29,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	out := []doctor.Check{
 		{Name: "packages.programs", Title: "Programs", Area: doctor.AreaPrograms, Order: 10, Limit: time.Minute, Run: c.programs},
 		{Name: "packages.path", Title: "Programs on PATH", Area: doctor.AreaPrograms, Order: 20, Run: c.path},
+		{Name: "packages.commands", Title: "Core commands", Area: doctor.AreaPrograms, Order: 25, Limit: time.Minute, Run: c.commands},
 	}
 	if packages.OnAndroid(packages.CurrentTarget()) {
 		out = append(out, doctor.Check{Name: "packages.termux", Title: "Programs from Termux", Area: doctor.AreaPrograms, Order: 30,
@@ -165,6 +168,74 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Profile programs are installed and working"})
 	}
 	return out, nil
+}
+
+// Commands the agent's tools reach for, with the purpose shown when one is missing.
+var coreCommands = []struct{ command, purpose string }{
+	{"git", "version control and code tools"},
+	{"rg", "fast file search (search falls back to slower scanning)"},
+	{"node", "Node-based tools and language servers"},
+}
+
+// commands resolves the core commands the agent's tools run, the way icebath runs them (profile PATH, then the managed store, then
+// the folders tools install to outside PATH), and offers to install a missing one.
+func (c checks) commands(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	var out []doctor.Finding
+	target := packages.CurrentTarget()
+	for _, core := range coreCommands {
+		found, err := c.packages.Resolve(cfg, core.command, "")
+		if err != nil {
+			return nil, err
+		}
+		program := found.Program
+		path := found.Path()
+		switch {
+		case path != "" && core.command == "git" && runtime.GOOS == "darwin" && path == "/usr/bin/git" && !commandLineTools(ctx):
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "git is the macOS placeholder that needs the Command Line Tools",
+				Detail: path, Fix: "Run xcode-select --install, or install git in /programs.", Key: "commands:git-stub",
+				Repair: c.provide(cfg, program)})
+		case path != "":
+			where := "on PATH"
+			if found.Found == packages.FoundStore {
+				where = "from the managed store"
+			} else if found.Found == packages.FoundKnownDir {
+				where = "outside PATH"
+			}
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: core.command + " is available " + where, Detail: path})
+		case packages.OnAndroid(target) && core.command == "node":
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Node.js is not installed", Detail: "Needed for " + core.purpose + ".",
+				Fix: "Install it in Termux with " + termux.Install("nodejs") + ".", Key: "commands:node"})
+		default:
+			finding := doctor.Finding{Status: doctor.Warn, Text: core.command + " was not found", Detail: "Needed for " + core.purpose + ".",
+				Key: "commands:" + core.command}
+			if program != "" {
+				finding.Fix, finding.Repair = "Install "+program+" in /programs or run doctor repair.", c.provide(cfg, program)
+			}
+			out = append(out, finding)
+		}
+	}
+	return out, nil
+}
+
+// provide returns a repair that installs program, or nil when no managed program provides the command.
+func (c checks) provide(cfg *config.Config, program string) func(ctx context.Context) (string, error) {
+	if program == "" {
+		return nil
+	}
+	return func(ctx context.Context) (string, error) {
+		path, err := c.packages.Provide(ctx, cfg, program)
+		if err != nil {
+			return "", err
+		}
+		return "Installed " + program + " at " + path, nil
+	}
+}
+
+// commandLineTools reports whether the macOS Command Line Tools are installed, which the /usr/bin/git placeholder needs.
+func commandLineTools(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return proc.Helper(ctx, nil, "xcode-select", "-p").Run() == nil
 }
 
 // lines captures error lines from a repair run.

@@ -578,6 +578,8 @@ type execProc struct {
 	stderr   string
 	timedOut bool
 	failure  error
+	// Target of the tab the helper drove when the run ended, or empty when it attached none.
+	target string
 }
 
 // runCode connects to the routed browser, ensures an active tab, and executes Python code with IPC helpers.
@@ -631,13 +633,14 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 			h.serve(requests, replies)
 		},
 	})
+	target := s.target
 	if err != nil {
-		return execProc{failure: err}
+		return execProc{failure: err, target: target}
 	}
 	if result.TimedOut || ctx.Err() != nil {
 		s.disconnect()
 	}
-	return execProc{code: result.Code, stdout: result.Stdout, stderr: result.Stderr, timedOut: result.TimedOut}
+	return execProc{code: result.Code, stdout: result.Stdout, stderr: result.Stderr, timedOut: result.TimedOut, target: target}
 }
 
 func errorJSON(message string) string { return tools.JSON(map[string]any{"error": message}) }
@@ -697,6 +700,11 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 			log.Debug().Msgf("browser_exec: CDP supervisor attach failed (non-fatal): %s", said(err.Error()))
 		}
 		proc = r.runCode(ctx, cfg, python, rt, env, code, dir, timeout, name != "" && !rt.private)
+		// Tell the task's vault supervisor which tab this run drove, so a later browser_vault fill lands there and not in the first
+		// tab on the origin.
+		if s := r.supervisors.get(cmp.Or(task, "default")); s != nil {
+			s.setDriven(proc.target)
+		}
 		return nil, nil
 	}
 	if rt.engine != "" {
@@ -834,7 +842,8 @@ const (
 		"the backend is already local. Default false."
 )
 
-// execSchema builds the browser_exec schema tailored to Lightpanda, vision support, and real-profile availability.
+// execSchema builds the browser_exec schema tailored to Lightpanda, native image support, and real-profile availability. fitExec names
+// the other tools the session is offered.
 func (r *registrant) execSchema(env *tools.Env) map[string]any {
 	header := execHeader + detachedShots
 	switch {
@@ -843,8 +852,6 @@ func (r *registrant) execSchema(env *tools.Env) map[string]any {
 		header = execHeader + execLightpanda
 	case env.Aux == nil || env.Aux.NativeImages(context.Background()):
 		header = execHeader + execVision
-	case r.offers(env, "vision_analyze"):
-		header = execHeader + detachedShots + detachedVision
 	}
 	properties := map[string]any{
 		"code": tools.Property("string", "Python code to execute using the pre-imported browser helpers. Use print(...) for any data you need back."),
@@ -856,16 +863,38 @@ func (r *registrant) execSchema(env *tools.Env) map[string]any {
 	if env != nil && realProfile(env.Config) {
 		properties["local"] = map[string]any{"type": "boolean", "default": false, "description": localAbout}
 	}
-	description := header + helpersDigest
-	// Mention browser_vault when available so code never writes secrets directly.
-	if env != nil && r.offers(env, Vault) {
-		description += execVault
-	}
-	return map[string]any{"description": description, "parameters": map[string]any{"type": "object", "properties": properties,
+	return map[string]any{"description": header + helpersDigest, "parameters": map[string]any{"type": "object", "properties": properties,
 		"required": []string{"code"}}}
 }
 
-// offers reports whether the named tool is enabled in the current session.
-func (r *registrant) offers(env *tools.Env, name string) bool {
-	return r.registry.Offers(env, name)
+// Tools of other plugins the browser tool descriptions name when the session is offered them: the terminal, whose presence lets a session
+// run host code at all, the image inspector, and the page extractor.
+const (
+	commandTool = "terminal"
+	visionTool  = "vision_analyze"
+	extractTool = "web_extract"
+)
+
+// fitExec withholds browser_exec from a session without the terminal tool, because it runs Python on this computer and must not hand
+// host execution back to a session the terminal was taken from. It points detached screenshots at vision_analyze and adds the vault
+// note only when the session is offered those tools. The served schema is shared, so a fitted one is a copy.
+func fitExec(schema map[string]any, carries func(name string) bool) map[string]any {
+	if !carries(commandTool) {
+		return nil
+	}
+	description, _ := schema["description"].(string)
+	fitted := description
+	if carries(visionTool) && strings.Contains(fitted, detachedShots) {
+		fitted = strings.Replace(fitted, detachedShots, detachedShots+detachedVision, 1)
+	}
+	// Mention browser_vault where the model decides how to fill a secret field, so code never types one.
+	if carries(Vault) {
+		fitted += execVault
+	}
+	if fitted == description {
+		return schema
+	}
+	out := maps.Clone(schema)
+	out["description"] = fitted
+	return out
 }

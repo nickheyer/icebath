@@ -12,8 +12,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
+	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -31,12 +32,12 @@ var ratios = map[string]string{"landscape": "16:9", "square": "1:1", "portrait":
 func rawBody(_ int, body []byte) string { return string(body) }
 
 // post sends a JSON request to xAI, refreshing Grok OAuth tokens once on 401.
-func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.XAI, endpoint string, payload map[string]any, limit time.Duration) (any, *generation.Failure) {
+func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.Bearer, endpoint string, payload map[string]any, limit time.Duration) (any, *generation.Failure) {
 	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, headers(bearer.Key), payload, limit, limit, "xAI", rawBody)
 	if failure == nil || failure.Status != 401 || !bearer.OAuth {
 		return reply, failure
 	}
-	if web.RenewXAI(ctx, s.providers, s.creds, cfg) != nil {
+	if web.RenewBorrowed(ctx, s.providers, s.creds, cfg, xaiprovider.Name) != nil {
 		return reply, failure
 	}
 	renewed, ok := s.bearer(ctx, cfg)

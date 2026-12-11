@@ -15,7 +15,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -81,7 +80,7 @@ func bounded(ctx context.Context, repo string, args []string, timeout time.Durat
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	env = environ(env)
-	name, prefix := nicely(packages.Lookup("git", env))
+	name, prefix := nicely(executable(env))
 	cmd := exec.CommandContext(ctx, name, append(prefix, args...)...)
 	cmd.Dir = repo
 	cmd.Env = proc.Environ(env)

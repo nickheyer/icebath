@@ -4,14 +4,26 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // whoami reports the sender's app identity and allowed commands.
 const whoami = "whoami"
+
+// approve and deny answer a pending prompt. Holding approve grants deny.
+const (
+	approve = "approve"
+	deny    = "deny"
+)
+
+// refusalShown bounds the commands a refusal lists, so a long allowlist never floods the chat; /whoami lists them all.
+const refusalShown = 12
 
 // floor lists the commands every allowed sender can run when commands are restricted, in addition to profile-configured commands.
 var floor = []string{"help", whoami}
@@ -40,10 +52,11 @@ func commanded(text string) string {
 	return word
 }
 
-// permissions resolves command restrictions for the chat context: whether commands are restricted, whether the sender can run all
+// commands resolves command restrictions for the chat context: whether commands are restricted, whether the sender can run all
 // commands, and which commands non-admins can run besides /help and /whoami.
 // Commands become restricted when the admin list is non-empty; approvers can always run all commands.
-// Direct chats without an explicit list fall back to the group chat command list.
+// Direct chats without an explicit list fall back to the group chat command list. Whoever may run approve may also run deny, since
+// whoever may approve a pending prompt may also refuse it.
 func (p policy) commands(who names, several bool) (limited, all bool, allowed []string) {
 	admins, commands := accessconfig.CommandAdmins, accessconfig.UserCommands
 	if several {
@@ -56,6 +69,10 @@ func (p policy) commands(who names, several bool) (limited, all bool, allowed []
 	allowed = bare(p.list(commands))
 	if !several && len(allowed) == 0 {
 		allowed = bare(p.list(accessconfig.GroupUserCommands))
+	}
+	if slices.Contains(allowed, approve) && !slices.Contains(allowed, deny) {
+		allowed = append(allowed, deny)
+		slices.Sort(allowed)
 	}
 	return true, p.approver(who) || len(who) > 0 && who.listed(listed), allowed
 }
@@ -83,7 +100,59 @@ func permitted(allowed []string) []string {
 	return out
 }
 
-// runnable prefixes each command name with a slash for user-facing output.
+// Commanding reports, without recording anything, whether the sender of request may run command under the chat's command
+// restrictions, whether they are an admin there (a command admin of the chat's kind, or an access approver), who may run every
+// command and answer prompts raised for others, and whether commands are restricted in the chat at all. Holding approve also lets a
+// sender run deny.
+func (a *Access) Commanding(cfg *config.Config, request Request, command string) (may, admin, limited bool) {
+	app := normal(request.Platform)
+	if app == "" || !config.Named(app) {
+		return false, false, true
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	who := known(append([]string{request.User}, request.Aliases...)...)
+	limited, all, allowed := p.commands(who, request.Kind == Group || request.Kind == Channel)
+	admin = limited && all || p.approver(who)
+	command = strings.ToLower(strings.TrimLeft(strings.TrimSpace(command), "/"))
+	may = !limited || all || slices.Contains(floor, command) || slices.Contains(allowed, command)
+	return may, admin, limited
+}
+
+// call resolves the registered command a typed command calls and the argument after it, false when the registry is not handed over
+// or knows no such command (or the command is off for the profile).
+func (a *Access) call(cfg *config.Config, command, text string) (slash.Command, string, bool) {
+	a.mu.Lock()
+	registry := a.commands
+	a.mu.Unlock()
+	if registry == nil {
+		return slash.Command{}, "", false
+	}
+	text, argument := strings.TrimSpace(text), ""
+	if at := strings.IndexFunc(text, unicode.IsSpace); at >= 0 {
+		argument = strings.TrimSpace(text[at:])
+	}
+	return registry.Command(cfg, strings.TrimSpace("/"+command+" "+argument))
+}
+
+// permits reports whether a sender limited to the allowed names may make the call text makes with the typed command, and how a
+// refusal names that call. /help and /whoami are always permitted. A form of a registered command needs the form's own name and is
+// named by its usage; the rest of the command needs the command's name or one of its aliases. A command the registry does not know
+// needs its typed name.
+func (a *Access) permits(cfg *config.Config, command, text string, allowed []string) (string, bool) {
+	if slices.Contains(floor, command) {
+		return "/" + command, true
+	}
+	known, argument, ok := a.call(cfg, command, text)
+	if !ok {
+		return "/" + command, slices.Contains(allowed, command)
+	}
+	if form, ok := known.Form(argument); ok {
+		return "/" + known.Name + " " + form.Usage, known.Permitted(argument, allowed)
+	}
+	return "/" + command, slices.Contains(floor, known.Name) || known.Permitted(argument, allowed)
+}
+
+// runnable lists the commands a sender limited to the allowed names can run, /help and /whoami first, each with its slash.
 func runnable(allowed []string) []string {
 	out := permitted(allowed)
 	for i, name := range out {
@@ -117,7 +186,13 @@ func (a *Access) identity(p policy, request Request, several, limited, all bool,
 	return strings.Join(lines, "\n")
 }
 
-// refusal formats the error message when a sender lacks permission to run a command.
-func refusal(command string, allowed []string) string {
-	return "Only command admins can run /" + command + " here. You can run " + strs.And(runnable(allowed)) + "."
+// refusal formats the error message when a sender lacks permission to make a call, shown as permits names it. It lists at most
+// refusalShown commands and points to /whoami for the rest.
+func refusal(shown string, allowed []string) string {
+	can := runnable(allowed)
+	if len(can) <= refusalShown {
+		return "Only command admins can run " + shown + " here. You can run " + strs.And(can) + "."
+	}
+	return "Only command admins can run " + shown + " here. You can run " + strings.Join(can[:refusalShown], ", ") +
+		" and more. Use /whoami for the full list."
 }

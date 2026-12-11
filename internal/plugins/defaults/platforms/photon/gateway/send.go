@@ -25,7 +25,12 @@ var final = map[string]bool{"auth_or_config": true, "target_not_allowed": true}
 
 // settled wraps permanent sidecar failures in gateway.Refuse.
 func settled(err error) error {
-	if failed, ok := errors.AsType[*refusal](err); ok && (failed.status == http.StatusBadRequest || !failed.later && final[failed.class]) {
+	failed, ok := errors.AsType[*refusal](err)
+	// A target the line may not message at all is lost for good, so scheduled deliveries stop trying it until it is reached again.
+	if ok && !failed.later && failed.class == "target_not_allowed" {
+		return gateway.RefuseGone(err)
+	}
+	if ok && (failed.status == http.StatusBadRequest || !failed.later && final[failed.class]) {
 		return gateway.Refuse(err)
 	}
 	return err
@@ -288,3 +293,7 @@ func (b *bridge) Unreact(ctx context.Context, chat gateway.Chat, id, _ string) e
 	defer cancel()
 	return settled(b.call(calling, b.current(), "/unreact", body, nil))
 }
+
+// Confidential reports that a direct chat here reaches only the person in it (a one-to-one iMessage chat; group spaces arrive as group chats), so /login may post a sign-in link and code
+// there.
+func (b *bridge) Confidential(chat gateway.Chat) bool { return chat.Kind == gateway.Direct }

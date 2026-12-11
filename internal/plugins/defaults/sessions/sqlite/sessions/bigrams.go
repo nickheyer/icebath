@@ -33,12 +33,15 @@ func bigrams(text string) string {
 		case 0:
 			return
 		case 1:
-			out.WriteString(" " + string(run) + " ")
+			out.WriteByte(' ')
+			out.WriteString(string(run))
+			out.WriteByte(' ')
 		default:
 			for i := 0; i+1 < len(run); i++ {
-				out.WriteString(" " + string(run[i:i+2]))
+				out.WriteByte(' ')
+				out.WriteString(string(run[i : i+2]))
 			}
-			out.WriteString(" ")
+			out.WriteByte(' ')
 		}
 		run = run[:0]
 	}

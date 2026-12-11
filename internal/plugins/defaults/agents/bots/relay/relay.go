@@ -74,6 +74,10 @@ type Relay struct {
 	wake   chan struct{}
 	// Signals that the roster changed since the last prompt check
 	changed atomic.Bool
+	// Human prompts the replies running in each session wait on
+	asks asks
+	// Last live state each peer reported for the deliveries this process polls, keyed by delivery ID
+	remote map[string]string
 }
 
 // Service returns the runner service definition for the relay.
@@ -94,6 +98,7 @@ func New(cfg *config.Config, store *mail.Store, bots *roster.Roster, host *runne
 	prompts *prompt.Registry) *Relay {
 	r := &Relay{config: cfg, store: store, bots: bots, host: host, peers: contacts, stores: stores, prompts: prompts,
 		process: strs.Random(16), following: map[string]*follow{}, held: map[string]time.Time{}, recovering: map[string]int{},
+		remote: map[string]string{},
 		ranOut: make(chan struct{}), wake: make(chan struct{}, 1)}
 	if host != nil {
 		// Watch profile live-runs directories so run recovery wakes promptly when a peer process exits
@@ -178,7 +183,7 @@ func (r *Relay) Changed() {
 	r.Wake()
 }
 
-// Runs queue passes, periodic teammate prompt checks, and delivery record pruning until ctx is cancelled.
+// Runs queue passes, relayed and fan-out deadlines, periodic teammate prompt checks, and delivery record pruning until ctx is cancelled.
 func (r *Relay) loop(ctx context.Context) {
 	var ruled, kept time.Time
 	for {
@@ -186,6 +191,9 @@ func (r *Relay) loop(ctx context.Context) {
 			return
 		}
 		r.pass(ctx)
+		// Relayed deliveries and fan-out groups wait on clients and members, not on a session driver.
+		r.lapseLinks(ctx, time.Now())
+		r.lapseFans(ctx)
 		if r.changed.Swap(false) || time.Since(ruled) >= rulesEvery {
 			r.rules(ctx)
 			ruled = time.Now()
@@ -429,15 +437,11 @@ func (r *Relay) lifetime(name string) time.Duration {
 	return max(r.config.In(name).GetDuration(botsconfig.EnvelopeTTL), 0)
 }
 
-// Reports whether a queued delivery has exceeded its profile's lifetime without starting a run.
-// Answers and notes never expire.
+// Reports whether a queued message has exceeded its profile's lifetime without starting a run. Answers and notes never expire, and
+// neither do the results and failure reports of background runs: they wait in the store until the Bot Session takes them, however long
+// it stays busy or icebath stays stopped.
 func (r *Relay) stale(d mail.Delivery, now time.Time) bool {
-	if d.Status != mail.Queued || d.Run != "" {
-		return false
-	}
-	switch d.Category {
-	case mail.Message, mail.Result, mail.Failure:
-	default:
+	if d.Status != mail.Queued || d.Run != "" || d.Category != mail.Message {
 		return false
 	}
 	lifetime := r.lifetime(home(d))

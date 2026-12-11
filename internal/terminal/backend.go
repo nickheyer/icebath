@@ -22,6 +22,12 @@ type Backend struct {
 	Container bool
 	// Isolated indicates that commands cannot reach the host, skipping approval for risky commands.
 	Isolated bool
+	// ServesHosted marks a remote sandbox that may run a hosted profile's commands. Its environments implement Stopper and Processor and
+	// never expose their files on this computer; a hosted profile refuses every backend without it.
+	ServesHosted bool
+	// Bound marks a backend a call reaches by name through Terminal.Bound, such as the user's own computer for a call bound to it. The
+	// terminal.backend setting never offers or chooses it, and a call bound to it never falls back to the configured backend.
+	Bound bool
 	// Exposed reports whether host directories are mounted into the sandbox, overriding Isolated and requiring approval for risky commands.
 	Exposed func(cfg *config.Config) bool
 	// Sandbox path for the profile directory when mounting profile files; empty when host paths apply directly.
@@ -34,8 +40,18 @@ type Backend struct {
 	Shared func(cfg *config.Config, dir string) string
 	// Host directory mounted into the sandbox for dir and its sandbox mount path; empty host disables mounting.
 	Mount func(cfg *config.Config, dir string) (host, sandbox string)
+	// Mounts reports whether the sandbox of a session working in dir, a folder on this computer, mounts dir as its workspace, whether or
+	// not dir exists now, so a session whose folder is gone would run without it. Nil means the backend never mounts the working folder.
+	Mounts func(cfg *config.Config, dir string) bool
+	// Unmount removes the sandboxes the backend keeps on this computer that mount host folder dir or a folder inside it, such as
+	// persistent containers an earlier run created, once dir was deleted: a bind mount keeps the deleted folder, so the next command must
+	// start a fresh sandbox bound to the folder made in its place. Nil means the backend keeps no such sandboxes.
+	Unmount func(ctx context.Context, cfg *config.Config, dir string)
 	// Sandbox path corresponding to host cwd, such as a path under ~ on a remote machine.
 	Remap func(cfg *config.Config, cwd string) string
+	// Kept returns the folders on this computer that still hold sandbox folders of the environment for key once its sandbox stopped,
+	// such as a persistent Docker /root and /workspace, and the sandbox user's home, or nil when the sandbox keeps nothing here.
+	Kept func(cfg *config.Config, key string) (binds []Mount, home string)
 	// Validates configuration and prerequisites, returning *MissingError if a required local dependency is missing.
 	Check func(cfg *config.Config) error
 	// Inspects backend prerequisites for the Sandbox UI and Check status using a shared probe; when recent is true,
@@ -101,6 +117,9 @@ type Spec struct {
 	Timeout time.Duration
 	// Probe marks temporary environments created solely for inspection and torn down immediately.
 	Probe bool
+	// Foreign marks an environment on another person's computer, such as a bound backend's (the user's own computer for a call bound to
+	// it): a shell built for it takes no variable this machine supplies (ShellOptions.Foreign).
+	Foreign bool
 }
 
 // Environment represents an active shell, sandbox, or machine for a session or profile.
@@ -154,6 +173,16 @@ type Exec struct {
 	Env map[string]string
 	// Session ID for which the export snapshot is sourced and updated; empty uses the environment default.
 	Session string
+	// CwdFallback runs the command in the nearest usable ancestor when its working directory is gone, reporting it in Result.Fallback.
+	// Only the terminal tool's own commands in the session folder set it, since the result tells the model; any other caller fails at cd
+	// with exit 126, because a relative path would silently resolve against the ancestor and reach a different file.
+	CwdFallback bool
+}
+
+// Fallback reports that a command ran somewhere other than the working directory it asked for.
+type Fallback struct {
+	Requested string
+	Used      string
 }
 
 // Result describes the outcome of a command execution.
@@ -179,6 +208,8 @@ type Result struct {
 	Pid     int
 	// Sudo diagnostic lines matched in raw output within the visible window before masking.
 	Signals []string
+	// Working directory the command fell back to because the one it asked for is gone, or nil.
+	Fallback *Fallback
 	// Values extracted from closing marker lines stripped from raw output, keyed by marker.
 	controls map[string]*string
 }
@@ -276,6 +307,8 @@ func (e *MissingError) Error() string { return e.Reason }
 // FetchError indicates a failure copying a file from an environment.
 type FetchError struct {
 	Reason string
+	// TooLarge reports that the file exceeds the size limit the caller set, so the caller can say so in its own words.
+	TooLarge bool
 }
 
 func (e *FetchError) Error() string { return e.Reason }

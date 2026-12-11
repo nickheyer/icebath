@@ -185,6 +185,13 @@ func (n names) is(name string) bool {
 	return slices.ContainsFunc(forms(name), func(form string) bool { return n[form] })
 }
 
+// Names reports whether entry names the account known by any of given: they share a normalized form, so a phone number matches its
+// chat app address, a WhatsApp number matches its device-suffixed address, a handle matches with or without its at sign, and a Nostr
+// key matches in either encoding.
+func Names(entry string, given ...string) bool {
+	return known(given...).is(entry)
+}
+
 // sorted returns all normalized forms in lexicographical order.
 func (n names) sorted() []string {
 	out := make([]string, 0, len(n))

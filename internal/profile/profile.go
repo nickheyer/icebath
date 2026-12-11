@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
@@ -41,6 +42,18 @@ type Stopper interface {
 // Holder reports why a profile directory cannot be moved or deleted right now, or empty if idle.
 type Holder interface {
 	Holds(profile string) string
+}
+
+// Pender is implemented by registrants holding work for a profile that starts a turn later, such as a background delegation, a
+// background command whose completion is reported, or a completion notice not admitted yet. Pending names that work, empty when none.
+type Pender interface {
+	Pending(profile string) string
+}
+
+// Backgrounder is implemented by registrants running background work for a profile that a suspended machine would freeze. Backgrounds
+// names that work, empty when none.
+type Backgrounder interface {
+	Backgrounds(profile string) string
 }
 
 // Freezer pauses writes to profile directories during a move or delete and returns a release callback.
@@ -155,6 +168,21 @@ type Summarizer interface {
 	Summarize(cfg *config.Config) Summary
 }
 
+// Sharer is implemented by registrants whose credentials can belong to only one profile at a time, such as a chat app's bot token.
+type Sharer interface {
+	// Shares lists, by title, what profile holds with a connecting credential identical to the one other holds.
+	Shares(profile, other string) []string
+}
+
+// Distributor merges a file that a profile distribution ships into the installed profile instead of replacing it.
+type Distributor interface {
+	// Distributes reports whether the shipped file at rel (path parts inside the profile) is merged by this registrant.
+	Distributes(rel []string) bool
+	// Distribute merges the shipped file src into dest, the same file in profile; reason is the pause reason for items new to the
+	// profile. It writes nothing when any shipped item cannot be merged.
+	Distribute(ctx context.Context, profile, src, dest, reason string) error
+}
+
 // Making describes the parameters for creating a profile.
 type Making struct {
 	Profile string
@@ -165,6 +193,8 @@ type Making struct {
 	// Originating profile providing keys, accounts, and model unless Bare is true.
 	Launch string
 	Bare   bool
+	// Isolated copies the launch profile's sign-ins into the new profile instead of borrowing the default profile's.
+	Isolated bool
 	// True if messaging channels were copied from Source.
 	Channels bool
 	// Model and provider to configure on the new profile.
@@ -215,12 +245,6 @@ func (r *Registry) unhalt(names ...string) {
 }
 
 func (r *Registry) Register(registrant Registrant) {
-	// Renames are dispatched via Move, rejecting legacy Rename methods early.
-	if _, old := registrant.(interface {
-		Rename(old, renamed string) error
-	}); old {
-		panic(fmt.Sprintf("profile: %T implements legacy Rename instead of Move(old, renamed string) ([]string, error)", registrant))
-	}
 	r.registrants = append(r.registrants, registrant)
 }
 
@@ -246,6 +270,30 @@ func (r *Registry) Holds(profile string) string {
 	for _, registrant := range r.registrants {
 		if holder, ok := registrant.(Holder); ok {
 			if why := holder.Holds(profile); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// Pending returns the first work a registrant holds for profile that starts a turn later, empty when none.
+func (r *Registry) Pending(profile string) string {
+	for _, registrant := range r.registrants {
+		if pender, ok := registrant.(Pender); ok {
+			if why := pender.Pending(profile); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// Backgrounds returns the first background work a registrant runs for profile, empty when none.
+func (r *Registry) Backgrounds(profile string) string {
+	for _, registrant := range r.registrants {
+		if backgrounder, ok := registrant.(Backgrounder); ok {
+			if why := backgrounder.Backgrounds(profile); why != "" {
 				return why
 			}
 		}
@@ -375,6 +423,28 @@ func (r *Registry) Joins() []Socket {
 	return out
 }
 
+// Shares lists, by title and sorted, what every Sharer reports profile holds with a credential identical to other's.
+func (r *Registry) Shares(profile, other string) []string {
+	var out []string
+	for _, registrant := range r.registrants {
+		if sharer, ok := registrant.(Sharer); ok {
+			out = append(out, sharer.Shares(profile, other)...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// distributor returns the registrant that merges the shipped file at rel, or nil when the file is copied in place.
+func (r *Registry) distributor(rel []string) Distributor {
+	for _, registrant := range r.registrants {
+		if distributor, ok := registrant.(Distributor); ok && distributor.Distributes(rel) {
+			return distributor
+		}
+	}
+	return nil
+}
+
 func (r *Registry) Summarize(cfg *config.Config) Summary {
 	var out Summary
 	for _, registrant := range r.registrants {
@@ -411,6 +481,25 @@ type Profiles struct {
 	elsewhere func(profile string) string
 	// Notification callback for user-visible warnings on a profile (set via Telling).
 	teller func(profile, text string)
+	// Callback reporting whether a live process runs a profile's schedules and chat apps (set via Serving).
+	serving func(profile string) bool
+	// Number of the last paste saved by CollapsePaste in this process.
+	pastes atomic.Int64
+}
+
+// Serving registers the callback that reports whether a live icebath process runs a profile's schedules and chat apps.
+func (p *Profiles) Serving(serving func(profile string) bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.serving = serving
+}
+
+// Served reports whether a live icebath process runs the profile's schedules and chat apps, which own its runtime.
+func (p *Profiles) Served(name string) bool {
+	p.mu.Lock()
+	serving := p.serving
+	p.mu.Unlock()
+	return serving != nil && serving(name)
 }
 
 // Running binds this process's running record and publishes initial windows and journal acknowledgment state.

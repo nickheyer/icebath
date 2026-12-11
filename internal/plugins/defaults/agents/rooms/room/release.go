@@ -4,6 +4,7 @@ import "github.com/rs/zerolog/log"
 
 // Unload releases the database handle and cached state so a restore can overwrite the database file.
 func (s *Store) Unload() error {
+	s.unfeed()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.authority, s.secret = "", nil

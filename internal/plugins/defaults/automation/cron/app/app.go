@@ -643,6 +643,9 @@ func lengthText(seconds int64) string {
 // catchUps defines the missed-run policy options; empty inherits the default setting.
 var catchUps = []cards.Choice{{Value: "run", Label: "Run"}, {Value: "skip", Label: "Skip"}}
 
+// wraps defines the heading options for delivered results; empty inherits the default setting.
+var wraps = []cards.Choice{{Value: "on", Label: "On"}, {Value: "off", Label: "Off"}}
+
 // speeds defines the provider processing tier options; empty inherits the default setting.
 var speeds = []cards.Choice{{Value: "normal", Label: "Normal"}, {Value: "slow", Label: "Slow"}, {Value: "fast", Label: "Fast"},
 	{Value: "ultrafast", Label: "Ultrafast"}}
@@ -784,6 +787,10 @@ func (j *jobs) fields(job *cronv1.Job, creating bool, skills, toolsets []cards.C
 		{ID: "grace", Label: "Grace", Value: lengthText(job.GetGrace()), More: true,
 			Help: "Skip a run if it is late by more than this amount."},
 		{ID: "timezone", Label: "Zone", Value: drawable(job.GetTimezone()), More: true},
+		{ID: "wrap", Label: "Heading", Kind: cards.FieldChoice, Value: job.GetWrap(), Choices: wraps, Unset: true, More: true, Says: plain,
+			Help: "Start delivered results with the job name. Leave empty to use the scheduled jobs default."},
+		{ID: "triage", Label: "Triage", Value: drawable(job.GetTriage().GetCriteria()), More: true,
+			Help: "Rule for scoring the JSON items the script prints. Only items at or above the job's threshold, 7 unless set, reach the agent or delivery."},
 	}
 	if creating {
 		fields = append(fields, cards.Field{ID: "paused", Label: "Start paused", Kind: cards.FieldBool, Value: "false", More: true,
@@ -888,6 +895,10 @@ func (j *jobs) changes(fields []cards.Field, values map[string]string, creating 
 			changes.Monitor = proto.String(value)
 		case "timezone":
 			changes.Timezone = proto.String(value)
+		case "wrap":
+			changes.Wrap = proto.String(value)
+		case "triage":
+			changes.Triage = &cronv1.Triage{Criteria: value}
 		}
 	}
 	return changes, ""

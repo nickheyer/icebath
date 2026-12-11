@@ -17,4 +17,6 @@ func Register(cfg *config.Config) {
 				Default: "", Env: []string{"EXA_API_KEY"}, Secret: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "EXA_API_KEY", Title: "Exa"}},
+		Shapes: []config.CredentialShape{{Pattern: `exa_[A-Za-z0-9]{10,}`}}})
 }

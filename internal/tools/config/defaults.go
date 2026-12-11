@@ -60,6 +60,9 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 				Counts: "characters", Least: config.Num(1), Advanced: true},
 			{Key: BudgetMCPResult, Title: "MCP", About: "Size threshold for spilling MCP output.", Default: 50000,
 				Counts: "characters", Least: config.Num(1), Advanced: true},
+			{Key: Debug, Title: "Debug logs", About: "Tools and toolsets whose calls are recorded.", Default: []string{}, Options: tools,
+				Custom: true, Advanced: true,
+				Help: "Each call adds parameters, error, result size and duration to a JSON file named after the toolset and session in the logs folder."},
 		},
 	}, {
 		Key:    Search,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -19,7 +20,30 @@ var ErrClaimed = errors.New("Another worker already claimed the task.")
 
 // Claim transitions a ready or review task to running and opens a new run, returning ErrClaimed on contention.
 func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
-	claim = cmp.Or(claim, Owner())
+	return s.claim(ctx, id, cmp.Or(claim, Owner()), 0)
+}
+
+// Default and longest leases for a hand claim.
+const (
+	HoldLease    = 15 * time.Minute
+	HoldLeaseMax = 7 * 24 * time.Hour
+)
+
+// Hold claims a ready or review task by hand for someone working it outside icebath, such as a person or an external worker. The run
+// carries a lease that each heartbeat renews; when the lease runs out the dispatcher releases the task as a failed attempt. The claim
+// names the holder so the run shows who took it.
+func (s *Store) Hold(ctx context.Context, id, holder string, lease time.Duration) (Run, error) {
+	if lease <= 0 {
+		lease = HoldLease
+	}
+	return s.claim(ctx, id, HandClaim+cmp.Or(strings.TrimSpace(holder), "user")+"@"+Owner(), min(lease, HoldLeaseMax))
+}
+
+// HandClaim prefixes the claim of a run taken by hand with Hold.
+const HandClaim = "hand:"
+
+// claim opens a run for id under claim, with a renewable lease when lease is positive.
+func (s *Store) claim(ctx context.Context, id, claim string, lease time.Duration) (Run, error) {
 	var run Run
 	var refused error
 	err := s.write(ctx, func(t *tx) error {
@@ -63,8 +87,13 @@ func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
 		if n, _ := result.RowsAffected(); n == 0 {
 			return ErrClaimed
 		}
-		added, err := t.Exec(`INSERT INTO task_runs (task_id, profile, lane, claim, max_runtime, started_at) VALUES (?, ?, ?, ?, ?, ?)`, id,
-			task.Assignee, task.Status, claim, int64(task.MaxRuntime/time.Second), epoch(t.now))
+		var expires any
+		if lease > 0 {
+			expires = epoch(t.now.Add(lease))
+		}
+		added, err := t.Exec(`INSERT INTO task_runs (task_id, profile, lane, claim, max_runtime, lease, expires, started_at) `+
+			`VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, task.Assignee, task.Status, claim, int64(task.MaxRuntime/time.Second), int64(lease/time.Second),
+			expires, epoch(t.now))
 		if err != nil {
 			return err
 		}
@@ -76,6 +105,9 @@ func (s *Store) Claim(ctx context.Context, id, claim string) (Run, error) {
 			return err
 		}
 		payload := map[string]any{"claim": claim, "run_id": opened}
+		if lease > 0 {
+			payload["expires"] = t.now.Add(lease).Unix()
+		}
 		if task.Status == Review {
 			payload["source_status"] = Review
 		}
@@ -166,7 +198,9 @@ func (s *Store) Beat(ctx context.Context, id string, run int64, note string, eve
 			return moved(task, run, "record a heartbeat")
 		}
 		if current != 0 {
-			if _, err := t.Exec(`UPDATE task_runs SET heartbeat_at = ? WHERE id = ?`, epoch(t.now), current); err != nil {
+			// A heartbeat on a hand-claimed run also renews its lease.
+			if _, err := t.Exec(`UPDATE task_runs SET heartbeat_at = ?, expires = CASE WHEN lease > 0 THEN ? + lease ELSE expires END `+
+				`WHERE id = ?`, epoch(t.now), t.now.Unix(), current); err != nil {
 				return err
 			}
 		}

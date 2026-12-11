@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/pkg/clipimage"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
@@ -47,9 +48,14 @@ type Lookup func(string) (string, bool)
 var desktop = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WSL_INTEROP", "WSL_DISTRO_NAME",
 	"WSLENV", "TMUX", "TMUX_PANE", "TMUX_TMPDIR"}
 
-// StartCommand runs a clipboard helper with desktop environment variables and optional stdin.
+// StartCommand runs a clipboard helper with desktop environment variables and optional stdin. The helper is looked up with
+// clipimage.Find, so only a copy in a PATH folder nobody else can change ever runs.
 func StartCommand(ctx context.Context, cmd string, args []string, stdin *string) bool {
-	c := proc.Helper(ctx, desktop, append([]string{cmd}, args...)...)
+	program, err := clipimage.Find(cmd)
+	if err != nil {
+		return false
+	}
+	c := proc.Helper(ctx, desktop, append([]string{program}, args...)...)
 	if stdin != nil {
 		c.Stdin = strings.NewReader(*stdin)
 	}
@@ -136,18 +142,19 @@ func terminalName(env Lookup) string {
 	return term
 }
 
-// emitsSequence reports whether Copy sends an OSC 52 sequence (always over SSH, never inside multiplexers unless forced).
+// emitsSequence reports whether Copy sends an OSC 52 sequence (always over SSH, never inside multiplexers unless forced). Over SSH
+// the local tools write the remote host's clipboard, so only the sequence reaches the terminal in front of the person.
 func emitsSequence(env Lookup) bool {
 	if on := forcedSequence.Load(); on != nil {
 		return *on
 	}
-	return env.get("SSH_CONNECTION") != "" || (env.get("TMUX") == "" && env.get("STY") == "")
+	return clipimage.Remote(env.get) || (env.get("TMUX") == "" && env.get("STY") == "")
 }
 
 // usesTool reports whether Copy invokes a local clipboard tool (skipped over SSH, always used in multiplexers or without OSC 52).
 func usesTool(env Lookup) bool {
 	switch {
-	case env.get("SSH_CONNECTION") != "":
+	case clipimage.Remote(env.get):
 		return false
 	case env.get("TMUX") != "" || env.get("STY") != "":
 		return true

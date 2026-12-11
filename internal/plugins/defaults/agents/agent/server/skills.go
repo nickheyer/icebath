@@ -33,6 +33,9 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	if w := wantsOf(ctx); w != nil && message.wants == nil {
 		message.wants, message.auto = w, true
 	}
+	// A wakeup the runner marked quiet stays quiet through the command that queued it, and after a restart through its admission.
+	message.quiet = message.quiet || quietOf(ctx)
+	message.quietWake = message.quiet
 	// Attribute command-queued messages to the caller.
 	by, _ := ctx.Value(sentByKey{}).(sentBy)
 	message.author = cmp.Or(message.author, by.author)

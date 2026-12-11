@@ -433,13 +433,14 @@ func (v *Verbs) catalog() []verb {
 	return []verb{
 		{name: "list", aliases: []string{"ls"}, usage: "list [--all]", flags: "all", reads: true, run: v.list},
 		{name: "show", usage: "show <project>", reads: true, run: v.show},
-		{name: "create", usage: "create <name> [folder]... [--slug S] [--about T] [--icon I] [--board B] [--use]", flags: "use",
-			values: "slug about icon board", run: v.create},
+		{name: "create", usage: "create <name> [folder]... [--slug S] [--about T] [--icon I] [--color C] [--board B] [--use]", flags: "use",
+			values: "slug about icon color board", run: v.create},
 		{name: "switch", usage: "switch <project>", run: v.move},
 		{name: "use", usage: "use <project>|none", run: v.use},
 		{name: "rename", usage: "rename <project> <name>...", run: v.rename},
 		{name: "describe", usage: "describe <project> [text]...", run: v.describe},
 		{name: "icon", usage: "icon <project> [mark]", run: v.icon},
+		{name: "color", usage: "color <project> [color]", run: v.color},
 		{name: "add", usage: "add <project> <folder> [--label L] [--main]", flags: "main", values: "label", run: v.add},
 		{name: "remove", aliases: []string{"rm"}, usage: "remove <project> <folder>", run: v.remove},
 		{name: "main", usage: "main <project> <folder>", run: v.main},
@@ -591,7 +592,7 @@ func (v *Verbs) create(c *call) (Answer, error) {
 	}
 	board := c.Value("board")
 	made, err := v.projects.Create(c.ctx, projects.Spec{Name: c.Words[0], Slug: c.Value("slug"), Description: c.Value("about"),
-		Icon: c.Value("icon"), Folders: folders, Board: board})
+		Icon: c.Value("icon"), Color: c.Value("color"), Folders: folders, Board: board})
 	if made.ID == "" {
 		return Answer{}, err
 	}
@@ -741,6 +742,26 @@ func (v *Verbs) icon(c *call) (Answer, error) {
 		return Answer{Text: fmt.Sprintf("Cleared icon for **%s**.", changed.Title())}, nil
 	}
 	return Answer{Text: fmt.Sprintf("Updated icon for **%s**.", changed.Title())}, nil
+}
+
+// Sets or clears a project's accent color
+func (v *Verbs) color(c *call) (Answer, error) {
+	if len(c.Words) == 0 {
+		return Answer{}, c.Wrong("Provide the project and color, such as /projects color payments #4f8cff.")
+	}
+	project, err := v.projects.Get(c.Words[0])
+	if err != nil {
+		return Answer{}, err
+	}
+	color := strings.Join(c.Words[1:], " ")
+	changed, err := v.projects.Update(c.ctx, project.ID, projects.Change{Color: &color})
+	if err != nil {
+		return Answer{}, err
+	}
+	if changed.Color == "" {
+		return Answer{Text: fmt.Sprintf("Cleared color for **%s**.", changed.Title())}, nil
+	}
+	return Answer{Text: fmt.Sprintf("Set the color for **%s** to %s.", changed.Title(), changed.Color)}, nil
 }
 
 // Adds a folder to a project

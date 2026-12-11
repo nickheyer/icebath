@@ -7,6 +7,10 @@ service ReferencesService {
   rpc Complete(CompleteRequest) returns (CompleteResponse);
   // Lists supported @-reference prefixes for a profile in display order along with descriptions.
   rpc Prefixes(PrefixesRequest) returns (PrefixesResponse);
+  // Previews a GitHub pull request for a link card: title, state, branches, author, change counts and a short excerpt.
+  rpc PullRequest(PullRequestRequest) returns (PullRequestResponse);
+  // Previews a Linear issue for a link card: title, state, priority, team, assignee, labels and a short excerpt.
+  rpc Issue(IssueRequest) returns (IssueResponse);
 }
 
 message CompleteRequest {
@@ -58,4 +62,95 @@ message PrefixesResponse {
   repeated Prefix prefixes = 1;
   // Indicates whether @-reference expansion is enabled in profile settings.
   bool enabled = 2;
+}
+
+message PullRequestRequest {
+  // Target profile name, whose GitHub credentials answer; defaults to the terminal's active profile if empty.
+  string profile = 1;
+  // Repository owner, such as "octocat".
+  string owner = 2;
+  // Repository name, such as "hello-world".
+  string repo = 3;
+  int64 number = 4;
+  // Pasted pull request link, such as "https://github.com/octocat/hello-world/pull/12"; read when owner, repo and number are empty.
+  string link = 5;
+}
+
+// Pull request preview for a link card.
+message PullRequestResponse {
+  // Canonical owner and repository, which differ from the request when the repository moved.
+  string owner = 1;
+  string repo = 2;
+  int64 number = 3;
+  string title = 4;
+  // One of "open", "draft", "merged" or "closed".
+  string state = 5;
+  bool draft = 6;
+  bool merged = 7;
+  // Branch the changes come from.
+  string head_ref = 8;
+  // Branch the changes merge into.
+  string base_ref = 9;
+  // Author's GitHub login.
+  string author = 10;
+  // Plain-text excerpt of the description with markup removed, at most 280 characters.
+  string excerpt = 11;
+  string url = 12;
+  // True when the repository is private.
+  bool private = 13;
+  // Lines added and removed and files changed, absent when GitHub did not report them.
+  optional int64 additions = 14;
+  optional int64 deletions = 15;
+  optional int64 changed_files = 16;
+  // Last update time as GitHub reported it (RFC 3339).
+  string updated_at = 17;
+  // True when GitHub's rate limit kept the lookup from going out and the last known preview answered instead.
+  bool stale = 18;
+}
+
+message IssueRequest {
+  // Target profile name, whose LINEAR_API_KEY answers; defaults to the terminal's active profile if empty.
+  string profile = 1;
+  // Linear workspace URL key, such as "acme" in https://linear.app/acme/issue/ENG-12.
+  string workspace = 2;
+  // Issue identifier, such as "ENG-12".
+  string identifier = 3;
+  // Pasted issue link, such as "https://linear.app/acme/issue/ENG-12/title"; read when workspace and identifier are empty.
+  string link = 4;
+}
+
+// Label shown on an issue preview.
+message IssueLabel {
+  string name = 1;
+  // Hex color such as "#5e6ad2", or empty when Linear gave none.
+  string color = 2;
+}
+
+// Linear issue preview for a link card.
+message IssueResponse {
+  // Canonical workspace URL key and identifier, which differ from the request when the issue moved teams.
+  string workspace = 1;
+  string identifier = 2;
+  string title = 3;
+  // Workflow state name, such as "In Progress".
+  string state_name = 4;
+  // One of "triage", "backlog", "unstarted", "started", "completed" or "canceled".
+  string state_type = 5;
+  string state_color = 6;
+  // 0 for no priority, then 1 (urgent) to 4 (low).
+  int32 priority = 7;
+  string priority_label = 8;
+  string assignee = 9;
+  string team_key = 10;
+  string team_name = 11;
+  string project_name = 12;
+  // At most three labels.
+  repeated IssueLabel labels = 13;
+  // Plain-text excerpt of the description with markup removed, at most 280 characters.
+  string excerpt = 14;
+  string url = 15;
+  // Last update time as Linear reported it (RFC 3339).
+  string updated_at = 16;
+  // True when Linear's rate limit kept the lookup from going out and the last known preview answered instead.
+  bool stale = 17;
 }

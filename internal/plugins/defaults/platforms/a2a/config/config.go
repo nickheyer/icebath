@@ -34,6 +34,9 @@ const (
 	MaxTurns     = Key + ".max_pingpong_turns"
 	// HMAC secret for signing push notifications.
 	PushSecret = Key + ".push_secret"
+	// Trust anchors (an inline JWKS or a path to one) for other agents' card signatures, and whether a verified signature is required.
+	TrustedSigners   = Key + ".trusted_signers"
+	RequireSignature = Key + ".require_card_signature"
 	// Configured outbound peer agents keyed by name.
 	Agents = Key + ".agents"
 )

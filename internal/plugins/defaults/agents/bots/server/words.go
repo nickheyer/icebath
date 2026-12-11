@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -20,7 +21,7 @@ const (
 )
 
 // Subcommand summary for /bots usage errors
-const overview = "[list|show|messages|message|send|stop|resend|add|title|remove|chat|fresh|unpause|help] ..."
+const overview = "[list|show|messages|message|deliveries|send|stop|resend|add|title|remove|chat|fresh|unpause|help] ..."
 
 // Help overview printed by /bots help
 const guide = "**/bots** — manage bots and exchange messages with local or remote bots.\n" +
@@ -29,6 +30,7 @@ const guide = "**/bots** — manage bots and exchange messages with local or rem
 	"  `show <bot>`                   Show a bot's role, session and recent messages\n" +
 	"  `messages [bot]`               Show recent messages for all bots or one bot\n" +
 	"  `message <id>`                 Read a full message and its reply or failure reason\n" +
+	"  `deliveries [bot]`             Show what teammates are doing with a bot's unanswered messages\n" +
 	"  `send [--wait <s>] <bot> <text>` Send a message; --wait waits for the reply\n" +
 	"  `stop <id>`                    Stop a queued or active message\n" +
 	"  `resend <id>`                  Retry a failed message\n" +
@@ -70,6 +72,7 @@ func (v *Verbs) catalog() []verb {
 		{name: "show", usage: "show <bot>", reads: true, run: v.showing},
 		{name: "messages", usage: "messages [bot]", reads: true, run: v.messaging},
 		{name: "message", usage: "message <id>", reads: true, run: v.reading},
+		{name: "deliveries", aliases: []string{"waiting"}, usage: "deliveries [bot]", reads: true, run: v.delivering},
 		{name: "send", aliases: []string{"dm"}, usage: "send [--wait <seconds>] <bot> <text>", values: "wait", raw: 1, run: v.sending},
 		{name: "stop", usage: "stop <id>", run: v.stopping},
 		{name: "resend", usage: "resend <id>", run: v.resending},
@@ -203,12 +206,23 @@ func line(d mail.Delivery) string {
 	return fmt.Sprintf("- `%s` %s %s → @%s, %s: %s", d.ID, when(d.Created), d.From(), d.To(), standing(d), strs.Line(d.Message))
 }
 
+// Plain words for the live Bot Session states.
+var lively = map[string]string{relay.WaitingApproval: "waiting for its user to approve a command",
+	relay.WaitingClarify: "waiting for its user to answer a question", relay.Paused: "paused"}
+
 // Formats a bot's current activity, queue depth, and loop-guard cooldown into a concise status string.
 func state(listed Listed) string {
 	var parts []string
 	switch {
 	case listed.Bot.Peer != "":
 		parts = append(parts, "on peer "+listed.Bot.Peer)
+	case listed.Bot.Link != "":
+		parts = append(parts, "on "+listed.Bot.LinkLabel+" through the relaying client")
+		if listed.Bot.Online != nil && !*listed.Bot.Online {
+			parts = append(parts, "offline")
+		}
+	case lively[listed.State] != "":
+		parts = append(parts, lively[listed.State])
 	case listed.Standing.Running > 0, listed.Busy:
 		parts = append(parts, "answering")
 	default:
@@ -351,7 +365,12 @@ func (v *Verbs) message(c *call) (mail.Delivery, error) {
 	if mail.Shaped(word) {
 		return v.Message(c.ctx, c.from, word, 0)
 	}
-	recent, err := v.store.List(c.ctx, mail.Filter{Limit: 500})
+	// A scoped caller resolves a prefix only among the messages it may read, so a prefix never reveals another profile's message.
+	filter := mail.Filter{Limit: 500}
+	if c.from.Scoped {
+		filter.Profile, filter.Bearer = v.settings(c.from).Profile(), v.bearer(c.from)
+	}
+	recent, err := v.store.List(c.ctx, filter)
 	if err != nil {
 		return mail.Delivery{}, err
 	}
@@ -363,11 +382,48 @@ func (v *Verbs) message(c *call) (mail.Delivery, error) {
 	}
 	switch len(hits) {
 	case 1:
-		return hits[0], nil
+		return v.Message(c.ctx, c.from, hits[0].ID, 0)
 	case 0:
 		return mail.Delivery{}, mail.ErrNoDelivery
 	}
 	return mail.Delivery{}, fmt.Errorf("%d messages start with ID prefix %s. Provide a longer prefix.", len(hits), word)
+}
+
+// Plain words for delivery strip states.
+var strip = map[string]string{"queued": "queued", "claimed": "about to retry", "working": "being answered",
+	"waiting_on_you": "waiting on its user", "failed": "failed"}
+
+// Handles /bots deliveries [bot].
+func (v *Verbs) delivering(c *call) (string, error) {
+	if len(c.Words) > 1 {
+		return "", c.Wrong("Provide at most one bot, or omit it for this profile's bot.")
+	}
+	word := ""
+	if len(c.Words) == 1 {
+		word = c.Words[0]
+	}
+	bot, rows, err := v.Deliveries(c.ctx, c.from, word)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "@" + bot.Handle + " is not waiting on any teammate.", nil
+	}
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		d := row.Delivery
+		label := strip[row.State]
+		switch {
+		case row.WaitingOn != "":
+			label += " (" + row.WaitingOn + ")"
+		case row.State == "failed" && row.Reason == mail.Unsure:
+			label += ", outcome unknown, so do not resend"
+		case row.State == "failed":
+			label += ": " + strs.Line(strs.Filled(row.Error, row.Reason))
+		}
+		lines[i] = fmt.Sprintf("- `%s` %s → @%s, %s: %s", d.ID, when(d.Updated), mail.HandleOf(d.Target), label, row.Preview)
+	}
+	return "**@" + bot.Handle + " is waiting on**\n" + strings.Join(lines, "\n"), nil
 }
 
 // Handles /bots message <id>.

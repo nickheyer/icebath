@@ -12,8 +12,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
+	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openai/shaping"
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -71,10 +71,10 @@ func (s *Services) generate(ctx context.Context, job *generation.Job, request ge
 	return s.draw(ctx, job, request)
 }
 
-// openAIRoute normalizes an OpenAI route and applies generation.OpenAIBase if empty.
+// openAIRoute normalizes an OpenAI route and applies the OpenAI provider's base URL if empty.
 func openAIRoute(route provider.Route) provider.Route {
 	route.Spec = openaiprovider.Name
-	route.BaseURL = strings.TrimRight(cmp.Or(route.BaseURL, generation.OpenAIBase), "/")
+	route.BaseURL = strings.TrimRight(cmp.Or(route.BaseURL, openaiprovider.BaseURL), "/")
 	return route
 }
 

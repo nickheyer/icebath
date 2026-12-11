@@ -28,7 +28,7 @@ func (a *Agent) quiet(settings *config.Config, session *sessionsv1.Session) bool
 // mutes reports whether event belongs to muted turn output and should be suppressed from watchers.
 func mutes(event *agentv1.WatchResponse) bool {
 	switch e := event.GetEvent().(type) {
-	case *agentv1.WatchResponse_Delta, *agentv1.WatchResponse_Progress, *agentv1.WatchResponse_Failure:
+	case *agentv1.WatchResponse_Delta, *agentv1.WatchResponse_Progress, *agentv1.WatchResponse_Failure, *agentv1.WatchResponse_Mixture:
 		return true
 	case *agentv1.WatchResponse_Activity:
 		// Always emit empty activity clears so clients do not leave prior lines active.
@@ -49,7 +49,7 @@ func ownWords(message *sessionsv1.Message) bool {
 // answersUser reports whether notice acknowledges an explicit user action.
 func answersUser(notice string) bool {
 	switch notice {
-	case agentlaunch.Queued, agentlaunch.Stopping, agentlaunch.Redirected, agentlaunch.Stopped:
+	case agentlaunch.Queued, agentlaunch.Stopping, agentlaunch.Redirected:
 		return true
 	}
 	return strings.HasPrefix(notice, agentlaunch.Steered) || strings.HasPrefix(notice, "`") || strings.HasPrefix(notice, "**/")

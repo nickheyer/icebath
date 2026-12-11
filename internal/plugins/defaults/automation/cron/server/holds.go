@@ -13,7 +13,8 @@ import (
 // setApart populates retry and provider-hold status fields on the protobuf job record.
 func setApart(out *cronv1.Job, job *Job, hold *outages.Hold) {
 	if job.Retry != nil {
-		out.RetryAt, out.RetryAttempt, out.Retries = stamp(job.Retry.At), int32(job.Retry.Attempt), int32(len(outages.Rungs))
+		out.RetryAt, out.RetryAttempt, out.Retries = stamp(job.Retry.At), int32(job.Retry.Attempt), int32(job.Retry.Steps())
+		out.RetryCause = job.Retry.Of()
 	}
 	if hold != nil {
 		out.HeldUntil, out.HeldBy = stamp(hold.Until), hold.Provider

@@ -8,6 +8,13 @@ import (
 
 type specs struct{}
 
+// endpoints claims native Vertex AI addresses as serving only generateContent, leaving OpenAI-compatible endpoint paths alone, holds the
+// same for the kind's own routes to AI Studio, whose addresses the Gemini kind claims, and rewrites Vertex AI addresses into their native
+// base.
+var endpoints = []provider.Endpoint{{Match: vertexconfig.Own, Mode: provider.ModeGeminiNative, Only: true},
+	{Match: vertexconfig.Studio, Mode: provider.ModeGeminiNative, Only: true, Private: true},
+	{Match: vertexconfig.Hosted, Base: vertexconfig.Base}}
+
 func Register(registry *provider.Registry) {
 	registry.Register(specs{})
 }
@@ -28,7 +35,7 @@ func (specs) Specs() []provider.Spec {
 		ListPrices:                "googleapis.com",
 		MessagesPlatform:          provider.PlatformVertex,
 		GeminiService:             provider.GeminiVertex,
-		AddressMode:               addressMode,
+		Endpoints:                 endpoints,
 		Codes: map[string]provider.Reason{"unavailable": provider.ReasonOverloaded, "deadline_exceeded": provider.ReasonTimeout,
 			"internal": provider.ReasonServerError},
 		Settings: []config.Setting{
@@ -40,12 +47,4 @@ func (specs) Specs() []provider.Spec {
 		},
 		Account: []config.Setting{vertexconfig.KeyFile, vertexconfig.AccountProject},
 	}}
-}
-
-// addressMode selects native Gemini mode for Vertex Gemini endpoints and leaves OpenAI-compatible URLs unchanged.
-func addressMode(address string) provider.APIMode {
-	if provider.NativeGemini(address) {
-		return provider.ModeGeminiNative
-	}
-	return ""
 }

@@ -64,11 +64,8 @@ func (a *Agent) processWaiting(settings *config.Config, session, id string) bool
 	if a.terminal == nil || a.terminal.Jobs == nil || id == "" {
 		return false
 	}
-	report := a.terminal.Jobs.Poll(settings, session, id)
-	if report == nil || report.Status != "running" {
-		return false
-	}
-	return report.WatchHit == nil || !*report.WatchHit
+	// Waiting asks without polling, which would mark the exit seen and hide the job's result from the unread list.
+	return a.terminal.Jobs.Waiting(settings, session, id)
 }
 
 // goalWaiting reports whether the goal's wait condition is still active, clearing expired or met conditions.

@@ -29,6 +29,9 @@ service KanbanService {
   rpc Remove(RemoveRequest) returns (RemoveResponse);
   // Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
   rpc Events(EventsRequest) returns (EventsResponse);
+  // Streams board events as they are written: first the events after the cursor (or none when the cursor is 0 and recent is false),
+  // then each new batch as it lands. Every message carries the cursor to resume from.
+  rpc WatchEvents(WatchEventsRequest) returns (stream EventsResponse);
   // Executes a /kanban CLI subcommand and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
@@ -371,6 +374,21 @@ message Event {
   string assignee = 7;
   // Associated run ID, or 0 if none.
   int64 run = 8;
+}
+
+message WatchEventsRequest {
+  string profile = 1;
+  string board = 2;
+  // Filter by task ID; streams events for all tasks when empty.
+  string task = 3;
+  // Exclusive event ID cursor to resume from; 0 starts at the newest event.
+  int64 after = 4;
+  // Optional filters by assignee, tenant, and event kind.
+  string assignee = 5;
+  string tenant = 6;
+  repeated string kinds = 7;
+  // With a 0 cursor, sends the most recent page first instead of starting empty; with a task filter, sends that task's whole history.
+  bool recent = 8;
 }
 
 message EventsResponse {

@@ -15,6 +15,7 @@ func (specs) Specs() []provider.Spec {
 	base := xiaomiconfig.BaseURL
 	return []provider.Spec{{
 		Name:              xiaomiconfig.Name,
+		Wording:           wording,
 		EchoesReasoning:   true,
 		DisplayName:       xiaomiconfig.Title,
 		BaseURL:           base,
@@ -32,3 +33,6 @@ func (specs) Specs() []provider.Spec {
 		ListPrices:        "xiaomimimo.com",
 	}}
 }
+
+// wording declares the rejection of list content in tool messages Xiaomi's servers send.
+var wording = []provider.Wording{{Reason: provider.ReasonToolMedia, Phrases: []string{"text is not set"}}}

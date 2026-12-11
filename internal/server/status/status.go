@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cast"
@@ -34,9 +36,15 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	address := r.config.GetString(serverconfig.Address)
 	at, since := r.server.Serving()
 	row := status.Row{Label: "Server", Mark: status.Good}
+	hosted := r.server.Hosting()
 	switch {
 	case at != "":
 		row.Value = "Serving at " + at + " for " + strs.Rounded(time.Since(since))
+	case hosted != nil:
+		row.Value = "Hosted by the icebath window process " + strconv.Itoa(os.Getpid()) + " at " + hosted.Address() + " for " +
+			strs.Rounded(time.Since(hosted.Since()))
+		row.Notes = []string{"No icebath server runs, so the other terminals of this settings folder attach to that window and share its " +
+			"sessions: " + strs.Count(hosted.Attached(), "terminal") + " now. When it closes, the next terminal hosts them."}
 	default:
 		switch answers(ctx, r.config, address) {
 		case ours:

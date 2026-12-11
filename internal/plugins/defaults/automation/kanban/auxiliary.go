@@ -22,6 +22,8 @@ func (tasks) Tasks() []auxiliary.Task {
 			Session: true, Settings: []config.Setting{limit("Time limit for writing one task's spec.", 2*time.Minute)}},
 		{Name: kanbanconfig.DecomposeTask, Title: "Task splitting", About: "Model that splits rough tasks into routed subtasks", Order: 86,
 			Session: true, Settings: []config.Setting{limit("Time limit for splitting one task.", 3*time.Minute)}},
+		{Name: kanbanconfig.EstimateTask, Title: "Task estimates", About: "Rough token and size estimates for board tasks", Order: 87,
+			Timeout: 60, Least: time.Second},
 	}
 }
 

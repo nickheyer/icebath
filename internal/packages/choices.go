@@ -14,17 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Maps retired default package names to their replacements.
-var retired = map[string]string{"agent-browser": "chromium"}
-
-// canonicalDefault returns the current package name for a potentially retired default.
-func canonicalDefault(name string) string {
-	if successor, ok := retired[name]; ok {
-		return successor
-	}
-	return name
-}
-
 // choices tracks the default packages a profile opted out of and the packages and Python sets it uses.
 type choices struct {
 	removed, used map[string]bool
@@ -66,10 +55,10 @@ func (h *Packages) choicesOf(profile string) (choices, error) {
 			return c, Failure("Programs", fmt.Sprintf("Could not read %s: %v", path, err), "Fix or delete the file, then try again.")
 		}
 		for _, name := range doc.Removed {
-			c.removed[canonicalDefault(name)] = true
+			c.removed[name] = true
 		}
 		for _, name := range doc.Used {
-			c.used[canonicalDefault(name)] = true
+			c.used[name] = true
 		}
 		return c, nil
 	})
@@ -149,7 +138,7 @@ func (h *Packages) usedWith(c choices, name string) bool {
 	if err != nil || p.Internal || p.Missing(CurrentTarget()) != "" {
 		return false
 	}
-	return !p.Optional || p.Default && !c.removed[name]
+	return !p.optionalOn(CurrentTarget()) || p.Default && !c.removed[name]
 }
 
 // elsewhere loads choices for all other profiles; unreadable files set blind=true so shared packages are preserved.
@@ -197,7 +186,7 @@ func (h *Packages) required(names []string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !p.Internal && !p.Optional && p.Missing(target) == "" {
+		if !p.Internal && !p.optionalOn(target) && p.unavailable(target) == "" {
 			out = append(out, name)
 		}
 	}

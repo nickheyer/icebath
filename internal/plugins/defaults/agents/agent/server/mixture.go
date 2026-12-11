@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -366,9 +367,21 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 	done, gone := 0, false
 	total := len(mix.m.advisers)
 	r.waiting(fmt.Sprintf("Asking %s for advice...", strs.Count(total, "adviser")))
+	r.mixed(&agentv1.Mixture{Kind: mixtureAsking, Preset: mix.m.name, Label: mix.route.Model, Count: int32(total)})
+	privacy := settings.GetString(agentconfig.MixturePrivacy)
+	// shownAdvice masks secrets, and personal data unless privacy is off, before advice is displayed or saved.
+	shownAdvice := func(text string) string {
+		text = terminal.RedactReply(settings, text)
+		if privacy != agentconfig.PrivacyOff {
+			text = terminal.RedactPersonal(settings, text)
+		}
+		return text
+	}
 	uses := contexts.DataUse(history)
 	for i, slot := range mix.m.advisers {
 		wg.Go(func() {
+			// A panic outside the adviser's own call leaves this adviser unanswered and the mixture goes on (crash.go).
+			defer a.sparedFor(r, settings.Profile(), "asking an adviser")
 			select {
 			case slots <- struct{}{}:
 			case <-ctx.Done():
@@ -384,7 +397,9 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 			}
 			request.Timeout = mix.m.adviceTimeout
 			label := a.slotLabel(settings, slot)
-			text, err := aux.Complete(ctx, request)
+			text, err := caught(settings.Profile(), r.sessionID(), "asking an adviser", func() (string, error) {
+				return aux.Complete(ctx, request)
+			})
 			// Strip inline reasoning blocks from the adviser output.
 			text = strings.TrimSpace(transport.StripReasoning(text))
 			var got advice
@@ -408,6 +423,9 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 			out[i], answered[i] = got, true
 			done++
 			r.waiting(fmt.Sprintf("Advice from %d of %d advisers...", done, total))
+			r.mixed(&agentv1.Mixture{Kind: mixtureReference, Preset: mix.m.name, Label: got.label, Text: shownAdvice(got.text),
+				Index: int32(i + 1), Count: int32(total), Done: int32(done), Failed: got.failed})
+			r.mixed(&agentv1.Mixture{Kind: mixtureProgress, Preset: mix.m.name, Label: got.label, Count: int32(total), Done: int32(done)})
 		})
 	}
 	finished := make(chan struct{})
@@ -433,16 +451,14 @@ func (a *Agent) askAdvisers(ctx context.Context, r *run, settings *config.Config
 			out[i] = advice{label: a.slotLabel(settings, slot), text: "the reply was stopped first", failed: true}
 		}
 	}
+	advised := done
 	mu.Unlock()
 	r.waiting("")
-	privacy := settings.GetString(agentconfig.MixturePrivacy)
+	// The advisers are done, and the acting model replies with what they said.
+	r.mixed(&agentv1.Mixture{Kind: mixtureActing, Preset: mix.m.name, Label: mix.route.Model, Count: int32(total), Done: int32(advised)})
 	var shown []string
 	for _, each := range out {
-		// Redact secrets and optionally personal data before displaying or saving advice.
-		text := terminal.RedactReply(settings, each.text)
-		if privacy != agentconfig.PrivacyOff {
-			text = terminal.RedactPersonal(settings, text)
-		}
+		text := shownAdvice(each.text)
 		if each.failed {
 			shown = append(shown, "**"+each.label+"** did not give advice because "+text+".")
 			continue
@@ -631,4 +647,19 @@ func defaultMixture(settings *config.Config) (mixture, error) {
 		}
 	}
 	return mixture{}, errors.New("No mixture is on with an acting model. Turn one on and pick its acting model in /settings mixtures.")
+}
+
+// Kinds of mixture progress events.
+const (
+	mixtureAsking    = "asking"
+	mixtureReference = "reference"
+	mixtureProgress  = "progress"
+	mixtureActing    = "acting"
+)
+
+// mixed tells watchers how a mixture-of-agents step is going.
+func (r *run) mixed(event *agentv1.Mixture) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Mixture{Mixture: event}})
 }

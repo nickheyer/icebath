@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 // board is a test connection supporting message edits and deletions while recording operations.
@@ -115,7 +118,7 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	if len(conn.did) != 0 {
 		t.Fatalf("whitespace-only reply posted: %q", conn.did)
 	}
-	// Replies exceeding FreshFinal are deleted and reposted cleanly on completion.
+	// Replies exceeding FreshFinal are reposted cleanly on completion, and the streamed message goes once the repost landed.
 	if err := cfg.Set(gatewayconfig.FreshFinal, "30s"); err != nil {
 		t.Fatal(err)
 	}
@@ -123,10 +126,10 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	said(Event{Delta: "Thinking hard"})
 	*now = now.Add(time.Minute)
 	said(Event{Message: last + 1, Text: "Done at last."})
-	if want := []string{"post p3 Thinking hard ▉", "delete p3", "post p4 Done at last."}; !slices.Equal(conn.did, want) {
+	if want := []string{"post p3 Thinking hard ▉", "post p4 Done at last.", "delete p3"}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// Rejected edits fall back to reposting; disabling streaming suppresses live updates.
+	// Rejected edits keep the streamed head and post only the rest; disabling streaming suppresses live updates.
 	if err := cfg.Set(gatewayconfig.FreshFinal, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +141,7 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	*now = now.Add(2 * time.Second)
 	said(Event{Delta: " and yet more"})
 	said(Event{Message: last + 2, Text: "Start of it and more of it and yet more."})
-	if want := []string{"post p5 Start of it ▉", "delete p5", "post p6 Start of it and more of it and yet more."}; !slices.Equal(conn.did, want) {
+	if want := []string{"post p5 Start of it ▉", "post p6 and more of it and yet more."}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
 	conn.refuse, conn.did = false, nil
@@ -188,7 +191,7 @@ func TestALongReplyGrowsOnInTheNextMessage(t *testing.T) {
 	for _, id := range order {
 		shown = append(shown, held[id])
 	}
-	want := f.link.split(whole)
+	want := f.link.split(f.route.chat(), whole)
 	if len(want) < 3 || !slices.Equal(shown, want) {
 		t.Fatalf("shown = %q, want %q", shown, want)
 	}
@@ -492,6 +495,21 @@ func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) 
 	cfg := f.link.Config
 	none := func() []config.Option { return nil }
 	toolsconfig.Register(cfg, none, func(*config.Config) []config.Option { return nil }, none)
+	// A made-up key stands in for what a chat app's plugin declares for its service. It belongs to no real service and has the
+	// structure of a key no fixed prefix marks: an account number, an exclamation mark and a secret. The masker takes the declaration
+	// the way the kernel hands it over, and goes back to the built-in shapes when the test ends.
+	declaredKey := regexp2.MustCompile(`(?<![A-Za-z_\d])(\d{8,})!([-A-Za-z0-9_]{30,})`, regexp2.None)
+	maskDeclared := func(text string, _ func(string) string) string {
+		if !strings.Contains(text, "!") {
+			return text
+		}
+		return redact.Replace(declaredKey, text, func(m *regexp2.Match) string { return m.GroupByNumber(1).String() + "!***" })
+	}
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{{Title: "Made-up declared key", Loose: true, Mask: maskDeclared}}})
+	masks := redact.New()
+	masks.Declaring(cfg.CredentialShapes)
+	masks.Refresh()
+	t.Cleanup(func() { redact.New().Refresh() })
 	if err := cfg.Set(gatewayconfig.BufferThreshold, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +546,7 @@ func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) 
 	secrets := []struct{ name, secret, body string }{
 		{"key", "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0", "a1B2c3D4e5F6g7H8i9J0"},
 		{"access token", "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx", "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"},
-		{"bot token", "bot1234567890:" + strings.Repeat("AAH", 13) + "x", "1234567890:" + strings.Repeat("AAH", 13) + "x"},
+		{"declared key", "1234567890!" + strings.Repeat("AAH", 13) + "x", strings.Repeat("AAH", 13) + "x"},
 		{"bearer", "Bearer " + "Zq8Xw7Vu6Ts5Rq4Po3Nm2Lk1Ji0Hg9Fe8Dc7", "Zq8Xw7Vu6Ts5Rq4Po3Nm"},
 		{"web token", "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + strings.Repeat("Sfl", 12),
 			"eyJzdWIiOiIxMjM0NTY3ODkwIn0." + strings.Repeat("Sfl", 12)},

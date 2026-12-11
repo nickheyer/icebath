@@ -227,6 +227,9 @@ type Refused struct {
 	Model string
 	// Provider spec used for error-code overrides and host ownership checks.
 	Spec provider.Spec
+	// Kinds is the registry whose provider kinds declare the error wording their servers send, or nil to match only the wording every
+	// request format shares.
+	Kinds *provider.Registry
 	// Optional post-classification hook (such as extension hooks).
 	Classify func(failure *provider.APIError)
 	// Sent request body, used to distinguish client-sent parameters from server-injected parameters.
@@ -267,6 +270,13 @@ func (r Refused) Transport(ctx context.Context, err error) error {
 	if refusal, ok := errors.AsType[*Refusal](err); ok {
 		return &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: vFormat.reason.Kind(), Reason: vFormat.reason,
 			Hints: vFormat.hints, Message: refusal.Message, Err: err, Own: true}
+	}
+	// icebath's own reader panicked: the same reply would hit the same code again, so the route is not retried and the failure keeps
+	// icebath's words.
+	if crash, ok := errors.AsType[*CrashError](err); ok {
+		v := verdictOf(provider.ReasonUnknown)
+		return &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: v.reason.Kind(), Reason: v.reason, Hints: v.hints,
+			Message: crash.Error(), Err: err, Own: true, Retry: new(false)}
 	}
 	return r.classify(0, "", nil, err, err.Error(), false)
 }
@@ -358,7 +368,7 @@ func extracted(raw string, body map[string]any) string {
 	return raw
 }
 
-// messageOf builds a lowercase text corpus for pattern matching from raw, body, and upstream OpenRouter metadata.
+// messageOf builds a lowercase text corpus for pattern matching from raw, body, and a routing gateway's upstream error metadata.
 func messageOf(raw string, body map[string]any, text string) string {
 	parts := []string{raw}
 	if body == nil {

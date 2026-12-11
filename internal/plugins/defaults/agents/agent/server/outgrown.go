@@ -103,9 +103,10 @@ func (a *Agent) outgrew(r *run, q queued, exit string, err error) {
 	}
 }
 
-// sendsAgain reports whether q should be replayed in a replacement session (r.mu held).
+// sendsAgain reports whether q should be replayed in a replacement session (r.mu held). Only what a person sent runs again: a
+// message an integration sent into the session does not.
 func (r *run) sendsAgain(q queued) bool {
-	if strings.TrimSpace(q.text) == "" || !q.mine() || q.late || q.owed != "" || r.child != nil || r.delegated || r.oneshot ||
+	if strings.TrimSpace(q.text) == "" || !q.mine() || q.waiting || q.late || q.owed != "" || r.child != nil || r.delegated || r.oneshot ||
 		r.finite.Load() {
 		return false
 	}

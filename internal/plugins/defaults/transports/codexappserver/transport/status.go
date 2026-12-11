@@ -26,6 +26,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -339,6 +340,7 @@ func (c *Codex) errandFrom(ctx context.Context, cfg *config.Config, home, comman
 	c.errands[prog] = true
 	c.mu.Unlock()
 	go func() {
+		defer transport.Recovered("forgetting an ended Codex errand")
 		<-prog.Done()
 		c.mu.Lock()
 		delete(c.errands, prog)
@@ -492,9 +494,13 @@ func (c *Codex) SignIn(ctx context.Context, cfg *config.Config, device bool) (Si
 	c.signing.held[cfg.Profile()] = running
 	c.signing.mu.Unlock()
 	if before != nil {
-		go before.end()
+		go func() {
+			defer transport.Recovered("ending a replaced Codex sign-in")
+			before.end()
+		}()
 	}
 	go func() {
+		defer transport.Recovered("waiting for a Codex sign-in to finish")
 		wait := time.NewTimer(signingWait)
 		defer wait.Stop()
 		finished := false

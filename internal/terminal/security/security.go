@@ -97,9 +97,10 @@ var keyFile = regexp.MustCompile(`(?i)(?:^\.env(?:\..+)?$|\.pem$|\.key$|\.p12$|\
 // files checks whether credential or key files are copied into remote sandboxes.
 func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	listed := cfg.GetStringSlice(terminalconfig.CredentialFiles)
+	secrets := cfg.Secrets()
 	var keys []string
 	for _, path := range listed {
-		if keyFile.MatchString(filepath.Base(strings.TrimSpace(path))) {
+		if keyFile.MatchString(filepath.Base(strings.TrimSpace(path))) || secrets.Marked(strings.TrimSpace(path)) {
 			keys = append(keys, strings.TrimSpace(path))
 		}
 	}

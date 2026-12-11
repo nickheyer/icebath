@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -63,27 +64,25 @@ var layoutHints = map[string]string{
 // fileHint instructs the agent on reply tone and local file attachments on Slack.
 const fileHint = " Keep replies conversational. To send a file, put MEDIA:/absolute/path on its own line so it is uploaded to the chat."
 
-func Register(registry *gateway.Registry) {
+// Register registers the Slack chat app. offered tells the agent's hint whether Slack tools are offered on Slack (notes.go).
+func Register(registry *gateway.Registry, offered *tools.Registry) {
 	registry.Register(gateway.Platform{
-		Name:         slackconfig.Name,
-		Title:        "Slack",
-		About:        "Your app in a Slack workspace",
-		Limit:        messageLimit,
-		Render:       func(markdown string) string { return markup.Render(markdown, markup.Slack) },
-		Buttons:      true,
-		MostButtons:  mostButtons,
-		LongestLabel: optionLimit,
-		Lists:        true,
-		MostFiles:    mostFiles,
-		Hint:         layoutHints[slackconfig.LayoutText] + fileHint,
-		HintOf: func(cfg *config.Config) string {
-			if hint, ok := layoutHints[cfg.GetString(slackconfig.Layout)]; ok {
-				return hint + fileHint
-			}
-			return layoutHints[slackconfig.LayoutText] + fileHint
-		},
-		Access:        slackconfig.Shape,
-		SharedThreads: true,
+		Name:            slackconfig.Name,
+		Title:           "Slack",
+		About:           "Your app in a Slack workspace",
+		Limit:           messageLimit,
+		Render:          func(markdown string) string { return markup.Render(markdown, markup.Slack) },
+		Buttons:         true,
+		MostButtons:     mostButtons,
+		LongestLabel:    optionLimit,
+		Lists:           true,
+		MostFiles:       mostFiles,
+		Hint:            layoutHints[slackconfig.LayoutText] + fileHint + apilessNote,
+		HintOf:          func(cfg *config.Config) string { return hinted(cfg, offered) },
+		Address:         targeted,
+		Access:          slackconfig.Shape,
+		SharedThreads:   true,
+		ThreadedReplies: true,
 		Ready: func(cfg *config.Config) bool {
 			return len(tokens(cfg.GetString(slackconfig.BotToken))) > 0 && strings.TrimSpace(cfg.GetString(slackconfig.AppToken)) != ""
 		},
@@ -138,8 +137,8 @@ type app struct {
 	answers map[string]string
 	// Slash command metadata keyed by synthetic message ID (receive.go).
 	privates map[string]*private
-	// Available slash command names and aliases, nil until provided by the host (receive.go).
-	commands map[string]bool
+	// The gateway's command menu as Slack reaches it, nil until the host provides it (receive.go). Read without mu.
+	menu atomic.Pointer[commandMenu]
 	// Threads where the bot was mentioned since connect, keyed by workspace, channel, and thread (receive.go).
 	called bounded[bool]
 	// Currently viewed channel keyed by workspace and user ID (receive.go).
@@ -155,6 +154,18 @@ type app struct {
 	ephemerals bounded[string]
 	// Active task card message timestamps keyed by chat and thread (tasks.go).
 	cards bounded[string]
+	// User IDs keyed by workspace and lowercase @handle (targets.go).
+	handles bounded[string]
+	// Home workspace IDs of people keyed by workspace and user ID, from users.info.
+	teams bounded[string]
+	// Stored direct message thread marks keyed by workspace, channel and thread (nil until read), and the threads caught up on this
+	// connection (missed.go).
+	marks  map[string]string
+	caught bounded[bool]
+	// One-time code cards waiting for their author, keyed by button token (vault.go).
+	codes bounded[*codeCard]
+	// Whether delivered messages need a reply, keyed by chat and message timestamp; unknown ones are absent (expect.go).
+	expects bounded[bool]
 	// Active assistant status state per chat and thread (send.go).
 	working map[string]labour
 	stop    context.CancelFunc
@@ -392,10 +403,19 @@ func (a *app) listen(ctx context.Context, opened chan<- error) {
 					a.unread(ctx, bad.Message)
 				}
 			case socketmode.EventTypeEventsAPI, socketmode.EventTypeInteractive:
+				// A one-time code modal answers through the ack itself, so it is handled before acknowledging.
+				if reply, ok := a.codeSubmitted(event.Request.Payload); ok {
+					if reply != nil {
+						a.socket.Ack(*event.Request, reply)
+					} else {
+						a.socket.Ack(*event.Request)
+					}
+					continue
+				}
 				a.socket.Ack(*event.Request)
 				go a.handle(event.Request.Type, event.Request.Payload)
 			case socketmode.EventTypeSlashCommand:
-				if ran := running(event.Request.Payload); ran != nil {
+				if ran := a.running(event.Request.Payload); ran != nil {
 					a.socket.Ack(*event.Request, ran)
 				} else {
 					a.socket.Ack(*event.Request)
@@ -429,15 +449,25 @@ func (a *app) unread(ctx context.Context, raw json.RawMessage) {
 		return
 	}
 	var answer any
-	if envelope.Type == "slash_commands" {
-		if ran := running(envelope.Payload); ran != nil {
+	coded := false
+	switch envelope.Type {
+	case "slash_commands":
+		if ran := a.running(envelope.Payload); ran != nil {
 			answer = ran
+		}
+	case socketmode.RequestTypeInteractive:
+		// A one-time code modal answers through the ack itself and is not handled further.
+		var reply *modalRefusal
+		if reply, coded = a.codeSubmitted(envelope.Payload); reply != nil {
+			answer = reply
 		}
 	}
 	if err := a.socket.AckCtx(ctx, envelope.ID, answer); err != nil {
 		a.link.Log().Debug().Err(err).Msg("Failed to acknowledge Slack envelope")
 	}
-	go a.handle(envelope.Type, envelope.Payload)
+	if !coded {
+		go a.handle(envelope.Type, envelope.Payload)
+	}
 }
 
 // Identity returns the app identity shared across workspaces.
@@ -485,6 +515,64 @@ func (a *app) workspaces() []workspace {
 // ours reports whether user or bot belongs to this app in any installed workspace.
 func (a *app) ours(user, bot string) bool {
 	return slices.ContainsFunc(a.workspaces(), func(w workspace) bool { return w.wrote(user, bot) })
+}
+
+// foreign reports whether m's author belongs to a team outside every installed workspace. A member of a sibling install, such as
+// another workspace of the same Enterprise Grid organization, is not foreign.
+func (a *app) foreign(m posted, team string) bool {
+	author := ""
+	for _, value := range []string{m.UserTeam, m.Team} {
+		if strings.HasPrefix(value, "T") {
+			author = value
+			break
+		}
+	}
+	if author == "" || team == "" || author == team {
+		return false
+	}
+	return !slices.ContainsFunc(a.workspaces(), func(w workspace) bool { return w.team == author })
+}
+
+// foreignUser reports whether user's home workspace, as users.info reports it, is a T workspace outside every installed one. An
+// unknown home workspace is not foreign, the same documented gap as messages that carry no T author team.
+func (a *app) foreignUser(w workspace, user string) bool {
+	team := a.teamOf(w, user)
+	return strings.HasPrefix(team, "T") && team != w.team && !slices.ContainsFunc(a.workspaces(), func(other workspace) bool {
+		return other.team == team
+	})
+}
+
+// teamOf returns user's home workspace ID from the cache the person lookup fills, asking users.info on a miss.
+func (a *app) teamOf(w workspace, user string) string {
+	key := w.team + "\x00" + user
+	a.mu.Lock()
+	team, ok := a.teams.get(key)
+	a.mu.Unlock()
+	if ok {
+		return team
+	}
+	ctx, cancel := context.WithTimeout(a.link.Context(), 15*time.Second)
+	defer cancel()
+	info, err := w.api.GetUserInfoContext(ctx, user)
+	if err != nil {
+		return ""
+	}
+	a.mu.Lock()
+	a.teams.put(key, info.TeamID, homesKept)
+	a.mu.Unlock()
+	return info.TeamID
+}
+
+// own returns every bot user ID this app posts as. Each installed workspace has its own bot user, and a permalink to the bot's message
+// in one workspace can be pasted into another.
+func (a *app) own() []string {
+	var out []string
+	for _, w := range a.workspaces() {
+		if w.user != "" && !slices.Contains(out, w.user) {
+			out = append(out, w.user)
+		}
+	}
+	return out
 }
 
 // at returns the workspace associated with place, falling back to the primary workspace.

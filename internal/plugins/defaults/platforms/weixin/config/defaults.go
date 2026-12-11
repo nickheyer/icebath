@@ -13,6 +13,8 @@ import (
 var Shape = access.Shape{Env: "WEIXIN", Groups: true, ID: "an iLink user ID"}
 
 func Register(cfg *config.Config) {
+	// The linked account's bot token, and the context tokens that let the bot answer each contact.
+	cfg.Register(config.Credentials{Files: []config.CredentialFile{{Path: "gateway/" + Name + "/account.json"}, {Path: "gateway/" + Name + "/contexts.json"}}})
 	settings := gatewayconfig.Common(Name, "Weixin", gatewayconfig.Has{Off: true, Tier: gatewayconfig.TierLow})
 	settings = append(settings,
 		config.Setting{Key: AccountID, Title: "Account ID", About: "ID of an account linked outside icebath.",

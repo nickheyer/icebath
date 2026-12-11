@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
@@ -106,30 +107,48 @@ type Side struct {
 // SideQuestion runs a tool-free side question asynchronously and posts the answer to the session without interrupting the active turn.
 // The background task preserves the request or session locale so failures are formatted in that language.
 func (a *Agent) SideQuestion(ctx context.Context, id, question string) (string, error) {
-	if question = strings.TrimSpace(question); question == "" {
-		return "", errors.New("Type the question after /btw, such as /btw which file was that?")
-	}
-	r, err := a.run(id)
+	shown, _, err := a.askSide(ctx, id, question)
 	if err != nil {
 		return "", err
 	}
-	shown := strs.Line(question)
+	return "Asking on the side: “" + shown + "”. The answer will appear here when ready.", nil
+}
+
+// askSide starts a side question in the background and returns the question as shown and the task ID its answer carries. The
+// answer is noted in the session and sent to its watchers as a side event (sides.go).
+func (a *Agent) askSide(ctx context.Context, id, question string) (string, string, error) {
+	if question = strings.TrimSpace(question); question == "" {
+		return "", "", errors.New("Type the question after /btw, such as /btw which file was that?")
+	}
+	r, err := a.run(id)
+	if err != nil {
+		return "", "", err
+	}
+	// Each side question is a model call someone pays for, so a session and a profile have only so many being answered at once.
+	if err := a.takeSide(r, sideBtw); err != nil {
+		return "", "", err
+	}
+	shown, task := strs.Line(question), sideTaskID(sideBtw)
 	spoken, _ := lang.Spoken(a.speaking(ctx, r))
 	started := a.aside(func() {
+		defer a.sideDone(r)
 		ctx, cancel := context.WithTimeout(lang.With(a.ctx, spoken), sideTimeout)
 		defer cancel()
 		side, err := a.Aside(ctx, id, question, "", 0)
+		result := &agentv1.SideResult{TaskId: task, Kind: sideBtw, Question: question, Text: side.Text}
 		note := "**/btw** " + shown + "\n\n" + side.Text
 		if err != nil {
 			log.Warn().Str("session", id).Err(err).Msg("Side question failed")
-			note = "**/btw** " + shown + "\n\n" + refusedMark + "Side question failed: " + sideFailure(ctx, r.profileName(), err)
+			result.Text, result.Failed = "Side question failed: "+sideFailure(ctx, r.profileName(), err), true
+			note = "**/btw** " + shown + "\n\n" + refusedMark + result.Text
 		}
-		a.tell(r, note)
+		a.sided(r, result, note)
 	})
 	if !started {
-		return "", errors.New("icebath is closing, so the side question was not sent.")
+		a.sideDone(r)
+		return "", "", errors.New("icebath is closing, so the side question was not sent.")
 	}
-	return "Asking on the side: “" + shown + "”. The answer will appear here when ready.", nil
+	return shown, task, nil
 }
 
 // sideFailure formats a background side question error in the active locale with secrets redacted.
@@ -200,7 +219,7 @@ func (a *Agent) sideFork(ctx context.Context, r *run, question, tag string) (Sid
 	if sent == nil || sent.request.Session != nil || a.transports.Holds(sent.route) {
 		return Side{}, errNoFork
 	}
-	instance, route, err := a.current(r)
+	_, route, err := a.current(r)
 	if err != nil || route.Provider != sent.route.Provider || route.Model != sent.route.Model || route.BaseURL != sent.route.BaseURL ||
 		route.Mode != sent.route.Mode {
 		return Side{}, errNoFork
@@ -210,7 +229,7 @@ func (a *Agent) sideFork(ctx context.Context, r *run, question, tag string) (Sid
 		return Side{}, errNoFork
 	}
 	messages = append(messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: forkRules + "\n\nSide question: " + question})
-	messages = a.routeImages(r, instance.Spec, messages)
+	messages = a.routeImages(r, sent.route, messages)
 	client, err := a.transports.Client(sent.route)
 	if err != nil {
 		return Side{}, err

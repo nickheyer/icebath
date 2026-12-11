@@ -51,6 +51,7 @@ func hint(markdown bool) string {
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
 		Name:    ntfyconfig.Name,
+		IDFree:  true,
 		Title:   "ntfy",
 		About:   "An ntfy server topic",
 		Limit:   messageLimit,
@@ -282,8 +283,12 @@ func (t *topic) notify(ctx context.Context, to, text string, silent bool, file *
 	var posted event
 	if err := wire.Do(t.client, request, &posted); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusForbidden || failed.Status == http.StatusUnauthorized) {
-			return "", gateway.Refuse(fmt.Errorf("Access denied publishing to ntfy topic %s. Set an authorized token in "+
-				"/settings ntfy.", to))
+			refused := fmt.Errorf("Access denied publishing to ntfy topic %s. Set an authorized token in /settings ntfy.", to)
+			// A forbidden topic is out of reach as a whole, so later deliveries to it stop until it is revived or reached again.
+			if failed.Status == http.StatusForbidden {
+				return "", gateway.RefuseGone(refused)
+			}
+			return "", gateway.Refuse(refused)
 		}
 		return "", err
 	}

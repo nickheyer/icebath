@@ -118,12 +118,14 @@ func folderMark(root string) (string, bool) {
 	settled := true
 	filepath.WalkDir(fsx.Resolved(root), func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			b.WriteString(p + "\x00!\x01")
+			b.WriteString(p)
+			b.WriteString("\x00!\x01")
 			return nil
 		}
 		version, still := fsx.Settled(p)
 		if version == "" {
-			b.WriteString(p + "\x00?\x01")
+			b.WriteString(p)
+			b.WriteString("\x00?\x01")
 			return nil
 		}
 		settled = settled && still

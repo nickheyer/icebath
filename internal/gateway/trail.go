@@ -70,8 +70,9 @@ type trail struct {
 	thinking, friendly bool
 	// True when each line is posted as its own message rather than edited into one message.
 	apart bool
-	// Maximum characters per progress message after rendering (zero if unlimited).
-	limit int
+	// Maximum size per progress message after rendering (zero if unlimited), measured by measure.
+	limit   int
+	measure func(text string) int
 	// Buffered lines for the active message, displayed line count, last line text, and repeat count.
 	lines []string
 	shown int
@@ -137,7 +138,8 @@ func (g *Gateway) trailOf(f *follow, mode string) *trail {
 	t.none, t.mode, t.thinking, t.begun = false, mode, thinking, map[string]time.Time{}
 	t.friendly = link.shows(gatewayconfig.LeafFriendly, true)
 	t.apart = mode != trailCard && link.says(gatewayconfig.LeafGrouping, "") == gatewayconfig.ProgressApart
-	if t.limit = link.Platform.limit(link.Config); t.limit > 128 {
+	fit := link.fit(r.chat())
+	if t.limit, t.measure = fit.Limit, fit.Measure; t.limit > 128 {
 		t.limit -= trailRoom
 	}
 	return t
@@ -338,6 +340,7 @@ func (g *Gateway) showLines(ctx context.Context, f *follow, t *trail, now bool) 
 	if wait := trailEvery - time.Since(t.at); !now && !t.at.IsZero() && wait > 0 {
 		if t.timer == nil {
 			t.timer = time.AfterFunc(wait, func() {
+				defer g.sparedOn(link, f.route, "showing a reply's progress lines")
 				t.mu.Lock()
 				t.timer = nil
 				t.mu.Unlock()
@@ -449,12 +452,20 @@ func (t *trail) unshown(groups [][]string) []string {
 	return out
 }
 
+// measured returns how the trail measures a message for its limit: the chat's own measure, or the platform's before one was set.
+func (t *trail) measured(link *Link) func(text string) int {
+	if t.measure != nil {
+		return t.measure
+	}
+	return link.Platform.measure
+}
+
 // groups batches lines into platform-sized messages, splitting oversized lines. Must be called with t.mu held.
 func (t *trail) groups(link *Link) [][]string {
 	if t.limit <= 0 {
 		return [][]string{t.lines}
 	}
-	render, measure := link.Platform.render, link.Platform.measure
+	render, measure := link.Platform.render, t.measured(link)
 	fits := func(lines []string) bool { return measure(render(strings.Join(lines, "\n"))) <= t.limit }
 	var out [][]string
 	var current []string
@@ -485,7 +496,7 @@ func (t *trail) alone(ctx context.Context, link *Link, conn Connection, chat Cha
 	for len(t.queued) > 0 {
 		line := t.queued[0]
 		t.queued = t.queued[1:]
-		for _, text := range Split(line, t.limit, link.Platform.render, link.Platform.measure) {
+		for _, text := range Split(line, t.limit, link.Platform.render, t.measured(link)) {
 			sent, err := conn.Send(ctx, chat, Outgoing{Text: text, Silent: quiet, Role: Progress})
 			if err != nil {
 				link.Log().Debug().Str("chat", chat.ID).Err(err).Msg("Failed to post tool progress line")

@@ -58,13 +58,34 @@ func (p *Pipeline) sinks(cfg *config.Config, client *msgraph.Client, job *Job) [
 	chat, team, channel := strings.TrimSpace(cfg.GetString(pipelineconfig.TeamsChat)), strings.TrimSpace(cfg.GetString(pipelineconfig.TeamsTeam)),
 		strings.TrimSpace(cfg.GetString(pipelineconfig.TeamsChannel))
 	token := strings.TrimSpace(cfg.GetString(pipelineconfig.GraphToken))
+	hook := strings.TrimSpace(cfg.GetString(pipelineconfig.TeamsWebhook))
+	mode := teamsMode(cfg.GetString(pipelineconfig.TeamsMode), hook, chat, team, channel)
 	database := strings.TrimSpace(cfg.GetString(pipelineconfig.NotionDatabase))
 	teamID := strings.TrimSpace(cfg.GetString(pipelineconfig.LinearTeam))
 	return []sink{
-		{name: "graph", on: token != "" && (chat != "" || team != "" && channel != ""),
+		{name: "teams_webhook", on: mode == pipelineconfig.ModeWebhook,
+			write: func(ctx context.Context, _ map[string]any) (map[string]any, error) {
+				if hook == "" {
+					return nil, errors.New("Set the Teams incoming webhook URL (TEAMS_INCOMING_WEBHOOK_URL) to post summaries through a webhook.")
+				}
+				status, err := call(ctx, cfg, http.MethodPost, hook, nil, map[string]any{"text": summary.TeamsText(meeting)}, nil)
+				if err != nil {
+					return nil, err
+				}
+				host := hook
+				if parsed, err := url.Parse(hook); err == nil {
+					host = parsed.Host
+				}
+				// Keep the host only: the full webhook URL carries the credential that authorizes posting.
+				return map[string]any{"delivery_mode": pipelineconfig.ModeWebhook, "webhook_host": host, "status_code": status, "delivered": true}, nil
+			}},
+		{name: "graph", on: mode == pipelineconfig.ModeGraph,
 			write: func(ctx context.Context, _ map[string]any) (map[string]any, error) {
 				path, record := "/chats/"+url.PathEscape(chat)+"/messages", map[string]any{"target_type": "chat", "chat_id": chat}
 				if chat == "" {
+					if team == "" || channel == "" {
+						return nil, errors.New("Graph posting needs a Teams chat ID, or both a team ID and a channel ID.")
+					}
 					path = "/teams/" + url.PathEscape(team) + "/channels/" + url.PathEscape(channel) + "/messages"
 					record = map[string]any{"target_type": "channel", "team_id": team, "channel_id": channel}
 				}
@@ -73,10 +94,15 @@ func (p *Pipeline) sinks(cfg *config.Config, client *msgraph.Client, job *Job) [
 					WebURL string `json:"webUrl"`
 				}
 				body := map[string]any{"body": map[string]any{"contentType": "html", "content": summary.HTML(meeting)}}
-				if err := client.As(token).Send(ctx, http.MethodPost, path, body, &posted); err != nil {
+				// Without a delegated user token the app's own credentials post the message.
+				poster := client
+				if token != "" {
+					poster = client.As(token)
+				}
+				if err := poster.Send(ctx, http.MethodPost, path, body, &posted); err != nil {
 					return nil, err
 				}
-				record["message_id"], record["web_url"] = posted.ID, posted.WebURL
+				record["delivery_mode"], record["message_id"], record["web_url"] = pipelineconfig.ModeGraph, posted.ID, posted.WebURL
 				return record, nil
 			}},
 		{name: "notion", on: database != "", write: func(ctx context.Context, existing map[string]any) (map[string]any, error) {
@@ -88,17 +114,33 @@ func (p *Pipeline) sinks(cfg *config.Config, client *msgraph.Client, job *Job) [
 	}
 }
 
-// call sends a JSON HTTP request and decodes the response into out.
-func call(ctx context.Context, cfg *config.Config, method, address string, header map[string]string, body, out any) error {
+// teamsMode resolves the Teams posting mode: an explicit mode wins, otherwise the webhook when its URL is set, otherwise Graph when a
+// chat or a team channel is set, otherwise none.
+func teamsMode(mode, hook, chat, team, channel string) string {
+	switch mode = strings.ToLower(strings.TrimSpace(mode)); mode {
+	case pipelineconfig.ModeWebhook, pipelineconfig.ModeGraph:
+		return mode
+	}
+	switch {
+	case hook != "":
+		return pipelineconfig.ModeWebhook
+	case chat != "" || team != "" && channel != "":
+		return pipelineconfig.ModeGraph
+	}
+	return ""
+}
+
+// call sends a JSON HTTP request, decodes the response into out, and returns the HTTP status.
+func call(ctx context.Context, cfg *config.Config, method, address string, header map[string]string, body, out any) (int, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, sinkLimit)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	for name, value := range header {
@@ -106,7 +148,7 @@ func call(ctx context.Context, cfg *config.Config, method, address string, heade
 	}
 	answer, err := httpx.Client(cfg.Getenv, sinkLimit).Do(request)
 	if err != nil {
-		return fmt.Errorf("%s could not be reached: %s", request.URL.Host, httpx.Unaddressed(err).Error())
+		return 0, fmt.Errorf("%s could not be reached: %s", request.URL.Host, httpx.Unaddressed(err).Error())
 	}
 	defer answer.Body.Close()
 	rawResp, _ := io.ReadAll(io.LimitReader(answer.Body, 4<<20))
@@ -116,12 +158,12 @@ func call(ctx context.Context, cfg *config.Config, method, address string, heade
 		if json.Unmarshal(rawResp, &parsed) == nil {
 			reason = strs.Filled(httpx.Message(parsed), reason)
 		}
-		return fmt.Errorf("%s returned HTTP %d: %s", request.URL.Host, answer.StatusCode, strs.Line(reason))
+		return answer.StatusCode, fmt.Errorf("%s returned HTTP %d: %s", request.URL.Host, answer.StatusCode, strs.Line(reason))
 	}
 	if out != nil {
-		return json.Unmarshal(rawResp, out)
+		return answer.StatusCode, json.Unmarshal(rawResp, out)
 	}
-	return nil
+	return answer.StatusCode, nil
 }
 
 // Notion's documented limits: 2,000 characters, counted in UTF-16 units, in one rich text object, and 100 objects in one rich text array.
@@ -200,7 +242,7 @@ func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 		URL string `json:"url"`
 	}
 	if id, _ := existing["page_id"].(string); id != "" {
-		if err := call(ctx, cfg, http.MethodPatch, notionAPI+"/pages/"+url.PathEscape(id), header, map[string]any{"properties": properties},
+		if _, err := call(ctx, cfg, http.MethodPatch, notionAPI+"/pages/"+url.PathEscape(id), header, map[string]any{"properties": properties},
 			&page); err != nil {
 			return nil, err
 		}
@@ -216,7 +258,7 @@ func notion(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 			blocks = append(blocks, paragraphs(section.body)...)
 		}
 		body := map[string]any{"parent": map[string]any{"database_id": database}, "properties": properties, "children": blocks}
-		if err := call(ctx, cfg, http.MethodPost, notionAPI+"/pages", header, body, &page); err != nil {
+		if _, err := call(ctx, cfg, http.MethodPost, notionAPI+"/pages", header, body, &page); err != nil {
 			return nil, err
 		}
 	}
@@ -260,7 +302,7 @@ func linear(ctx context.Context, cfg *config.Config, summary *Summary, meeting, 
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := call(ctx, cfg, http.MethodPost, linearAPI, map[string]string{"Authorization": key}, body, &answer); err != nil {
+	if _, err := call(ctx, cfg, http.MethodPost, linearAPI, map[string]string{"Authorization": key}, body, &answer); err != nil {
 		return nil, err
 	}
 	found := answer.Data.Update.Issue

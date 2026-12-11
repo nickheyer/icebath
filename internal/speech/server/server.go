@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -28,6 +29,7 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/speech/voice"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
@@ -50,7 +52,13 @@ type service struct {
 	mu sync.Mutex
 	// lives tracks active live transcription sessions by ID.
 	lives map[string]*live
+	// host runs the wake-word listener of this computer for remote apps.
+	host *voice.Host
 }
+
+// listenIdle is how long a live transcription waits for the next Feed before it closes, so a client that opens a session and stops feeding
+// it does not hold the service connection open.
+const listenIdle = time.Minute
 
 // live tracks one active streaming transcription session.
 type live struct {
@@ -59,10 +67,14 @@ type live struct {
 	partials chan string
 	final    chan speech.Transcript
 	ended    sync.Once
+	// fed signals each Feed, which keeps the session from closing as idle.
+	fed chan struct{}
+	// finishing is set once the client ended or cancelled the audio, after which only the final transcript is awaited.
+	finishing atomic.Bool
 }
 
 func Register(srv *server.Server, cfg *config.Config, sp *speech.Speech, pr *profile.Profiles, ap *approvals.Approvals) {
-	srv.Register(&service{config: cfg, speech: sp, profiles: pr, approvals: ap, lives: map[string]*live{}})
+	srv.Register(&service{config: cfg, speech: sp, profiles: pr, approvals: ap, lives: map[string]*live{}, host: voice.NewHost(sp)})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -100,7 +112,11 @@ func (s *service) Voice(ctx context.Context, request *speechv1.VoiceRequest) (*s
 		Debug: cfg.GetBool(speechconfig.Debug), MaxRecording: job.Config.GetDuration(speechconfig.MaxRecording).Seconds(),
 		SilenceDuration: job.Float(speechconfig.SilenceDuration), SilenceThreshold: int32(cfg.GetInt(speechconfig.SilenceThreshold)),
 		StopPhrases: speech.StopPhrases(cfg), ThinkingSound: cfg.GetBool(speechconfig.ThinkingSound),
-		EchoTranscripts: cfg.GetBool(speechconfig.EchoTranscripts),
+		EchoTranscripts: cfg.GetBool(speechconfig.EchoTranscripts), ChatMode: speechconfig.ChainedChat,
+		ClientDirect: job.DirectFor(here(ctx)),
+	}
+	if speech.Chosen(cfg, speechconfig.ChatMode) == speechconfig.LiveChat {
+		mode.ChatMode = speechconfig.LiveChat
 	}
 	// Query recognition, speaking, and wake word status concurrently.
 	var heard *speechv1.Recognition
@@ -119,7 +135,7 @@ func recognition(ctx context.Context, job *speech.Job) *speechv1.Recognition {
 	cfg := job.Config
 	r := job.Recognition(ctx)
 	out := &speechv1.Recognition{Enabled: cfg.GetBool(speechconfig.STTEnabled), Provider: r.Name, Label: r.Label(), Chosen: r.Chosen,
-		Title: r.Recognizer.Title, State: r.Standing.State, Hindrance: hindrance(r.Hindrance)}
+		Title: r.Recognizer.Title, State: r.Standing.State, Hindrance: hindrance(cfg.Profile(), r.Hindrance)}
 	out.Live = r.Hindrance == nil && cfg.GetBool(speechconfig.Streaming) && !r.Recognizer.Local && r.Recognizer.Live != nil
 	return out
 }
@@ -128,15 +144,15 @@ func recognition(ctx context.Context, job *speech.Job) *speechv1.Recognition {
 func speaking(job *speech.Job) *speechv1.Speaking {
 	s := job.Speaking()
 	return &speechv1.Speaking{Voice: s.Name, Title: cmp.Or(s.Voice.Title, s.Name), Ready: s.Hindrance == nil, Streams: job.Streams(),
-		Least: int32(max(1, job.Config.GetInt(speechconfig.StreamingMinLen))), State: s.Standing.State, Hindrance: hindrance(s.Hindrance)}
+		Least: int32(max(1, job.Config.GetInt(speechconfig.StreamingMinLen))), State: s.Standing.State, Hindrance: hindrance(job.Config.Profile(), s.Hindrance)}
 }
 
-// hindrance converts a speech.Hindrance into its protobuf representation.
-func hindrance(h *speech.Hindrance) *speechv1.Hindrance {
+// hindrance converts a speech.Hindrance into its protobuf representation, removing credentials a service may have echoed into its cause.
+func hindrance(profile string, h *speech.Hindrance) *speechv1.Hindrance {
 	if h == nil {
 		return nil
 	}
-	return &speechv1.Hindrance{Cause: h.Cause, Lack: speechv1.Lack(h.Lack), Service: h.Service, Install: h.Install}
+	return &speechv1.Hindrance{Cause: clean(profile, h.Cause), Lack: speechv1.Lack(h.Lack), Service: h.Service, Install: h.Install}
 }
 
 // wake returns resolved wake word settings and enrolled profile phrases when routing is enabled.
@@ -157,7 +173,12 @@ func (s *service) wake(job *speech.Job) *speechv1.Wake {
 		Provider: speech.Normal(cfg.GetString(speechconfig.WakeProvider)), Phrase: speech.WakePhrase(cfg),
 		Sensitivity: job.Float(speechconfig.WakeSensitivity), Frames: int32(min(10, max(1, cfg.GetInt(speechconfig.WakeConfirmationFrames)))),
 		NewSession: cfg.GetBool(speechconfig.WakeNewSession), Routing: cfg.GetBool(speechconfig.WakeProfileRouting), Settings: settings,
-		AccessKey: job.Getenv(speechconfig.AccessKeyEnv),
+		Capture: cmp.Or(speech.Normal(cfg.GetString(speechconfig.WakeCapture)), speechconfig.AutoWake),
+	}
+	for _, engine := range s.speech.Engines(cfg) {
+		if engine.KeyEnv != "" && strings.TrimSpace(job.Getenv(engine.KeyEnv)) != "" && !slices.Contains(wake.Keys, engine.KeyEnv) {
+			wake.Keys = append(wake.Keys, engine.KeyEnv)
+		}
 	}
 	if wake.Provider == "" {
 		wake.Provider = speechconfig.AutoWake
@@ -234,14 +255,23 @@ func (s *service) Speak(ctx context.Context, request *speechv1.SpeakRequest, out
 		return out.Send(&speechv1.Audio{Part: &speechv1.Audio_Install{Install: refused}})
 	}
 	if err != nil {
-		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		return connect.NewError(connect.CodeFailedPrecondition, clean(job.Config.Profile(), err.Error()))
 	}
 	return nil
 }
 
-func transcript(t speech.Transcript) *speechv1.Transcript {
-	return &speechv1.Transcript{Success: t.Success, Text: t.Text, Error: t.Error, Provider: t.Provider, NoSpeech: t.NoSpeech, Filtered: t.Filtered,
-		Segments: int32(t.Segments), Kind: t.Kind}
+// clean removes credentials from error text bound for a client, since services echo the submitted key or bearer in their errors.
+func clean(profile, text string) string {
+	if text == "" {
+		return ""
+	}
+	return redact.Text(profile, text, redact.Mode{Force: true})
+}
+
+// transcript converts a transcription result, removing credentials from its error text.
+func transcript(profile string, t speech.Transcript) *speechv1.Transcript {
+	return &speechv1.Transcript{Success: t.Success, Text: t.Text, Error: clean(profile, t.Error), Provider: t.Provider, NoSpeech: t.NoSpeech,
+		Filtered: t.Filtered, Segments: int32(t.Segments), Kind: t.Kind}
 }
 
 func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRequest) (*speechv1.Transcript, error) {
@@ -268,7 +298,7 @@ func (s *service) Transcribe(ctx context.Context, request *speechv1.TranscribeRe
 	if err := os.WriteFile(path, request.GetAudio(), 0o600); err != nil {
 		return nil, err
 	}
-	heard := transcript(job.Recording(ctx, path))
+	heard := transcript(job.Config.Profile(), job.Recording(ctx, path))
 	// Disable voice mode in the client if a required package installation was declined.
 	if refused.GetProgram() != "" {
 		heard.Install = refused
@@ -281,7 +311,7 @@ func (s *service) Listen(ctx context.Context, request *speechv1.ListenRequest, o
 	if err != nil {
 		return err
 	}
-	l := &live{partials: make(chan string, 64), final: make(chan speech.Transcript, 1)}
+	l := &live{partials: make(chan string, 64), final: make(chan speech.Transcript, 1), fed: make(chan struct{}, 1)}
 	session, name, err := job.Listen(ctx, func(text string) {
 		select {
 		case l.partials <- text:
@@ -313,10 +343,21 @@ func (s *service) Listen(ctx context.Context, request *speechv1.ListenRequest, o
 	if endpointed, ok := session.(speech.Endpointed); ok {
 		ended = endpointed.Ended()
 	}
+	idle := time.NewTimer(listenIdle)
+	defer idle.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-l.fed:
+			idle.Reset(listenIdle)
+		case <-idle.C:
+			if l.finishing.Load() {
+				continue
+			}
+			l.ended.Do(func() { l.session.Cancel() })
+			stopped := speech.Transcript{Error: "No audio arrived for " + strs.Span(listenIdle) + ", so live transcription stopped."}
+			return out.Send(&speechv1.Heard{Event: &speechv1.Heard_Final{Final: transcript(job.Config.Profile(), stopped)}})
 		case text := <-l.partials:
 			if err := out.Send(&speechv1.Heard{Event: &speechv1.Heard_Partial{Partial: text}}); err != nil {
 				return err
@@ -327,7 +368,7 @@ func (s *service) Listen(ctx context.Context, request *speechv1.ListenRequest, o
 				return err
 			}
 		case final := <-l.final:
-			return out.Send(&speechv1.Heard{Event: &speechv1.Heard_Final{Final: transcript(job.Settle(final))}})
+			return out.Send(&speechv1.Heard{Event: &speechv1.Heard_Final{Final: transcript(job.Config.Profile(), job.Spoken(final))}})
 		}
 	}
 }
@@ -339,6 +380,13 @@ func (s *service) Feed(ctx context.Context, request *speechv1.FeedRequest) (*spe
 	s.mu.Unlock()
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, "That live transcription is no longer open.")
+	}
+	select {
+	case l.fed <- struct{}{}:
+	default:
+	}
+	if request.GetCancel() || request.GetEnd() {
+		l.finishing.Store(true)
 	}
 	switch {
 	case request.GetCancel():
@@ -365,8 +413,10 @@ func (s *service) Feed(ctx context.Context, request *speechv1.FeedRequest) (*spe
 	return &speechv1.FeedReply{}, nil
 }
 
+// Lease takes or drops a warm-up lease and reports the outcome. A failed warm-up is reported in the reply, never as an RPC error, so the
+// client's toggle or recording still starts.
 func (s *service) Lease(ctx context.Context, request *speechv1.LeaseRequest) (*speechv1.LeaseReply, error) {
-	job, err := s.job(ctx, request.GetProfile())
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -374,14 +424,39 @@ func (s *service) Lease(ctx context.Context, request *speechv1.LeaseRequest) (*s
 	if lease == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "A lease needs a name.")
 	}
-	// Warming loads a local engine that outlives the RPC.
+	// Warming loads a local engine that outlives the RPC, so a caller that gives up does not cancel the load.
 	bound := context.WithoutCancel(ctx)
-	if request.GetActive() {
-		go s.speech.Acquire(bound, job, lease)
-	} else {
-		go s.speech.Drop(bound, job, lease)
+	job := s.speech.Job(cfg).For(bound)
+	reply := &speechv1.LeaseReply{Lease: lease, Active: request.GetActive()}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		recognizer := request.GetKind() == speechv1.Kind_KIND_RECOGNIZER
+		switch {
+		case recognizer && request.GetActive():
+			warmed(reply, cfg.Profile(), job.WarmRecognizer(bound))
+		case recognizer:
+			// Releasing never unloads the recognizer: other clients share its engine, and its idle setting governs eviction.
+		case request.GetActive():
+			outcome, holders := s.speech.Acquire(bound, job, lease)
+			warmed(reply, cfg.Profile(), outcome)
+			reply.Holders = int32(holders)
+		default:
+			reply.Holders = int32(s.speech.Drop(bound, job, lease))
+		}
+	}()
+	select {
+	case <-done:
+		return reply, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return &speechv1.LeaseReply{}, nil
+}
+
+// warmed copies a warm-up outcome into reply, removing credentials from its error text.
+func warmed(reply *speechv1.LeaseReply, profile string, outcome speech.Warmed) {
+	reply.Provider, reply.Warmed, reply.Action = outcome.Provider, outcome.Ready, string(outcome.Action)
+	reply.Error, reply.ElapsedMs = clean(profile, outcome.Error), outcome.Elapsed.Milliseconds()
 }
 
 // choices returns raw written setting values for service picker fields.
@@ -417,14 +492,14 @@ func setup(job *speech.Job, given speech.Setup) *speechv1.Setup {
 	return out
 }
 
-// offered populates a service row with its resolved status and metadata.
-func offered(row *speechv1.Service, title, about string, local bool, standing speech.Standing, inUse bool) {
+// offered populates a service row with its resolved status and metadata, removing credentials from its problem text.
+func offered(row *speechv1.Service, profile, title, about string, local bool, standing speech.Standing, inUse bool) {
 	state := standing.State
 	if inUse && standing.Hindrance == nil {
 		state = speech.InUse
 	}
-	row.Title, row.About, row.Local, row.Ready, row.Missing = title, about, local, standing.Hindrance == nil, standing.Missing
-	row.State, row.Hindrance, row.InUse = state, hindrance(standing.Hindrance), inUse
+	row.Title, row.About, row.Local, row.Ready, row.Missing = title, about, local, standing.Hindrance == nil, clean(profile, standing.Missing)
+	row.State, row.Hindrance, row.InUse = state, hindrance(profile, standing.Hindrance), inUse
 }
 
 // distinct deduplicates items by name while preserving order.
@@ -469,7 +544,7 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 	for i, recognizer := range recognizers {
 		wg.Go(func() {
 			recognizerStandings[i] = job.RecognizerStanding(ctx, recognizer)
-			recognizerRows[i] = &speechv1.Service{Name: recognizer.Name}
+			recognizerRows[i] = &speechv1.Service{Name: recognizer.Name, Settings: recognizer.Settings}
 			s.detail(job, recognizerRows[i], recognizer.Setup, recognizer.Choices, speechconfig.STT, recognizer.Program)
 		})
 	}
@@ -482,11 +557,11 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 		reply.Automatic = automatic.Name
 	}
 	for i, voice := range voices {
-		offered(voiceRows[i], voice.Title, voice.About, voice.Local, voiceStandings[i], voice.Name == speaking.Name)
+		offered(voiceRows[i], cfg.Profile(), voice.Title, voice.About, voice.Local, voiceStandings[i], voice.Name == speaking.Name)
 		reply.Voices = append(reply.Voices, voiceRows[i])
 	}
 	for i, recognizer := range recognizers {
-		offered(recognizerRows[i], recognizer.Title, recognizer.About, recognizer.Local || recognizer.Program, recognizerStandings[i],
+		offered(recognizerRows[i], cfg.Profile(), recognizer.Title, recognizer.About, recognizer.Local || recognizer.Program, recognizerStandings[i],
 			recognizer.Name == recognizing.Name && recognizing.Hindrance == nil)
 		reply.Recognizers = append(reply.Recognizers, recognizerRows[i])
 	}
@@ -685,14 +760,15 @@ func (s *service) Values(ctx context.Context, request *speechv1.ValuesRequest) (
 		picks, err := c.List(bounded, job)
 		reply := &speechv1.ValuesReply{}
 		if err != nil {
-			reply.Error = err.Error()
+			reply.Error = clean(job.Config.Profile(), err.Error())
 		}
 		for _, pick := range picks {
 			reply.Values = append(reply.Values, &speechv1.Value{Value: pick.Value, Title: pick.Title, About: pick.About})
 		}
 		return reply, nil
 	}
-	return nil, connect.NewError(connect.CodeNotFound, request.GetService()+" does not provide choices for "+request.GetSetting()+".")
+	return nil, connect.NewError(connect.CodeNotFound, clean(job.Config.Profile(), request.GetService()+" does not provide choices for "+
+		request.GetSetting()+"."))
 }
 
 // boolOrder sorts true values before false.

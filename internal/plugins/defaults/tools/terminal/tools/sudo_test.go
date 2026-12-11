@@ -23,7 +23,10 @@ func sudoing(t *testing.T) (*registrant, *config.Config) {
 	t.Setenv("HOME", dir)
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
+	// An exported empty SUDO_PASSWORD is a configured empty password (one empty line per sudo), so the variable is removed
+	// entirely; t.Setenv restores it after the test.
 	t.Setenv("SUDO_PASSWORD", "")
+	os.Unsetenv("SUDO_PASSWORD")
 	cfg := config.New(dir)
 	points := hooks.New(cfg)
 	host := terminal.New(cfg, points)

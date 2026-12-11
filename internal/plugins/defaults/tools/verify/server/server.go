@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 type service struct {
@@ -40,19 +41,8 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	if err != nil {
 		return err
 	}
-	// Validate that any provided session ID belongs to the active profile.
-	if id := request.GetSessionId(); id != "" {
-		store, err := s.sessions.Of(cfg)
-		if err != nil {
-			return err
-		}
-		session, err := store.Get(ctx, id)
-		switch {
-		case err != nil && !errors.Is(err, sessions.ErrNotFound):
-			return err
-		case err != nil || session.GetProfile() != cfg.Profile():
-			return connect.NewError(connect.CodeNotFound, "Session "+id+" does not exist in profile "+cfg.Profile()+". Your sessions are in /sessions.")
-		}
+	if _, err := s.owned(ctx, cfg, request.GetSessionId()); err != nil {
+		return err
 	}
 	// Require an absolute project path since callers do not share the server working directory.
 	if !filepath.IsAbs(request.GetFolder()) {
@@ -83,6 +73,57 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 		return sendErr
 	}
 	return out.Send(&verifyv1.RunEvent{Kind: &verifyv1.RunEvent_Report{Report: reported(report)}})
+}
+
+// Status reports the best known verification evidence for a working directory or session. It never runs a check.
+func (s *service) Status(ctx context.Context, request *verifyv1.StatusRequest) (*verifyv1.StatusResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	session, err := s.owned(ctx, cfg, request.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	dir := request.GetCwd()
+	switch {
+	case dir != "" && !filepath.IsAbs(dir):
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Provide an absolute path for the working directory.")
+	case dir == "":
+		dir = session.GetDirectory()
+	}
+	if dir == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Provide an absolute working directory, or the ID of a session that has one.")
+	}
+	st, err := s.ledger.Status(ctx, cfg, session.GetSource(), request.GetSessionId(), filepath.Clean(dir))
+	if err != nil {
+		return nil, err
+	}
+	out := &verifyv1.StatusResponse{Status: st.State, Root: st.Root, SessionId: st.Session, ChangedPaths: st.Changed}
+	if e := st.Event; e != nil {
+		out.Evidence = &verifyv1.Evidence{Id: e.ID, CreatedAt: e.Created, SessionId: e.Session, Cwd: e.Cwd, Root: e.Root, Command: e.Command,
+			CanonicalCommand: e.Canonical, Kind: e.Kind, Scope: e.Scope, Status: e.Status, ExitCode: int32(e.Code), OutputSummary: e.Summary}
+	}
+	return out, nil
+}
+
+// owned returns session id when it belongs to cfg's profile, nil for an empty id, and a not-found error otherwise.
+func (s *service) owned(ctx context.Context, cfg *config.Config, id string) (*sessionsv1.Session, error) {
+	if id == "" {
+		return nil, nil
+	}
+	store, err := s.sessions.Of(cfg)
+	if err != nil {
+		return nil, err
+	}
+	session, err := store.Get(ctx, id)
+	switch {
+	case err != nil && !errors.Is(err, sessions.ErrNotFound):
+		return nil, err
+	case err != nil || session.GetProfile() != cfg.Profile():
+		return nil, connect.NewError(connect.CodeNotFound, "Session "+id+" does not exist in profile "+cfg.Profile()+". Your sessions are in /sessions.")
+	}
+	return session, nil
 }
 
 // failure maps domain verification errors to Connect error codes.

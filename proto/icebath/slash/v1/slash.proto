@@ -6,6 +6,8 @@ service SlashService {
   rpc List(ListRequest) returns (ListResponse);
   // Returns ranked command, skill, and argument completions for a partially typed slash command line.
   rpc Complete(CompleteRequest) returns (CompleteResponse);
+  // Returns the single best continuation of a partially typed line, for a client to show as ghost text after the cursor.
+  rpc Suggest(SuggestRequest) returns (SuggestResponse);
 }
 
 message Command {
@@ -25,6 +27,24 @@ message Command {
   bool extra = 9;
   // Section heading in listings, such as Commands, Skills, or This project.
   string group = 10;
+  // What the command takes after its name: "options" (words from a fixed set), "text" (free text), "mixed" (fixed words and free
+  // text), or empty when it takes nothing.
+  string argument_mode = 11;
+  // What happens when the command is sent while a reply is running: "run" (it runs at once beside the reply), "idle" (it is refused
+  // until the reply is done), or "stop" (the reply is stopped first, then it runs).
+  string busy = 12;
+  // Forms of the command that have their own name in a chat app's command permissions.
+  repeated Form forms = 13;
+}
+
+// A way of calling a command that is permitted separately from the rest of the command, such as the /goal forms that manage the
+// goal's criteria.
+message Form {
+  // Name of the form in command permissions: the name of the command that does the same, such as "subgoal".
+  string key = 1;
+  // Argument text that selects the form, as shown in the command's usage.
+  string usage = 2;
+  string help = 3;
 }
 
 message ListRequest {
@@ -51,6 +71,27 @@ message CompleteRequest {
   string surface = 5;
   // Client-supplied usage template (for local UI commands) used to complete arguments and shared placeholders like @profile.
   string usage = 6;
+}
+
+message SuggestRequest {
+  // Target profile name; defaults to the active profile when empty.
+  string profile = 1;
+  // Input line as typed so far.
+  string line = 2;
+  // Active session ID, working directory, and UI surface (matching List).
+  string session = 3;
+  string folder = 4;
+  string surface = 5;
+  // Client-supplied usage template for a command the client handles itself (matching Complete).
+  string usage = 6;
+}
+
+message SuggestResponse {
+  // Text that completes the line when appended to it; empty when there is nothing to suggest.
+  string suffix = 1;
+  // Where the suggestion comes from: "command" (a command or skill name), "argument" (a word the command takes), or "history" (an
+  // earlier message of the session that starts with the line).
+  string source = 2;
 }
 
 message CompleteResponse {

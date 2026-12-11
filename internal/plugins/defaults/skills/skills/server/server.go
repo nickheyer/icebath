@@ -54,9 +54,23 @@ func (s *service) Mount(services *connect.Server) {
 	skillsv1connect.RegisterSkillsServiceHandler(services, s)
 }
 
+// profile resolves the profile a request's scope names. The transport checks a profile-scoped ticket against a request's top-level
+// profile only, and this one sits inside the scope message, so the resolved profile is checked against the ticket here.
+func (s *service) profile(ctx context.Context, scope *skillsv1.Scope) (*config.Config, error) {
+	cfg, err := server.Profile(ctx, s.config, scope.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if grant, ok := server.Granted(ctx); ok && !grant.Reaches(cfg.Profile()) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "This connection's ticket is for profile "+grant.Profile+", not "+
+			cfg.Profile()+".")
+	}
+	return cfg, nil
+}
+
 // Resolves the request's profile scope and ensures built-in skills are synced.
 func (s *service) scope(ctx context.Context, scope *skillsv1.Scope) (*skills.Scope, error) {
-	cfg, err := server.Profile(ctx, s.config, scope.GetProfile())
+	cfg, err := s.profile(ctx, scope)
 	if err != nil {
 		return nil, err
 	}

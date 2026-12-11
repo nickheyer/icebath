@@ -408,7 +408,7 @@ func (r *Registrant) asFolder(cfg *config.Config, f Folder, point string, events
 	return func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 		fields := hooks.Payload(event)
 		fired, ok := folders.Fired(point, fields)
-		if !ok || !slices.ContainsFunc(events, func(e folders.Event) bool { return e.Runs(fired) }) {
+		if !ok || !slices.ContainsFunc(events, func(e folders.Event) bool { return e.Runs(fired) }) || cfg.Away() != nil {
 			return nil, nil
 		}
 		run, answer, err := r.runFolder(ctx, cfg, f, fired, fields)
@@ -431,6 +431,10 @@ func (r *Registrant) asShell(cfg *config.Config, f Folder, point string) func(co
 		blocking = p.Blocking
 	}
 	return func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
+		// A profile a plugin runs elsewhere has its hooks run by that backend, never by a process on this host.
+		if cfg.Away() != nil {
+			return nil, nil
+		}
 		run, err := r.runAsShell(ctx, cfg, f, spec, hooks.Payload(event))
 		if err != nil {
 			return nil, err

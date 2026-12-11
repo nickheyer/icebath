@@ -15,9 +15,13 @@ const answerChars = 100_000
 // Returns the target bot's display name, handle, and mail.Author record as seen by the sender.
 func (f *follow) answerer() (string, string, mail.Author) {
 	d := f.delivery
-	if d.Peer != "" {
+	switch {
+	case d.Peer != "":
 		handle := d.Peer + "/" + d.Bot
 		return handle, handle, mail.Author{Kind: mail.FromPeer, Handle: d.Bot, Name: handle, Origin: d.Peer}
+	case d.Link != "":
+		handle := d.Bot + "@" + d.Link
+		return handle, handle, mail.Author{Kind: mail.FromPeer, Handle: d.Bot, Name: handle, Via: d.Link}
 	}
 	handle := mail.HandleOf(d.Target)
 	name := handle
@@ -27,7 +31,9 @@ func (f *follow) answerer() (string, string, mail.Author) {
 	return name, handle, mail.Author{Kind: mail.FromBot, Profile: d.Target, Handle: handle, Name: name}
 }
 
-// Builds the answer or failure notice to deliver back into the sending bot's session.
+// Builds the answer or failure notice to deliver back into the sending bot's session. Every outcome but the sender's own cancel wakes the
+// sender, a silent end included, so it can tell its user the bot never answered. The store holds back the answer of a fan-out member while
+// its group is open, because the group is answered together.
 // Returns nil when the delivery is not a bot message, has no return session, or is marked with NoReply.
 func (f *follow) answerOf(end mail.End) *mail.Mail {
 	d := f.delivery
@@ -40,7 +46,7 @@ func (f *follow) answerOf(end mail.End) *mail.Mail {
 	switch end.Status {
 	case mail.Settled:
 		if end.Silent {
-			category, what = mail.Note, "was read, and the bot had nothing to add."
+			what = "was read, but the bot finished without replying."
 			break
 		}
 		reply := end.Reply

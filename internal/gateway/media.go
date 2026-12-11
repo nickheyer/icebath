@@ -196,6 +196,10 @@ func (g *Gateway) take(ctx context.Context, link *Link, files []File) (kept []Fi
 	var total int64
 	for _, file := range files {
 		called := strs.Filled(file.Name, "a "+strs.Filled(file.Kind, "file"))
+		// A skipped attachment of the message being replied to says so, so it is never taken for one the user sent now.
+		if file.Replied {
+			called = "The replied-to " + strs.Filled(file.Name, strs.Filled(file.Kind, "file"))
+		}
 		if limit > 0 && file.Size > limit {
 			problems = append(problems, fmt.Sprintf("%s was skipped: it is %s, over the %s limit for chat app files.", called,
 				strs.Size(float64(file.Size)), strs.Size(float64(limit))))
@@ -371,6 +375,10 @@ func (g *Gateway) tidy() {
 	for _, profile := range g.runner.Scheduled() {
 		if removed := tidied(g.settings(profile)); removed > 0 {
 			log.Info().Str("profile", profile).Int("files", removed).Msg("Evicted expired files from media cache")
+		}
+		// Retained attachments go once nothing needs them (retain.go).
+		if removed := g.unretain(g.ctx, g.settings(profile)); removed > 0 {
+			log.Info().Str("profile", profile).Int("files", removed).Msg("Removed retained attachments nothing needs any more")
 		}
 	}
 }

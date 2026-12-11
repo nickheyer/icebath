@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentslash "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/slash"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -447,10 +448,16 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					})
 				}),
 				action("Gate", "add", "Add a command that must pass before the goal counts as done.", func(*cards.List) tea.Cmd {
-					return ask("Gate", "Command", "", "Runs in the session's command environment.",
+					return ask("Gate", "Command", "", "Runs in the session's command environment. Start with --freeze <path> to fix the check it runs.",
 						func(text string) func() (goalChange, error) {
 							return func() (goalChange, error) {
-								response, err := agents.AddGate(ctx, &agentv1.AddGateRequest{SessionId: id, Command: text, Profile: on})
+								// Leading --freeze <path> flags fix those files as they are now, as /goal gate add takes them.
+								command, freeze, err := agentslash.FrozenPaths(text)
+								if err != nil {
+									return goalChange{}, err
+								}
+								response, err := agents.AddGate(ctx, &agentv1.AddGateRequest{SessionId: id, Command: command, Profile: on,
+									Freeze: freeze})
 								return goalChange{response.GetSaid(), response.GetGoal()}, err
 							}
 						})

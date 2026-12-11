@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 func resources() []config.Option {
@@ -14,7 +15,25 @@ func resources() []config.Option {
 	}
 }
 
+func modes() []config.Option {
+	return []config.Option{
+		{Value: ModeAuto, Title: "Automatic", About: "Webhook when a URL is set, otherwise Graph"},
+		{Value: ModeWebhook, Title: "Incoming webhook", About: "Post through a Teams incoming webhook URL"},
+		{Value: ModeGraph, Title: "Graph", About: "Post to a chat or team channel through Graph"},
+	}
+}
+
 func Register(cfg *config.Config) {
+	// What the incoming webhook addresses summaries are posted to look like, so one is masked wherever it shows up: a connector
+	// address ends in its secret, and a workflow address carries it as the sig parameter. The repeats are bounded, so a long address
+	// is read in linear time.
+	cfg.Register(config.Credentials{Shapes: []config.CredentialShape{
+		{Address: `(https?://[A-Za-z0-9.-]*\.?(?:webhook\.office\.com\.?(?::\d+)?/webhookb2|outlook\.office\.com\.?(?::\d+)?/webhook)/)` +
+			`([\p{L}\p{N}_@/%+=-]{8,})`},
+		{Address: `(https?://[A-Za-z0-9.-]+\.(?:logic\.azure\.com|api\.powerplatform\.com)\.?(?::\d+)?/` +
+			`(?:[^?#"'<>/` + strs.SpaceClass + `]{1,128}/){0,8}workflows/[^?#"'<>` + strs.SpaceClass + `]{1,512}?\?` +
+			`(?:[^#"'<>` + strs.SpaceClass + `]{0,1024}?&)?sig=)([A-Za-z0-9_%-]{8,})`},
+	}})
 	cfg.Register(config.Sections{{
 		Key:   Key,
 		Title: "Teams meetings",
@@ -39,6 +58,12 @@ func Register(cfg *config.Config) {
 				Default: 5 * time.Minute, Min: config.Bound(30 * time.Second), Advanced: true},
 			{Key: Retries, Title: "Attempts", About: "Maximum processing attempts per meeting.", Default: 8, Counts: "tries",
 				Least: config.Num(1), Advanced: true},
+			{Key: TeamsMode, Title: "Teams posting", About: "How summaries are posted to Teams.",
+				Help:    "Automatic uses the incoming webhook when its URL is set, otherwise Graph when a chat or team channel is set.",
+				Default: ModeAuto, Options: modes, Env: []string{"TEAMS_DELIVERY_MODE"}, Advanced: true},
+			{Key: TeamsWebhook, Title: "Incoming webhook", About: "Teams incoming webhook URL that receives summaries.",
+				Help: "Create one from the channel's Workflows or Connectors menu.", Default: "", Secret: true, Empty: true,
+				Starts: []string{"https://"}, Env: []string{"TEAMS_INCOMING_WEBHOOK_URL"}, Advanced: true},
 			{Key: GraphToken, Title: "Graph token", About: "User access token for posting summaries through Graph.",
 				Help: "Requires ChatMessage.Send or ChannelMessage.Send. Not needed when sending through the Teams chat app.", Default: "", Secret: true,
 				Empty: true, Env: []string{"TEAMS_GRAPH_ACCESS_TOKEN"}, Advanced: true},

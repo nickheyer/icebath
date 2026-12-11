@@ -540,7 +540,7 @@ func (r *runner) get(ctx context.Context, remote, local string, most int64) erro
 		}
 		if got.GetSize() > most {
 			file.Close()
-			return &terminal.FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, most>>20)}
+			return &terminal.FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, most>>20), TooLarge: true}
 		}
 		if _, err := file.Write(got.GetData()); err != nil {
 			file.Close()

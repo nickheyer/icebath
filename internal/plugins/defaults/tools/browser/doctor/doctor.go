@@ -37,6 +37,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 		{Name: "browser.place", Title: "Browser", Area: doctor.AreaTools, Order: 30, Run: c.place},
 		{Name: "browser.start", Title: "Browser starts", Area: doctor.AreaTools, Order: 31, Reach: doctor.Live, Limit: 90 * time.Second,
 			Run: c.start},
+		{Name: "browser.engine", Title: "Lightpanda", Area: doctor.AreaTools, Order: 32, Run: c.engine},
 	}
 }
 
@@ -68,8 +69,18 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	if shown := c.tools.Shown(cfg); shown != "" {
 		return []doctor.Finding{{Status: doctor.Good, Text: "Using attached browser at " + tools.Masked(cfg, shown)}}, nil
 	}
+	// Lightpanda is its own engine, so local sessions need no Chromium while it runs.
+	engine := c.tools.Lightpanda(cfg)
+	lightpanda := engine.Selected && engine.Shadow == ""
 	if found := c.browser.Resolved(cfg); found != "" {
+		if lightpanda {
+			return []doctor.Finding{{Status: doctor.Good, Text: "Chromium is installed, and Engine is Lightpanda", Detail: found}}, nil
+		}
 		return []doctor.Finding{{Status: doctor.Good, Text: "Using local Chromium", Detail: found}}, nil
+	}
+	if lightpanda {
+		return []doctor.Finding{{Status: doctor.Note, Text: "Chromium is not installed, which Lightpanda does not need",
+			Detail: "Engine is Lightpanda"}}, nil
 	}
 	finding := doctor.Finding{Status: doctor.Warn, Text: "Chromium is not installed, so browser tools cannot open pages",
 		Fix: strs.Full(c.browser.MissingHint(cfg)), Key: "chromium"}
@@ -83,6 +94,22 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		}
 	}
 	return []doctor.Finding{finding}, nil
+}
+
+// engine reports whether the selected Lightpanda engine runs: another browser setting may take precedence, or its binary may be missing.
+func (c checks) engine(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	engine := c.tools.Lightpanda(cfg)
+	switch {
+	case !engine.Selected:
+		return nil, nil
+	case engine.Shadow != "":
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Lightpanda is selected, but " + engine.Shadow + " takes precedence",
+			Fix: engine.Unshadow, Key: "shadowed"}}, nil
+	case engine.Binary == "":
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Lightpanda is selected but not installed",
+			Detail: "browser tools fail until it is installed", Fix: strs.Full(tools.LightpandaMissing()), Key: "missing"}}, nil
+	}
+	return []doctor.Finding{{Status: doctor.Good, Text: "Lightpanda", Detail: engine.Binary + ", started for each browser session"}}, nil
 }
 
 // start verifies that local Chromium launches and responds using a temporary profile.

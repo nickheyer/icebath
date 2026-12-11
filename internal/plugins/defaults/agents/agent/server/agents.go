@@ -313,9 +313,19 @@ type sentBy struct {
 	author   tools.Author
 	platform string
 	window   bool
+	stand    standing
 }
 
 type sentByKey struct{}
+
+// standing is what the sender of a command may do to the session as a whole: whether the command came from a chat at all, whether
+// its sender is an admin there (gateway Said.Admin), and why they may not lower a protection of the whole session (gateway
+// Said.Guarded, empty when they may). A command run from inside another one, such as the target of a quick command, keeps the outer
+// command's standing.
+type standing struct {
+	chat, admin bool
+	guarded     string
+}
 
 // SteerMessage handles /steer by injecting guidance into the active reply and subagents, or queuing a new message if idle.
 func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, error) {

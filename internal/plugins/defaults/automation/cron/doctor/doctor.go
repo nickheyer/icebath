@@ -3,9 +3,6 @@ package doctor
 import (
 	"cmp"
 	"context"
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -16,24 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Grace threshold before an active job's past-due next run is reported as overdue.
-const overdue = 15 * time.Minute
-
 type checks struct {
 	scheduler *server.Scheduler
-	host      *runner.Runner
 	providers *provider.Registry
 	catalog   *models.Registry
 }
 
 // Register adds scheduled job health checks, using catalog metadata to verify job speed support.
-func Register(registry *doctor.Registry, scheduler *server.Scheduler, host *runner.Runner, providers *provider.Registry, catalog *models.Registry) {
-	registry.Register(checks{scheduler: scheduler, host: host, providers: providers, catalog: catalog})
+func Register(registry *doctor.Registry, scheduler *server.Scheduler, providers *provider.Registry, catalog *models.Registry) {
+	registry.Register(checks{scheduler: scheduler, providers: providers, catalog: catalog})
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
@@ -219,84 +210,48 @@ func (c checks) store(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Cannot read scheduled jobs", Detail: doctor.Said(err),
 			Fix: "Repair or move cron/jobs.json in the profile folder. Jobs cannot run until this is resolved.", Key: "unread"}}, nil
 	}
-	if err := c.scheduler.Writable(cfg); err != nil {
+	// The probe writes like a jobs.json save, so a full, over-quota or read-only store fails here the way a save would.
+	report := c.scheduler.ProbeStore(cfg)
+	if !report.Writable {
 		dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cron")
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Scheduled jobs folder is not writable", Detail: doctor.Said(err),
-			Fix: "Make " + dir + " writable by the icebath user, or free disk space. Runs cannot be saved until this is resolved.",
+		detail := report.Error
+		if !report.Since.IsZero() {
+			detail += " The jobs file was last written " + report.Since.Local().Format(time.DateTime) + "."
+		}
+		if record := c.scheduler.Degraded(cfg); record != nil && record.Skipped() > 0 {
+			detail += " " + strs.Count(record.Skipped(), "scheduled run") + " held so far."
+		}
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Scheduled jobs folder is not writable", Detail: detail,
+			Fix: "Make " + dir + " writable by the icebath user, or free disk space. Due jobs are held until it accepts writes, then each runs once.",
 			Key: "unwritable"}}, nil
+	}
+	if report.Low {
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Disk holding scheduled jobs is nearly full",
+			Detail: strs.Size(float64(report.Free)) + " free, below " + strs.Size(server.LowFree) + ".",
+			Fix:    "Free disk space before job runs start failing to save.", Key: "low_space"}}, nil
 	}
 	return nil, nil
 }
 
-// jobs validates each scheduled job in the profile for failures, missing scripts or folders, invalid time zones, and overdue runs.
+// jobs validates each scheduled job in the profile for failures, held or late runs, missing scripts or folders, invalid time zones, and
+// overdue runs (server.Scheduler.Diagnose).
 func (c checks) jobs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
-	jobs, err := c.scheduler.List(cfg)
+	found, checked, err := c.scheduler.Diagnose(cfg)
 	if err != nil {
 		return nil, nil
 	}
 	var out []doctor.Finding
-	fine := 0
-	for _, job := range jobs {
-		found := c.judged(cfg, job)
-		if len(found) == 0 {
-			fine++
+	troubled := map[string]bool{}
+	for _, issue := range found {
+		status := doctor.Warn
+		if issue.Severe {
+			status = doctor.Fail
 		}
-		out = append(out, found...)
+		troubled[issue.Job] = true
+		out = append(out, doctor.Finding{Status: status, Text: issue.Problem, Detail: issue.Detail, Fix: issue.Fix, Key: issue.Key})
 	}
-	if fine > 0 {
+	if fine := checked - len(troubled); fine > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(fine, "scheduled job", "looks", "look") + " fine"})
 	}
 	return out, nil
-}
-
-// judged returns diagnostic findings for a single job.
-func (c checks) judged(cfg *config.Config, job *server.Job) []doctor.Finding {
-	name := cmp.Or(job.Name, job.ID)
-	key := func(what string) string { return what + ":" + job.ID }
-	open := "Open " + name + " in /cron to view its runs."
-	var out []doctor.Finding
-	active := job.Enabled && job.State != server.Paused && job.State != server.Completed
-	switch {
-	case job.FailureStreak >= 3:
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " failed its last " + strs.Count(job.FailureStreak, "run"),
-			Detail: strs.Line(job.LastError), Fix: open + " Resolve the reported error or pause the job.", Key: key("failing")})
-	case job.LastStatus == "error":
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " failed its last run", Detail: strs.Line(job.LastError),
-			Fix: open, Key: key("failed")})
-	}
-	if job.LastDeliveryError != "" {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Failed to deliver last result of " + name,
-			Detail: strs.Line(job.LastDeliveryError), Fix: "Check the delivery destination for " + name + " in /cron.", Key: key("undelivered")})
-	}
-	if active && job.NoAgent && job.Script == "" {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " is agentless without a script",
-			Fix: "Assign a script to " + name + " in /cron, or enable agent execution.", Key: key("empty")})
-	}
-	if active && job.Script != "" {
-		if _, err := c.host.Script(cfg, job.Script, job.Interpreter); err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Script for " + name + " cannot run", Detail: doctor.Said(err),
-				Fix: strs.Full(err.Error()), Key: key("script")})
-		}
-	}
-	if active && job.Workdir != "" {
-		if _, err := os.Stat(fsx.ExpandHome(job.Workdir)); errors.Is(err, fs.ErrNotExist) {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Working folder for " + name + " is missing", Detail: job.Workdir,
-				Fix: "Choose an existing folder for " + name + " in /cron.", Key: key("workdir")})
-		}
-	}
-	if job.Timezone != "" {
-		if _, err := time.LoadLocation(job.Timezone); err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Invalid time zone for " + name + "; falling back to profile time zone",
-				Detail: job.Timezone, Fix: "Set a valid time zone such as Europe/Paris for " + name + " in /cron.", Key: key("zone")})
-		}
-	}
-	switch {
-	case active && job.NextRunAt.IsZero():
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " is enabled without a next run time", Key: key("unscheduled"),
-			Fix: "Check the schedule for " + name + " in /cron, or pause and resume it."})
-	case active && time.Since(job.NextRunAt) > overdue:
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " is overdue by " + strs.Span(time.Since(job.NextRunAt).Round(time.Minute)),
-			Key: key("overdue"), Fix: "Scheduled jobs are not running for this profile. Start icebath server or keep an icebath session open."})
-	}
-	return out
 }

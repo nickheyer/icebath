@@ -28,6 +28,8 @@ const (
 	SlashServiceListProcedure = "/icebath.slash.v1.SlashService/List"
 	// SlashServiceCompleteProcedure is the procedure name of the SlashService's Complete RPC.
 	SlashServiceCompleteProcedure = "/icebath.slash.v1.SlashService/Complete"
+	// SlashServiceSuggestProcedure is the procedure name of the SlashService's Suggest RPC.
+	SlashServiceSuggestProcedure = "/icebath.slash.v1.SlashService/Suggest"
 )
 
 var (
@@ -45,6 +47,13 @@ var (
 			Procedure:  SlashServiceCompleteProcedure,
 		}
 	})
+	slashServiceSuggestSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_slash_v1_slash_proto.Services().ByName("SlashService").Methods().ByName("Suggest"),
+			Procedure:  SlashServiceSuggestProcedure,
+		}
+	})
 )
 
 // SlashServiceClient is a client for the icebath.slash.v1.SlashService service.
@@ -52,6 +61,8 @@ type SlashServiceClient interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Returns ranked command, skill, and argument completions for a partially typed slash command line.
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
+	// Returns the single best continuation of a partially typed line, for a client to show as ghost text after the cursor.
+	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
 }
 
 // NewSlashServiceClient constructs a client for the icebath.slash.v1.SlashService service. Multiple
@@ -65,6 +76,8 @@ type SlashServiceHandler interface {
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	// Returns ranked command, skill, and argument completions for a partially typed slash command line.
 	Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error)
+	// Returns the single best continuation of a partially typed line, for a client to show as ghost text after the cursor.
+	Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error)
 }
 
 // RegisterSlashServiceHandler registers svc as the icebath.slash.v1.SlashService implementation on
@@ -74,6 +87,7 @@ func RegisterSlashServiceHandler(server *connect.Server, svc SlashServiceHandler
 	server.Register(
 		connect.Method{Spec: slashServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: slashServiceCompleteSpec(), Handler: adapter.complete},
+		connect.Method{Spec: slashServiceSuggestSpec(), Handler: adapter.suggest},
 	)
 }
 
@@ -86,6 +100,10 @@ func (UnimplementedSlashServiceHandler) List(context.Context, *v1.ListRequest) (
 
 func (UnimplementedSlashServiceHandler) Complete(context.Context, *v1.CompleteRequest) (*v1.CompleteResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.slash.v1.SlashService.Complete is not implemented")
+}
+
+func (UnimplementedSlashServiceHandler) Suggest(context.Context, *v1.SuggestRequest) (*v1.SuggestResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.slash.v1.SlashService.Suggest is not implemented")
 }
 
 type slashServiceClient struct {
@@ -103,6 +121,14 @@ func (c *slashServiceClient) List(ctx context.Context, req *v1.ListRequest) (*v1
 func (c *slashServiceClient) Complete(ctx context.Context, req *v1.CompleteRequest) (*v1.CompleteResponse, error) {
 	var res v1.CompleteResponse
 	if err := c.client.CallUnary(ctx, slashServiceCompleteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *slashServiceClient) Suggest(ctx context.Context, req *v1.SuggestRequest) (*v1.SuggestResponse, error) {
+	var res v1.SuggestResponse
+	if err := c.client.CallUnary(ctx, slashServiceSuggestSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -128,6 +154,18 @@ func (h slashServiceHandler) complete(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.Complete(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h slashServiceHandler) suggest(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SuggestRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Suggest(ctx, &req)
 	if err != nil {
 		return err
 	}

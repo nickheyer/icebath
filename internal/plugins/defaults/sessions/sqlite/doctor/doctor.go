@@ -8,8 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -439,7 +441,8 @@ var (
 	relabelled = outcome{"session", "moved to the profile matching its chat key", "moved to the profiles matching their chat keys"}
 	stayed     = outcome{"session", "retained its profile and migrated its chat key and routes",
 		"retained their profiles and migrated their chat keys and routes"}
-	unrouted = outcome{"route", "was removed", "were removed"}
+	unrouted  = outcome{"route", "was removed", "were removed"}
+	retopiced = outcome{"topic", "moved to the profile matching its chat key", "moved to the profiles matching their chat keys"}
 )
 
 // crossed detects cross-profile sessions, routes, and orphaned routes for missing profiles, offering per-item repairs.
@@ -462,6 +465,21 @@ func (c checks) crossed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	own := cfg.Profile()
 	claimed := func(name string) bool { return name == profile.Default || cfg.Exists(name) }
+	// Every repair of this check runs after one snapshot of the store, so a wrong move can be undone by restoring it.
+	var snap struct {
+		sync.Once
+		err error
+	}
+	guarded := func(repair func(ctx context.Context) (string, error)) func(ctx context.Context) (string, error) {
+		return func(ctx context.Context) (string, error) {
+			snap.Do(func() { _, snap.err = admin.Preflight(ctx) })
+			if snap.err != nil {
+				return "", fmt.Errorf("No repair was made because the session database could not be snapshotted first. %s",
+					strs.Sentence(snap.err.Error()))
+			}
+			return repair(ctx)
+		}
+	}
 	var findings []doctor.Finding
 	if parents := touching(crossed.Parents, own); len(parents) > 0 {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Key: "crossed-parents",
@@ -471,7 +489,7 @@ func (c checks) crossed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			}),
 			Fix: "Sessions inherit working directory and chat context from their parent. Doctor detaches each session from its parent " +
 				"while keeping its messages and profile.",
-			Repair: func(ctx context.Context) (string, error) {
+			Repair: guarded(func(ctx context.Context) (string, error) {
 				return settle(parents, crossingOf, func(c sessions.Crossing) (outcome, error) {
 					n, err := admin.Sever(ctx, []string{c.Session})
 					if err != nil || n == 0 {
@@ -479,7 +497,7 @@ func (c checks) crossed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 					}
 					return unparented, nil
 				})
-			}})
+			})})
 	}
 	// rekey moves a session to its chat key's profile, or migrates its chat key and routes into its current profile if that profile does not exist.
 	rekey := func(ctx context.Context) func(sessions.Crossing) (outcome, error) {
@@ -517,7 +535,7 @@ func (c checks) crossed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			}),
 			Fix: "A chat in one profile routes to a session in another. Doctor moves each session to the profile matching its chat key, " +
 				"or moves the routes into the session's profile if the key's profile does not exist.",
-			Repair: func(ctx context.Context) (string, error) { return settle(reached, crossingOf, rekey(ctx)) }})
+			Repair: guarded(func(ctx context.Context) (string, error) { return settle(reached, crossingOf, rekey(ctx)) })})
 	}
 	if keyed := touching(crossed.Mislabelled, own); len(keyed) > 0 {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Key: "crossed-keys",
@@ -527,14 +545,14 @@ func (c checks) crossed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 			}),
 			Fix: "Chat apps expect sessions under the profile matching their chat key. Doctor moves each session to that profile, or " +
 				"updates its chat key if that profile does not exist.",
-			Repair: func(ctx context.Context) (string, error) { return settle(keyed, crossingOf, rekey(ctx)) }})
+			Repair: guarded(func(ctx context.Context) (string, error) { return settle(keyed, crossingOf, rekey(ctx)) })})
 	}
 	if stray := strayRoutes(rows, crossed.Routed, claimed); len(stray) > 0 {
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Key: "stray-routes",
 			Text:   counted(len(stray), "chat route", "belongs", "belong") + " to a missing profile",
 			Detail: sample(stray, routeOf),
 			Fix:    "These routes are never read. Doctor deletes them; recreate the missing profile in /profiles first if you want to keep them.",
-			Repair: func(ctx context.Context) (string, error) {
+			Repair: guarded(func(ctx context.Context) (string, error) {
 				return settle(stray, routeOf, func(row sessions.RoutingRow) (outcome, error) {
 					// Only delete routes unchanged since the check and still belonging to a missing profile.
 					current, ok, err := admin.RoutingRow(ctx, row.Scope, []string{row.Key})
@@ -550,7 +568,32 @@ func (c checks) crossed(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 					}
 					return unrouted, nil
 				})
-			}})
+			})})
+	}
+	topics, err := admin.TopicCrossings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	topics = slices.DeleteFunc(topics, func(t sessions.TopicCrossing) bool {
+		return t.Profile != own && t.KeyProfile != own || !claimed(t.KeyProfile)
+	})
+	if len(topics) > 0 {
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Key: "crossed-topics",
+			Text: counted(len(topics), "chat topic", "is", "are") + " bound under a profile other than its chat key's",
+			Detail: sample(topics, func(t sessions.TopicCrossing) string {
+				return "topic " + t.Thread + " of chat " + t.Chat + " on " + t.Profile + ", key of " + t.KeyProfile
+			}),
+			Fix: "The bot of the key's profile never finds these topics. Doctor moves each binding to the profile matching its chat key.",
+			Repair: guarded(func(ctx context.Context) (string, error) {
+				return settle(topics, func(t sessions.TopicCrossing) string { return "topic " + t.Thread + " of chat " + t.Chat },
+					func(t sessions.TopicCrossing) (outcome, error) {
+						moved, err := admin.RelabelTopic(ctx, t)
+						if err != nil || !moved {
+							return outcome{}, err
+						}
+						return retopiced, nil
+					})
+			})})
 	}
 	if len(findings) == 0 {
 		return []doctor.Finding{{Status: doctor.Good, Text: "No sessions cross profile boundaries", Key: "crossed"}}, nil

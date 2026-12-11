@@ -26,7 +26,7 @@ const (
 // Labels for pending replica operations queued for the home server
 var queuedOps = map[string]string{"send": "a message", "rename": "a rename", "stop": "a stop", "continue": "continuing the discussion",
 	"approve": "an approval response", "retry": "a retry", "discard": "a discarded reply", "disband": "disbanding the room",
-	"fetch": "a file download"}
+	"fetch": "a file download", "configure": "a settings change", "members": "a member change"}
 
 // Builds the sharing and host history rows for the room page.
 func (s *sheet) sharing() []entry {

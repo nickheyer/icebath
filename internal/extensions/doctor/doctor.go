@@ -28,7 +28,38 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "extensions.catalog", Title: "Extension catalog", Area: doctor.AreaExtensions, Order: 31, Reach: doctor.Online,
 			Run: c.catalog},
 		{Name: "extensions.requests", Title: "Extension requests", Area: doctor.AreaExtensions, Order: 32, Run: c.requests},
+		{Name: "extensions.provenance", Title: "Extension sources", Area: doctor.AreaExtensions, Order: 33, Run: c.provenance},
 	}
+}
+
+// provenance reports where each installed extension came from and whether updates can manage it: installed from the catalog, a git
+// address, or a folder in good standing, placed or cloned by hand so updates leave it alone, or changed since install so an update would
+// replace the changes. It reads install records and files only.
+func (c checks) provenance(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	sources := c.extensions.Provenance(cfg)
+	if len(sources) == 0 {
+		return []doctor.Finding{{Status: doctor.Note, Text: "No extensions are installed, so there are no sources to check", Key: "none"}}, nil
+	}
+	var out []doctor.Finding
+	for _, source := range sources {
+		switch {
+		case source.Changed != "":
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Extension " + source.Name + " changed since it was installed",
+				Detail: strs.Line(source.Changed), Key: "changed:" + source.Name,
+				Fix: "Reinstall it in /extensions to return to the installed files, or keep the changes and update it by hand."})
+		case source.Cloned:
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Extension " + source.Name + " is a checkout you cloned by hand",
+				Detail: source.From + ". Updates leave it alone; pull it yourself to update it.", Key: "cloned:" + source.Name})
+		case source.Manual:
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: "Extension " + source.Name + " was installed by hand",
+				Detail: source.From + ". Updates leave it alone; install it from /extensions to have updates manage it.",
+				Key:    "manual:" + source.Name})
+		default:
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: "Extension " + source.Name + " comes from " + source.From,
+				Key: "source:" + source.Name})
+		}
+	}
+	return out, nil
 }
 
 // Checks enabled extensions with allowed request targets that do not match any configured resource in the profile.

@@ -156,7 +156,8 @@ func listed(folder string) []string {
 	return tabled(file)
 }
 
-// tabled parses unique time zone names from a zone1970.tab-formatted reader, ignoring '#' comments.
+// tabled parses unique time zone names from a zone1970.tab-formatted reader, ignoring '#' comments. A table that cannot be read to the
+// end yields nil, so the caller moves on to the next source instead of offering a partial list.
 func tabled(table io.Reader) []string {
 	var names []string
 	lines := bufio.NewScanner(table)
@@ -164,6 +165,9 @@ func tabled(table io.Reader) []string {
 		if fields := strings.Fields(lines.Text()); len(fields) >= 3 && !strings.HasPrefix(fields[0], "#") && !slices.Contains(names, fields[2]) {
 			names = append(names, fields[2])
 		}
+	}
+	if lines.Err() != nil {
+		return nil
 	}
 	return names
 }

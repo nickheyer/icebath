@@ -253,6 +253,17 @@ func forceKillTree(p *HostProc) {
 	p.Kill()
 }
 
+// lockedDir reports whether st is a directory this user cannot empty: another user owns it and leaves it closed to writes by others, so
+// nothing inside can be deleted (root-owned output a container left in a bind mount). Root itself can empty anything.
+func lockedDir(st os.FileInfo) bool {
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || !st.IsDir() {
+		return false
+	}
+	uid := os.Geteuid()
+	return uid != 0 && int(sys.Uid) != uid && st.Mode().Perm()&0o002 == 0
+}
+
 func linkCount(st os.FileInfo) uint64 {
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
 		return uint64(sys.Nlink)

@@ -483,10 +483,18 @@ func settled(err error) error {
 			Message string `json:"message"`
 		}
 		json.Unmarshal([]byte(failed.Body), &said)
-		return gateway.Refuse(fmt.Errorf("Mattermost rejected the request: %s", strs.Filled(said.Message, http.StatusText(failed.Status))))
+		return gateway.Refuse(&rejection{status: failed.Status, said: strs.Filled(said.Message, http.StatusText(failed.Status))})
 	}
 	return err
 }
+
+// rejection is a request Mattermost refused for good, with the HTTP status it answered.
+type rejection struct {
+	status int
+	said   string
+}
+
+func (r *rejection) Error() string { return "Mattermost rejected the request: " + r.said }
 
 func (b *bot) Identity() gateway.Person {
 	return gateway.Person{ID: b.id, Name: b.username, Aliases: []string{"@" + b.username}, Bot: true}

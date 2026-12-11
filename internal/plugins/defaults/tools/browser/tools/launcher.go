@@ -27,6 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -81,6 +82,9 @@ type launchOptions struct {
 	bypass    bool
 	// Optional pre-launch preparation callback; returning a non-empty error aborts the launch.
 	prepare func() string
+	// Optional check of a fresh launch, run inside the same cross-process step before another process can attach; a non-empty
+	// message stops that browser and becomes the launch's error.
+	verify func(b *launched) string
 	// True when running a copy of the user's real browser profile.
 	userProfile bool
 }
@@ -193,7 +197,7 @@ func showWindow(cfg *config.Config, given *bool, env map[string]string) bool {
 	return env["DISPLAY"] != "" || env["WAYLAND_DISPLAY"] != "" || (runtime.GOOS != "linux" && runtime.GOOS != "android")
 }
 
-// chromiumArgv builds the Chromium launch argument list.
+// chromiumArgv builds the Chromium launch argument list; bypass adds the sandbox bypass flags the host needs.
 func chromiumArgv(cfg *config.Config, exe, dir string, packaged, windowed, bypass bool, extra []string) []string {
 	argv := append([]string{exe, "--remote-debugging-port=0", "--user-data-dir=" + dir}, browser.QuietArgs()...)
 	if packaged {
@@ -206,7 +210,7 @@ func chromiumArgv(cfg *config.Config, exe, dir string, packaged, windowed, bypas
 		argv = append(argv, "--headless=new")
 	}
 	configured := chromiumArgs(cfg)
-	if bypass && browser.Bypass() {
+	if bypass {
 		for _, flag := range browser.BypassArgs {
 			if !slices.Contains(configured, flag) {
 				argv = append(argv, flag)
@@ -572,8 +576,9 @@ func liveLocalHolder(dir string) (int, bool) {
 	return 0, false
 }
 
-// attachLocal attaches to this environment's Chromium on dir, waiting briefly if it is temporarily unresponsive.
-func attachLocal(cfg *config.Config, key, dir string, timeout time.Duration) (*launched, string) {
+// attachLocal attaches to this environment's Chromium on dir, waiting briefly if it is temporarily unresponsive. Another process's
+// browser sends no event when it answers again, so the wait retries with backoff until the deadline or the end of ctx.
+func attachLocal(ctx context.Context, cfg *config.Config, key, dir string, timeout time.Duration) (*launched, string) {
 	attached, err := attachRunning(key, dir, profileDir(cfg))
 	if err != nil {
 		return nil, err.Error()
@@ -596,7 +601,13 @@ func attachLocal(cfg *config.Config, key, dir string, timeout time.Duration) (*l
 				"hung, or started without remote debugging). icebath will not start a second browser on it. Try again once it responds, or stop it.",
 				dir, pid)
 		}
-		time.Sleep(min(delay, max(0, time.Until(deadline))))
+		pause := time.NewTimer(min(delay, max(0, time.Until(deadline))))
+		select {
+		case <-ctx.Done():
+			pause.Stop()
+			return nil, fmt.Sprintf("The browser launch was cancelled while Chromium pid %d on %s was not responding.", pid, dir)
+		case <-pause.C:
+		}
 		delay *= 2
 		if attached, err = attachRunning(key, dir, profileDir(cfg)); err != nil {
 			return nil, err.Error()
@@ -628,7 +639,7 @@ func (r *registrant) startShared(ctx context.Context, cfg *config.Config, key, e
 		}
 	} else {
 		var refused string
-		if attached, refused = attachLocal(cfg, key, dir, opts.timeout); refused != "" {
+		if attached, refused = attachLocal(ctx, cfg, key, dir, opts.timeout); refused != "" {
 			return nil, refused
 		}
 	}
@@ -638,7 +649,19 @@ func (r *registrant) startShared(ctx context.Context, cfg *config.Config, key, e
 				return nil, failure
 			}
 		}
-		return r.launchOwned(ctx, cfg, key, exe, dir, false, packaged, opts)
+		b, failure := r.launchOwned(ctx, cfg, key, exe, dir, false, packaged, opts)
+		if b != nil && opts.verify != nil {
+			refused := opts.verify(b)
+			// A check cut short by a cancelled call proved nothing, so the unverified browser is not left registered.
+			if refused == "" && ctx.Err() != nil {
+				refused = "The browser launch was cancelled before its startup check finished. Nothing was kept."
+			}
+			if refused != "" {
+				r.discardFresh(cfg, key, b)
+				return nil, refused
+			}
+		}
+		return b, failure
 	}
 	r.launcher.mu.Lock()
 	r.launcher.browsers.set(key, attached)
@@ -662,6 +685,10 @@ func (r *registrant) launch(ctx context.Context, cfg *config.Config, key string,
 	l := r.keyLock(key)
 	l.Lock()
 	defer l.Unlock()
+	// A profile a plugin runs elsewhere starts no browser here: that backend writes the profile's browser settings.
+	if refused := profile.RunsElsewhere(cfg); refused != "" {
+		return nil, refused
+	}
 	if existing := r.lookup(cfg, key); existing != nil {
 		return existing, ""
 	}
@@ -698,7 +725,7 @@ func (r *registrant) launchOwned(ctx context.Context, cfg *config.Config, key, e
 	if err := browser.Seed(dir, !opts.userProfile); err != nil {
 		return nil, fmt.Sprintf("Could not write browser anti-telemetry preferences into %s: %s", dir, err)
 	}
-	argv := chromiumArgv(cfg, exe, dir, packaged, showWindow(cfg, opts.headed, env), opts.bypass, opts.extra)
+	argv := chromiumArgv(cfg, exe, dir, packaged, showWindow(cfg, opts.headed, env), opts.bypass && r.browser.Bypass(), opts.extra)
 	p, err := spawn(cfg, argv, env, dir)
 	if err != nil {
 		return nil, fmt.Sprintf("Failed to launch Chromium (%s): %s", exe, err)
@@ -724,6 +751,18 @@ func (r *registrant) launchOwned(ctx context.Context, cfg *config.Config, key, e
 	r.launcher.mu.Unlock()
 	log.Info().Msgf("browser: launched Chromium pid %d for %s (port %d)", pid, key, port)
 	return b, ""
+}
+
+// discardFresh stops a launch its verify refused. It runs inside the profile's cross-process step, so nobody else holds the browser,
+// and stopBrowser would take that step's lock a second time.
+func (r *registrant) discardFresh(cfg *config.Config, key string, b *launched) {
+	r.launcher.mu.Lock()
+	p := r.launcher.procs[key]
+	r.launcher.mu.Unlock()
+	r.terminateBrowser(cfg, b.pid, b.start, p)
+	r.launcher.mu.Lock()
+	r.forget(key, b, true)
+	r.launcher.mu.Unlock()
 }
 
 func (r *registrant) abandon(cfg *config.Config, p *child, starting *launched) {

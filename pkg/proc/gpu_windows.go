@@ -71,9 +71,15 @@ func systemGPUs() []GPU {
 
 // displayRows reads up to 16 present display adapters from the Windows registry via SetupAPI.
 func displayRows() []displayRow {
+	rows, _ := displayRowsRead()
+	return rows
+}
+
+// displayRowsRead reads up to 16 present display adapters, returning false when SetupAPI cannot list the Display device class.
+func displayRowsRead() ([]displayRow, bool) {
 	set, err := windows.SetupDiGetClassDevsEx(&displayClass, "", 0, windows.DIGCF_PRESENT, 0, "")
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer set.Close()
 	var rows []displayRow
@@ -95,7 +101,7 @@ func displayRows() []displayRow {
 			Version: value("DriverVersion"), Provider: value("ProviderName")})
 		key.Close()
 	}
-	return rows
+	return rows, true
 }
 
 // dxgiGPUs enumerates hardware DXGI adapters, treating adapters with under 512 MB dedicated VRAM as shared-memory GPUs.

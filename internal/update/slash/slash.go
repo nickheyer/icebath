@@ -18,7 +18,7 @@ func Register(registry *slash.Slash, verbs *server.Verbs) {
 
 func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{
-		{Name: "update", Usage: "[check|plan|channel|channels|history|show|settle|id] [--yes] [--channel <name>] [--backup|--no-backup] ...",
+		{Name: "update", Usage: "[check|plan|channel|channels|history|show|settle|fleet|restart|id] [--yes] [--force] [--channel <name>] ...",
 			Help: "Update icebath to the latest build on its channel", Run: c.update},
 	}
 }
@@ -29,6 +29,6 @@ func (c commands) update(ctx context.Context, call *slash.Call) (string, error) 
 	if call.Picks {
 		by = "chat"
 	}
-	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), By: by, Limited: call.Commands != nil},
-		call.Argument))
+	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), By: by, Limited: call.Commands != nil,
+		Session: call.SessionID}, call.Argument))
 }

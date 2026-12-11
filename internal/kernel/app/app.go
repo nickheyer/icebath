@@ -148,6 +148,12 @@ func (f *Frontend) Seat(terminal *kernel.Terminal) {
 	f.app.Window(terminal.Window())
 	f.app.Refusing(terminal.Refuses)
 	f.app.Connecting(terminal.Connects)
+	f.app.Offering(terminal)
+}
+
+// Consent shows the user one action a server on another machine wants to take on this computer and returns their answer.
+func (f *Frontend) Consent(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
+	return f.app.Consent(ctx, ask)
 }
 
 // Reached updates the app with server and profile connection changes, deduplicating unchanged server/profile pairs and handling fallback

@@ -61,8 +61,13 @@ func (r *registrant) Tools() []tools.Def {
 		Subject: "code",
 		Schema:  r.schema(nil),
 		Dynamic: r.schema,
-		Handler: r.execute,
-		Check:   func(env *tools.Env) bool { return r.host.CheckFor(env) == nil },
+		// The handler redirects a shell command sent as command to terminal and explains a missing code argument itself.
+		Accepts: []string{"command"},
+		Guides:  []string{"code"},
+		// Scripts run in the session's terminal environment, so a hosted agent's code stays in its sandbox.
+		Sandboxed: true,
+		Handler:   r.execute,
+		Check:     func(env *tools.Env) bool { return r.host.CheckFor(env) == nil },
 		Lacks: func(env *tools.Env) string {
 			if err := r.host.CheckFor(env); err != nil {
 				return err.Error()
@@ -236,7 +241,8 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	}
 	c := cellRun{set: set, timeout: cfg.GetDuration(codeconfig.Timeout), maxCalls: cfg.GetInt(codeconfig.MaxToolCalls),
 		reset: reset}
-	if backend.Remote || backend.Container {
+	// A hosted agent's code runs only in its own sandbox's kernel, never in a kernel on this computer.
+	if _, hosted := terminal.Hosted(cfg); hosted || backend.Remote || backend.Container {
 		lease, err := r.host.Acquire(ctx, cfg, call.SessionID, call.Env.Cwd)
 		if err != nil {
 			return failed(terminal.RedactError(err.Error()), 0, 0, "")
@@ -251,7 +257,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	if c.python, err = r.python(ctx, cfg, env); err != nil {
 		return failed(err.Error(), 0, 0, "")
 	}
-	c.cwd = r.folder(call, "")
+	c.cwd, c.missing = r.folder(call, "")
 	return r.local(ctx, call, code, c)
 }
 

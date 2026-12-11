@@ -23,12 +23,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Home directory files never attached because they contain keys or login scripts.
-var homeFiles = []string{".ssh/authorized_keys", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/config", ".bashrc", ".zshrc", ".profile",
-	".bash_profile", ".zprofile", ".netrc", ".pgpass", ".npmrc", ".pypirc", ".git-credentials"}
-
-// Home subdirectories never attached because they contain keys or credentials.
-var homeFolders = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
+// Shell startup files of a home, never attached because they hold login scripts and often exported keys.
+var startupFiles = []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile"}
 
 // Extensions treated as text regardless of MIME type, and syntax-highlighting fence languages.
 var (
@@ -72,7 +68,7 @@ func (b *builtin) resolve(ctx context.Context, ask references.Ask, target string
 		return "", errors.New(strs.Full(refusal))
 	}
 	resolved := fsx.Resolved(named)
-	if refusal := secret(resolved); refusal != "" {
+	if refusal := secret(cfg, resolved); refusal != "" {
 		return "", errors.New(refusal)
 	}
 	if ask.Folder != "" && fsx.Within(resolved, fsx.Resolved(ask.Folder)) || cached(cfg, resolved) {
@@ -103,22 +99,20 @@ func (b *builtin) resolve(ctx context.Context, ask references.Ask, target string
 	return resolved, nil
 }
 
-// Returns a refusal message if resolved points to a protected home file or folder.
-func secret(resolved string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	home = fsx.Resolved(home)
-	for _, name := range homeFiles {
-		if resolved == filepath.Join(home, filepath.FromSlash(name)) {
-			return "File in your home directory contains keys or login scripts and cannot be attached."
+// Secret returns why resolved cannot be attached when it is a shell startup file or a credential location (config.Secrets) of a home, or
+// "" when nothing forbids it. Attachments staged by path apply the same rule as references typed into a message.
+func Secret(cfg *config.Config, resolved string) string { return secret(cfg, resolved) }
+
+// Returns a refusal message if resolved points to a shell startup file or a credential location of a home.
+func secret(cfg *config.Config, resolved string) string {
+	homes := terminal.Homes(cfg)
+	for _, home := range homes {
+		if slices.ContainsFunc(startupFiles, func(name string) bool { return fsx.Fold(resolved) == fsx.Fold(filepath.Join(home, name)) }) {
+			return "File in your home directory contains login scripts and cannot be attached."
 		}
 	}
-	for _, folder := range homeFolders {
-		if fsx.Within(resolved, filepath.Join(home, filepath.FromSlash(folder))) {
-			return "Directory in your home directory contains keys or credentials and cannot be attached."
-		}
+	if cfg.Secrets().Held(resolved, homes, nil) {
+		return "File or folder in your home directory holds keys or credentials and cannot be attached."
 	}
 	return ""
 }

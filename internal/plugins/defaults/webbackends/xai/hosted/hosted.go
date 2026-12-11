@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -277,7 +278,7 @@ func (c Chooser) Efforts(cfg *config.Config, setting string) []config.Option {
 	if host == nil {
 		return nil
 	}
-	bearer, ok := web.ViewXAIBearer(c.Providers, c.Creds, cfg, c.PreferKey)
+	bearer, ok := web.ViewBorrowed(c.Providers, c.Creds, cfg, xaiconfig.Lender, c.PreferKey)
 	if !ok {
 		return nil
 	}

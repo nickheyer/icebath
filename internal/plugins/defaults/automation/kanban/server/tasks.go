@@ -872,6 +872,73 @@ func (v *Verbs) reclaim(c *call) (string, error) {
 	return "Reclaimed " + id, nil
 }
 
+// claim takes a ready or review task by hand for work done outside icebath, prepares its workspace, and reports where it is. The
+// claim holds while heartbeats renew its lease; once the lease runs out the dispatcher releases the task as a failed attempt.
+func (v *Verbs) claim(c *call) (string, error) {
+	id, err := c.One("Specify the task to claim.")
+	if err != nil {
+		return "", err
+	}
+	lease, err := c.length("ttl")
+	switch {
+	case err != nil:
+		return "", err
+	case c.Has("ttl") && lease <= 0:
+		return "", c.Wrong("--ttl requires a positive lease, such as 900 or 30m.")
+	case lease > board.HoldLeaseMax:
+		return "", c.Wrong(fmt.Sprintf("--ttl can be at most %s; heartbeats renew a claim for longer work.", took(board.HoldLeaseMax)))
+	}
+	run, err := c.store.Hold(c.ctx, id, c.actor(), lease)
+	switch {
+	case errors.Is(err, board.ErrNoTask):
+		return "", errors.New(v.missing(c.ctx, c.store, "no such task: "+id, id))
+	case errors.Is(err, board.ErrClaimed):
+		task, found := c.store.Task(c.ctx, id)
+		if found != nil {
+			return "", found
+		}
+		return "", fmt.Errorf("cannot claim %s: status=%s lock=%s", id, task.Status, cmp.Or(task.Claim, "(none)"))
+	}
+	if said, ok := v.refused(c.ctx, c.store, err, id, "no such task: "+id, "", "cannot claim "+id); ok {
+		return "", errors.New(said)
+	}
+	if err != nil {
+		return "", err
+	}
+	task, err := c.store.Task(c.ctx, id)
+	if err != nil {
+		return "", err
+	}
+	workspace, err := c.store.Prepare(c.ctx, task)
+	if err != nil {
+		// Hand the task back rather than leave it held with no workspace.
+		why := "The workspace for " + id + " could not be prepared: " + strings.TrimSuffix(strs.Line(err.Error()), ".") + "."
+		if _, failed := c.store.Settle(c.ctx, id, board.Ending{Run: run.ID, Outcome: board.OutcomeReclaimed, Error: why}); failed != nil {
+			log.Warn().Str("board", c.slug).Str("task", id).Err(failed).Msg("Failed to release a hand claim whose workspace was not prepared")
+		}
+		return "", errors.New(why)
+	}
+	return fmt.Sprintf("Claimed %s (run %d, held until %s unless a heartbeat renews it)\nWorkspace: %s", id, run.ID, when(run.Expires),
+		cmp.Or(workspace.Path, "-")), nil
+}
+
+// heartbeat records a liveness heartbeat on a running task, renewing the lease of a hand claim.
+func (v *Verbs) heartbeat(c *call) (string, error) {
+	id, err := c.One("Specify the task to record a heartbeat for.")
+	if err != nil {
+		return "", err
+	}
+	err = c.store.Beat(c.ctx, id, 0, strings.TrimSpace(c.Value("note")), true)
+	failed := "cannot heartbeat " + id + " (not running?)"
+	if said, ok := v.refused(c.ctx, c.store, err, id, "no such task: "+id, failed, "cannot heartbeat "+id); ok {
+		return "", errors.New(said)
+	}
+	if err != nil {
+		return "", err
+	}
+	return "Heartbeat recorded for " + id, nil
+}
+
 // comment adds a comment to a task, optionally truncating at --max-len runes.
 func (v *Verbs) comment(c *call) (string, error) {
 	if len(c.Words) < 2 {

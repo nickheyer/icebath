@@ -148,6 +148,7 @@ func (s *service) Keep(ctx context.Context, request *petv1.KeepRequest) (*petv1.
 			return nil, err
 		}
 	}
+	s.changed(cfg, installed.Name)
 	return &petv1.KeepResponse{Hatch: hatching(it), Pet: s.pet(installed)}, nil
 }
 

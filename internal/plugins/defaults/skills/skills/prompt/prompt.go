@@ -7,6 +7,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 // System prompt instruction encouraging reusable skill creation
@@ -22,6 +23,10 @@ func Register(registry *prompt.Registry, skillset *skills.Registry) {
 }
 
 func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
+	// A hosted agent works only in its own sandbox, so this computer's skill index, auto-loaded and preloaded skills stay out.
+	if _, hosted := terminal.Hosted(env.Config); hosted {
+		return nil, nil
+	}
 	var out []prompt.Section
 	if env.Offers(skills.ManageTool) {
 		out = append(out, prompt.Section{Tier: prompt.Stable, Name: "skills guidance", Text: guidance})
@@ -66,4 +71,18 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 		return nil, err
 	}
 	return append(out, prompt.Section{Tier: prompt.Kept, Name: "skills", Text: index}), nil
+}
+
+// Inventory adds the skills a session can load, grouped by category, to the session inventory. A hosted agent's skills live in its
+// sandbox, so this computer's skills stay out of its inventory as they stay out of its prompt.
+func (s sections) Inventory(ctx context.Context, env *prompt.Env, into *prompt.Inventory) error {
+	if _, hosted := terminal.Hosted(env.Config); hosted {
+		return nil
+	}
+	groups, err := s.skills.Inventory(ctx, env)
+	if err != nil {
+		return err
+	}
+	into.Skills = prompt.Grouped(groups)
+	return nil
 }

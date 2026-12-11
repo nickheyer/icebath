@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -25,6 +25,22 @@ func ours(data string) bool {
 	return kind == pressApproval || kind == pressQuestion
 }
 
+// approvalPress splits an approval prompt button payload into its approval ID and choice, reporting false for any other payload.
+func approvalPress(data string) (approval, choice string, ok bool) {
+	parts := strings.Split(data, ":")
+	if len(parts) != 3 || parts[0] != pressApproval || parts[1] == "" || parts[2] == "" {
+		return "", "", false
+	}
+	return parts[1], parts[2], true
+}
+
+// Approving reports whether data is the payload of an approval prompt button, so a platform that limits approvals to its admins
+// can refuse a press before it reaches the gateway.
+func Approving(data string) bool {
+	_, _, ok := approvalPress(data)
+	return ok
+}
+
 // prompt posts each pending approval prompt once, using buttons if supported or text instructions otherwise.
 func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 	r := f.route
@@ -32,13 +48,15 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 	session, shown := r.Session, r.prompted
 	live := map[string]bool{}
 	var fresh []Approval
+	order := make([]string, 0, len(waiting))
 	for _, approval := range waiting {
 		live[approval.ID] = true
+		order = append(order, approval.ID)
 		if !shown[approval.ID] {
 			fresh = append(fresh, approval)
 		}
 	}
-	r.prompted = live
+	r.prompted, r.waiting = live, order
 	// Close prompts that are no longer pending and lack an active answer or settle hook.
 	var settled []string
 	for id, p := range r.prompts {
@@ -61,7 +79,7 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 		var words, emojis, paired []string
 		conn, err := f.link.connection()
 		_, marks := conn.(Reactor)
-		buttons, _, _ := f.link.Platform.choices(f.link.Config)
+		buttons := f.link.fit(r.chat()).Buttons
 		marks = marks && err == nil && !buttons
 		for _, choice := range approval.Choices {
 			row = append(row, Button{Label: choice.Label, Data: strings.Join([]string{pressApproval, approval.ID, choice.Value}, ":"),
@@ -80,6 +98,7 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 		}
 		// Apps without buttons accept typed words or reaction emojis (when supported).
 		reacts := len(emojis) > 0
+		base := text
 		if !buttons {
 			switch {
 			case reacts && len(emojis) == len(words):
@@ -94,10 +113,25 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 		if wait := approval.Deadline.Sub(clock()); !approval.Deadline.IsZero() && wait > 0 {
 			text += "\n\nAutomatically denied if unanswered within " + strs.About(wait) + "."
 		}
+		// The same prompt worded for an answer typed as a command, posted when the chat app turns the card away (fallback.go).
+		typed := ""
+		if len(row) > 0 {
+			if worded := approvalTyped(base, approval); worded != "" {
+				typed = terminal.RedactChat(f.link.Config, worded+strings.TrimPrefix(text, base))
+			}
+		}
 		// Redact secrets from the prompt before posting and save the redacted copy for closing later.
 		text = terminal.RedactChat(f.link.Config, text)
-		carried, posted := g.offer(ctx, f.link, r, text, row, false)
-		g.opened(r, approval, text, carried)
+		// The agent enforces who may answer an approval from its recorded authority, so the card names no single asker.
+		carried, text, outcome := g.posed(ctx, f.link, r, text, row, false, Person{}, typed)
+		posted := outcome == cardPosted
+		if outcome == cardWaits {
+			// The chat app is not connected: the prompt counts as not shown, so it is posted when the session is followed again.
+			r.mu.Lock()
+			delete(r.prompted, approval.ID)
+			r.mu.Unlock()
+		}
+		g.opened(r, approval, text, carried, g.confirmedCommand(f.link, approval), f.link.Config.GetBool(approvalsconfig.ApproversOnly))
 		if hasAgent {
 			if cards, ok := agent.(cardAgent); ok {
 				if posted {
@@ -133,22 +167,39 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 	}
 }
 
-// offer posts markdown with choices formatted as buttons (one per row if >4 choices or >16 runes) or a selection list.
-func (g *Gateway) offer(ctx context.Context, link *Link, r *route, markdown string, choices []Button, listed bool) (carried string, posted bool) {
+// offer posts markdown with choices formatted as buttons (one per row if >4 choices or >16 runes) or a selection list. In a shared chat
+// asker names the person the choices answer to, so chat apps that restrict prompt buttons let only them and admins press them.
+func (g *Gateway) offer(ctx context.Context, link *Link, r *route, markdown string, choices []Button, listed bool, asker Person) (carried string,
+	posted bool) {
+	carried, posted, _ = g.offered(ctx, link, r, markdown, choices, listed, asker)
+	return carried, posted
+}
+
+// offered is offer that also returns why the prompt was not posted, so a caller can tell a card the chat app certainly did not take
+// from one that may have arrived (fallback.go).
+func (g *Gateway) offered(ctx context.Context, link *Link, r *route, markdown string, choices []Button, listed bool, asker Person) (carried string,
+	posted bool, err error) {
 	conn, err := link.connection()
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	r.posting.Lock()
 	defer r.posting.Unlock()
-	parts := link.split(markdown)
+	r.mu.Lock()
+	chat := r.Chat
+	r.mu.Unlock()
+	if !shared(chat) {
+		asker = Person{}
+	}
+	parts := link.split(chat, markdown)
 	for i, part := range parts {
 		out := Outgoing{Text: part}
 		switch {
 		case i < len(parts)-1 || len(choices) == 0:
 		case listed:
-			out.List = choices
+			out.List, out.Asker = choices, asker
 		default:
+			out.Asker = asker
 			long := len(choices) > 4
 			for _, choice := range choices {
 				long = long || len([]rune(choice.Label)) > 16
@@ -161,36 +212,75 @@ func (g *Gateway) offer(ctx context.Context, link *Link, r *route, markdown stri
 				out.Buttons = [][]Button{choices}
 			}
 		}
-		sent, err := conn.Send(ctx, r.chat(), out)
+		sent, err := conn.Send(ctx, chat, out)
 		if err != nil {
 			link.Log().Warn().Err(err).Msg("Failed to post prompt to chat")
-			return "", false
+			return "", false, err
 		}
 		// Track the final message ID so it can be edited once answered.
 		carried = sent.ID()
 	}
-	return carried, len(parts) > 0
+	return carried, len(parts) > 0, nil
 }
 
 // ask posts pending questions one at a time, or clears active question state when none remain.
 func (g *Gateway) ask(ctx context.Context, f *follow, questions *Questions) {
 	r := f.route
 	r.mu.Lock()
+	// A card whose question ends without an answer (it timed out, was withdrawn, or its caller stopped) is retired below.
+	pending := r.asking != nil && r.answered < len(r.asking.Questions)
 	if questions == nil || len(questions.Questions) == 0 {
-		r.asking, r.answered = nil, 0
+		stale := r.card
+		r.asking, r.answered, r.card, r.unshown = nil, 0, questionCard{}, false
 		r.mu.Unlock()
 		g.unkey(ctx, f.link, r)
+		if pending {
+			g.retire(ctx, f.link, r, stale)
+		}
 		return
 	}
 	same := r.asking != nil && r.asking.ID == questions.ID
+	// A question that could not be posted while the chat app was not connected is posted once the session is followed again (fallback.go).
+	unshown := same && r.unshown
+	var stale questionCard
 	if !same {
-		r.asking, r.answered = questions, 0
+		if pending {
+			stale = r.card
+		}
+		// A new batch answers to the person whose message started the reply that asked it (actors.go).
+		r.asking, r.answered, r.questioner, r.card, r.unshown = questions, 0, r.starter, questionCard{}, false
 	}
 	r.mu.Unlock()
-	if !same {
+	switch {
+	case !same:
+		// The text the agent wrote beside its own question is what the person decides on, so it goes first where interim messages are
+		// hidden (fallback.go).
+		if questions.From == "" {
+			g.explained(ctx, f)
+		}
 		g.unkey(ctx, f.link, r)
+		g.retire(ctx, f.link, r, stale)
+		g.question(ctx, f.link, r)
+	case unshown:
 		g.question(ctx, f.link, r)
 	}
+}
+
+// questionCard is the message a question was posted in and its text, kept so the card of a question that ends unanswered stops
+// looking answerable.
+type questionCard struct {
+	message, text string
+}
+
+// questionExpired is the closing line of a question card whose question ended without an answer.
+const questionExpired = "No longer waiting: this question ended before an answer arrived."
+
+// retire edits a question card whose question ended unanswered to drop its choices and say so, on chat apps that can edit messages.
+func (g *Gateway) retire(ctx context.Context, link *Link, r *route, card questionCard) {
+	if card.message == "" {
+		return
+	}
+	g.shut(ctx, link, r, &shownPrompt{message: card.message, text: card.text}, questionExpired)
 }
 
 // unkey removes keycap reactions added to the previous question message.
@@ -235,12 +325,16 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	}
 	// Fall back to a pick list or numbered text choices when buttons are unavailable, too numerous, or too long.
 	// Add keycap reactions for single-choice text questions when supported.
-	buttons, most, lists := link.Platform.choices(link.Config)
+	fit := link.fit(r.chat())
+	buttons, most, lists := fit.Buttons, fit.MostButtons, fit.Lists
 	many := most > 0 && len(question.Choices) > most
 	longest := link.Platform.LongestLabel
-	long := longest > 0 && slices.ContainsFunc(shown, func(choice string) bool { return utf8.RuneCountInString(choice) > longest })
+	long := longest > 0 && slices.ContainsFunc(shown, func(choice string) bool { return displayWidth(choice) > longest })
+	// Long choices keep their buttons, labeled with their numbers, when there are few enough: the message lists each in full, since a
+	// clipped label cannot be read.
+	positional := long && buttons && !question.Multi && !many
 	listed := many && lists && !question.Multi && !long
-	inText := len(question.Choices) > 0 && (!buttons || question.Multi || long || many && !listed)
+	inText := len(question.Choices) > 0 && (!buttons || question.Multi || long && !positional || many && !listed)
 	conn, err := link.connection()
 	_, marks := conn.(Reactor)
 	var keys []string
@@ -257,6 +351,7 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	if question.Closed {
 		own = "."
 	}
+	base := text
 	switch {
 	case inText:
 		for i, choice := range shown {
@@ -275,13 +370,40 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 			text += "\n\nReply with the number of your choice" + own
 		}
 		choices = nil
+	case positional:
+		// Every numbered line stays within the message limit: the question is cut first, then the longest choices lose their middle.
+		instruction := "\n\nPick the number of your choice" + own
+		limit := 0
+		if fit.Limit > 0 {
+			limit = max(fit.Limit-fit.Measure(instruction), 1)
+		}
+		text = choiceText(text, shown, limit, fit.Measure) + instruction
+		for i := range choices {
+			choices[i].Label = strconv.Itoa(i + 1)
+		}
 	case len(question.Choices) > 0:
 		text += "\n\nPick an option" + own
 	case question.Secret:
 		text += "\n\nReply with your answer. It is omitted from the session transcript, though still visible in this chat."
 	}
-	carried, _ := g.offer(ctx, link, r, text, choices, listed)
-	if len(keys) > 0 {
+	// A card the chat app turns away is posted again as numbered choices; a question that cannot be shown at all goes back to the
+	// agent, and one that waits for the chat app to connect is posted when the session is followed again (fallback.go).
+	typed := ""
+	if len(choices) > 0 {
+		typed = questionTyped(base, shown, question)
+	}
+	carried, text, outcome := g.posed(ctx, link, r, text, choices, listed, questionAsker(r), typed)
+	r.mu.Lock()
+	current := r.asking == asking
+	if current {
+		r.card, r.unshown = questionCard{message: carried, text: text}, outcome == cardWaits
+	}
+	r.mu.Unlock()
+	if current && (outcome == cardLost || outcome == cardRefused) {
+		g.unasked(ctx, link, r, asking, outcome == cardRefused)
+		return
+	}
+	if len(keys) > 0 && outcome == cardPosted {
 		keyed := g.seed(ctx, link, r.chat(), carried, keys)
 		r.mu.Lock()
 		r.question, r.keyed = carried, keyed
@@ -296,6 +418,10 @@ func (g *Gateway) answer(ctx context.Context, link *Link, r *route, agent Agent,
 	r.mu.Unlock()
 	text := strings.TrimSpace(message.Text)
 	if asking == nil || at >= len(asking.Questions) || text == "" || strings.HasPrefix(text, "/") {
+		return false, nil
+	}
+	// Text from someone the question does not answer to is an ordinary message, not an answer (actors.go).
+	if g.questionRefusal(link, r, message.From) != "" {
 		return false, nil
 	}
 	question := asking.Questions[at]
@@ -339,7 +465,7 @@ func (g *Gateway) answered(ctx context.Context, link *Link, r *route, agent Agen
 	r.mu.Lock()
 	more := false
 	if r.asking == asking {
-		r.answered++
+		r.answered, r.card = r.answered+1, questionCard{}
 		more = r.answered < len(asking.Questions)
 		if !more {
 			r.asking, r.answered = nil, 0
@@ -359,14 +485,19 @@ func (g *Gateway) pressed(ctx context.Context, link *Link, r *route, agent Agent
 	r.mu.Lock()
 	session, asking, at := r.Session, r.asking, r.answered
 	r.mu.Unlock()
+	approval, choice, approving := approvalPress(press.Data)
 	switch {
-	case len(parts) == 3 && parts[0] == pressApproval:
-		return g.decided(ctx, link, r, agent, session, message, parts[1], parts[2])
+	case approving:
+		return g.decided(ctx, link, r, agent, session, message, approval, choice)
 	case len(parts) == 4 && parts[0] == pressQuestion:
 		index, err := strconv.Atoi(parts[3])
 		if asking == nil || asking.ID != parts[1] || at >= len(asking.Questions) || asking.Questions[at].ID != parts[2] || err != nil ||
 			index < 0 || index >= len(asking.Questions[at].Choices) {
 			g.acknowledge(ctx, link, press, "This question is no longer waiting for an answer.")
+			return nil
+		}
+		if refusal := g.questionRefusal(link, r, message.From); refusal != "" {
+			g.acknowledge(ctx, link, press, refusal)
 			return nil
 		}
 		question := asking.Questions[at]

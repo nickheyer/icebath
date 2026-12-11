@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -24,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
@@ -33,6 +35,7 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -131,6 +134,8 @@ func Register(
 		// Wake auto-resume scheduler in case a newly claimed parent session has pending subagents.
 		agent.async.auto.rouse()
 	})
+	// Publish a session's controls to its watchers when a registrant changes an automation on it.
+	stores.OnAutomated(agent.automated)
 	// Clean up or move per-session spawn-tree directories on delete, prune, or profile rename.
 	stores.Register(treeFolders{})
 	registry.Register(&service{agent: agent})
@@ -195,7 +200,7 @@ func (a *Agent) detached(session *sessionsv1.Session) *run {
 	id := session.GetId()
 	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{}, client: storedClient(session),
 		overrides: sessions.OverridesOf(session), skills: storedSkills(session), surface: surfaceOf(session), seat: a.seatOf(nil, session, nil),
-		known: session, reading: true}
+		known: session, reading: true, showing: showing{defs: a.tools}}
 	r.mu.Named("run")
 	r.session.Store(&id)
 	return r
@@ -237,25 +242,90 @@ func (s *service) Close() error {
 }
 
 func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agentv1.SendResponse, error) {
+	// Terminal paste debris never reaches the transcript or the model.
+	request.Text = pasted.Sanitize(request.GetText())
 	if err := checkedImages(request.GetMedia()); err != nil {
 		return nil, err
 	}
-	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	// Only the relay builds an author in this process. A client over the network that names one claims to be someone else.
+	if request.GetAuthor() != nil && !server.Own(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "A message author is set by icebath for relayed messages, never by a client.")
+	}
+	// Spoken context belongs to a message a live voice session delegated, and only there does it reach the model.
+	if strings.TrimSpace(request.GetVoiceContext()) != "" && !strings.EqualFold(strings.TrimSpace(request.GetSurface()), speech.LiveSurface) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Spoken context is only accepted from a live voice session.")
+	}
+	r, err := s.agent.gateSend(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	if err := s.send(ctx, r, request); err != nil {
+	// A hidden send is text for the model; a command is answered to the person who typed it, so it is never hidden.
+	if request.GetHidden() && s.agent.commandLine(r, request.GetText()) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "A slash command cannot be sent hidden. Send it without the hidden mark.")
+	}
+	// Staged attachments ride the message unless it is a command, which never carries any, or the client holds them back.
+	var used []string
+	if !request.GetKeepStaged() && !s.agent.commandLine(r, request.GetText()) {
+		media, ids, err := s.agent.stagedMedia(request.GetSessionId(), request.GetStaged())
+		if err != nil {
+			return nil, err
+		}
+		if err := checkedImages(media); err != nil {
+			return nil, err
+		}
+		request.Media, used = append(request.GetMedia(), media...), ids
+	}
+	taken, err := s.send(ctx, r, request)
+	if err != nil {
 		return nil, err
+	}
+	// A retry of a message the session already took carries nothing, so attachments staged since then stay for the next message.
+	if taken {
+		s.agent.sentStaged(request.GetSessionId(), used)
 	}
 	return &agentv1.SendResponse{}, nil
 }
 
-// send validates and enqueues an incoming client message on an authorized run.
-func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) error {
+// commandLine reports whether text is handled as a slash command, known or mistyped, instead of being sent to the model.
+func (a *Agent) commandLine(r *run, text string) bool {
+	text = strings.TrimSpace(text)
+	if _, _, ok := a.slash.Command(a.ownSettings(r), text); ok {
+		return true
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	word, _, _ := strings.Cut(line, " ")
+	return named.MatchString(word)
+}
+
+// send validates and enqueues an incoming client message on an authorized run. It reports false, with no error, for a retry of a
+// message the session already took, which changes nothing.
+func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) (bool, error) {
+	// A client that lost the response sends the message again under the same key, and the session takes it once. The key is checked
+	// before anything else happens, so a retry neither ends the replaced session again nor reapplies the launch settings.
+	key := strings.TrimSpace(request.GetRequestId())
+	if key != "" && !r.sending(key) {
+		return false, nil
+	}
+	taken, err := s.sendNew(ctx, r, request, key)
+	if key != "" && err != nil {
+		// A refused message was not taken, so the same key may carry it again.
+		r.unsent(key)
+	}
+	return taken, err
+}
+
+// sendNew applies a message's launch settings and enqueues its text under the idempotency key, reporting false when the admission
+// ledger already held the key from before a restart.
+func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequest, key string) (bool, error) {
+	// The single-turn flags are checked before anything of the message is applied (finite.go).
+	flags, err := s.sendFlags(ctx, r, request)
+	if err != nil {
+		return false, err
+	}
 	// Reject malformed config files for CLI runs unless config loading is bypassed.
 	if launch := request.GetLaunch(); launch != nil && !launch.GetIgnoreUserConfig() && !launch.GetSafeMode() {
 		if err := s.agent.config.In(r.profileName()).Parseable(); err != nil {
-			return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			return false, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	}
 	// End the previous session only if it belongs to the same profile and caller.
@@ -264,33 +334,64 @@ func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest
 		left = ""
 	}
 	if err := s.agent.freeze(ctx, request.GetSessionId(), request.GetClientEnv(), request.GetClientHost()); err != nil {
-		return err
+		return false, err
 	}
 	if err := s.agent.launched(ctx, request.GetSessionId(), request.GetLaunch()); err != nil {
-		return err
+		return false, err
 	}
 	if request.GetYolo() {
 		if _, err := s.agent.approvals.Skip(r.sessionID(), true); err != nil {
-			return err
+			return false, err
 		}
-	}
-	r.finite.Store(request.GetFinite())
-	// Lower approval trust permanently for runs launched by internal icebath turns (e.g., terminal commands).
-	if request.GetLaunched() {
-		r.launched.Store(true)
 	}
 	if left != "" {
 		if err := s.agent.reset(ctx, left, request.GetSessionId()); err != nil {
-			return err
+			return false, err
 		}
 	}
+	// A message a live voice session delegated reaches the model with the live voice note.
+	live := strings.EqualFold(strings.TrimSpace(request.GetSurface()), speech.LiveSurface)
 	// Sanitize relay author metadata (nil for local client input).
 	from := request.GetAuthor()
 	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
 	// Attach message media (e.g., dropped files) before dispatching.
-	return s.agent.wrote(ctx, request.GetSessionId(), writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
-		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(),
-		byline: byline{author: author}})
+	err = s.agent.wrote(ctx, request.GetSessionId(), writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
+		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(), request: key,
+		byline: byline{author: author, unshown: request.GetHidden(), preview: previewOf(request.GetTitlePreview()), live: live,
+			spoken: spokenOf(request.GetVoiceContext()), flags: flags}})
+	if errors.Is(err, errRetried) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// errRetried reports that the admission ledger already took a message under the same idempotency key, so the retry queued nothing.
+var errRetried = errors.New("The session already took this message.")
+
+// sentKeysKept is how many idempotency keys of client sends a run remembers.
+const sentKeysKept = 64
+
+// sending records the idempotency key of a client send and reports whether it is new to the run.
+func (r *run) sending(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.Contains(r.sentKeys, key) {
+		return false
+	}
+	r.sentKeys = append(r.sentKeys, key)
+	if over := len(r.sentKeys) - sentKeysKept; over > 0 {
+		r.sentKeys = slices.Delete(r.sentKeys, 0, over)
+	}
+	return true
+}
+
+// unsent forgets the idempotency key of a send the session did not take.
+func (r *run) unsent(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if at := slices.Index(r.sentKeys, key); at >= 0 {
+		r.sentKeys = slices.Delete(r.sentKeys, at, at+1)
+	}
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
@@ -337,10 +438,11 @@ func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agen
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	if err := s.agent.Stop(request.GetSessionId()); err != nil {
+	stopped, err := s.agent.StopTurn(request.GetSessionId(), request.GetTurnId())
+	if err != nil {
 		return nil, err
 	}
-	return &agentv1.StopResponse{}, nil
+	return &agentv1.StopResponse{TurnId: stopped}, nil
 }
 
 // Watch streams live session state, adopting orphaned terminal sessions or following store updates.
@@ -358,7 +460,8 @@ func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stre
 		}
 		session = moved
 	}
-	return s.agent.watchSession(ctx, session, server.WindowID(ctx), err == nil, stream.Send)
+	from := replayCursor{sequence: request.GetAfterSequence(), epoch: request.GetEpoch()}
+	return s.agent.watchSession(ctx, session, server.WindowID(ctx), err == nil, from, stream.Send)
 }
 
 func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agentv1.LiveResponse, error) {
@@ -369,6 +472,9 @@ func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agen
 	live, err := s.agent.liveIn(ctx, profile, server.WindowID(ctx), server.Own(ctx))
 	if err != nil {
 		// Fail the RPC rather than sending a partial session list so clients keep their cached list (I2).
+		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
+	}
+	if live, err = s.agent.livePicked(ctx, live, request.GetWorkspace(), int(request.GetLimit()), request.GetPicker()); err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
 	}
 	return &agentv1.LiveResponse{Sessions: live}, nil
@@ -385,7 +491,7 @@ func (s *service) Shut(ctx context.Context, request *agentv1.ShutRequest) (*agen
 		return nil, err
 	}
 	if s.agent.here(request.GetSessionId()) != nil {
-		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		if _, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 			return nil, err
 		}
 	}
@@ -407,7 +513,7 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 	}
 	// Require write access before ending an active session.
 	if s.agent.here(request.GetSessionId()) != nil {
-		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		if _, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 			return nil, err
 		}
 	}
@@ -419,17 +525,18 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 }
 
 func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agentv1.EditResponse, error) {
+	request.Text = pasted.Sanitize(request.GetText())
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	removed, err := s.agent.Edit(ctx, request.GetSessionId(), request.GetMessageId(), request.GetText(), request.GetInterrupted())
+	removed, hint, err := s.agent.edit(ctx, request.GetSessionId(), request.GetMessageId(), request.GetText(), request.GetInterrupted())
 	if err != nil {
 		if _, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, err
 		}
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
-	return &agentv1.EditResponse{Removed: uint32(removed)}, nil
+	return &agentv1.EditResponse{Removed: uint32(removed), UndoHint: hint}, nil
 }
 
 func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) (*agentv1.ApproveResponse, error) {

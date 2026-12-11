@@ -97,6 +97,29 @@ const (
 	// ExtensionServiceSetProjectSettingProcedure is the procedure name of the ExtensionService's
 	// SetProjectSetting RPC.
 	ExtensionServiceSetProjectSettingProcedure = "/icebath.extensions.v1.ExtensionService/SetProjectSetting"
+	// ExtensionServiceUpdateAllProcedure is the procedure name of the ExtensionService's UpdateAll RPC.
+	ExtensionServiceUpdateAllProcedure = "/icebath.extensions.v1.ExtensionService/UpdateAll"
+	// ExtensionServiceIdleTasksProcedure is the procedure name of the ExtensionService's IdleTasks RPC.
+	ExtensionServiceIdleTasksProcedure = "/icebath.extensions.v1.ExtensionService/IdleTasks"
+	// ExtensionServicePauseIdleTaskProcedure is the procedure name of the ExtensionService's
+	// PauseIdleTask RPC.
+	ExtensionServicePauseIdleTaskProcedure = "/icebath.extensions.v1.ExtensionService/PauseIdleTask"
+	// ExtensionServiceSignInsProcedure is the procedure name of the ExtensionService's SignIns RPC.
+	ExtensionServiceSignInsProcedure = "/icebath.extensions.v1.ExtensionService/SignIns"
+	// ExtensionServiceSignInProcedure is the procedure name of the ExtensionService's SignIn RPC.
+	ExtensionServiceSignInProcedure = "/icebath.extensions.v1.ExtensionService/SignIn"
+	// ExtensionServiceRefreshSignInProcedure is the procedure name of the ExtensionService's
+	// RefreshSignIn RPC.
+	ExtensionServiceRefreshSignInProcedure = "/icebath.extensions.v1.ExtensionService/RefreshSignIn"
+	// ExtensionServiceSignOutProcedure is the procedure name of the ExtensionService's SignOut RPC.
+	ExtensionServiceSignOutProcedure = "/icebath.extensions.v1.ExtensionService/SignOut"
+	// ExtensionServiceEventsProcedure is the procedure name of the ExtensionService's Events RPC.
+	ExtensionServiceEventsProcedure = "/icebath.extensions.v1.ExtensionService/Events"
+	// ExtensionServicePresenceProcedure is the procedure name of the ExtensionService's Presence RPC.
+	ExtensionServicePresenceProcedure = "/icebath.extensions.v1.ExtensionService/Presence"
+	// ExtensionServiceOnboardingProcedure is the procedure name of the ExtensionService's Onboarding
+	// RPC.
+	ExtensionServiceOnboardingProcedure = "/icebath.extensions.v1.ExtensionService/Onboarding"
 )
 
 var (
@@ -310,6 +333,76 @@ var (
 			Procedure:  ExtensionServiceSetProjectSettingProcedure,
 		}
 	})
+	extensionServiceUpdateAllSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("UpdateAll"),
+			Procedure:  ExtensionServiceUpdateAllProcedure,
+		}
+	})
+	extensionServiceIdleTasksSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("IdleTasks"),
+			Procedure:  ExtensionServiceIdleTasksProcedure,
+		}
+	})
+	extensionServicePauseIdleTaskSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("PauseIdleTask"),
+			Procedure:  ExtensionServicePauseIdleTaskProcedure,
+		}
+	})
+	extensionServiceSignInsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignIns"),
+			Procedure:  ExtensionServiceSignInsProcedure,
+		}
+	})
+	extensionServiceSignInSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignIn"),
+			Procedure:  ExtensionServiceSignInProcedure,
+		}
+	})
+	extensionServiceRefreshSignInSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("RefreshSignIn"),
+			Procedure:  ExtensionServiceRefreshSignInProcedure,
+		}
+	})
+	extensionServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("SignOut"),
+			Procedure:  ExtensionServiceSignOutProcedure,
+		}
+	})
+	extensionServiceEventsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Events"),
+			Procedure:  ExtensionServiceEventsProcedure,
+		}
+	})
+	extensionServicePresenceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Presence"),
+			Procedure:  ExtensionServicePresenceProcedure,
+		}
+	})
+	extensionServiceOnboardingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_extensions_v1_extensions_proto.Services().ByName("ExtensionService").Methods().ByName("Onboarding"),
+			Procedure:  ExtensionServiceOnboardingProcedure,
+		}
+	})
 )
 
 // ExtensionServiceClient is a client for the icebath.extensions.v1.ExtensionService service.
@@ -374,6 +467,26 @@ type ExtensionServiceClient interface {
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
 	// Updates a setting for a project extension alongside its stored approval state.
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
+	// Plans updates for every installed extension with one available and, when asked, applies them one by one.
+	UpdateAll(context.Context, *v1.UpdateAllRequest) (*v1.UpdateAllResponse, error)
+	// Lists the idle tasks of the profile's extensions with their last run and next due time.
+	IdleTasks(context.Context, *v1.IdleTasksRequest) (*v1.IdleTasksResponse, error)
+	// Pauses or resumes one idle task.
+	PauseIdleTask(context.Context, *v1.PauseIdleTaskRequest) (*v1.IdleTaskState, error)
+	// Lists the OAuth clients installed extensions declare and the state of each sign-in.
+	SignIns(context.Context, *v1.SignInsRequest) (*v1.SignInsResponse, error)
+	// Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
+	SignIn(context.Context, *v1.SignInRequest) (ExtensionServiceSignInClientStream, error)
+	// Refreshes the stored grant of one declared OAuth client now.
+	RefreshSignIn(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
+	// Removes the stored grant of one declared OAuth client.
+	SignOut(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
+	// Streams the events extensions broadcast to connected clients.
+	Events(context.Context, *v1.EventsRequest) (ExtensionServiceEventsClientStream, error)
+	// Reports whether the program each named catalog extension drives is on this computer, before it is installed.
+	Presence(context.Context, *v1.PresenceRequest) (*v1.PresenceResponse, error)
+	// Lists the catalog extensions picked for new users that this computer can run, each with its presence.
+	Onboarding(context.Context, *v1.OnboardingRequest) (*v1.PresenceResponse, error)
 }
 
 // NewExtensionServiceClient constructs a client for the icebath.extensions.v1.ExtensionService
@@ -399,6 +512,46 @@ func (s ExtensionServiceWatchClientStream) Receive() (*v1.ListResponse, error) {
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s ExtensionServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// ExtensionServiceSignInClientStream is the client stream for the ExtensionService's SignIn RPC.
+type ExtensionServiceSignInClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ExtensionServiceSignInClientStream) Receive() (*v1.SignInStep, error) {
+	var res v1.SignInStep
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ExtensionServiceSignInClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// ExtensionServiceEventsClientStream is the client stream for the ExtensionService's Events RPC.
+type ExtensionServiceEventsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s ExtensionServiceEventsClientStream) Receive() (*v1.ExtensionEvent, error) {
+	var res v1.ExtensionEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ExtensionServiceEventsClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -465,6 +618,26 @@ type ExtensionServiceHandler interface {
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
 	// Updates a setting for a project extension alongside its stored approval state.
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
+	// Plans updates for every installed extension with one available and, when asked, applies them one by one.
+	UpdateAll(context.Context, *v1.UpdateAllRequest) (*v1.UpdateAllResponse, error)
+	// Lists the idle tasks of the profile's extensions with their last run and next due time.
+	IdleTasks(context.Context, *v1.IdleTasksRequest) (*v1.IdleTasksResponse, error)
+	// Pauses or resumes one idle task.
+	PauseIdleTask(context.Context, *v1.PauseIdleTaskRequest) (*v1.IdleTaskState, error)
+	// Lists the OAuth clients installed extensions declare and the state of each sign-in.
+	SignIns(context.Context, *v1.SignInsRequest) (*v1.SignInsResponse, error)
+	// Signs in to one declared OAuth client through the browser, streaming the address to open and then the result.
+	SignIn(context.Context, *v1.SignInRequest, ExtensionServiceSignInServerStream) error
+	// Refreshes the stored grant of one declared OAuth client now.
+	RefreshSignIn(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
+	// Removes the stored grant of one declared OAuth client.
+	SignOut(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error)
+	// Streams the events extensions broadcast to connected clients.
+	Events(context.Context, *v1.EventsRequest, ExtensionServiceEventsServerStream) error
+	// Reports whether the program each named catalog extension drives is on this computer, before it is installed.
+	Presence(context.Context, *v1.PresenceRequest) (*v1.PresenceResponse, error)
+	// Lists the catalog extensions picked for new users that this computer can run, each with its presence.
+	Onboarding(context.Context, *v1.OnboardingRequest) (*v1.PresenceResponse, error)
 }
 
 // RegisterExtensionServiceHandler registers svc as the icebath.extensions.v1.ExtensionService
@@ -502,6 +675,16 @@ func RegisterExtensionServiceHandler(server *connect.Server, svc ExtensionServic
 		connect.Method{Spec: extensionServiceTurnProjectSpec(), Handler: adapter.turnProject},
 		connect.Method{Spec: extensionServiceForgetProjectSpec(), Handler: adapter.forgetProject},
 		connect.Method{Spec: extensionServiceSetProjectSettingSpec(), Handler: adapter.setProjectSetting},
+		connect.Method{Spec: extensionServiceUpdateAllSpec(), Handler: adapter.updateAll},
+		connect.Method{Spec: extensionServiceIdleTasksSpec(), Handler: adapter.idleTasks},
+		connect.Method{Spec: extensionServicePauseIdleTaskSpec(), Handler: adapter.pauseIdleTask},
+		connect.Method{Spec: extensionServiceSignInsSpec(), Handler: adapter.signIns},
+		connect.Method{Spec: extensionServiceSignInSpec(), Handler: adapter.signIn},
+		connect.Method{Spec: extensionServiceRefreshSignInSpec(), Handler: adapter.refreshSignIn},
+		connect.Method{Spec: extensionServiceSignOutSpec(), Handler: adapter.signOut},
+		connect.Method{Spec: extensionServiceEventsSpec(), Handler: adapter.events},
+		connect.Method{Spec: extensionServicePresenceSpec(), Handler: adapter.presence},
+		connect.Method{Spec: extensionServiceOnboardingSpec(), Handler: adapter.onboarding},
 	)
 }
 
@@ -517,6 +700,36 @@ func (s ExtensionServiceWatchServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s ExtensionServiceWatchServerStream) Send(res *v1.ListResponse) error {
+	return s.stream.Send(res)
+}
+
+// ExtensionServiceSignInServerStream is the server stream for the ExtensionService's SignIn RPC.
+type ExtensionServiceSignInServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ExtensionServiceSignInServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ExtensionServiceSignInServerStream) Send(res *v1.SignInStep) error {
+	return s.stream.Send(res)
+}
+
+// ExtensionServiceEventsServerStream is the server stream for the ExtensionService's Events RPC.
+type ExtensionServiceEventsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ExtensionServiceEventsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ExtensionServiceEventsServerStream) Send(res *v1.ExtensionEvent) error {
 	return s.stream.Send(res)
 }
 
@@ -641,6 +854,46 @@ func (UnimplementedExtensionServiceHandler) ForgetProject(context.Context, *v1.P
 
 func (UnimplementedExtensionServiceHandler) SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.SetProjectSetting is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) UpdateAll(context.Context, *v1.UpdateAllRequest) (*v1.UpdateAllResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.UpdateAll is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) IdleTasks(context.Context, *v1.IdleTasksRequest) (*v1.IdleTasksResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.IdleTasks is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) PauseIdleTask(context.Context, *v1.PauseIdleTaskRequest) (*v1.IdleTaskState, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.PauseIdleTask is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) SignIns(context.Context, *v1.SignInsRequest) (*v1.SignInsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.SignIns is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) SignIn(context.Context, *v1.SignInRequest, ExtensionServiceSignInServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.SignIn is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) RefreshSignIn(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.RefreshSignIn is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) SignOut(context.Context, *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.SignOut is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) Events(context.Context, *v1.EventsRequest, ExtensionServiceEventsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Events is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) Presence(context.Context, *v1.PresenceRequest) (*v1.PresenceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Presence is not implemented")
+}
+
+func (UnimplementedExtensionServiceHandler) Onboarding(context.Context, *v1.OnboardingRequest) (*v1.PresenceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.extensions.v1.ExtensionService.Onboarding is not implemented")
 }
 
 type extensionServiceClient struct {
@@ -882,6 +1135,86 @@ func (c *extensionServiceClient) ForgetProject(ctx context.Context, req *v1.Proj
 func (c *extensionServiceClient) SetProjectSetting(ctx context.Context, req *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error) {
 	var res v1.ProjectExtensionResponse
 	if err := c.client.CallUnary(ctx, extensionServiceSetProjectSettingSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) UpdateAll(ctx context.Context, req *v1.UpdateAllRequest) (*v1.UpdateAllResponse, error) {
+	var res v1.UpdateAllResponse
+	if err := c.client.CallUnary(ctx, extensionServiceUpdateAllSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) IdleTasks(ctx context.Context, req *v1.IdleTasksRequest) (*v1.IdleTasksResponse, error) {
+	var res v1.IdleTasksResponse
+	if err := c.client.CallUnary(ctx, extensionServiceIdleTasksSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) PauseIdleTask(ctx context.Context, req *v1.PauseIdleTaskRequest) (*v1.IdleTaskState, error) {
+	var res v1.IdleTaskState
+	if err := c.client.CallUnary(ctx, extensionServicePauseIdleTaskSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) SignIns(ctx context.Context, req *v1.SignInsRequest) (*v1.SignInsResponse, error) {
+	var res v1.SignInsResponse
+	if err := c.client.CallUnary(ctx, extensionServiceSignInsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) SignIn(ctx context.Context, req *v1.SignInRequest) (ExtensionServiceSignInClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, extensionServiceSignInSpec(), req)
+	if err != nil {
+		return ExtensionServiceSignInClientStream{}, err
+	}
+	return ExtensionServiceSignInClientStream{stream: stream}, nil
+}
+
+func (c *extensionServiceClient) RefreshSignIn(ctx context.Context, req *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error) {
+	var res v1.ExtensionSignIn
+	if err := c.client.CallUnary(ctx, extensionServiceRefreshSignInSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) SignOut(ctx context.Context, req *v1.SignInGrantRequest) (*v1.ExtensionSignIn, error) {
+	var res v1.ExtensionSignIn
+	if err := c.client.CallUnary(ctx, extensionServiceSignOutSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) Events(ctx context.Context, req *v1.EventsRequest) (ExtensionServiceEventsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, extensionServiceEventsSpec(), req)
+	if err != nil {
+		return ExtensionServiceEventsClientStream{}, err
+	}
+	return ExtensionServiceEventsClientStream{stream: stream}, nil
+}
+
+func (c *extensionServiceClient) Presence(ctx context.Context, req *v1.PresenceRequest) (*v1.PresenceResponse, error) {
+	var res v1.PresenceResponse
+	if err := c.client.CallUnary(ctx, extensionServicePresenceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *extensionServiceClient) Onboarding(ctx context.Context, req *v1.OnboardingRequest) (*v1.PresenceResponse, error) {
+	var res v1.PresenceResponse
+	if err := c.client.CallUnary(ctx, extensionServiceOnboardingSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1239,6 +1572,118 @@ func (h extensionServiceHandler) setProjectSetting(ctx context.Context, _ connec
 		return err
 	}
 	res, err := h.svc.SetProjectSetting(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) updateAll(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateAllRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateAll(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) idleTasks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.IdleTasksRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.IdleTasks(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) pauseIdleTask(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PauseIdleTaskRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PauseIdleTask(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) signIns(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignInsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SignIns(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) signIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignInRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.SignIn(ctx, &req, ExtensionServiceSignInServerStream{stream: stream})
+}
+
+func (h extensionServiceHandler) refreshSignIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignInGrantRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RefreshSignIn(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) signOut(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignInGrantRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SignOut(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) events(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EventsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Events(ctx, &req, ExtensionServiceEventsServerStream{stream: stream})
+}
+
+func (h extensionServiceHandler) presence(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PresenceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Presence(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h extensionServiceHandler) onboarding(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.OnboardingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Onboarding(ctx, &req)
 	if err != nil {
 		return err
 	}

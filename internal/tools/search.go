@@ -174,6 +174,8 @@ type searchPin struct {
 func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	root := r.root()
 	offered = root.withhold(env, offered)
+	// Assembly fixes the session's offered snapshot before any definition is built, so schemas fit against what the request carries.
+	env.offered = offeredNames(offered)
 	s := SearchingOf(env.Config)
 	out := Assembly{Searching: s}
 	scope := &searched{host: root, env: *env, settings: s, deferred: map[string]Def{}, listed: map[string]bool{}}
@@ -200,6 +202,10 @@ func (r *Registry) Assemble(env *Env, offered []Def) Assembly {
 	out.On = s.On(len(deferred), out.Tokens, env.Window)
 	if out.On && root.bridgeOff(env.Config) {
 		out.On, out.Off, out.Muted = false, "Tool search bridge tools are disabled.", true
+	}
+	// A hosted agent runs only its sandboxed tools, and the bridge tools are not among them.
+	if out.On && env.Hosted() {
+		out.On, out.Off = false, "Tool search is off for a hosted agent."
 	}
 	switch {
 	case out.Found == 0 || out.On:

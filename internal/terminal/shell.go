@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -42,6 +45,12 @@ type Runner interface {
 	Cleanup(force bool) error
 }
 
+// FileRunner is a Runner that can hand open files to the shell it starts as descriptors 3 and up. A shell whose runner can do this on a
+// system with inheritable descriptors keeps secret exports out of its snapshot file and carries them between commands in memory.
+type FileRunner interface {
+	RunFiles(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string, files []*os.File) (Proc, error)
+}
+
 // TempDirer provides a custom sandbox-side temporary directory instead of /tmp.
 type TempDirer interface {
 	TempDir() string
@@ -56,6 +65,23 @@ type Quoter interface {
 // Preparer runs setup tasks before each command, such as syncing files.
 type Preparer interface {
 	Prepare(ctx context.Context) error
+}
+
+// CwdChooser picks a usable working directory on this computer before the wrapper is built, returning the directory and whether it
+// differs from cwd because cwd is gone or not enterable.
+type CwdChooser interface {
+	Usable(cwd string) (string, bool)
+}
+
+// Enterable reports where a command asked to start in cwd can start on this computer, and whether that differs from cwd because cwd is
+// gone or cannot be entered. checked is false for an environment that cannot check a directory before its command starts.
+func (s *Shell) Enterable(cwd string) (usable string, moved, checked bool) {
+	chooser, ok := s.runner.(CwdChooser)
+	if !ok {
+		return cwd, false, false
+	}
+	usable, moved = chooser.Usable(cwd)
+	return usable, moved, true
 }
 
 // Observer validates or transforms a reported working directory, returning the path to use and whether to keep it.
@@ -89,6 +115,13 @@ type ShellOptions struct {
 	SnapshotTimeout time.Duration
 	// Returns variable names forwarded per command by the backend, excluded from snapshots and restored after sourcing.
 	Forwarded func() []string
+	// AskpassChecked hands the sudo password through an askpass helper without a separate capability probe, relying on the checks the
+	// askpass prologue makes inside each command (backends whose probe would have to be cancelled by stopping the sandbox).
+	AskpassChecked bool
+	// Foreign marks a shell whose commands run on another person's computer, such as the user's own computer through their app: no
+	// variable this machine supplies, neither a caller's per-command variables nor those a registrant resolves for the session, is
+	// exported into its scripts.
+	Foreign bool
 }
 
 // Shell manages shared bash execution across backends, including login snapshots, persistent exports, cwd tracking, and output capture.
@@ -114,6 +147,40 @@ type Shell struct {
 	pipeMarker string
 	// Target session owning this environment's snapshot, or empty if shared across sessions.
 	session string
+	// Parent session per delegated session, whose shell state a session without its own snapshot starts from.
+	parents map[string]string
+	// Marker the wrapper prints after its cd fell back from a missing working directory.
+	fallbackMarker string
+	// Profile configuration, for the secret names the snapshot dump keeps off disk.
+	config *config.Config
+	// Secret exports carried between commands in memory, or nil when the runner cannot hand the shell a channel.
+	handoff *secretHandoff
+	// Cached answer of the sudo askpass capability probe.
+	askpass struct {
+		once sync.Once
+		ok   bool
+	}
+	// Long-lived processes started in this environment, by name.
+	procs processTable
+}
+
+// processes returns the environment's long-lived process table, wired to stop services through this shell.
+func (s *Shell) processes() *processTable {
+	s.procs.mu.Lock()
+	if s.procs.run == nil {
+		s.procs.run = func(ctx context.Context, command string) error {
+			result, err := s.Execute(ctx, command, Exec{Timeout: 10 * time.Second, Raw: true})
+			if err == nil && result.Code != 0 {
+				err = fmt.Errorf("stop command exited with code %d", result.Code)
+			}
+			return err
+		}
+		if s.terminal != nil {
+			s.procs.supervisor = s.terminal.Supervisor
+		}
+	}
+	s.procs.mu.Unlock()
+	return &s.procs
 }
 
 // NewShell creates a Shell backed by runner and initializes snapshot and marker paths.
@@ -121,11 +188,17 @@ func NewShell(spec *Spec, runner Runner, opts ShellOptions) *Shell {
 	if opts.SnapshotTimeout <= 0 {
 		opts.SnapshotTimeout = 30 * time.Second
 	}
-	s := &Shell{runner: runner, terminal: spec.Terminal, opts: opts, cwd: opts.Cwd, id: strs.Random(6), session: spec.Session}
+	// An environment on another person's computer makes its shell foreign whatever its backend asked for.
+	opts.Foreign = opts.Foreign || spec.Foreign
+	s := &Shell{runner: runner, terminal: spec.Terminal, opts: opts, cwd: opts.Cwd, id: strs.Random(6), session: spec.Session, config: spec.Config}
+	if _, ok := runner.(FileRunner); ok && runtime.GOOS != "windows" {
+		s.handoff = &secretHandoff{}
+	}
 	temp := strings.TrimRight(s.TempDir(), "/")
 	s.snapshot = temp + "/icebath-snap-" + s.id + ".sh"
 	s.cwdFile = temp + "/icebath-cwd-" + s.id + ".txt"
 	s.cwdMarker = "__ICEBATH_CWD_" + s.id + "__"
+	s.fallbackMarker = "__ICEBATH_CWDFB_" + s.id + "__"
 	s.pipeMarker = "__ICEBATH_PIPE_" + s.id + "__"
 	return s
 }
@@ -179,7 +252,11 @@ func (s *Shell) MarkRecreated() {
 	s.mu.Unlock()
 }
 
-func (s *Shell) Cleanup(force bool) error { return s.runner.Cleanup(force) }
+// Cleanup stops every long-lived process the environment started, then removes its resources.
+func (s *Shell) Cleanup(force bool) error {
+	s.processes().stopAll(context.Background())
+	return s.runner.Cleanup(force)
+}
 
 // Kill terminates a running process and its children.
 func (s *Shell) Kill(p Proc) { s.runner.Kill(p) }
@@ -213,18 +290,19 @@ func QuoteCwd(cwd string) string {
 
 // Quoted paths and markers used to construct a single command wrapper script.
 type scriptPaths struct {
-	cwd, snapshot, base, template, marker string
-}
-
-func (s *Shell) paths(cwd string) scriptPaths {
-	return s.pathsOf(cwd, "")
+	cwd, snapshot, template, marker string
+	// Quoted snapshots of the session's delegation ancestors and the environment's own, read in order while the session has none.
+	seeds []string
 }
 
 // pathsOf returns wrapper paths scoped to the given session.
 func (s *Shell) pathsOf(cwd, session string) scriptPaths {
-	own := s.snapshotOf(session)
-	return scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(own), base: s.quotePath(s.snapshot), template: s.quotePath(own + snapTemplate),
-		marker: s.cwdMarker}
+	chain := s.chainOf(session)
+	p := scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(chain[0]), template: s.quotePath(chain[0] + snapTemplate), marker: s.cwdMarker}
+	for _, seed := range chain[1:] {
+		p.seeds = append(p.seeds, s.quotePath(seed))
+	}
+	return p
 }
 
 // mktemp template suffix for atomic snapshot updates.
@@ -239,35 +317,59 @@ func (s *Shell) snapshotOf(session string) string {
 	return strings.TrimSuffix(s.snapshot, ".sh") + "-" + hex.EncodeToString(sum[:6]) + ".sh"
 }
 
-// Seed initializes session's snapshot as a copy of parent's current snapshot.
-func (s *Shell) Seed(ctx context.Context, session, parent string) {
+// chainOf returns the snapshots a command of session reads, in source order: its own (the one it writes), then its delegation
+// ancestors', then the environment's own. One environment serves a parent and its delegated children, so a child's export never becomes
+// the parent's shell state, while a child without its own snapshot yet starts from its parent's.
+func (s *Shell) chainOf(session string) []string {
+	chain := []string{s.snapshotOf(session)}
 	s.mu.Lock()
-	ready := s.ready
+	seen := map[string]bool{session: true}
+	for parent, ok := s.parents[session]; ok && !seen[parent]; parent, ok = s.parents[parent] {
+		seen[parent] = true
+		if path := s.snapshotOf(parent); !slices.Contains(chain, path) {
+			chain = append(chain, path)
+		}
+	}
 	s.mu.Unlock()
-	from, to := s.snapshotOf(parent), s.snapshotOf(session)
-	if !ready || !s.opts.Persist || from == to {
+	if !slices.Contains(chain, s.snapshot) {
+		chain = append(chain, s.snapshot)
+	}
+	return chain
+}
+
+// Seed makes session start from parent's shell state: until session writes its own snapshot, its commands read the first existing
+// snapshot along its delegation chain.
+func (s *Shell) Seed(_ context.Context, session, parent string) {
+	if session == "" || parent == "" || session == parent {
 		return
 	}
-	p, err := s.runner.Run(ctx, "cp -f "+s.quotePath(from)+" "+s.quotePath(to)+" 2>/dev/null || true", false, s.opts.SnapshotTimeout, nil)
-	if err != nil {
-		log.Debug().Err(err).Msg("Failed to copy parent session snapshot")
-		return
+	s.mu.Lock()
+	if s.parents == nil {
+		s.parents = map[string]string{}
 	}
-	s.wait(ctx, p, wait{timeout: s.opts.SnapshotTimeout})
+	s.parents[session] = parent
+	s.mu.Unlock()
 }
 
 // Shell variable holding the temporary snapshot path from mktemp.
 const snapTmp = `"$__icebath_snap_tmp"`
 
-// exportDump writes export -p while excluding icebath internal and backend-forwarded variables.
-func exportDump(path string, forwarded []string) string {
+// exportDump writes export -p while excluding icebath internal and backend-forwarded variables. The variables are unset in a subshell
+// before export -p, because a line-based filter cannot remove a multi-line declaration. Shell option mirrors are read-only, so sourcing
+// them fails and an inherited errexit then ends every later command; they stay out. With a secret plan the secret exports leave through
+// the channel instead of the file. The redirect is >| so a session with noclobber still replaces the mktemp file.
+func exportDump(path string, forwarded []string, plan secretPlan) string {
 	extra := ""
 	if len(forwarded) > 0 {
 		extra = " " + strs.Quote(forwarded...)
 	}
+	handoff := ""
+	if plan.generation != "" {
+		handoff = handoffSnippet(plan.names, plan.generation)
+	}
 	return "{ ( unset ${!ICEBATH_SESSION_*} ${!ICEBATH_CRON_AUTO_DELIVER_*} AI_AGENT ICEBATH_AGENT ICEBATH_DELEGATED_CHILD_CONTEXT " +
-		"ICEBATH_CRON_SESSION ${!ICEBATH_RPC_*} ICEBATH_KERNEL_DIR ICEBATH_UI_SESSION_ID " + LineageEnv + extra + " 2>/dev/null; export -p; ) || true; } > " +
-		path
+		"ICEBATH_CRON_SESSION ${!ICEBATH_RPC_*} ICEBATH_KERNEL_DIR ICEBATH_UI_SESSION_ID " + LineageEnv + extra + " 2>/dev/null; " +
+		"builtin export -n SHELLOPTS BASHOPTS 2>/dev/null; " + handoff + "export -p; ) || true; } >| " + path
 }
 
 // scoped returns the sorted list of backend-forwarded variable names.
@@ -275,6 +377,10 @@ func (s *Shell) scoped() []string {
 	var names []string
 	if s.opts.Forwarded != nil {
 		names = s.opts.Forwarded()
+	}
+	if s.terminal != nil && !s.opts.Foreign {
+		// Per-session variables are resolved for each command, never baked into the shared snapshot. A foreign shell never gets them.
+		names = append(names, s.terminal.SessionNames(s.config)...)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -308,11 +414,26 @@ func cwdPrintf(marker string) string {
 	return fmt.Sprintf(`printf '\n%s%%s%s\n' "$(pwd -P)"`, marker, marker)
 }
 
+// cdWithFallback returns the wrapper's cd. Without a fallback marker a missing directory is refused with exit 126. With one, a working
+// directory removed inside the sandbox walks up to the nearest existing ancestor, then $HOME, then /, and prints where it landed so the
+// result reports the fallback.
+func cdWithFallback(cwd, marker string) string {
+	if marker == "" {
+		return "builtin cd -- " + cwd + " || exit 126"
+	}
+	return "builtin cd -- " + cwd + " 2>/dev/null || { __icebath_d=" + cwd + "\n" +
+		`while [ -n "$__icebath_d" ] && ! builtin cd -- "$__icebath_d" 2>/dev/null; do` + "\n" +
+		`  case $__icebath_d in /*/*|[!/]*/*) __icebath_d=${__icebath_d%/*};; /?*) __icebath_d=/;; *) __icebath_d=;; esac` + "\n" +
+		"done\n" +
+		`[ -n "$__icebath_d" ] || builtin cd -- "$HOME" 2>/dev/null || builtin cd / || exit 126` + "\n" +
+		fmt.Sprintf(`printf '\n%s%%s%s\n' "$(pwd -P)"; }`, marker, marker)
+}
+
 // bootstrapScript generates the login shell script that captures exports, functions, and aliases atomically.
-func bootstrapScript(p scriptPaths, forwarded []string) string {
+func bootstrapScript(p scriptPaths, forwarded []string, plan secretPlan) string {
 	return "umask 077\n" +
 		"__icebath_snap_tmp=$(mktemp " + p.template + ") || exit 1\n" +
-		exportDump(snapTmp, forwarded) + "\n" +
+		exportDump(snapTmp, forwarded, plan) + "\n" +
 		"__icebath_fns=$(declare -F | awk '{print $3}' | grep -vE '^_[^_]') || true\n" +
 		"[ -n \"$__icebath_fns\" ] && declare -f $__icebath_fns >> " + snapTmp + " 2>/dev/null || true\n" +
 		"alias -p >> " + snapTmp + "\n" +
@@ -324,21 +445,97 @@ func bootstrapScript(p scriptPaths, forwarded []string) string {
 		cwdPrintf(p.marker) + "\n"
 }
 
+// secretNames returns the names the dump keeps off disk besides the credential-shaped ones: the profile's .env names, the names a
+// secret store or an administrator supplies, the managed names, and every name a dump of this environment ever handed off. A false
+// positive costs nothing, since the export still reaches the next command through the channel.
+func (s *Shell) secretNames() []string {
+	names := map[string]bool{}
+	if s.config != nil {
+		for name := range s.config.Dotenv() {
+			names[name] = true
+		}
+		for name := range s.config.Environ() {
+			if s.config.EnvOrigin(name) != "" {
+				names[name] = true
+			}
+		}
+		if s.terminal != nil {
+			for name := range s.terminal.secrets(s.config).names {
+				names[name] = true
+			}
+		}
+	}
+	for _, name := range s.handoff.names() {
+		names[name] = true
+	}
+	out := make([]string, 0, len(names))
+	for name := range names {
+		if envName.MatchString(name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// spawn starts script through the runner, handing a secret-channel shell its descriptors: the channel the dump writes to, and when the
+// script restores secrets, the snapshot opened for it and the pipe of its declarations. The returned function waits for the dump's
+// declarations once the command ended.
+func (s *Shell) spawn(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string, plan secretPlan, write string,
+	chain []string) (Proc, func(), error) {
+	if plan.generation == "" {
+		p, err := s.runner.Run(ctx, script, login, timeout, stdin)
+		return p, func() {}, err
+	}
+	channel, done, err := s.handoff.startReader(write, plan.generation)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := []*os.File{channel}
+	if plan.restore {
+		skip := map[string]bool{}
+		for _, name := range s.scoped() {
+			skip[name] = true
+		}
+		src, restore, err := s.handoff.openSource(chain, skip)
+		if err != nil {
+			channel.Close()
+			return nil, nil, err
+		}
+		files = append(files, src, restore)
+	}
+	p, err := s.runner.(FileRunner).RunFiles(ctx, script, login, timeout, stdin, files)
+	// The child holds its own copies; the reader sees EOF once the child and everything it started are gone.
+	for _, f := range files {
+		f.Close()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return p, func() { joinHandoff(done) }, nil
+}
+
 // Init captures the login shell snapshot, falling back to per-command login or non-login shells on failure.
 func (s *Shell) Init(ctx context.Context) {
 	err := func() error {
-		p, err := s.runner.Run(ctx, bootstrapScript(s.paths(s.Cwd()), s.scoped()), true, s.opts.SnapshotTimeout, nil)
+		plan := secretPlan{}
+		if s.handoff != nil {
+			plan = secretPlan{generation: newGeneration(), names: s.secretNames()}
+		}
+		paths := s.pathsOf(s.Cwd(), "")
+		p, joined, err := s.spawn(ctx, bootstrapScript(paths, s.scoped(), plan), true, s.opts.SnapshotTimeout, nil, plan, s.snapshot, nil)
 		if err != nil {
 			return err
 		}
 		result := s.wait(ctx, p, wait{timeout: s.opts.SnapshotTimeout})
+		joined()
 		if result.Code != 0 {
 			return fmt.Errorf("snapshot bootstrap failed with exit code %d", result.Code)
 		}
 		s.mu.Lock()
 		s.ready = true
 		s.mu.Unlock()
-		s.observe(result)
+		s.observe(result, true)
 		return nil
 	}()
 	if err == nil {
@@ -394,8 +591,9 @@ func commandVars(vars map[string]string) []string {
 	return lines
 }
 
-// wrap builds the wrapper script that sources the session snapshot, applies command variables, runs the command, updates the snapshot, and emits markers.
-func (s *Shell) wrap(command, cwd, session string, vars map[string]string) string {
+// wrap builds the wrapper script that sources the session snapshot, applies command variables, runs the command, updates the snapshot,
+// and emits markers. With fallback the cd walks up from a missing working directory instead of refusing it.
+func (s *Shell) wrap(command, cwd, session string, vars map[string]string, fallback bool, plan secretPlan) string {
 	s.mu.Lock()
 	ready := s.ready
 	s.mu.Unlock()
@@ -405,27 +603,40 @@ func (s *Shell) wrap(command, cwd, session string, vars map[string]string) strin
 	forwarded := s.scoped()
 	save, restore := keepForwarded(forwarded)
 	parts := save
-	if ready {
-		if p.snapshot != p.base {
-			parts = append(parts, "[ -f "+p.snapshot+" ] || cp -f "+p.base+" "+p.snapshot+" 2>/dev/null || true")
-		}
+	switch {
+	case ready && plan.restore:
+		parts = append(parts, "source /dev/fd/"+sourceFd+" >/dev/null 2>&1 || true", restoreLines())
+	case ready && len(p.seeds) > 0:
+		parts = append(parts, "for __icebath_s in "+p.snapshot+" "+strings.Join(p.seeds, " ")+"; do "+
+			`if [ -f "$__icebath_s" ]; then source "$__icebath_s" >/dev/null 2>&1 || true; break; fi; done`)
+	case ready:
 		parts = append(parts, "source "+p.snapshot+" >/dev/null 2>&1 || true")
 	}
 	parts = append(parts, restore...)
 	parts = append(parts, commandVars(vars)...)
+	marker := ""
+	if fallback {
+		marker = s.fallbackMarker
+	}
 	parts = append(parts,
 		`export AI_AGENT="${AI_AGENT:-icebath}" ICEBATH_AGENT="${ICEBATH_AGENT:-true}"`,
 		`export GIT_PAGER="${GIT_PAGER:-cat}" PAGER="${PAGER:-cat}"`,
-		"builtin cd -- "+p.cwd+" || exit 126")
+		cdWithFallback(p.cwd, marker))
+	run := "eval '" + escaped + "'"
 	if capture {
-		parts = append(parts, "eval '"+escaped+"\n\n__icebath_rc=$? __icebath_ps=(\"${PIPESTATUS[@]}\"); (exit $__icebath_rc) && :'")
-	} else {
-		parts = append(parts, "eval '"+escaped+"'")
+		run = "eval '" + escaped + "\n\n__icebath_rc=$? __icebath_ps=(\"${PIPESTATUS[@]}\"); (exit $__icebath_rc) && :'"
 	}
-	parts = append(parts, "__icebath_ec=$?", "umask 077")
+	// The channel descriptors are closed for the user's command, so nothing it starts in the background holds them open.
+	if plan.generation != "" {
+		run += " " + secretFd + ">&-"
+		if plan.restore {
+			run += " " + sourceFd + "<&- " + restoreFd + "<&-"
+		}
+	}
+	parts = append(parts, run, "__icebath_ec=$?", "umask 077")
 	if ready && s.opts.Persist {
-		parts = append(parts, "__icebath_snap_tmp=$(mktemp "+p.template+") && { "+exportDump(snapTmp, forwarded)+" && mv -f "+snapTmp+" "+p.snapshot+"; } "+
-			"2>/dev/null || rm -f "+snapTmp+" 2>/dev/null || true")
+		parts = append(parts, "__icebath_snap_tmp=$(mktemp "+p.template+") && { "+exportDump(snapTmp, forwarded, plan)+" && mv -f "+snapTmp+" "+
+			p.snapshot+"; } 2>/dev/null || rm -f "+snapTmp+" 2>/dev/null || true")
 	}
 	if capture {
 		parts = append(parts, fmt.Sprintf(`printf '\n%s%%s%s\n' "${__icebath_ps[*]-}"`, s.pipeMarker, s.pipeMarker))
@@ -461,7 +672,8 @@ func cutMarker(output, marker string) (string, string, bool) {
 		return "", "", false
 	}
 	first += start
-	payload := strings.TrimSpace(output[first+len(marker) : last])
+	// Verbatim: a directory name may end in a space.
+	payload := output[first+len(marker) : last]
 	lineStart := strings.LastIndex(output[:first], "\n")
 	if lineStart == -1 {
 		lineStart = first
@@ -473,8 +685,10 @@ func cutMarker(output, marker string) (string, string, bool) {
 	return payload, output[:lineStart] + output[lineEnd:], true
 }
 
-// observe parses pipeline exit statuses and updates the working directory from control markers.
-func (s *Shell) observe(result *Result) {
+// observe parses pipeline exit statuses and the working directory from control markers. Only a command that may move the session
+// publishes the directory to the shell: the environment is shared, so housekeeping run from / (a background poller) or a one-off
+// workdir never moves the session, even briefly.
+func (s *Shell) observe(result *Result, move bool) {
 	if statuses, cleaned, ok := controlLine(result, s.pipeMarker); ok {
 		result.Output = cleaned
 		var codes []int
@@ -507,7 +721,9 @@ func (s *Shell) observe(result *Result) {
 		}
 		cwd = kept
 	}
-	s.SetCwd(cwd)
+	if move {
+		s.SetCwd(cwd)
+	}
 	result.Cwd = cwd
 }
 
@@ -547,10 +763,25 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 		stop = new(atomic.Bool)
 	}
 	d := startDrain(p, output, stop)
-	deadline := time.Now().Add(w.timeout)
-	pause := 5 * time.Millisecond
+	trace := newWaitTrace(ctx, p, w.timeout)
+	trace.enter()
+	deadline := time.NewTimer(w.timeout)
+	defer deadline.Stop()
+	// A process that signals its exit on a channel is waited on directly; the wake timer then only serves yield checks and the trace
+	// heartbeat. Any other process is polled on a schedule that starts fast and backs off toward 200 ms.
+	var exited <-chan struct{}
+	if doner, ok := p.(interface{ Done() <-chan struct{} }); ok {
+		exited = doner.Done()
+	}
+	yielding := w.handoff != nil && w.yield != nil
+	pause := 2 * time.Millisecond
+	if exited != nil && !yielding {
+		pause = waitHeartbeat
+	}
+	wake := time.NewTimer(pause)
+	defer wake.Stop()
 	for {
-		if code, exited := p.Poll(); exited {
+		if code, done := p.Poll(); done {
 			d.join(2 * time.Second)
 			if out := p.Output(); out != nil {
 				out.Close()
@@ -559,6 +790,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 			if h, ok := p.(*HostProc); ok {
 				stdinErr = h.joinStdin(5 * time.Second)
 			}
+			trace.exited(code)
 			rendered := output.render("", true)
 			result := output.result(rendered, code)
 			if stdinErr != "" {
@@ -567,24 +799,20 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 			}
 			return result
 		}
-		if ctx.Err() != nil {
+		select {
+		case <-exited:
+			// The process ended; the next Poll reports it.
+			exited = nil
+			continue
+		case <-ctx.Done():
+			trace.interrupted()
 			s.runner.Kill(p)
 			d.join(2 * time.Second)
 			result := output.result(output.render("\n[Command interrupted]", true), 130)
 			result.Interrupted = true
 			return result
-		}
-		if w.handoff != nil && w.yield != nil && w.yield() {
-			stop.Store(true)
-			d.join(time.Second)
-			if handed := handoff(w.handoff, p, output.render("", false), output.held()); handed != nil {
-				output.closeSpill()
-				return handed
-			}
-			stop.Store(false)
-			d = startDrain(p, output, stop)
-		}
-		if time.Now().After(deadline) {
+		case <-deadline.C:
+			trace.timedOut()
 			s.runner.Kill(p)
 			d.join(2 * time.Second)
 			rendered := output.render(fmt.Sprintf("\n[Command timed out after %ds]", int(w.timeout.Seconds())), true)
@@ -594,9 +822,23 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 			result := output.result(rendered, 124)
 			result.TimedOut = true
 			return result
+		case <-wake.C:
 		}
-		time.Sleep(pause)
-		pause = min(time.Duration(float64(pause)*1.5), 200*time.Millisecond)
+		trace.woke()
+		if yielding && w.yield() {
+			stop.Store(true)
+			d.join(time.Second)
+			if handed := handoff(w.handoff, p, output.render("", false), output.held()); handed != nil {
+				output.closeSpill()
+				return handed
+			}
+			stop.Store(false)
+			d = startDrain(p, output, stop)
+		}
+		if exited == nil || yielding {
+			pause = min(time.Duration(float64(pause)*1.5), 200*time.Millisecond)
+		}
+		wake.Reset(pause)
 	}
 }
 
@@ -622,23 +864,46 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		command = RewriteCompoundBackground(command)
 	}
 	timeout := cmpDuration(opts.Timeout, s.opts.Timeout)
+	command = FillAskpassTimeout(command, timeout)
 	cwd := opts.Cwd
 	if cwd == "" {
 		cwd = s.Cwd()
+	}
+	moves := opts.CwdFallback || opts.Cwd == "" || opts.Cwd == s.Cwd()
+	var fallback *Fallback
+	if chooser, ok := s.runner.(CwdChooser); ok && opts.CwdFallback {
+		if usable, moved := chooser.Usable(cwd); moved {
+			fallback, cwd = &Fallback{Requested: cwd, Used: usable}, usable
+		} else {
+			cwd = usable
+		}
 	}
 	stdin := opts.Stdin
 	if stdin != nil && *stdin != "" && s.opts.Heredoc {
 		command, stdin = embedStdin(command, *stdin), nil
 	}
-	script := s.wrap(command, cwd, opts.Session, opts.Env)
+	s.mu.Lock()
+	login, ready := !s.ready && !s.nonlogin, s.ready
+	s.mu.Unlock()
+	chain := s.chainOf(opts.Session)
+	plan := secretPlan{}
+	if s.handoff != nil {
+		plan = secretPlan{generation: newGeneration(), names: s.secretNames(), restore: ready}
+	}
+	switch {
+	case s.opts.Foreign:
+		// Another person's computer takes the command as written: nothing this machine supplies travels with it.
+		opts.Env = nil
+	case s.terminal != nil:
+		// Variables a registrant resolves for the session as each command starts.
+		opts.Env = s.terminal.sessionVars(ctx, s.config, cmp.Or(opts.Session, s.session), opts.Env)
+	}
+	script := s.wrap(command, cwd, opts.Session, opts.Env, opts.CwdFallback, plan)
 	// Trailing wrapper markers buffered raw by the collector so they can be stripped at the end.
 	markers := []string{s.cwdMarker}
 	if capturesPipeline(command) {
 		markers = []string{s.pipeMarker, s.cwdMarker}
 	}
-	s.mu.Lock()
-	login := !s.ready && !s.nonlogin
-	s.mu.Unlock()
 
 	var mu sync.Mutex
 	var spawned Proc
@@ -647,20 +912,30 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		if !s.terminal.enter() {
 			return &Result{Output: "[host is exiting: command not started]", Code: 130}, nil
 		}
-		p, err := s.runner.Run(ctx, script, login, timeout, stdin)
+		write := chain[0]
+		if login {
+			write = s.snapshot
+		}
+		p, joined, err := s.spawn(ctx, script, login, timeout, stdin, plan, write, chain)
 		fenced := s.terminal.leave(s.runner, p)
 		if err != nil {
 			return nil, err
 		}
 		defer s.terminal.forget(p)
 		collected := newCollector(opts.Limit, opts.Spill, opts.Profile, markers, sudoWatch)
+		if opts.CwdFallback {
+			collected.leading(s.fallbackMarker)
+		}
 		mu.Lock()
 		spawned, output = p, collected
 		mu.Unlock()
 		if fenced {
 			s.runner.ForceKill(p)
 		}
-		return s.wait(ctx, p, wait{timeout: timeout, output: collected, yield: opts.Yield, handoff: opts.Handoff}), nil
+		result := s.wait(ctx, p, wait{timeout: timeout, output: collected, yield: opts.Yield, handoff: opts.Handoff})
+		// The next command must see what this one exported.
+		joined()
+		return result, nil
 	}
 	type outcome struct {
 		result *Result
@@ -693,7 +968,25 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		}
 		result.TimedOut = true
 	}
-	s.observe(result)
+	s.observe(result, moves)
+	if opts.CwdFallback {
+		used := ""
+		mu.Lock()
+		if output != nil {
+			used = output.fallback()
+		}
+		mu.Unlock()
+		if used == "" {
+			// Login-shell noise printed ahead of the wrapper's line kept it out of the leading cut.
+			if value, cleaned, ok := cutMarker(result.Output, s.fallbackMarker); ok {
+				used, result.Output = value, cleaned
+			}
+		}
+		if used != "" && fallback == nil {
+			fallback = &Fallback{Requested: cwd, Used: used}
+		}
+		result.Fallback = fallback
+	}
 	s.mu.Lock()
 	if s.recreated {
 		s.recreated, result.Recreated = false, true
@@ -761,7 +1054,7 @@ func (s *Shell) FetchFile(ctx context.Context, remote, local string, max int) er
 		return &FetchError{Reason: fmt.Sprintf("transfer for %q was corrupted in transit: %v", remote, err)}
 	}
 	if len(data) > max {
-		return &FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, max/(1024*1024))}
+		return &FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, max/(1024*1024)), TooLarge: true}
 	}
 	return os.WriteFile(local, data, 0o600)
 }

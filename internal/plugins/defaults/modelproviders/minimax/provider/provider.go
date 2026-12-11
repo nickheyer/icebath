@@ -15,6 +15,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               minimaxconfig.GlobalName,
+		Wording:            wording,
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning_details"},
 		DisplayName:        minimaxconfig.GlobalTitle,
@@ -77,3 +78,7 @@ func (specs) Specs() []provider.Spec {
 		},
 	}}
 }
+
+// wording declares the error text MiniMax's servers send: its sensitive-content refusal and its media size limit.
+var wording = []provider.Wording{{Reason: provider.ReasonContentPolicy, Phrases: []string{"new_sensitive"}},
+	{Reason: provider.ReasonImageTooLarge, Phrases: []string{"media exceeds", "media too large"}}}

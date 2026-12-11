@@ -125,6 +125,9 @@ type ran struct {
 	injections []*sessionsv1.Injection
 	// Sorted data-use restrictions attached to the result (for example, no_training).
 	use []string
+	// Files the tool made for the person, and whether their audio goes out as a voice message (tools.Call.Made).
+	made  []string
+	voice bool
 }
 
 // executor runs a batch of tool calls sequentially or in parallel, applying timeouts, guardrails, and output budgets.
@@ -329,7 +332,7 @@ func (x *executor) inTurn(ctx context.Context, calls []*pending, last bool) erro
 		}
 		result := x.alone(ctx, p)
 		x.moved(result)
-		x.fit([]*pending{p}, []*ran{&result})
+		x.fit(ctx, []*pending{p}, []*ran{&result})
 		if err := x.store(p, result, final); err != nil {
 			return err
 		}
@@ -362,7 +365,7 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 	env := *x.env
 	go func() {
 		defer close(finished)
-		result = x.dispatch(callCtx, p, env, waits)
+		result = x.shielded(callCtx, p, env, waits)
 	}()
 	switch waits.await(finished, ctx.Done(), time.Now(), limit) {
 	case waitDone:
@@ -412,7 +415,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				result := x.dispatch(callCtx, p, env, waits)
+				result := x.shielded(callCtx, p, env, waits)
 				mu.Lock()
 				results[i] = &result
 				mu.Unlock()
@@ -425,7 +428,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 		wg.Wait()
 		close(finished)
 	}()
-	limit := x.batch
+	limit := x.batchLimit(calls)
 	timedOut, stopped := false, false
 	switch waits.await(finished, ctx.Done(), time.Now(), limit) {
 	case waitStopped:
@@ -465,7 +468,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 	for _, result := range results {
 		x.moved(*result)
 	}
-	x.fit(calls, results)
+	x.fit(ctx, calls, results)
 	for i, p := range calls {
 		if err := x.store(p, *results[i], last && i == len(calls)-1); err != nil {
 			return err
@@ -488,7 +491,7 @@ func (x *executor) workers(calls []*pending) int {
 }
 
 // fit spills the largest non-spilled results to disk until the total fits the turn output budget.
-func (x *executor) fit(calls []*pending, results []*ran) {
+func (x *executor) fit(ctx context.Context, calls []*pending, results []*ran) {
 	budget := tools.BudgetFor(x.env.Config, x.env.Window)
 	sizes := make([]int, len(results))
 	total := x.spent
@@ -509,13 +512,15 @@ func (x *executor) fit(calls []*pending, results []*ran) {
 				break
 			}
 			id := cmp.Or(calls[i].call.GetId(), fmt.Sprintf("budget_%d", i))
-			replacement := tools.Spill(x.env, results[i].text, "__budget_enforcement__", id, 0, budget.Preview)
+			replacement := tools.SpillContext(ctx, x.env, results[i].text, "__budget_enforcement__", id, 0, budget.Preview)
 			if replacement == results[i].text {
 				continue
 			}
 			log.Info().Msgf("Budget enforcement: persisted tool result %s (%d chars)", id, sizes[i])
 			total += utf8.RuneCountInString(replacement) - sizes[i]
 			results[i].text = replacement
+			// Tools that remember what they served forget a result the model receives only as a preview.
+			x.a.tools.Replaced(x.env.Config, x.r.sessionID(), calls[i].call.GetId(), replacement)
 			x.guard.kept(calls[i].call.GetId(), replacement)
 		}
 	}
@@ -527,13 +532,37 @@ func (x *executor) limit(p *pending, base time.Duration) time.Duration {
 	if p.bridged != nil {
 		return x.allotted(p, base)
 	}
+	limit := base
 	switch {
 	case p.def.Timeout < 0:
 		return 0
 	case base > 0 && p.def.Timeout > base:
-		return p.def.Timeout
+		limit = p.def.Timeout
 	}
-	return base
+	// A call's own blocking window, such as a process wait, raises the generic deadline so its own timeout fires first and returns
+	// the output it collected. A disabled limit stays unbounded: a floor only lengthens a deadline.
+	if limit > 0 {
+		limit = max(limit, x.a.tools.Floor(p.def.Name, x.env, p.args))
+	}
+	return limit
+}
+
+// batchLimit returns the deadline of a concurrent batch: the batch timeout, raised to the longest blocking window any of its calls
+// declares, so one slow but valid wait never times out its siblings. A disabled batch timeout stays unbounded.
+func (x *executor) batchLimit(calls []*pending) time.Duration {
+	limit := x.batch
+	if limit <= 0 {
+		return limit
+	}
+	for _, p := range calls {
+		if one, ok := peeled(p); ok {
+			p = one
+		}
+		if p.known && p.args != nil {
+			limit = max(limit, x.a.tools.Floor(p.def.Name, x.env, p.args))
+		}
+	}
+	return limit
 }
 
 // waiting tracks cumulative wall time spent blocked on user prompts so timeouts exclude user wait time.
@@ -724,7 +753,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	if stopped {
 		return ran{text: text, failed: true, effect: "none"}
 	}
-	broke, _ := tools.Broke(name, text)
+	broke, _ := tools.Failure(p.def, text)
 	broke = broke || tools.Failed(text)
 	if call.Refused || tools.Refused(p.def, text) || broke && denied.Load() {
 		x.tally.refuse(name)
@@ -740,8 +769,13 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	reference, after := x.guard.fold(name, args, text, p.call.GetId(), broke, len(call.Media) > 0)
 	if reference != "" {
 		text = reference
+		x.a.tools.Replaced(x.env.Config, x.r.sessionID(), p.call.GetId(), text)
 	} else {
-		text = tools.Kept(p.def, call, text)
+		kept := tools.KeptContext(ctx, p.def, call, text)
+		if kept != text {
+			x.a.tools.Replaced(x.env.Config, x.r.sessionID(), p.call.GetId(), kept)
+		}
+		text = kept
 		x.guard.kept(p.call.GetId(), text)
 	}
 	if started {
@@ -761,6 +795,9 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	}
 	result := ran{text: text, display: call.Display, media: call.Media, failed: broke, added: x.a.tools.Added(ctx, p.def, call, text),
 		injections: injections, use: dataUse(nil, call.DataUse)}
+	if !broke {
+		result.made, result.voice = call.Made, call.Voice
+	}
 	// Propagate working-directory changes made by the tool.
 	if call.Env.Cwd != cwd {
 		result.cwd = call.Env.Cwd
@@ -847,6 +884,8 @@ func (x *executor) store(p *pending, result ran, final bool) error {
 			text += "\n\n" + note
 		}
 	}
+	// A chat following the session reads the files the call made when the result is published (madefiles.go).
+	x.r.made(p.call.GetId(), result.made, result.voice)
 	return x.commit(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: p.call.GetId(), ToolName: cmp.Or(result.tool, p.call.GetName()),
 		Text: text, Failed: result.failed, EffectDisposition: result.effect, Media: result.media, Shown: result.display, Injections: result.injections,
 		DataUse: result.use})

@@ -18,6 +18,22 @@ var audioFormats = config.Options(
 	config.Option{Value: "opus", Title: "Opus"},
 )
 
+// RegisterLive defines the Live voice subsection, listing live voice services through talkers.
+func RegisterLive(cfg *config.Config, talkers func(values *config.Config) []config.Option) {
+	cfg.Register(config.Sections{
+		{Key: Live, Parent: Voice, Title: "Live voice", About: "A voice model that talks and passes work to the agent", Order: 35,
+			Settings: []config.Setting{
+				{Key: LiveService, Title: "Service", About: "Service that hosts live voice sessions.", Default: AutoLive,
+					OptionsOf: func(values *config.Config) []config.Option {
+						return append([]config.Option{{Value: AutoLive, Title: "Automatic", About: "The first live voice service that is ready"}},
+							talkers(values)...)
+					}},
+				{Key: LiveInstructions, Title: "Instructions", About: "Extra guidance added to how the live voice speaks.", Default: "", Empty: true,
+					Help: "The agent still does the work. Keep it short, live voice models read few words."},
+			}},
+	})
+}
+
 // Register defines the Voice settings area and its Speech to text, Text to speech, and Wake word subsections.
 func Register(cfg *config.Config, voices, streamers, recognizers, engines func(values *config.Config) []config.Option, apps func() []config.Option) {
 	cfg.Register(config.Sections{
@@ -42,6 +58,11 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			{Key: BargeIn, Title: "Interrupt", About: "Interrupt spoken replies when you speak. Requires voice input.", Default: true},
 			{Key: Beep, Title: "Beep", About: "Play a beep when a recording starts and stops.", Default: true},
 			{Key: ThinkingSound, Title: "Thinking", About: "Play soft sounds while preparing a spoken reply.", Default: true},
+			{Key: ChatMode, Title: "Chat style", About: "How spoken chats run in apps that offer live voice.", Default: ChainedChat,
+				Options: config.Options(
+					config.Option{Value: ChainedChat, Title: "Step by step", About: "Record, transcribe, reply, then speak"},
+					config.Option{Value: LiveChat, Title: "Live voice", About: "A live voice model talks and hands requests to the agent"},
+				)},
 			{Key: StopPhrases, Title: "Phrases", About: "Standalone phrases that disable voice input.", Default: []string{"stop"},
 				Split: config.SplitLines, Entry: &config.Entry{Noun: "stop phrase"}},
 			{Key: BeepVolume, Title: "Volume", About: "Recording beep volume.", Default: DefaultBeepVolume, Counts: config.Share,
@@ -58,6 +79,13 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				Default: DefaultSilence, Least: config.Num(0), Most: config.Num(32767), Advanced: true},
 			{Key: Debug, Title: "Debug", About: "Log recording and recognition steps.", Default: false, Env: []string{DebugEnv},
 				Advanced: true},
+			{Key: ClientDirect, Title: "Direct", About: "Apps that may call online speech services with your API keys.",
+				Help:    "Those apps receive the API key and skip icebath for speech. Services that run on this computer always go through icebath.",
+				Default: DirectOff, Options: config.Options(
+					config.Option{Value: DirectOff, Title: "Off", About: "Every speech request goes through icebath"},
+					config.Option{Value: DirectHere, Title: "This computer", About: "Apps on this computer receive your API keys"},
+					config.Option{Value: DirectAnywhere, Title: "Every app", About: "Apps on other computers receive your API keys too"},
+				), Advanced: true},
 		}},
 		{Key: STT, Title: "Speech to text", About: "Speech recognition service", Into: Voice, Order: 20, Settings: []config.Setting{
 			{Key: STTEnabled, Title: "Transcribe", About: "Turn your recordings and voice messages into text.", Default: true},
@@ -138,7 +166,7 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 				}},
 			{Key: StreamingMinLen, Title: "Chunk", About: "Minimum characters per streaming speech chunk.", Default: 20,
 				Counts: "characters", Least: config.Num(1), Advanced: true},
-			{Key: Latency, Title: "Latency", About: "Trade audio quality for lower streaming latency.", Help: "Only xAI uses this. 2 starts soonest.",
+			{Key: Latency, Title: "Latency", About: "Trade audio quality for lower streaming latency.", Help: "Services that offer a latency choice use it. 2 starts soonest.",
 				Default: 0, Least: config.Num(0), Most: config.Num(2), Advanced: true},
 			{Key: KeepWarm, Title: "Linger", About: "How long a voice that runs on this computer stays loaded after use.", Default: time.Minute,
 				Advanced: true},
@@ -171,6 +199,12 @@ func Register(cfg *config.Config, voices, streamers, recognizers, engines func(v
 			)},
 			{Key: WakeInput, Title: "Microphone", About: "Microphone used for wake word detection.", Default: "", Empty: true, Picks: Microphone,
 				Help: "Leave empty to use the default microphone."},
+			{Key: WakeCapture, Title: "Audio from", About: "Where the desktop app listener hears audio.", Default: AutoWake,
+				Help: "Automatic uses this computer's microphone when it has one, otherwise the app's.", Options: config.Options(
+					config.Option{Value: AutoWake, Title: "Automatic", About: "This computer when it has a microphone, otherwise the app"},
+					config.Option{Value: CaptureLocal, Title: "This computer", About: "The microphone of the computer running icebath"},
+					config.Option{Value: CaptureClient, Title: "The app", About: "The microphone of the app, streamed to icebath"},
+				), Advanced: true},
 			{Key: WakeConfirmationFrames, Title: "Checks", About: "Consecutive detections required to accept the wake phrase.", Default: 3,
 				Counts: "checks", Least: config.Num(1), Most: config.Num(10), Advanced: true},
 		}},

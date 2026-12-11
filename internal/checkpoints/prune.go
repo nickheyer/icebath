@@ -280,6 +280,8 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 		return nil
 	}
 	git.SweepTemp(s.store(), git.StaleAge)
+	// A git gc killed in the store leaves its commit-graph and pack locks behind, and they would block every later snapshot.
+	git.SweepObjectLocks(s.store())
 	deleted := false
 	for _, meta := range s.projects() {
 		pruned.Scanned++

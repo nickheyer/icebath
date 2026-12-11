@@ -141,29 +141,8 @@ func (b *Backend) Target() (pid, window *int) { return b.pid, b.window }
 
 // Start verifies the driver contract, starts any private daemon and MCP session, and configures session settings.
 func (b *Backend) Start(ctx context.Context) error {
-	sandboxed, _, err := b.driver.Sandboxed(ctx, b.config)
-	if err != nil {
+	if err := b.prepare(ctx); err != nil {
 		return err
-	}
-	// Sandboxed desktop images bundle cua-driver, so only host-side drivers need installation and contract checks.
-	if sandboxed == nil {
-		override := b.driver.Override(b.config) != ""
-		if !override {
-			if _, err := b.driver.packages.Ensure(ctx, b.config, cupackages.CuaDriver, packages.Ensuring{}); err != nil {
-				return err
-			}
-		}
-		c, err := b.driver.Contract(ctx, b.config, "")
-		if err != nil {
-			return err
-		}
-		if !c.Ready {
-			hint := "Update it on the cua-driver page in /programs, or select Check there to reinstall it."
-			if override {
-				hint = "Update the binary selected by " + cuconfig.DriverCommandEnv + " or remove that override."
-			}
-			return fmt.Errorf("cua-driver is not ready: %s. %s", cmp.Or(c.Reason, "runtime contract is incomplete"), hint)
-		}
 	}
 	if b.daemon != nil {
 		if err := b.daemon.start(ctx); err != nil {
@@ -181,7 +160,7 @@ func (b *Backend) Start(ctx context.Context) error {
 		if edge := b.config.GetInt(cuconfig.MaxImageDimension); edge > 0 {
 			b.quietly(ctx, "set_config(max_image_dimension) failed", "set_config", map[string]any{"max_image_dimension": edge, "session": b.label})
 		}
-		if b.driver.noOverlay(b.config) {
+		if b.hideCursor() {
 			b.quietly(ctx, "set_agent_cursor_enabled failed", "set_agent_cursor_enabled", map[string]any{"enabled": false, "cursor_id": b.label,
 				"session": b.label})
 		}
@@ -189,9 +168,49 @@ func (b *Backend) Start(ctx context.Context) error {
 	return nil
 }
 
+// prepare checks the driver binary and its runtime contract before the transport opens. Sandboxed desktop images bundle their own
+// cua-driver and the user's computer has its own, so only a driver on this computer needs installation and contract checks.
+func (b *Backend) prepare(ctx context.Context) error {
+	if b.session.remote != nil {
+		return nil
+	}
+	sandboxed, _, err := b.driver.Sandboxed(ctx, b.config)
+	if err != nil || sandboxed != nil {
+		return err
+	}
+	override := b.driver.Override(b.config) != ""
+	if !override {
+		if _, err := b.driver.packages.Ensure(ctx, b.config, cupackages.CuaDriver, packages.Ensuring{}); err != nil {
+			return err
+		}
+	}
+	c, err := b.driver.Contract(ctx, b.config, "")
+	if err != nil {
+		return err
+	}
+	if !c.Ready {
+		hint := "Update it on the cua-driver page in /programs, or select Check there to reinstall it."
+		if override {
+			hint = "Update the binary selected by " + cuconfig.DriverCommandEnv + " or remove that override."
+		}
+		return fmt.Errorf("cua-driver is not ready: %s. %s", cmp.Or(c.Reason, "runtime contract is incomplete"), hint)
+	}
+	return nil
+}
+
+// hideCursor reports whether to turn the agent cursor overlay off for this session. The platform defaults describe this computer, so
+// on the user's computer only an explicit Overlay setting applies.
+func (b *Backend) hideCursor() bool {
+	if b.session.remote == nil {
+		return b.driver.noOverlay(b.config)
+	}
+	hide, _ := overlayChoice(b.config)
+	return hide
+}
+
 // Stop ends the driver session, closes the client, and stops any private daemon.
 func (b *Backend) Stop() error {
-	if b.session.started.Load() {
+	if b.session.started.Load() && b.session.reachable() {
 		b.quietly(context.Background(), "end_session failed (continuing teardown)", "end_session", map[string]any{"session": b.label})
 	}
 	b.session.stop()
@@ -240,8 +259,18 @@ func refuseCoded(action, message, code, delivery string) *Action {
 // action executes a driver tool call with the active element token and session label, returning its parsed Action verdict.
 func (b *Backend) action(ctx context.Context, name string, args map[string]any, label bool) *Action {
 	if index, ok := args["element_index"].(int); ok {
-		if token := b.tokens[index]; token != "" && (b.session.takes(name, "element_token") || b.session.supports("accessibility.element_tokens", name)) {
+		// Strict token-only schemas drop element_index entirely, so sending both gets the action rejected before it runs.
+		tokenOnly := b.session.takes(name, "element_token") && !b.session.takes(name, "element_index")
+		token := b.tokens[index]
+		switch {
+		case token != "" && (b.session.takes(name, "element_token") || b.session.supports("accessibility.element_tokens", name)):
 			args["element_token"] = token
+			if tokenOnly {
+				delete(args, "element_index")
+			}
+		case tokenOnly:
+			// A token-only schema never accepts a bare index either, so an index without a token from the latest capture cannot succeed.
+			return refuseCoded(name, fmt.Sprintf("element %d has no token from the latest capture. Call capture first.", index), "stale_element", "")
 		}
 	}
 	if _, has := args["session"]; label && !has {
@@ -301,13 +330,44 @@ func verdict(name string, ok bool, message string, meta, structured map[string]a
 		Escalation: escalation, Path: text(raw("path")), Degraded: boolean(raw("degraded")), Delivery: delivery, Code: text(code)}
 }
 
-// bringToFront raises the target window so foreground input can reach it.
-func (b *Backend) bringToFront(ctx context.Context, pid int, window *int) *Action {
+// BringToFront raises a window so foreground input can reach it. The tool is a native focus operation outside any session, so no
+// session label is sent.
+func (b *Backend) BringToFront(ctx context.Context, pid int, window *int) *Action {
 	args := map[string]any{"pid": pid}
 	if window != nil {
 		args["window_id"] = *window
 	}
 	return b.action(ctx, "bring_to_front", args, false)
+}
+
+// SetCursor shows or hides the agent cursor overlay, naming the cursor when id is set.
+func (b *Backend) SetCursor(ctx context.Context, enabled bool, id string) *Action {
+	args := map[string]any{"enabled": enabled}
+	if id != "" {
+		args["cursor_id"] = id
+	}
+	return b.action(ctx, "set_agent_cursor_enabled", args, true)
+}
+
+// SetConfig sets cua-driver configuration keys such as max_image_dimension. The driver validates the keys.
+func (b *Backend) SetConfig(ctx context.Context, values map[string]any) *Action {
+	return b.action(ctx, "set_config", maps.Clone(values), true)
+}
+
+// Call invokes any cua-driver tool by name, for tools this backend does not wrap. The backend's session label is added unless args
+// already names a session, and a zero timeout means 30 seconds.
+func (b *Backend) Call(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*Result, error) {
+	payload := maps.Clone(args)
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	if _, has := payload["session"]; !has {
+		payload["session"] = b.label
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	return b.session.call(ctx, name, payload, timeout)
 }
 
 // Aliases and patterns for full-screen capture, desktop-shell targets, and window titles.
@@ -368,7 +428,8 @@ func (b *Backend) pick(windows []map[string]any, requested, exact bool) map[stri
 			pool = external
 		}
 	}
-	if !exact && !requested && b.driver.Linux(b.config) {
+	// The Linux heuristics read this computer's X11 state, which says nothing about the user's own computer.
+	if !exact && !requested && b.session.remote == nil && b.driver.Linux(b.config) {
 		if real := slices.DeleteFunc(slices.Clone(pool), func(w map[string]any) bool { return !realWindow(w) }); len(real) > 0 {
 			pool = real
 		}
@@ -440,6 +501,9 @@ func locked() (bool, bool) {
 
 // emptyDiscovery returns a diagnostic message explaining why no windows were found.
 func (b *Backend) emptyDiscovery() string {
+	if b.session.remote != nil {
+		return "Window discovery did not find any windows on the user's computer. Ask the user to wake or unlock their screen."
+	}
 	if lock, known := locked(); known && lock {
 		return "The desktop session is locked (loginctl LockedHint=yes), which hides the windows and freezes the apps. Unlock the screen."
 	}
@@ -467,7 +531,7 @@ func (b *Backend) failedCapture(mode, message string) *Capture {
 }
 
 // captureCall invokes a capture tool and disarms the target if the transport or driver returns an error.
-func (b *Backend) captureCall(ctx context.Context, name string, args map[string]any) (*envelope, error) {
+func (b *Backend) captureCall(ctx context.Context, name string, args map[string]any) (*Result, error) {
 	out, err := b.session.call(ctx, name, args, 30*time.Second)
 	if err != nil {
 		return nil, b.disarm(err)
@@ -483,7 +547,7 @@ func (b *Backend) captureCall(ctx context.Context, name string, args map[string]
 }
 
 // refetch retries a capture tool via the CLI transport after an empty MCP response.
-func (b *Backend) refetch(ctx context.Context, name string, args map[string]any, timeout time.Duration, what, warning string) *envelope {
+func (b *Backend) refetch(ctx context.Context, name string, args map[string]any, timeout time.Duration, what, warning string) *Result {
 	log.Warn().Msg(warning)
 	out, err := b.session.viaCLI(ctx, name, args, timeout)
 	if err != nil {
@@ -500,8 +564,8 @@ func (b *Backend) refetch(ctx context.Context, name string, args map[string]any,
 	return nil
 }
 
-func (b *Backend) fetch(ctx context.Context, name string, args map[string]any, timeout time.Duration, what string, empty func(*envelope) bool,
-	warning string) (*envelope, error) {
+func (b *Backend) fetch(ctx context.Context, name string, args map[string]any, timeout time.Duration, what string, empty func(*Result) bool,
+	warning string) (*Result, error) {
 	out, err := b.captureCall(ctx, name, args)
 	if err != nil {
 		return nil, err
@@ -515,7 +579,7 @@ func (b *Backend) fetch(ctx context.Context, name string, args map[string]any, t
 }
 
 // sortedWindows extracts and sorts list_windows rows front-to-back by z_index, preserving driver order on ties.
-func sortedWindows(e *envelope) []map[string]any {
+func sortedWindows(e *Result) []map[string]any {
 	rows := ingest(windowsOf(e))
 	slices.SortStableFunc(rows, func(a, b map[string]any) int { return cmpFloat(zValue(b["z_index"]), zValue(a["z_index"])) })
 	return rows
@@ -534,7 +598,7 @@ func cmpFloat(a, b float64) int {
 // ListWindows returns on-screen windows front-to-back, falling back to CLI if MCP returns an empty list.
 func (b *Backend) ListWindows(ctx context.Context) ([]map[string]any, error) {
 	out, err := b.fetch(ctx, "list_windows", map[string]any{"on_screen_only": true, "session": b.label}, 20*time.Second, "list_windows",
-		func(e *envelope) bool { return len(sortedWindows(e)) == 0 }, "cua-driver list_windows returned no windows over MCP; retrying over CLI")
+		func(e *Result) bool { return len(sortedWindows(e)) == 0 }, "cua-driver list_windows returned no windows over MCP; retrying over CLI")
 	if err != nil {
 		return nil, err
 	}
@@ -660,11 +724,15 @@ func (b *Backend) candidates(ctx context.Context, mode, app string, pid, window 
 	return nil, b.failedCapture(mode, fmt.Sprintf(noAppMatch, "'"+app+"'")), nil
 }
 
-// stateArgs builds arguments for get_window_state using the current target and configured max_elements limit.
+// stateArgs builds arguments for get_window_state using the current target and configured max_elements limit. Drivers whose
+// schema accepts tree_format "elements" are asked for it, since newer drivers default to compact Markdown without tokens or frames.
 func (b *Backend) stateArgs() map[string]any {
 	args := map[string]any{"pid": deref(b.pid), "window_id": deref(b.window), "session": b.label}
 	if limit := max(b.config.GetInt(cuconfig.AXMaxElements), 0); limit != 0 {
 		args["max_elements"] = limit
+	}
+	if b.session.accepts("get_window_state", "tree_format", "elements") {
+		args["tree_format"] = "elements"
 	}
 	return args
 }
@@ -676,21 +744,26 @@ func deref(p *int) any {
 	return *p
 }
 
-// treeOf extracts the accessibility tree text and window title from a get_window_state envelope.
-func treeOf(e *envelope) (string, string) {
+// treeOf extracts the accessibility tree text and window title from a get_window_state result, preferring the structured title.
+func treeOf(e *Result) (string, string) {
 	data, _ := e.Data.(string)
 	_, tree, _ := strings.Cut(data, "\n")
+	if title, ok := e.Structured["window_title"].(string); ok && title != "" {
+		return tree, title
+	}
 	if m := windowTitle.FindStringSubmatch(tree); m != nil {
 		return tree, m[1]
 	}
 	return tree, ""
 }
 
-func emptyState(e *envelope) bool {
+// emptyState reports whether a get_window_state result carries neither a screenshot nor any element. Modern drivers put the payload in
+// structuredContent with no Markdown tree, which is not empty.
+func emptyState(e *Result) bool {
 	tree, _ := treeOf(e)
 	elements, _ := e.Structured["elements"].([]any)
 	shot, _ := e.Structured["screenshot_png_b64"].(string)
-	return len(e.Images) == 0 && len(elements) == 0 && shot == "" && strings.TrimSpace(tree) == ""
+	return len(e.Images) == 0 && len(elements) == 0 && shot == "" && len(treeElements(tree)) == 0
 }
 
 // vision captures a screenshot-only view, trying screenshot, then get_window_state over MCP, then CLI fallback.
@@ -703,8 +776,11 @@ func (b *Backend) vision(ctx context.Context) (string, string, string, error) {
 		}
 		image, mime = imageOf(out)
 	}
+	// The element tree is discarded here, so keep the driver's compact default format.
+	args := b.stateArgs()
+	delete(args, "tree_format")
 	if image == "" {
-		out, err := b.captureCall(ctx, "get_window_state", b.stateArgs())
+		out, err := b.captureCall(ctx, "get_window_state", args)
 		if err != nil {
 			return "", "", "", err
 		}
@@ -712,7 +788,7 @@ func (b *Backend) vision(ctx context.Context) (string, string, string, error) {
 		_, title = treeOf(out)
 	}
 	if image == "" {
-		if out := b.refetch(ctx, "get_window_state", b.stateArgs(), 30*time.Second, "vision screenshot",
+		if out := b.refetch(ctx, "get_window_state", args, 30*time.Second, "vision screenshot",
 			fmt.Sprintf("cua-driver vision capture returned no image over MCP (window_id=%s); retrying over CLI",
 				show(deref(b.window)))); out != nil &&
 			len(out.Images) > 0 {
@@ -737,6 +813,12 @@ func (b *Backend) state(ctx context.Context) (string, string, []Element, string,
 	} else if tree != "" {
 		elements = treeElements(tree)
 	}
+	// Element-only replies omit the Markdown that carries the title, so fall back to the window element's label.
+	if title == "" {
+		if at := slices.IndexFunc(elements, func(e Element) bool { return e.Role == "AXWindow" }); at >= 0 {
+			title = elements[at].Label
+		}
+	}
 	b.tokens = map[int]string{}
 	for _, e := range elements {
 		if e.Token != "" {
@@ -747,14 +829,9 @@ func (b *Backend) state(ctx context.Context) (string, string, []Element, string,
 	return image, mime, elements, title, nil
 }
 
-// Capture captures the frontmost, matching app, or specified window in som, ax, or vision mode and sets it as the input target.
+// Capture captures the frontmost, matching app, or specified window in som, ax, or vision mode and sets it as the input target. A
+// non-nil pid or window requests an exact target, which needs both as positive integers; callers drop filler values first.
 func (b *Backend) Capture(ctx context.Context, mode, app string, pid, window *int) (*Capture, error) {
-	if pid != nil && *pid <= 0 {
-		pid = nil
-	}
-	if window != nil && *window <= 0 {
-		window = nil
-	}
 	exact := pid != nil || window != nil
 	if !exact && slices.Contains(fullScreen, strings.ToLower(strings.TrimSpace(app))) {
 		return b.fullScreen(ctx, mode)
@@ -802,7 +879,7 @@ func (b *Backend) fullScreen(ctx context.Context, mode string) (*Capture, error)
 		_, err := b.session.call(ctx, "set_config", map[string]any{"key": "capture_scope", "value": value, "session": b.label}, 10*time.Second)
 		return err
 	}
-	out, err := func() (*envelope, error) {
+	out, err := func() (*Result, error) {
 		defer func() {
 			if previous != "" && previous != "desktop" {
 				if err := scope(previous); err != nil {
@@ -881,7 +958,7 @@ func (b *Backend) FocusApp(ctx context.Context, app string, raise bool) (*Action
 	if !b.session.has("bring_to_front") {
 		return refuseCoded("focus_app", noFront, "bring_to_front_unsupported", ""), nil
 	}
-	focused := b.bringToFront(ctx, *b.pid, b.window)
+	focused := b.BringToFront(ctx, *b.pid, b.window)
 	if focused.OK {
 		focused.Action = "focus_app"
 		focused.Meta["target_selected"] = true
@@ -952,7 +1029,7 @@ func (b *Backend) deliver(ctx context.Context, action string, args map[string]an
 			return refuseCoded(action, "Capture an exact target before requesting persistent foreground focus.", "bring_to_front_target_required",
 				"foreground")
 		}
-		if focused := b.bringToFront(ctx, *b.pid, b.window); !focused.OK {
+		if focused := b.BringToFront(ctx, *b.pid, b.window); !focused.OK {
 			return focused
 		}
 	}
@@ -1081,11 +1158,14 @@ func (b *Backend) SetValue(ctx context.Context, value string, element *int) *Act
 	return b.action(ctx, "set_value", args, true)
 }
 
-// Wait pauses for the requested duration, clamped to 0..30 seconds.
+// Wait pauses for the requested duration, clamped to 0..30 seconds, and reports the time actually waited.
 func (b *Backend) Wait(ctx context.Context, seconds float64) *Action {
+	start := time.Now()
+	timer := time.NewTimer(time.Duration(max(0, min(seconds, 30)) * float64(time.Second)))
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-	case <-time.After(time.Duration(max(0, min(seconds, 30)) * float64(time.Second))):
+	case <-timer.C:
 	}
-	return &Action{OK: true, Action: "wait", Message: fmt.Sprintf("waited %.2fs", seconds), Meta: map[string]any{}}
+	return &Action{OK: true, Action: "wait", Message: fmt.Sprintf("waited %.2fs", time.Since(start).Seconds()), Meta: map[string]any{}}
 }

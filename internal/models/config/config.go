@@ -9,7 +9,12 @@ const (
 	KeptFor = Key + ".kept_for_minutes"
 	// Overrides configures per-provider and per-model capability and limit overrides, with _default entries as fallbacks.
 	Overrides = Key + ".overrides"
+	// CatalogURL is the address of a model catalog that curates provider model lists.
+	CatalogURL = Key + ".catalog_url"
 )
+
+// CatalogVersion is the newest model catalog schema version understood.
+const CatalogVersion = 1
 
 // Model guard settings evaluated before a model selection takes effect.
 const (
@@ -21,6 +26,10 @@ const (
 	GuardOutput = GuardsKey + ".expensive_output"
 	// GuardDeprecated enables confirmation for deprecated models.
 	GuardDeprecated = GuardsKey + ".deprecated"
+	// GuardTraining enables confirmation for models whose vendor may train on prompts and responses.
+	GuardTraining = GuardsKey + ".training"
+	// GuardTrainingUnattended lets unattended runs use data-training models after logging the warning.
+	GuardTrainingUnattended = GuardsKey + ".training_unattended"
 	// GuardSwitch sets the session token threshold for model-switch confirmation (0 disables).
 	GuardSwitch = GuardsKey + ".switch_tokens"
 	// GuardAccepted lists approved models as provider:model entries (or bare model IDs for all providers).

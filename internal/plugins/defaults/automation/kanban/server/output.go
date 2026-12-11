@@ -229,16 +229,23 @@ func (v *Verbs) taskDict(store *board.Store, task board.Task) object {
 
 // runDict builds the --json representation of a run; listed places timestamps before summary/error fields.
 func runDict(run board.Run, listed bool) object {
+	var out object
 	if listed {
-		return object{{"id", run.ID}, {"profile", strs.Nullable(run.Profile)}, {"outcome", strs.Nullable(run.Outcome)},
+		out = object{{"id", run.ID}, {"profile", strs.Nullable(run.Profile)}, {"outcome", strs.Nullable(run.Outcome)},
 			{"started_at", seconds(run.Started)}, {"ended_at", seconds(run.Ended)}, {"summary", strs.Nullable(run.Summary)},
 			{"error", strs.Nullable(run.Error)}, {"metadata", held(run.Metadata)}, {"session", strs.Nullable(run.Session)},
 			{"lane", run.Lane}}
+	} else {
+		out = object{{"id", run.ID}, {"profile", strs.Nullable(run.Profile)}, {"outcome", strs.Nullable(run.Outcome)},
+			{"summary", strs.Nullable(run.Summary)}, {"error", strs.Nullable(run.Error)}, {"metadata", held(run.Metadata)},
+			{"started_at", seconds(run.Started)}, {"ended_at", seconds(run.Ended)}, {"session", strs.Nullable(run.Session)},
+			{"lane", run.Lane}}
 	}
-	return object{{"id", run.ID}, {"profile", strs.Nullable(run.Profile)}, {"outcome", strs.Nullable(run.Outcome)},
-		{"summary", strs.Nullable(run.Summary)}, {"error", strs.Nullable(run.Error)}, {"metadata", held(run.Metadata)},
-		{"started_at", seconds(run.Started)}, {"ended_at", seconds(run.Ended)}, {"session", strs.Nullable(run.Session)},
-		{"lane", run.Lane}}
+	// A hand claim also reports who holds it and when its lease runs out.
+	if run.Lease > 0 {
+		out = append(out, pair{"claim", run.Claim}, pair{"claim_expires", seconds(run.Expires)})
+	}
+	return out
 }
 
 // diagnosisDict builds the --json representation of a task diagnostic warning.

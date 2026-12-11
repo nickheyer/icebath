@@ -67,7 +67,7 @@ func offline(t *testing.T) (*app, *fake, *gatewaytest.Heard) {
 	server := httptest.NewServer(api)
 	t.Cleanup(server.Close)
 	cfg := gatewaytest.Config(t, slackconfig.Register, map[string]any{slackconfig.BotToken: "xoxb-1", slackconfig.AppToken: "xapp-1"})
-	platform := gatewaytest.Platform(t, Register)
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) })
 	if !platform.Ready(cfg) {
 		t.Fatal("profile with both tokens should be ready")
 	}
@@ -161,14 +161,23 @@ func TestPressedAndSlashed(t *testing.T) {
 		t.Errorf("acknowledge payload = %v", body)
 	}
 
+	// A detached link has no access rules that let anyone into a channel, so a channel command runs nothing; a direct message still
+	// reaches the host, which answers a stranger there.
+	gated, _ := json.Marshal(map[string]any{"command": "/icebath", "text": "new", "channel_id": "C1", "user_id": "UADA", "trigger_id": "tc"})
+	a.slashed(gated)
+	select {
+	case stray := <-heard.Messages:
+		t.Errorf("channel command from someone the access rules turn away came through: %+v", stray)
+	default:
+	}
 	for typed, want := range map[string]string{"new": "/new", "": "/help"} {
-		command, _ := json.Marshal(map[string]any{"command": "/icebath", "text": typed, "channel_id": "C1", "user_id": "UADA", "trigger_id": "t" + typed})
+		command, _ := json.Marshal(map[string]any{"command": "/icebath", "text": typed, "channel_id": "D1", "user_id": "UADA", "trigger_id": "t" + typed})
 		a.slashed(command)
-		if got := heard.Next(t); got.Text != want || !got.Mentioned {
-			t.Errorf("/icebath %q came as %q", typed, got.Text)
+		if got := heard.Next(t); got.Text != want || !got.Mentioned || got.Chat.ID != "D1" {
+			t.Errorf("/icebath %q came as %q in %q", typed, got.Text, got.Chat.ID)
 		}
 	}
-	other, _ := json.Marshal(map[string]any{"command": "/model", "text": "fast", "channel_id": "C1", "user_id": "UADA", "trigger_id": "t9"})
+	other, _ := json.Marshal(map[string]any{"command": "/model", "text": "fast", "channel_id": "D1", "user_id": "UADA", "trigger_id": "t9"})
 	a.slashed(other)
 	if got := heard.Next(t); got.Text != "/model fast" {
 		t.Errorf("/model fast came as %q", got.Text)

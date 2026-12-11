@@ -3,6 +3,7 @@ syntax = "proto3";
 package icebath.plugins.projects.v1;
 
 import "google/protobuf/timestamp.proto";
+import "icebath/sessions/v1/sessions.proto";
 
 service ProjectService {
   // Lists local projects, active profile/session projects, and bindable task boards.
@@ -31,6 +32,18 @@ service ProjectService {
   rpc Bind(BindRequest) returns (ChangeResponse);
   // Executes a /projects slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
+  // Builds the project, repository, lane, and session tree for sidebars, optionally paging each project's sessions.
+  rpc Tree(TreeRequest) returns (TreeResponse);
+  // Returns one project's tree node with every lane filled, paged with a cursor when a page size or cursor is given.
+  rpc Sessions(SessionsRequest) returns (SessionsResponse);
+  // Reports the project owning a folder together with the folder and its git branch.
+  rpc Locate(LocateRequest) returns (LocateResponse);
+  // Reports the manifests, package managers, verify commands, and context files detected for a folder.
+  rpc Facts(FactsRequest) returns (FactsResponse);
+  // Lists repositories found on disk and in session history, optionally scanning the configured roots on the server.
+  rpc Repos(ReposRequest) returns (ReposResponse);
+  // Records repositories found by a client-side scan and returns the merged repository list.
+  rpc Record(RecordRequest) returns (RecordResponse);
 }
 
 message Folder {
@@ -57,6 +70,8 @@ message Project {
   bool archived = 9;
   // Slugs of task boards bound to this project.
   repeated string boards = 10;
+  // Accent color shown for the project, such as "#4f8cff".
+  string color = 11;
 }
 
 message Board {
@@ -113,6 +128,8 @@ message CreateRequest {
   string session = 9;
   // Include archived projects in the response list.
   bool archived = 10;
+  // Accent color, such as "#4f8cff".
+  string color = 11;
 }
 
 message ChangeRequest {
@@ -123,6 +140,7 @@ message ChangeRequest {
   optional string icon = 5;
   string session = 6;
   bool archived = 7;
+  optional string color = 8;
 }
 
 message FolderRequest {
@@ -192,4 +210,186 @@ message CommandResponse {
   bool ok = 2;
   // New working directory if the session moved.
   string folder = 3;
+}
+
+// Lane inside a repository: the main checkout's branch, a linked worktree, the task board worktrees, or a plain folder.
+message TreeLane {
+  // Stable lane ID: "<repo>::branch::<branch>" for the main checkout, "<repo>::kanban" for task board worktrees, or the worktree path.
+  string id = 1;
+  string label = 2;
+  // Folder of the lane, or empty for the folderless lane.
+  string path = 3;
+  // True for the repository's main checkout.
+  bool main = 4;
+  // True for the lane collecting task board worktrees.
+  bool kanban = 5;
+  // False when the folder is not a git checkout, so clients never switch branches in it.
+  bool git = 6;
+  // Session rows in the lane, newest first; empty in overview trees that only carry counts.
+  repeated icebath.sessions.v1.Session sessions = 7;
+  // Number of sessions placed in the lane.
+  int32 count = 8;
+}
+
+// Repository grouping lanes of one project.
+message TreeRepo {
+  // Repository root path, or "__no_project__" for the folderless group.
+  string id = 1;
+  string label = 2;
+  string path = 3;
+  repeated TreeLane lanes = 4;
+  // Number of sessions across the repository's lanes.
+  int32 count = 5;
+}
+
+// Project node of the tree: an explicit project, an automatic project for a repository or folder, or the home bucket.
+message TreeNode {
+  // Project ID, repository root for automatic projects, or "__no_project__" for the home bucket.
+  string id = 1;
+  string label = 2;
+  // Main folder of the project, or empty for the home bucket.
+  string path = 3;
+  string color = 4;
+  string icon = 5;
+  // True for automatic projects built from session folders or discovered repositories.
+  bool auto = 6;
+  // True for the home bucket holding sessions no project claims.
+  bool home = 7;
+  // Number of sessions the project claims.
+  int32 count = 8;
+  // Latest activity among the project's sessions.
+  google.protobuf.Timestamp active = 9;
+  // Input plus output tokens and billed or estimated cost across the project's sessions.
+  int64 tokens = 10;
+  double cost = 11;
+  repeated TreeRepo repos = 12;
+  // Newest sessions of the project, or the current page of sessions in paged trees.
+  repeated icebath.sessions.v1.Session previews = 13;
+  // IDs of the sessions this node carries: every claimed session in full trees, the page and shelf in paged trees.
+  repeated string session_ids = 14;
+  // Whether older sessions follow the page; unset when the tree's session window was cut short and the project must be paged to know.
+  optional bool more = 15;
+  // Cursor for the next page of sessions, or empty on the last page.
+  string cursor = 16;
+  // Pinned or running sessions outside the first page, kept visible beside it.
+  repeated icebath.sessions.v1.Session shelf = 17;
+}
+
+message TreeRequest {
+  string profile = 1;
+  // Newest sessions per project carried as previews; defaults to 3.
+  optional int32 previews = 2;
+  // Most recent sessions read to build the tree; defaults to 2000 for overview trees and no limit for paged trees.
+  optional int32 window = 3;
+  // Sessions per project page (1 to 200); setting it pages every project and fills previews with the first page.
+  optional int32 page = 4;
+  // Session IDs the client pinned, kept on the shelf when outside the first page.
+  repeated string pinned = 5;
+}
+
+message TreeResponse {
+  // Home bucket first when present, then explicit projects, then automatic projects.
+  repeated TreeNode projects = 1;
+  // Active project ID for the profile, if any.
+  string active = 2;
+  // IDs of every session placed in a project, so flat recent lists can leave them out.
+  repeated string scoped = 3;
+}
+
+message SessionsRequest {
+  string profile = 1;
+  // Project node ID from the tree.
+  string project = 2;
+  // Most recent sessions read to build the node; defaults to 5000 without paging and no limit when paged.
+  optional int32 window = 3;
+  // Sessions per page (1 to 200); defaults to 25 when a cursor is given.
+  optional int32 page = 4;
+  // Cursor from a previous page of this project.
+  string cursor = 5;
+  // Session IDs the client pinned, kept on the shelf of the first page.
+  repeated string pinned = 6;
+}
+
+message SessionsResponse {
+  // The project's node, or unset when no project has this ID.
+  TreeNode project = 1;
+}
+
+message LocateRequest {
+  string profile = 1;
+  // Folder to resolve; defaults to the session's folder, then the profile's working folder.
+  string folder = 2;
+  string session = 3;
+}
+
+message LocateResponse {
+  // Explicit project owning the folder, if any.
+  Project project = 1;
+  // Resolved folder and its checked-out git branch, if any.
+  string folder = 2;
+  string branch = 3;
+}
+
+message FactsRequest {
+  string profile = 1;
+  // Folder to inspect; defaults to the session's folder, then the profile's working folder.
+  string folder = 2;
+  string session = 3;
+}
+
+message FactsResponse {
+  // False outside any git checkout or folder with project markers.
+  bool found = 1;
+  // Project root found by walking up from the folder.
+  string root = 2;
+  // Build manifests, package managers, suggested verify commands, and agent context files found at the root.
+  repeated string manifests = 3;
+  repeated string managers = 4;
+  repeated string verify = 5;
+  repeated string context_files = 6;
+}
+
+// Repository scan policy of a profile.
+message Discovery {
+  // Whether repository scanning and the scan cache are enabled.
+  bool enabled = 1;
+  // Folders scanned for repositories and folders excluded from scans, as written in settings.
+  repeated string roots = 2;
+  repeated string excluded = 3;
+}
+
+// Repository found on disk or in session history.
+message Found {
+  string root = 1;
+  string label = 2;
+  // Number of sessions started inside the repository and their latest activity.
+  int64 sessions = 3;
+  google.protobuf.Timestamp active = 4;
+}
+
+message ReposRequest {
+  string profile = 1;
+  // Scans the policy roots on the server before answering, for clients whose own scan cannot see the server's disk.
+  bool scan = 2;
+}
+
+message ReposResponse {
+  // Repositories ordered by latest session activity.
+  repeated Found repos = 1;
+  Discovery policy = 2;
+}
+
+message RecordRequest {
+  string profile = 1;
+  // Repository roots and optional labels found by the client's scan.
+  repeated Found repos = 2;
+  // Policy the client scanned with; the scan is accepted only when it matches the profile's policy.
+  Discovery policy = 3;
+}
+
+message RecordResponse {
+  repeated Found repos = 1;
+  // Whether the client's scan replaced the cached scan.
+  bool accepted = 2;
+  Discovery policy = 3;
 }

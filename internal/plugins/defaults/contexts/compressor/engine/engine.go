@@ -18,6 +18,7 @@ import (
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -121,6 +122,8 @@ func read(cfg *config.Config) settings {
 type compressor struct {
 	contexts.Base
 	mu sync.Mutex
+	// archives lists the archive files of the last compaction handed back, removed when it settles without being committed.
+	archives []string
 
 	s       settings
 	store   sessions.Store
@@ -493,7 +496,16 @@ func (c *compressor) Settled(outcome contexts.Outcome) {
 	default:
 		c.settled(outcome)
 	}
+	// Archives of a compaction that was not committed point nowhere, so they are removed (archives.go).
+	var discarded []string
+	if !outcome.Finished && !outcome.Elsewhere {
+		if !outcome.Stored {
+			discarded = c.archives
+		}
+		c.archives = nil
+	}
 	c.mu.Unlock()
+	tools.DiscardArchives(discarded)
 	ctx, cancel := c.detached()
 	defer cancel()
 	c.flush(ctx)

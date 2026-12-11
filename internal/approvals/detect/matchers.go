@@ -421,7 +421,9 @@ func globSet(set []rune) string {
 				b.WriteByte('^')
 				continue
 			}
-			b.WriteString(`\x{` + strconv.FormatInt(int64(c), 16) + `}`)
+			b.WriteString(`\x{`)
+			b.WriteString(strconv.FormatInt(int64(c), 16))
+			b.WriteByte('}')
 		}
 	}
 	b.WriteByte(']')

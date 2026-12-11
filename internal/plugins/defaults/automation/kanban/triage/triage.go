@@ -103,12 +103,14 @@ func (t *Triage) waiting(ctx context.Context, store *board.Store, id string) (bo
 	return task, ""
 }
 
-// roster returns all local profiles with optional display names, plus a lookup set of valid profile names.
+// roster returns all local profiles with their display names and descriptions, plus a lookup set of valid profile names. The
+// descriptions say what each profile is good at, so the decomposer routes tasks by capability rather than by name alone.
 func (t *Triage) roster() ([]member, map[string]bool) {
 	names := t.boards.Profiles()
 	roster, known := make([]member, 0, len(names)), make(map[string]bool, len(names))
 	for _, name := range names {
-		roster = append(roster, member{name: name, display: profile.ReadMeta(t.config.ProfileDir(name)).DisplayName})
+		meta := profile.ReadMeta(t.config.ProfileDir(name))
+		roster = append(roster, member{name: name, display: meta.DisplayName, description: strings.TrimSpace(meta.Description)})
 		known[name] = true
 	}
 	return roster, known

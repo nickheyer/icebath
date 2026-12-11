@@ -186,7 +186,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 		}
 		held = strs.Unique(append(held, names...))
 	}
-	windows, err := b.profiles.Hold(held, r.Window, r.Others, func() error {
+	windows, err := b.hold(held, r.Window, r.Others, func() error {
 		return b.putBack(ctx, src, m, writes, scope, progress, &out)
 	})
 	out.Windows = windows
@@ -455,6 +455,10 @@ func shrunk(name string, was, now []Tally) string {
 
 // put extracts and installs a single backup member, returning an error description or "" on success.
 func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool, u *putting) string {
+	// A link an earlier member of an untrusted backup made may lead a later member's folder out of the part directory.
+	if !trusted && !fsx.Within(fsx.Resolved(filepath.Dir(w.at)), fsx.Resolved(w.part)) {
+		return "destination passes through a link that leads outside the backup directory (only allowed for trusted backups)"
+	}
 	if err := os.MkdirAll(filepath.Dir(w.at), 0o700); err != nil {
 		return strs.Sentence(err.Error())
 	}
@@ -715,12 +719,13 @@ func mode(w writing) fs.FileMode {
 	return m | 0o600
 }
 
-// link recreates a symlink member, confining untrusted backups to targets inside the part directory.
+// link recreates a symlink member, confining untrusted backups to targets inside the part directory. The target is judged from the
+// folder the link really lands in, so a chain of links an earlier member made cannot carry a relative target out of the part.
 func link(w writing, trusted bool) string {
 	text := w.entry.Link
 	if !trusted {
 		inside := !filepath.IsAbs(text) && filepath.VolumeName(text) == "" &&
-			fsx.Within(filepath.Join(filepath.Dir(w.at), filepath.FromSlash(text)), w.part)
+			fsx.Within(fsx.Resolved(filepath.Join(fsx.Resolved(filepath.Dir(w.at)), filepath.FromSlash(text))), fsx.Resolved(w.part))
 		if !inside {
 			return "symlink target escapes backup directory (only allowed for trusted backups)"
 		}

@@ -15,6 +15,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               alibabaconfig.IntlName,
+		Wording:            wording,
 		Shape:              Shape,
 		DisplayName:        alibabaconfig.IntlTitle,
 		Description:        "Alibaba Cloud Model Studio models using a DashScope API key",
@@ -77,4 +78,12 @@ func (specs) Specs() []provider.Spec {
 		VisionToolMessages: true,
 		CacheCeiling:       transportconfig.CacheShort,
 	}}
+}
+
+// wording declares the error text Model Studio's servers send: its input and output guardrail refusals, the length cap on an inline image
+// string, and its input length range.
+var wording = []provider.Wording{
+	{Reason: provider.ReasonContentPolicy, Phrases: []string{"data may contain inappropriate content", "data_inspection_failed"}},
+	{Reason: provider.ReasonImageTooLarge, Phrases: []string{"streamreadconstraints.getmaxstringlength"}},
+	{Reason: provider.ReasonContextOverflow, Phrases: []string{"range of input length should be"}},
 }

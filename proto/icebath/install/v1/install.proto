@@ -1,0 +1,209 @@
+syntax = "proto3";
+
+package icebath.install.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Manages the background service that keeps icebath server running for this settings folder on the server's computer, reports how a
+// client on that computer reaches the server, and mints single-use tickets for helpers of a client that is already connected.
+service DaemonService {
+  // Reports the installed background service, the service manager this computer offers, and the server of the settings folder.
+  rpc Report(ReportRequest) returns (ReportResponse);
+  // Writes the service definition for this settings folder, turns it on at sign-in, and starts it when asked.
+  rpc Install(InstallRequest) returns (InstallResponse);
+  // Stops the background service and removes the definition icebath wrote.
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  // Asks the service manager to start the installed background service.
+  rpc Start(StartRequest) returns (StartResponse);
+  // Asks the service manager to stop the background service.
+  rpc Stop(StopRequest) returns (StopResponse);
+  // Asks the service manager to stop the background service and start it again.
+  rpc Restart(RestartRequest) returns (RestartResponse);
+  // Lists the ticket purposes this server mints and how long a ticket lives.
+  rpc Purposes(PurposesRequest) returns (PurposesResponse);
+  // Mints one single-use ticket for a purpose.
+  rpc Ticket(TicketRequest) returns (TicketResponse);
+}
+
+// An OS service definition that runs icebath server for one settings folder.
+message Unit {
+  // systemd, launchd, task, service, runit or s6.
+  string kind = 1;
+  // Unit name, launchd label, scheduled task name, Windows service name, or service folder name.
+  string name = 2;
+  // user or system for systemd, the launchd domain, the folder a runit or s6 supervisor scans, or startup for a task kind whose
+  // launcher the account's Startup folder runs at sign-in instead of the task scheduler, which nothing can start in between.
+  string scope = 3;
+  // Definition file, empty where the service manager keeps the definition itself.
+  string file = 4;
+  // Program the definition starts.
+  string program = 5;
+  // Account the service runs as, empty for the account of the server that answers.
+  string account = 6;
+  // stopped, starting, running, stopping or failed.
+  string state = 7;
+  // The service manager starts it at sign-in or boot.
+  bool enabled = 8;
+  // icebath wrote the definition, so icebath can rewrite and remove it.
+  bool owned = 9;
+  // The definition as a person names it, such as "the systemd user unit icebath.service".
+  string said = 10;
+  // The definition starts another program than the icebath that answers, which an update or a moved install leaves behind.
+  bool stale = 11;
+  // The service keeps running while nobody is signed in.
+  bool lingers = 12;
+  // The service starts only when asked, never at sign-in or boot.
+  bool manual = 13;
+}
+
+// How a client on the server's computer reaches the server of the settings folder.
+message Runtime {
+  // absent, starting, ready, draining, incompatible, inaccessible or conflict.
+  string state = 1;
+  // Short stable code for a state that is not ready, such as deadline, service_failed or profile_runs_elsewhere.
+  string reason = 2;
+  // What happened and what to do, in sentences.
+  string detail = 3;
+  // What a client does next: attach, wait-owner, wait-update, wait-service, start-service, serve-here, replace-owner,
+  // reject-version, reject-access or reject-conflict.
+  string action = 4;
+  // Random ID of the server run that answered.
+  string instance = 5;
+  int64 pid = 6;
+  string version = 7;
+  string commit = 8;
+  // Address the server listens on.
+  string address = 9;
+  // Service manager kind that supervises the server, empty when none does.
+  string supervisor = 10;
+  // Profiles the server serves.
+  repeated string profiles = 11;
+  google.protobuf.Timestamp since = 12;
+  // Control protocol the server speaks.
+  int32 protocol = 13;
+  // An update of this installation is in progress, which pauses starting anything.
+  bool update_paused = 14;
+  // Version and commit of the icebath that answered this request.
+  string asked_version = 15;
+  string asked_commit = 16;
+  // The server runs another build than the icebath that answered, so it outlived an update and needs a restart.
+  bool outdated = 17;
+}
+
+// A profile the server of this settings folder does not serve on this computer.
+message Parked {
+  string profile = 1;
+  // Why, in a sentence.
+  string why = 2;
+}
+
+message ReportRequest {}
+
+message ReportResponse {
+  // This account can install a background service with a service manager on this computer.
+  bool available = 1;
+  // Service manager kind an install would use.
+  string backend = 2;
+  // Why no service can be installed here and what to do instead. Empty when available.
+  string unavailable = 3;
+  // The installed service of this settings folder. Absent when none is installed.
+  Unit unit = 4;
+  Runtime runtime = 5;
+  // Advice in sentences, such as how to keep the service running while signed out.
+  repeated string notes = 6;
+  // Why the installed service was not used, in a sentence. Empty when nothing was refused.
+  string refusal = 7;
+  // Short stable code of the refusal, such as service_masked or service_scope_conflict.
+  string refusal_code = 8;
+  repeated Parked parked = 9;
+  // The client runs on the same computer as the server.
+  bool here = 10;
+  // The answering process runs elevated in Windows session 0, where a server it serves refuses ordinary windows of the account.
+  bool windows_service_session = 11;
+  // The answering process is itself the server of the settings folder.
+  bool serving = 12;
+  // The system that declares the icebath service of this computer, such as NixOS or Home Manager, which icebath leaves installing,
+  // changing and removing it to. Empty when icebath manages the service.
+  string managed_by = 13;
+  // What the server of the settings folder is running now, which stopping or restarting it interrupts. Empty when it is idle or
+  // cannot tell.
+  string working = 14;
+}
+
+// The service after a change and what was done, one sentence a line.
+message Outcome {
+  Unit unit = 1;
+  repeated string lines = 2;
+}
+
+message InstallRequest {
+  // Start the service right away.
+  bool start = 1;
+  // Keep the service running while nobody is signed in, where the service manager allows it.
+  bool boot = 2;
+  // Leave the service off at sign-in and boot, so it runs only when started. It overrides boot.
+  bool manual = 3;
+}
+
+message InstallResponse {
+  Outcome outcome = 1;
+}
+
+message RemoveRequest {}
+
+message RemoveResponse {
+  Outcome outcome = 1;
+}
+
+message StartRequest {}
+
+message StartResponse {
+  Outcome outcome = 1;
+}
+
+message StopRequest {
+  // Stop even when the server is running replies, runs or background work, which the stop interrupts. Without it such a stop is
+  // refused with what would be interrupted.
+  bool interrupt = 1;
+}
+
+message StopResponse {
+  Outcome outcome = 1;
+}
+
+message RestartRequest {
+  // Restart even when the server is running replies, runs or background work, which the restart interrupts. Without it such a restart
+  // is refused with what would be interrupted.
+  bool interrupt = 1;
+}
+
+message RestartResponse {
+  Outcome outcome = 1;
+}
+
+message PurposesRequest {}
+
+message PurposesResponse {
+  // Version of the ticket contract.
+  int32 protocol = 1;
+  repeated string purposes = 2;
+  int32 expires_in_seconds = 3;
+  // The server runs elevated in Windows session 0.
+  bool windows_service_session = 4;
+}
+
+message TicketRequest {
+  // interactive, native-http, native-profile-create or native-profile-registry.
+  string purpose = 1;
+  // Profile the ticket binds. Absent binds the profile of the request. An interactive ticket takes none: it reaches every profile.
+  optional string profile = 2;
+}
+
+message TicketResponse {
+  string ticket = 1;
+  int32 expires_in_seconds = 2;
+  // Profile the ticket binds.
+  string profile = 3;
+  // Server run that minted the ticket.
+  string instance = 4;
+}

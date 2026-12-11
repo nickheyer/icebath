@@ -52,7 +52,8 @@ func (m measures) profiles(ctx context.Context) map[string]profiled {
 		out := map[string]profiled{}
 		for _, name := range m.host.Scheduled() {
 			cfg := m.config.In(name)
-			p := profiled{writable: m.scheduler.Writable(cfg) == nil}
+			// A store whose saves fail in this process stays unwritable until a save lands, even when a scratch file can be created.
+			p := profiled{writable: m.scheduler.Degraded(cfg) == nil && m.scheduler.Writable(cfg) == nil}
 			jobs, err := m.scheduler.List(cfg)
 			if err != nil {
 				out[name] = p

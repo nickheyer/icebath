@@ -2,13 +2,19 @@ package uninstall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
+	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -128,6 +134,20 @@ type Item struct {
 	Goes bool
 	// folder is the profile name for a profile directory, all for the settings directory, or empty for registrant items.
 	folder string
+	// parents holds the resolved folders holding Where and Paths when the plan was made, so a folder swapped for a link between review
+	// and run is noticed before anything is removed through it.
+	parents []string
+}
+
+// parentsOf returns the resolved folders holding the absolute paths of l.
+func parentsOf(l Leftover) []string {
+	var out []string
+	for _, path := range append([]string{l.Where}, l.Paths...) {
+		if filepath.IsAbs(path) {
+			out = append(out, fsx.Resolved(filepath.Dir(filepath.Clean(path))))
+		}
+	}
+	return out
 }
 
 // all marks the settings directory item.
@@ -238,6 +258,10 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 			Remove: func(context.Context) error { return u.profiles.Stop(name) }}
 		plan.Items = append(plan.Items, item(scope, activity, ""))
 	}
+	// The service that runs icebath server for this settings folder would start a removed program, or recreate removed data, at every boot.
+	for _, service := range services(ctx, u.config.Dir()) {
+		plan.Items = append(plan.Items, item(scope, service, ""))
+	}
 	for _, leftover := range u.Registry.Leftovers(context.WithValue(ctx, scopeKey{}, scope), u.config) {
 		plan.Items = append(plan.Items, item(scope, leftover, ""))
 	}
@@ -250,7 +274,8 @@ func (u *Uninstall) Plan(ctx context.Context, scope Scope) (Plan, error) {
 		}
 		plan.Items = append(plan.Items, item(scope, folder, name))
 	}
-	settings := Leftover{Title: linked(settingsFolder, u.config.Dir()), Where: u.config.Dir(), Part: Data, Again: true}
+	settings := Leftover{Title: linked(settingsFolder, u.config.Dir()), Where: u.config.Dir(), Part: Data, Again: true,
+		Kept: u.foreign(u.config.Dir())}
 	plan.Items = append(plan.Items, item(scope, settings, all))
 	return plan, nil
 }
@@ -267,6 +292,9 @@ func linked(title, dir string) string {
 func (u *Uninstall) Review(ctx context.Context, scope Scope) (Plan, error) {
 	plan, err := u.Plan(ctx, scope)
 	if err != nil {
+		return Plan{}, err
+	}
+	if err := AskerOf(ctx).refuses(plan.Scope); err != nil {
 		return Plan{}, err
 	}
 	now := time.Now()
@@ -312,6 +340,9 @@ func (u *Uninstall) forget(window string) {
 func item(scope Scope, leftover Leftover, folder string) Item {
 	why := scope.keeps(leftover)
 	out := Item{Leftover: leftover, Goes: why == "", folder: folder}
+	if out.Goes {
+		out.parents = parentsOf(leftover)
+	}
 	out.Kept = why
 	return out
 }
@@ -357,9 +388,11 @@ func changed(reviewed, fresh Plan) (string, []Item) {
 	}
 	before := map[identity]bool{}
 	kinds := map[identity]bool{}
+	parents := map[identity][]string{}
 	for _, it := range reviewed.Items {
 		if it.Goes {
 			before[it.identity()] = true
+			parents[it.identity()] = it.parents
 			if it.Runs {
 				kinds[it.kind()] = true
 			}
@@ -374,6 +407,9 @@ func changed(reviewed, fresh Plan) (string, []Item) {
 		}
 		if !before[id] && !(it.Runs && kinds[it.kind()]) {
 			return "an item appeared after review: " + shown(it.Leftover), nil
+		}
+		if was, ok := parents[id]; ok && !slices.Equal(was, it.parents) {
+			return "a folder holding " + shown(it.Leftover) + " now leads somewhere else", nil
 		}
 	}
 	var vanished []Item
@@ -390,4 +426,57 @@ func changed(reviewed, fresh Plan) (string, []Item) {
 		}
 	}
 	return "", vanished
+}
+
+// foreign returns why the settings folder is not icebath's to remove, or empty when it is. The settings location can be pointed
+// anywhere, so a folder that holds no profiles folder, no settings file with only icebath's sections and no uninstall record may belong
+// to something else, and a folder inside the install folder belongs to the installation.
+func (u *Uninstall) foreign(dir string) string {
+	info, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist), err == nil && info.Mode()&fs.ModeSymlink != 0:
+		// A missing folder needs nothing, and a link is removed as an entry without following it.
+		return ""
+	case err != nil:
+		return "Kept because it cannot be read: " + strs.Full(err.Error())
+	case !info.IsDir():
+		return "Kept because it is a file, not an icebath settings folder."
+	}
+	resolved := fsx.Resolved(dir)
+	if filepath.Dir(resolved) == resolved {
+		return "Kept because it is the root of a drive, which holds far more than icebath's data."
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && fsx.Within(fsx.Resolved(home), resolved) {
+		return "Kept because it holds your home folder. Remove icebath's own files from it by hand."
+	}
+	in := install.Current()
+	for _, root := range []string{in.Tree, in.Checkout} {
+		if root != "" && fsx.Within(fsx.Resolved(dir), fsx.Resolved(root)) {
+			return "Kept because it lies inside the icebath installation at " + root + "."
+		}
+	}
+	if fsx.IsDir(filepath.Dir(u.config.ProfileDir(DefaultProfile))) || fsx.Lexists(filepath.Join(dir, recordName)) ||
+		u.ownSettings(filepath.Join(dir, "config.yaml")) {
+		return ""
+	}
+	return "Kept because it holds no icebath profiles folder or settings file, so it may belong to something else."
+}
+
+// ownSettings reports whether the settings file at path is icebath's: empty, or holding only sections icebath registers. A project's
+// own config.yaml carries keys of its own, and an unreadable file proves nothing.
+func (u *Uninstall) ownSettings(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false
+	}
+	for key := range doc {
+		if _, ok := u.config.Section(key); !ok && !u.config.Fixed(key) {
+			return false
+		}
+	}
+	return true
 }

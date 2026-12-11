@@ -62,7 +62,7 @@ func TestACredentialLosesWhatARequestCantCarry(t *testing.T) {
 		want, named string
 	}{
 		{"OPENROUTER_API_KEY", "sk-proj-abcʋdef", false, "sk-proj-abcdef", `character 12: "ʋ", U+028B`},
-		{"GOOGLE_API_KEY", "AIzaSy" + zeroWidth + "abcdef", false, "AIzaSyabcdef", "character 7: " + strconv.Quote(zeroWidth) + ", U+200B"},
+		{"ACME_API_KEY", "ZQzaSy" + zeroWidth + "abcdef", false, "ZQzaSyabcdef", "character 7: " + strconv.Quote(zeroWidth) + ", U+200B"},
 		{"SUDO_PASSWORD", "wait" + ellipsis + "1234", true, "wait1234", "character 5: " + strconv.Quote(ellipsis) + ", U+2026"},
 		{"OPENAI_API_KEY", "sk-a\xffb", false, "sk-ab", `character 5: "\xff", invalid UTF-8 byte`},
 	} {

@@ -48,10 +48,10 @@ func backend(base string, cfg *config.Config) (usage, resets, consume string) {
 func headers(route provider.Route) map[string]string {
 	h := map[string]string{"Accept": "application/json", "User-Agent": "codex-cli"}
 	maps.Copy(h, route.ModelsKeyForm().Headers(route.APIKey))
-	maps.Copy(h, openaimodels.AccountHeaders(route.APIKey))
+	maps.Copy(h, openaiconfig.AccountHeaders(route.APIKey))
 	for name, value := range route.Headers {
-		if strings.EqualFold(name, openaimodels.AccountHeader) && strings.TrimSpace(value) != "" {
-			h[openaimodels.AccountHeader] = strings.TrimSpace(value)
+		if strings.EqualFold(name, openaiconfig.AccountHeader) && strings.TrimSpace(value) != "" {
+			h[openaiconfig.AccountHeader] = strings.TrimSpace(value)
 		}
 	}
 	return h
@@ -68,7 +68,7 @@ func keyed(ctx context.Context, route provider.Route) (provider.Route, error) {
 }
 
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
-	if route.Auth != provider.AuthOAuth && !provider.OfficialCodex(route.BaseURL) {
+	if route.Auth != provider.AuthOAuth && !openaiconfig.IsCodexBackend(route.BaseURL) {
 		return nil, nil
 	}
 	route, err := keyed(ctx, route)
@@ -195,7 +195,7 @@ func guard(payload map[string]any, available int, force bool) string {
 }
 
 func resetUsage(ctx context.Context, cfg *config.Config, route provider.Route, force bool) string {
-	if route.Auth != provider.AuthOAuth && !provider.OfficialCodex(route.BaseURL) {
+	if route.Auth != provider.AuthOAuth && !openaiconfig.IsCodexBackend(route.BaseURL) {
 		return signedOut
 	}
 	route, err := keyed(ctx, route)

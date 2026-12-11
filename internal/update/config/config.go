@@ -5,10 +5,14 @@ const (
 	// Background update check settings.
 	Check      = Key + ".check"
 	CheckEvery = Key + ".check_every"
-	// Drain is the timeout for other processes to finish active work before an incompatible update exits them.
+	// Drain is the timeout for other processes to finish active work before an update stops them: every process when the data format
+	// changes, servers started by hand, which stop rather than keep running the old version, and servers a scheduled task restarts.
 	Drain = Key + ".drain_timeout"
 	// Restart restarts supervised servers after updating.
 	Restart = Key + ".restart"
+	// RestartWarning is how long a restart of this server waits for work in progress before it logs what it waits for, and again
+	// each time that long passes.
+	RestartWarning = Key + ".restart_warning"
 	// Programs updates managed programs to pinned versions on first startup.
 	Programs = Key + ".refresh_programs"
 	// Checkout behavior settings for uncommitted changes and non-channel branches.

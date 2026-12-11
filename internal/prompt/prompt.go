@@ -209,6 +209,35 @@ type Registrant interface {
 	Sections(ctx context.Context, env *Env) ([]Section, error)
 }
 
+// Keyed is implemented by registrants whose sections depend on session state that the rest of Env does not carry, such as the user's
+// own computer a session can act on. Their keys join the key a built prompt is stored under, so a change rebuilds the prompt and a
+// stored prompt built for another key is never reused.
+type Keyed interface {
+	Key(env *Env) string
+}
+
+// Key joins the keys of every Keyed registrant in registration order, searching nested registries. A nil registry has no key.
+func (r *Registry) Key(env *Env) string {
+	if r == nil {
+		return ""
+	}
+	var keys []string
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			if key := nested.Key(env); key != "" {
+				keys = append(keys, key)
+			}
+			continue
+		}
+		if keyed, ok := registrant.(Keyed); ok {
+			if key := keyed.Key(env); key != "" {
+				keys = append(keys, key)
+			}
+		}
+	}
+	return strings.Join(keys, "\x00")
+}
+
 // Keeper refreshes and previews session system prompts.
 type Keeper interface {
 	// Refresh marks a session prompt for rebuild on its next turn.
@@ -302,6 +331,8 @@ func (r *Registry) keeper() (Keeper, bool) {
 
 type Prompt struct {
 	Registry
+	// inventories caches session inventories and joins concurrent builds of the same one.
+	inventories inventories
 }
 
 func New() *Prompt {

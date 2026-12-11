@@ -7,12 +7,14 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -137,8 +139,12 @@ type Registry struct {
 	deleting []func(cfg *config.Config)
 	// moves callbacks run when sessions move between profiles.
 	moves []func(from, to string, ids []string)
+	// automated callbacks run after the automations of a session changed.
+	automated []func(session string)
 	// host points to the enclosing Sessions host, or nil on the root registry.
 	host *Sessions
+	// backlog holds transcript messages the store could not take during an outage, set on the host's root registry.
+	backlog *Backlog
 	// hooks emits session lifecycle events from the root registry.
 	hooks *hooks.Hooks
 	// notices stores per-profile user notices displayed once per window.
@@ -491,7 +497,7 @@ type Sessions struct {
 
 func New(cfg *config.Config, points *hooks.Hooks) *Sessions {
 	s := &Sessions{config: cfg}
-	s.Registry.hooks = points
+	s.Registry.hooks, s.Registry.backlog = points, NewBacklog(cfg.Dir())
 	sessionsconfig.Register(cfg, func() []config.Option {
 		var options []config.Option
 		stores := s.Stores()
@@ -553,8 +559,47 @@ func (s *Sessions) Current() (Store, error) {
 
 // Start runs background server startup tasks once.
 func (s *Sessions) Start(ctx context.Context) {
-	// Detach startup watchdog leases so background server work does not mask stalled startup steps.
-	s.once.Do(func() { s.Registry.Start(launch.WithStartup(ctx, nil)) })
+	s.once.Do(func() {
+		// Write transcript rows an earlier process spooled during an outage before any turn resumes, so no newer row lands ahead of them.
+		s.recoverBacklog(ctx)
+		// Detach startup watchdog leases so background server work does not mask stalled startup steps.
+		s.Registry.Start(launch.WithStartup(ctx, nil))
+	})
+}
+
+// Backlog returns the process's transcript backlog, which holds messages the store could not take during an outage, or nil for a
+// registry that belongs to no session host. A nested registry answers with its host's backlog.
+func (r *Registry) Backlog() *Backlog {
+	if r.host != nil && &r.host.Registry != r {
+		return r.host.Registry.Backlog()
+	}
+	return r.backlog
+}
+
+// Close spools transcript rows still held in memory, so the next start writes them, then closes the registrants.
+func (s *Sessions) Close() error {
+	s.backlog.Spill()
+	return s.Registry.Close()
+}
+
+// recoverBacklog replays spooled transcript rows into the current store, leaving files that still fail for the session's next append.
+// When no store can be had, the sessions with spool files are still marked, so their next append writes those files first.
+func (s *Sessions) recoverBacklog(ctx context.Context) {
+	if files, _ := filepath.Glob(filepath.Join(s.backlog.spoolDir(), "pending-*.json")); len(files) == 0 {
+		return
+	}
+	store, err := s.Current()
+	if err != nil {
+		log.Warn().Err(err).Msg("Spooled transcript rows wait for the session store to open")
+		store = nil
+	}
+	written, err := s.backlog.Recover(ctx, store)
+	if err != nil {
+		log.Warn().Err(err).Msg("Spooled transcript rows could not be listed")
+	}
+	if written > 0 {
+		log.Info().Int("messages", written).Msg("Wrote transcript rows spooled during an earlier outage")
+	}
 }
 
 // Delete deletes all sessions, chat gateway records, and sidecar files for a deleted profile.

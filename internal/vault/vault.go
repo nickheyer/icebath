@@ -263,6 +263,8 @@ type Login struct {
 	cfg         *config.Config
 	// Nil for the local vault store.
 	manager Manager
+	// Fill window this Login holds open, nil for a Login that resolved no source.
+	window *fillWindow
 }
 
 // standing caches installation and enabled state for a backend.
@@ -284,12 +286,12 @@ func (v *Vault) standings(cfg *config.Config) []standing {
 
 // local returns a Login backed by the local vault store.
 func (v *Vault) local(cfg *config.Config) Login {
-	return Login{Name: "local", Title: OwnTitle, vault: v, cfg: cfg}
+	return Login{Name: "local", Title: OwnTitle, vault: v, cfg: cfg, window: &fillWindow{}}
 }
 
 // opened returns a Login backed by password manager b.
 func (v *Vault) opened(cfg *config.Config, b Backend) Login {
-	return Login{Name: b.Name, Title: b.TitleOf(cfg), vault: v, cfg: cfg, manager: b.Open(cfg)}
+	return Login{Name: b.Name, Title: b.TitleOf(cfg), vault: v, cfg: cfg, manager: b.Open(cfg), window: &fillWindow{}}
 }
 
 // Logins returns the local vault followed by all enabled password managers.
@@ -386,7 +388,7 @@ func (l Login) Unlock(ctx context.Context, master, session string) error {
 // Items returns all items from this source (empty if locked).
 func (l Login) Items(ctx context.Context) ([]Item, error) {
 	if l.manager == nil {
-		return l.vault.Store(l.cfg).Items()
+		return l.localItems()
 	}
 	if !l.Unlocked() {
 		return []Item{}, nil
@@ -414,9 +416,6 @@ func (l Login) Item(ctx context.Context, handle string) (*Item, error) {
 	if !l.Owns(handle) {
 		return nil, nil
 	}
-	if l.manager == nil {
-		return l.vault.Store(l.cfg).Item(handle)
-	}
 	items, err := l.Items(ctx)
 	if err != nil {
 		return nil, err
@@ -439,10 +438,11 @@ func (l Login) id(handle string) (string, error) {
 // Password returns the password for handle (for server-side autofill only).
 func (l Login) Password(ctx context.Context, handle string) (string, error) {
 	if l.manager == nil {
-		secret, err := l.vault.Store(l.cfg).Secret(handle)
+		secret, err := l.localSecret(handle)
 		if err != nil {
 			return "", err
 		}
+		defer clear(secret)
 		return secret["password"], nil
 	}
 	id, err := l.id(handle)
@@ -463,10 +463,11 @@ func (l Login) Password(ctx context.Context, handle string) (string, error) {
 // OTP returns the current TOTP code for handle, or false if none is configured.
 func (l Login) OTP(ctx context.Context, handle string) (string, bool, error) {
 	if l.manager == nil {
-		secret, err := l.vault.Store(l.cfg).Secret(handle)
+		secret, err := l.localSecret(handle)
 		if err != nil {
 			return "", false, err
 		}
+		defer clear(secret)
 		if secret["otp_secret"] == "" {
 			return "", false, nil
 		}
@@ -488,7 +489,7 @@ func (l Login) OTP(ctx context.Context, handle string) (string, bool, error) {
 // Secret returns all secret fields for handle (for server-side autofill only).
 func (l Login) Secret(ctx context.Context, handle string) (map[string]string, error) {
 	if l.manager == nil {
-		return l.vault.Store(l.cfg).Secret(handle)
+		return l.localSecret(handle)
 	}
 	password, err := l.Password(ctx, handle)
 	if err != nil {

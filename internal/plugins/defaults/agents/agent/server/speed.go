@@ -165,7 +165,7 @@ func (a *Agent) firstReply(ctx context.Context, r *run) bool {
 func (a *Agent) present(r *run) {
 	if r.speed.window.Extend(time.Now()) {
 		a.timeFast(r)
-		go a.changed(r)
+		go a.changedSpared(r)
 	}
 }
 
@@ -181,7 +181,7 @@ func (a *Agent) timeFast(r *run) {
 	if until.IsZero() {
 		return
 	}
-	r.speed.closes = time.AfterFunc(time.Until(until), func() { a.changed(r) })
+	r.speed.closes = time.AfterFunc(time.Until(until), func() { a.changedSpared(r) })
 }
 
 // tierServed maps a provider usage tier string to the /fast speed name.
@@ -216,7 +216,7 @@ func (a *Agent) served(r *run, route provider.Route, request *provider.Request, 
 		a.learn(settings, route, func(learned *provider.Facts) { learned.Refuse(provider.TierRefusal(asked), provider.Until(until)) })
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
 			Msgf("Provider refused faster tier for this account; using normal tier until %s", until.Format(time.TimeOnly))
-		go a.changed(r)
+		go a.changedSpared(r)
 	case tier != nil && tier.Tier != "" && tier.Tier != "default" && tier.Tier != "standard":
 		outcome = SpeedServed
 	}
@@ -441,15 +441,17 @@ func (a *Agent) SetProfileSpeed(ctx context.Context, id, speed string, clear boo
 			return "", err
 		}
 	}
+	if err := a.profileWrites(r); err != nil {
+		return "", err
+	}
 	if err := a.config.In(r.profileName()).Set(agentconfig.ServiceTier, value); err != nil {
+		return "", err
+	}
+	// The session takes the speed it set for the profile, as /fast <speed> --global does.
+	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.ServiceTier: nil}); err != nil {
 		return "", err
 	}
 	a.respeed(r)
 	a.changed(r)
-	said := "Speed is now " + provider.SpeedTitle(value) + " in new sessions for the profile."
-	if a.speedFrom(r) == speedChat {
-		said += " This session keeps its own, " + provider.SpeedTitle(provider.TierWord(speedTier(a.ownSettings(r)))) +
-			": /fast reset lets the profile's take over."
-	}
-	return said, nil
+	return "Speed is now " + provider.SpeedTitle(value) + " in this session and in new sessions for the profile.", nil
 }

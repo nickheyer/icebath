@@ -90,6 +90,9 @@ type compressing struct {
 	// stores in place, and lets the caller handle failures.
 	beside        bool
 	idle, ceiling time.Duration
+	// The caller tells the person itself when the configured summary model failed and another made the summary (gateway.Tidied.Helper),
+	// so the session is not told a second time.
+	reported bool
 	// Provider refusal reason that triggered this compression, if any.
 	overflow string
 }
@@ -324,7 +327,9 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		out.reason = reason
 		return out, nil
 	}
-	a.fellBack(r, result)
+	if !ask.reported || result.Failure != "" || result.AuxModel == "" {
+		a.fellBack(r, result)
+	}
 	if len(kept) > 0 {
 		list = rejoin(list, kept)
 	}
@@ -1177,7 +1182,7 @@ func (a *Agent) attempt(ctx context.Context, env *contexts.Env, engine contexts.
 	}
 	run := &fencedRun{done: make(chan runEnd, 1)}
 	go func() {
-		result, err := engine.Compress(running, &watched, request)
+		result, err := compressedSafely(running, engine, &watched, request)
 		run.end(runEnd{result, err})
 	}()
 	// Fence off and cancel the attempt, transferring the pool slot (and optionally the lock) if it exceeds grace.
@@ -1755,15 +1760,12 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	r.system, r.kept = nil, nil
 	r.mu.Unlock()
 	a.cacheCarry(previous, next)
+	a.staging.carry(previous, next)
+	a.examples.carry(previous, next)
 	// Refresh tool pins for the new session on the next turn.
 	a.refreshPin(ctx, r, store)
 	a.approvals.Restore(next, yolo)
-	a.approvals.Watch(next, func() {
-		event := approvalsEvent(a.approvals.Pending(next))
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.publish(event)
-	})
+	a.approvals.Watch(next, func() { a.prompted(r, next) })
 	// Carry session-scoped approvals over to the continuation session.
 	a.approvals.Continue(previous, next, "The conversation continued in a new session after its context was compressed.")
 	if a.contexts != nil {

@@ -96,6 +96,11 @@ func terminalID(task string) string {
 	return "dterminal:" + taskDigest(task)
 }
 
+// toolsID returns the tool record event ID (dtools:<digest>).
+func toolsID(task string) string {
+	return "dtools:" + taskDigest(task)
+}
+
 // deferredID returns the deferral event ID (ddeferred:<digest>:g<generation>).
 func deferredID(task string, generation int64) string {
 	return "ddeferred:" + taskDigest(task) + ":g" + strconv.FormatInt(generation, 10)

@@ -164,6 +164,13 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 		return true, err
 	case path == "":
 		entry, _ := value.(map[string]any)
+		// Saving the whole of a server an extension brings keeps what differs from the package, so the server stays the extension's.
+		if bundle, ok := m.bundled(cfg, name); ok {
+			if err := m.refused(cfg, name, entry); err != nil {
+				return true, err
+			}
+			return true, m.writeOverlay(cfg, bundle.Extension, name, differences(entryConfig(bundle, ""), normal(entry, nil)))
+		}
 		return true, m.saved(cfg, name, entry)
 	}
 	return true, m.keepFields(cfg, name, map[string]any{path: value})
@@ -184,6 +191,10 @@ func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]
 	// Write through the caller's config view so planned batches include these changes.
 	own := cfg.In(cfg.Profile())
 	if m.Stored(cfg, name) == nil {
+		// A server an extension brings stays the extension's: only the changed fields are kept, laid over the package's settings.
+		if bundle, ok := m.bundled(cfg, name); ok {
+			return m.keepOverlay(cfg, bundle.Extension, name, fields)
+		}
 		return m.saved(cfg, name, entry)
 	}
 	key := mcpconfig.Servers + "." + name
@@ -410,6 +421,10 @@ func (s Status) Words() string {
 		return "Off"
 	case s.State == "connected":
 		return "Connected"
+	case s.NeedsAuth && s.SignedIn:
+		return "Sign in again"
+	case s.NeedsAuth:
+		return "Not signed in"
 	case s.State == "failed":
 		return "Failed"
 	case len(s.Missing) > 0:

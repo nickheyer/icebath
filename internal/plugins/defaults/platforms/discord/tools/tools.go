@@ -688,8 +688,31 @@ func allowed(cfg *config.Config) []string {
 	return named
 }
 
+// Configured returns the names of the Discord tools the profile's Discord settings offer: a bot token, a Server tools level that
+// includes the tool, and at least one of its actions allowed. The bot's intents are not consulted, so a tool missing an intent still
+// counts and Discord reports the missing permission when it is called.
+func Configured(cfg *config.Config) []string {
+	if cfg == nil || strings.TrimSpace(cfg.GetString(discordconfig.Token)) == "" {
+		return nil
+	}
+	var out []string
+	everything := sight{Members: true, Content: true}
+	if len(offering(cfg, true, everything)) > 0 {
+		out = append(out, chatTool)
+	}
+	if len(offering(cfg, false, everything)) > 0 {
+		out = append(out, manageTool)
+	}
+	return out
+}
+
 // offers returns the actions enabled by the profile and supported by the bot's intents.
 func (r *registrant) offers(cfg *config.Config, chat bool, seen sight) []action {
+	return offering(cfg, chat, seen)
+}
+
+// offering returns the actions of the chat or server management tool enabled by the profile and supported by the intents seen.
+func offering(cfg *config.Config, chat bool, seen sight) []action {
 	level := cfg.GetString(discordconfig.ServerTools)
 	if level != discordconfig.ToolsChat && level != discordconfig.ToolsManage || !chat && level != discordconfig.ToolsManage {
 		return nil
