@@ -31,12 +31,14 @@ func TestMain(m *testing.M) {
 
 // exchange defines a user prompt and the mock server's scripted response, optional tool command, and follow-up reply.
 type exchange struct {
-	say     string
-	thought string
-	reply   string
-	command string
-	after   string
-	pace    time.Duration
+	say       string
+	thought   string
+	reply     string
+	command   string
+	after     string
+	pace      time.Duration
+	midstream string
+	approve   bool
 }
 
 var talk = []exchange{
@@ -48,9 +50,9 @@ var talk = []exchange{
 		"> A quote, to close.\n\nEnd of formatting sample."},
 	{say: "Think it through first", thought: "The user wants to see reasoning. I work out what is asked, what I know, and the short answer. " +
 		"Then I answer in one line.", reply: "The short answer is yes."},
-	{say: "Tell me a long story", reply: story(), pace: 25 * time.Millisecond},
+	{say: "Tell me a long story", reply: story(), pace: 25 * time.Millisecond, midstream: "Part 2"},
 	{say: "List the files here", reply: "I will list them.", command: "ls -la", after: "The listing is above."},
-	{say: "Delete the build folder", reply: "I will remove it.", command: "rm -rf ./build", after: "The folder was deleted."},
+	{say: "Delete the build folder", reply: "I will remove it.", command: "rm -rf ./build", after: "The folder was deleted.", approve: true},
 }
 
 func story() string {
@@ -886,7 +888,149 @@ func (w *worker) need(ok bool, what string) {
 	}
 }
 
-// journey runs the first-run onboarding flow, configures the mock provider, runs scripted chats and setup, and saves the resulting state.
+// toWindow backs out of any open dialogs until the main session window is focused.
+func (w *worker) toWindow() {
+	w.need(wait(30*time.Second, func() bool {
+		view := w.c.Look().Front()
+		if view != nil && !view.Dialog() {
+			return true
+		}
+		w.c.Back()
+		return false
+	}), "did not return to main window")
+}
+
+// slash runs a slash command from the main session composer.
+func (w *worker) slash(cmd string) {
+	w.toWindow()
+	// A trailing space closes slash-name completion so Enter sends immediately.
+	if !strings.Contains(cmd, " ") {
+		cmd += " "
+	}
+	w.c.Type(cmd)
+	w.c.Act("composer.send")
+}
+
+// connectProvider adds the local mock OpenAI-compatible server as a provider without assuming a fixed first-run layout.
+func (w *worker) connectProvider(shot func(string)) {
+	c := w.c
+	isCustom := func(row Row) bool { return strings.Contains(strings.ToLower(row.Name), "custom") }
+	pickCustom := func() bool {
+		before := c.Look()
+		if !c.ChooseWhere(isCustom) {
+			return false
+		}
+		c.After(before)
+		return true
+	}
+
+	// Prefer the first-run dialog's primary action if one is shown; otherwise fall back to /providers.
+	picked := false
+	if view := c.WaitReady(15 * time.Second); view != nil && view.Dialog() {
+		if button, ok := view.Primary(); ok {
+			before := c.Look()
+			c.Push(button)
+			c.After(before)
+			if view := c.WaitReady(15 * time.Second); view != nil {
+				if _, hasRow := view.Selected(); hasRow {
+					shot("provider kinds")
+					picked = pickCustom()
+				}
+			}
+		}
+	}
+	if !picked {
+		w.slash("/providers")
+		w.need(c.Until(30*time.Second, func(s *Screen) bool { view := s.Front(); return view != nil && view.Dialog() && !view.Working() }), "providers screen did not open")
+		if !pickCustom() {
+			before := c.Look()
+			if button, ok := c.Front().ButtonWhere(func(b Button) bool { return strings.Contains(strings.ToLower(b.Label), "add") }); ok {
+				c.Push(button)
+			} else {
+				w.need(c.ChooseWhere(func(row Row) bool { return strings.Contains(strings.ToLower(row.Name), "add") }), "providers screen missing add action")
+			}
+			c.After(before)
+			c.WaitReady(15 * time.Second)
+			shot("provider kinds")
+			w.need(wait(30*time.Second, pickCustom), "provider kinds list missing custom endpoint")
+		}
+	}
+
+	form := c.WaitReady(15 * time.Second)
+	w.need(form != nil, "provider address form did not open")
+	c.Type("http://" + providerAddress + "/v1")
+	shot("provider address")
+	submit, ok := c.Front().Primary()
+	w.need(ok, "provider address form missing submit button")
+	c.Push(submit)
+	w.need(c.Until(30*time.Second, func(s *Screen) bool {
+		now := s.Front()
+		return now != nil && !now.Working() && (!now.Dialog() || now.ID() != form.ID() || !alike(form, now))
+	}), "provider was not added")
+	c.WaitReady(15 * time.Second)
+	shot("provider added")
+}
+
+// selectModel selects models[0], using an already-open model picker when offered or opening /model otherwise.
+func (w *worker) selectModel(shot func(string)) {
+	c := w.c
+	showsModel := func(s *Screen) bool { return s.Has(models[0]) }
+	if !c.Until(5*time.Second, showsModel) {
+		w.slash("/model")
+		w.need(c.Until(30*time.Second, showsModel), "model picker did not list "+models[0])
+		c.WaitReady(15 * time.Second)
+		shot("choose a model")
+	}
+	before := c.Look()
+	w.need(wait(30*time.Second, func() bool {
+		return c.ChooseWhere(func(row Row) bool {
+			return strings.EqualFold(row.Name, models[0]) || strings.Contains(row.Text, models[0])
+		})
+	}), "model list missing "+models[0])
+	c.After(before)
+	c.WaitReady(15 * time.Second)
+	shot("model chosen")
+	w.toWindow()
+	shot("window")
+}
+
+// approve waits for an approval prompt, screenshots it, and approves it once (retrying across any arm delay).
+func (w *worker) approve(shot func(string), command string) {
+	c := w.c
+	prompted := func(s *Screen) bool {
+		view := s.Front()
+		return view != nil && view.Dialog() && len(view.Buttons) > 1
+	}
+	w.need(c.Until(60*time.Second, prompted), "agent did not prompt for approval before "+command)
+	shot("approval")
+	w.need(wait(15*time.Second, func() bool {
+		view := c.Screen().Front()
+		if view == nil || !view.Dialog() {
+			return true
+		}
+		button, ok := view.ButtonWhere(func(b Button) bool {
+			label := strings.ToLower(b.Label)
+			return strings.Contains(label, "allow") && strings.Contains(label, "once")
+		})
+		if !ok {
+			button, ok = view.ButtonWhere(func(b Button) bool {
+				label := strings.ToLower(b.Label)
+				return strings.Contains(label, "allow") || strings.Contains(label, "approve")
+			})
+		}
+		if ok {
+			c.Push(button)
+		} else {
+			c.Press("y")
+		}
+		time.Sleep(250 * time.Millisecond)
+		now := c.Screen().Front()
+		return now == nil || !now.Dialog()
+	}), "approval dialog did not accept approval for "+command)
+}
+
+// journey runs a generic first-run walkthrough: launch fresh, connect the mock provider, pick a model,
+// exercise chat features, mark setup finished, quit cleanly, and snapshot the state for the command tour.
 func (w *worker) journey() {
 	c := w.c
 	taken := 0
@@ -897,59 +1041,26 @@ func (w *worker) journey() {
 		w.shot(file)
 	}
 	shows := func(text string) func(*Screen) bool { return func(s *Screen) bool { return s.Has(text) } }
+
 	if err := w.start("for the first time"); err != nil {
 		w.t.Fatal(err)
 	}
-	w.need(c.Until(30*time.Second, func(s *Screen) bool { _, ok := s.Front().Button("Add"); return ok }), "first start did not offer an Add button")
+	c.WaitReady(15 * time.Second)
 	shot("first start")
 
-	w.need(c.Do("Add"), "model list missing Add button")
-	w.need(c.Until(30*time.Second, func(s *Screen) bool { _, ok := s.Front().Selected(); return ok }), "provider type list did not appear")
-	shot("provider kinds")
-	w.need(wait(30*time.Second, func() bool { return c.Choose("Custom endpoint") }), "provider type list missing Custom endpoint")
-	w.need(c.Until(15*time.Second, shows("Model server address")), "provider form did not prompt for Model server address")
-	c.Type("http://" + providerAddress + "/v1")
-	shot("provider address")
-	view := c.Front()
-	w.need(view != nil && len(view.Buttons) > 0, "address form missing submit button")
-	c.Push(view.Buttons[0])
-	w.need(c.Until(30*time.Second, func(s *Screen) bool { return !s.Has("Model server address") }), "provider was not added")
-	shot("provider added")
-
-	c.Back()
-	w.need(wait(30*time.Second, func() bool { return c.Choose("Agent") }), "settings missing Agent page")
-	w.need(wait(30*time.Second, func() bool { return c.Choose("Model") }), "Agent settings missing Model option")
-	w.need(c.Until(30*time.Second, shows(models[0])), "provider models did not appear")
-	shot("choose a model")
-	w.need(wait(30*time.Second, func() bool { return c.Choose(models[0]) }), "model list missing "+models[0])
-	shot("model chosen")
-
-	window := func(s *Screen) bool {
-		view := s.Front()
-		_, dialog := view.Out()
-		return view != nil && !dialog
-	}
-	w.need(wait(30*time.Second, func() bool {
-		if window(c.Look()) {
-			return true
-		}
-		c.Back()
-		return false
-	}), "settings did not close")
-	shot("window")
+	w.connectProvider(shot)
+	w.selectModel(shot)
 
 	for _, each := range talk {
 		c.Type(each.say)
 		shot("typed " + each.say)
 		c.Act("composer.send")
-		if each.pace > 0 {
-			w.need(c.Until(60*time.Second, shows("Part 2")), "streaming reply did not start")
+		if each.midstream != "" {
+			w.need(c.Until(60*time.Second, shows(each.midstream)), "streaming reply did not start")
 			shot("streaming reply")
 		}
-		if each.command != "" && strings.HasPrefix(each.command, "rm ") {
-			w.need(c.Until(60*time.Second, func(s *Screen) bool { view := s.Front(); return view != nil && len(view.Buttons) > 1 }), "agent did not prompt for approval before "+each.command)
-			shot("approval")
-			w.need(c.Do("Allow once"), "approval dialog missing Allow once button")
+		if each.approve {
+			w.approve(shot, each.command)
 		}
 		done := last(each.reply)
 		if each.after != "" {
@@ -959,29 +1070,9 @@ func (w *worker) journey() {
 		shot(each.say)
 	}
 
-	w.need(c.Command("Set up icebath", ""), "command palette missing Set up icebath")
-	setup := c.Front()
-	w.need(setup != nil && len(setup.Buttons) > 0, "setup steps view did not open")
-	shot("setup steps")
-	rows := c.Rows(nil, nil)
-	for i, row := range rows {
-		if !c.Select(rows, i) {
-			continue
-		}
-		c.Push(c.Front().Buttons[0])
-		shot("setup " + row.Name)
-		w.need(wait(30*time.Second, func() bool {
-			if c.Front().ID() == setup.ID() {
-				return true
-			}
-			c.Back()
-			return false
-		}), "setup step "+row.Name+" did not close")
-	}
-	shot("setup completed")
-	if c.Do("Finish") {
-		shot("setup finished")
-	}
+	// Mark first-run setup finished so subsequent tour workers open directly onto the chat window.
+	w.slash("/setup finish")
+	c.Settle(3 * time.Second)
 
 	c.Act(keys.QuitID)
 	w.need(wait(30*time.Second, func() bool { return !w.seat.Running() }), "icebath did not quit")
@@ -995,9 +1086,10 @@ func (w *worker) journey() {
 func TestTour(t *testing.T) {
 	only := os.Getenv("ICEBATH_E2E")
 	if only == "" {
-		t.Skip("Set ICEBATH_E2E=1 to run the tour, or a regex to filter commands by group and title.")
+		t.Skip("Set ICEBATH_E2E=1 to run the full tour, ICEBATH_E2E=journey for the walkthrough only, or a regex to filter commands.")
 	}
-	if only == "1" {
+	journeyOnly := only == "journey"
+	if only == "1" || journeyOnly {
 		only = ""
 	}
 	wanted, err := regexp.Compile(only)
@@ -1050,7 +1142,11 @@ func TestTour(t *testing.T) {
 		all.deadline = deadline.Add(-time.Minute)
 	}
 
-	workers := make([]*worker, max(1, min(12, runtime.NumCPU()/2)))
+	seatCount := max(1, min(12, runtime.NumCPU()/2))
+	if journeyOnly {
+		seatCount = 1
+	}
+	workers := make([]*worker, seatCount)
 	var opening sync.WaitGroup
 	failed := make([]error, len(workers))
 	for i := range workers {
@@ -1083,11 +1179,22 @@ func TestTour(t *testing.T) {
 	all.say("%d seats of %dx%d cells", len(workers), first.seat.Cols, first.seat.Rows)
 
 	first.journey()
-	for _, each := range workers {
+	if !journeyOnly {
+		all.walkCommands(first, wanted)
+	}
+	all.writeIndex()
+	for _, each := range all.notes {
+		t.Error(each)
+	}
+}
+
+// walkCommands restores the lived snapshot across workers, reads the command palette, and explores matching commands.
+func (all *tour) walkCommands(first *worker, wanted *regexp.Regexp) {
+	for _, each := range all.workers {
 		each.state = lived
 	}
 	if err := first.start("to list its commands"); err != nil {
-		t.Fatal(err)
+		all.t.Fatal(err)
 	}
 	listed := first.c.Commands()
 	// Skip duplicate recent-command entries shown at the top of the palette.
@@ -1103,15 +1210,15 @@ func TestTour(t *testing.T) {
 		}
 	}
 	if len(entries) == 0 {
-		t.Fatalf("command palette did not open: %s\n%s", first.c.Describe(), first.c.Screen())
+		all.t.Fatalf("command palette did not open: %s\n%s", first.c.Describe(), first.c.Screen())
 	}
 	all.say("%d commands", len(entries))
 	for i, entry := range entries {
 		all.say("  %s › %s (%s) %s", entry.Group, entry.Title, entry.Detail, entry.Key)
-		workers[i%len(workers)].push(task{entry: &entry})
+		all.workers[i%len(all.workers)].push(task{entry: &entry})
 	}
 	var walking sync.WaitGroup
-	for _, each := range workers {
+	for _, each := range all.workers {
 		walking.Go(func() {
 			for {
 				next, ok := each.next()
@@ -1124,13 +1231,16 @@ func TestTour(t *testing.T) {
 	}
 	walking.Wait()
 	left := 0
-	for _, each := range workers {
+	for _, each := range all.workers {
 		left += len(each.own)
 	}
 	if left > 0 {
 		all.note("tour timed out with %d tasks remaining; increase -timeout", left)
 	}
+}
 
+// writeIndex writes index.md listing every captured screenshot and the navigation paths that reached it.
+func (all *tour) writeIndex() {
 	files := slices.Sorted(maps.Keys(all.ways))
 	var index strings.Builder
 	fmt.Fprintf(&index, "# icebath tour\n\n%d pictures, taken %s.\n\n", len(files), time.Now().Format("2006-01-02 15:04"))
@@ -1142,11 +1252,8 @@ func TestTour(t *testing.T) {
 		}
 		index.WriteString("\n")
 	}
-	if err := os.WriteFile(filepath.Join(out, "index.md"), []byte(index.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, each := range all.notes {
-		t.Error(each)
+	if err := os.WriteFile(filepath.Join(all.out, "index.md"), []byte(index.String()), 0o644); err != nil {
+		all.t.Fatal(err)
 	}
 }
 

@@ -410,14 +410,37 @@ func (v *View) Working() bool {
 
 // Button finds the view button matching label (case-insensitive).
 func (v *View) Button(label string) (Button, bool) {
+	return v.ButtonWhere(func(button Button) bool { return strings.EqualFold(button.Label, label) })
+}
+
+// ButtonWhere returns the first view button matching match.
+func (v *View) ButtonWhere(match func(Button) bool) (Button, bool) {
 	if v != nil {
 		for _, button := range v.Buttons {
-			if strings.EqualFold(button.Label, label) {
+			if match(button) {
 				return button, true
 			}
 		}
 	}
 	return Button{}, false
+}
+
+// Primary returns the view's first non-cancel button, if present.
+func (v *View) Primary() (Button, bool) {
+	if v == nil || len(v.Buttons) == 0 {
+		return Button{}, false
+	}
+	first := v.Buttons[0]
+	if out, leaves := v.Out(); leaves && first == out {
+		return Button{}, false
+	}
+	return first, true
+}
+
+// Dialog reports whether the view is a dismissible dialog or sheet.
+func (v *View) Dialog() bool {
+	_, leaves := v.Out()
+	return leaves
 }
 
 // Out returns the view's trailing cancel/back button if present.
@@ -810,18 +833,35 @@ func sign(n int) int {
 	return 1
 }
 
-// Choose selects the row matching name in the front view and activates its primary button.
+// Choose selects the row matching name (case-insensitive) in the front view and activates its primary button.
 func (c *Controller) Choose(name string) bool {
-	rows := c.Rows(nil, func(row Row) bool { return row.Name == name })
-	if len(rows) == 0 || rows[len(rows)-1].Name != name {
+	return c.ChooseWhere(func(row Row) bool { return strings.EqualFold(row.Name, name) })
+}
+
+// ChooseWhere selects the first row matching match in the front view and activates its primary button.
+func (c *Controller) ChooseWhere(match func(Row) bool) bool {
+	rows := c.Rows(nil, match)
+	if len(rows) == 0 || !match(rows[len(rows)-1]) {
 		return false
 	}
-	view := c.Front()
-	if view == nil || len(view.Buttons) == 0 {
+	button, ok := c.Front().Primary()
+	if !ok {
 		return false
 	}
-	c.Push(view.Buttons[0])
+	c.Push(button)
 	return true
+}
+
+// WaitReady waits until the front view is present, has no active spinner, and rendering settles.
+func (c *Controller) WaitReady(limit time.Duration) *View {
+	c.Until(limit, func(s *Screen) bool {
+		if !c.Seat.Running() {
+			return true
+		}
+		view := s.Front()
+		return view != nil && !view.Working()
+	})
+	return c.Front()
 }
 
 // Command represents an entry in the command palette.
