@@ -33,13 +33,15 @@ func Register(host *server.Server, p *profile.Profiles, describer *describe.Desc
 	host.Register(&service{host: host, profiles: p, describer: describer})
 }
 
-// Guards admits a ticket-authenticated connection to these writes only with the matching grant: creating a profile, or renaming and
-// deleting the profile its registry grant was minted for.
+// Guards admits a ticket-authenticated connection to these writes only with the matching grant: creating, importing or installing a
+// profile, or renaming and deleting the profile that the registry grant binds.
 func (s *service) Guards() map[string]string {
 	return map[string]string{
-		profilev1connect.ProfileServiceCreateProcedure: "profiles:create",
-		profilev1connect.ProfileServiceRenameProcedure: "profiles:registry",
-		profilev1connect.ProfileServiceDeleteProcedure: "profiles:registry",
+		profilev1connect.ProfileServiceCreateProcedure:  "profiles:create",
+		profilev1connect.ProfileServiceImportProcedure:  "profiles:create",
+		profilev1connect.ProfileServiceInstallProcedure: "profiles:create",
+		profilev1connect.ProfileServiceRenameProcedure:  "profiles:registry",
+		profilev1connect.ProfileServiceDeleteProcedure:  "profiles:registry",
 	}
 }
 
@@ -276,8 +278,13 @@ func (s *service) Export(ctx context.Context, request *profilev1.ExportRequest) 
 	return &profilev1.ExportResponse{Archive: data, FileName: file, Name: canon}, nil
 }
 
-func (s *service) Import(_ context.Context, request *profilev1.ImportRequest) (*profilev1.ImportResponse, error) {
-	dir, err := s.profiles.Import(request.GetArchive(), request.GetName())
+func (s *service) Import(ctx context.Context, request *profilev1.ImportRequest) (*profilev1.ImportResponse, error) {
+	if err := reach(ctx, request.GetName()); err != nil {
+		return nil, err
+	}
+	dir, err := s.profiles.Import(ctx, request.GetArchive(), request.GetName(), func(target string) error {
+		return reach(ctx, target)
+	})
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -305,12 +312,17 @@ func plan(p *profile.Plan) *profilev1.Plan {
 }
 
 func (s *service) Plan(ctx context.Context, request *profilev1.PlanRequest) (*profilev1.PlanResponse, error) {
+	if err := reach(ctx, request.GetName()); err != nil {
+		return nil, err
+	}
 	work, err := os.MkdirTemp("", "icebath_dist_preview_")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	found, err := s.profiles.Plan(ctx, request.GetSource(), work, request.GetName())
+	found, err := s.profiles.Plan(ctx, request.GetSource(), work, request.GetName(), func(target string) error {
+		return reach(ctx, target)
+	})
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -321,7 +333,9 @@ func (s *service) Install(ctx context.Context, request *profilev1.InstallRequest
 	if err := reach(ctx, request.GetName()); err != nil {
 		return nil, err
 	}
-	done, err := s.profiles.Install(ctx, request.GetSource(), request.GetName(), request.GetForce())
+	done, err := s.profiles.Install(ctx, request.GetSource(), request.GetName(), request.GetForce(), func(target string) error {
+		return reach(ctx, target)
+	})
 	if err != nil {
 		return nil, refusal(err)
 	}

@@ -1,10 +1,15 @@
 package gateway
 
 import (
+	"context"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
@@ -94,5 +99,70 @@ func TestWantedDefaultsOffAndAutoConnectsWithCredentials(t *testing.T) {
 	}
 	if Wanted(cfg, p) {
 		t.Fatal("explicitly disabled platform should stay off even with credentials")
+	}
+}
+
+func TestOpenPolicyRefusesConnectionUntilConfirmed(t *testing.T) {
+	g, _, _, conn, cfg := routed(t)
+	dialed := 0
+	platform := Platform{
+		Name:   "openapp",
+		Title:  "Open App",
+		Access: access.Shape{Groups: true, Mentions: true},
+		Connect: func(context.Context, *Link) (Connection, error) {
+			dialed++
+			return conn, nil
+		},
+	}
+	section := gatewayconfig.Platform(platform.Name)
+	cfg.Register(config.Sections{{Key: section, Parent: gatewayconfig.Key, Title: platform.Title,
+		Settings: slices.Concat(gatewayconfig.Common(platform.Name, platform.Title, gatewayconfig.Has{}),
+			access.Settings(section, platform.Access))}})
+	g.Register(platform)
+	if err := cfg.Set(gatewayconfig.Enabled(platform.Name), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.DirectPolicy), accessconfig.Open); err != nil {
+		t.Fatal(err)
+	}
+	statusOf := func() Status {
+		for _, s := range g.Statuses("default") {
+			if s.Platform.Name == platform.Name {
+				return s
+			}
+		}
+		t.Fatalf("missing status for %s", platform.Name)
+		return Status{}
+	}
+	before := fingerprint(cfg, platform)
+	link := g.link(cfg, platform, before)
+	g.mu.Lock()
+	g.links[linkKey{"default", platform.Name}] = link
+	g.mu.Unlock()
+	g.connect(link)
+	if dialed != 0 {
+		t.Fatalf("Connect ran %d times despite unconfirmed open policy", dialed)
+	}
+	if s := statusOf(); s.State != Failed || !strings.Contains(s.Problem, "Allow everyone") || !link.parked() {
+		t.Fatalf("status after open policy refusal = %+v, parked=%v", s, link.parked())
+	}
+	if err := g.Reconnect("default", platform.Name); err == nil || !strings.Contains(err.Error(), "Allow everyone") {
+		t.Fatalf("Reconnect without confirmation returned %v", err)
+	}
+	// Turning on shared allow_all_users changes the connection fingerprint and lets the platform connect.
+	if err := cfg.Set(accessconfig.AllowAll, true); err != nil {
+		t.Fatal(err)
+	}
+	after := fingerprint(cfg, platform)
+	if after == before {
+		t.Fatal("fingerprint did not change when allow_all_users changed")
+	}
+	next := g.link(cfg, platform, after)
+	g.mu.Lock()
+	g.links[linkKey{"default", platform.Name}] = next
+	g.mu.Unlock()
+	g.connect(next)
+	if dialed != 1 || statusOf().State != Connected {
+		t.Fatalf("Connect after confirmation: dialed=%d status=%+v", dialed, statusOf())
 	}
 }

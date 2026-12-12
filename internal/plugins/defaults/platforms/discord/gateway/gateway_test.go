@@ -6,6 +6,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
 	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
@@ -14,11 +15,17 @@ import (
 // offline creates a test bot with pre-populated guild, channel, and DM state without dialing Discord.
 func offline(t *testing.T, values map[string]any) (*bot, *gatewaytest.Heard) {
 	t.Helper()
+	return offlineWith(t, discordconfig.Register, values)
+}
+
+// offlineWith creates a test bot like offline whose profile registers its settings through register.
+func offlineWith(t *testing.T, register func(cfg *config.Config), values map[string]any) (*bot, *gatewaytest.Heard) {
+	t.Helper()
 	settings := map[string]any{discordconfig.Token: "TOKEN"}
 	for key, value := range values {
 		settings[key] = value
 	}
-	cfg := gatewaytest.Config(t, discordconfig.Register, settings)
+	cfg := gatewaytest.Config(t, register, settings)
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, nil, nil, nil) })
 	if !platform.Ready(cfg) {
 		t.Fatal("profile with token should be ready")

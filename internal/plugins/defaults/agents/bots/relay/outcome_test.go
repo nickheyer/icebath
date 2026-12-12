@@ -335,3 +335,39 @@ func TestTheWaitReadsLongerThanTheLifetime(t *testing.T) {
 		}
 	}
 }
+
+// Verifies that lapseLinks measures a running relayed delivery from Started rather than Created.
+func TestAClaimedRelayedMessageMeasuresWaitFromPickup(t *testing.T) {
+	r := mailRelay(t)
+	ctx := t.Context()
+	if err := r.config.In("default").Set(botsconfig.EnvelopeTTL, ""); err != nil {
+		t.Fatal(err)
+	}
+	relayed := message()
+	relayed.Target, relayed.Link, relayed.Bot = "", "office", "scout"
+	queued := sentAgo(t, r, relayed, 2*time.Hour)
+
+	carried, err := r.Drain(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(carried) != 1 || carried[0].ID != queued.ID || carried[0].Status != mail.Running || carried[0].Started.IsZero() {
+		t.Fatalf("drained relayed delivery = %+v, want running delivery %s with Started set", carried, queued.ID)
+	}
+	claimed, err := r.store.Delivery(ctx, queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.lapseLinks(ctx, claimed.Started.Add(5*time.Second))
+	still, err := r.store.Delivery(ctx, queued.ID)
+	if err != nil || still.Status != mail.Running {
+		t.Fatalf("delivery 5s after pickup = %+v, err %v, want still running", still, err)
+	}
+
+	r.lapseLinks(ctx, claimed.Started.Add(linkWait+time.Second))
+	lapsed, err := r.store.Delivery(ctx, queued.ID)
+	if err != nil || lapsed.Status != mail.Ambiguous || lapsed.Reason != mail.Lapsed {
+		t.Fatalf("delivery after linkWait from pickup = %+v, err %v, want ambiguous (%s)", lapsed, err, mail.Lapsed)
+	}
+}

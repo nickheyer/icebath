@@ -98,56 +98,69 @@ func oggLength(file *os.File, head []byte, size int64) float64 {
 	return max((granule-skip)/rate, 0)
 }
 
-// mp4Length reads the duration and timescale of an MP4 movie header box.
+// mp4Boxes bounds the boxes mp4Length reads, and mp4Nesting how many movie boxes it follows one inside another, so a crafted file
+// cannot keep it reading.
+const (
+	mp4Boxes   = 4096
+	mp4Nesting = 4
+)
+
+// mp4Length reads the duration and timescale of an MP4 movie header box. A box that claims more room than the box holding it ends the
+// read, so offsets never pass the file or wrap around.
 func mp4Length(file *os.File, size int64) float64 {
-	var walk func(from, to int64) float64
-	walk = func(from, to int64) float64 {
-		for at := from; at+8 <= to; {
-			var box [8]byte
-			if _, err := file.ReadAt(box[:], at); err != nil {
+	to, nested := size, 0
+	for at, read := int64(0), 0; at >= 0 && at <= to-8 && read < mp4Boxes; read++ {
+		var box [8]byte
+		if _, err := file.ReadAt(box[:], at); err != nil {
+			return 0
+		}
+		length, kind := int64(binary.BigEndian.Uint32(box[:4])), string(box[4:])
+		header := int64(8)
+		switch length {
+		case 1:
+			var wide [8]byte
+			if _, err := file.ReadAt(wide[:], at+8); err != nil {
 				return 0
 			}
-			length, kind := int64(binary.BigEndian.Uint32(box[:4])), string(box[4:])
-			header := int64(8)
-			switch length {
-			case 1:
-				var wide [8]byte
-				if _, err := file.ReadAt(wide[:], at+8); err != nil {
-					return 0
-				}
-				length, header = int64(binary.BigEndian.Uint64(wide[:])), 16
-			case 0:
-				length = to - at
-			}
-			if length < header {
+			wider := binary.BigEndian.Uint64(wide[:])
+			if wider > uint64(to-at) {
 				return 0
 			}
-			switch kind {
-			case "moov":
-				return walk(at+header, at+length)
-			case "mvhd":
-				var body [32]byte
-				if _, err := file.ReadAt(body[:], at+header); err != nil {
-					return 0
-				}
-				if body[0] == 1 {
-					scale, span := binary.BigEndian.Uint32(body[20:]), binary.BigEndian.Uint64(body[24:])
-					if scale == 0 {
-						return 0
-					}
-					return float64(span) / float64(scale)
-				}
-				scale, span := binary.BigEndian.Uint32(body[12:]), binary.BigEndian.Uint32(body[16:])
+			length, header = int64(wider), 16
+		case 0:
+			length = to - at
+		}
+		if length < header || length > to-at {
+			return 0
+		}
+		switch kind {
+		case "moov":
+			if nested++; nested > mp4Nesting {
+				return 0
+			}
+			at, to = at+header, at+length
+			continue
+		case "mvhd":
+			var body [32]byte
+			if _, err := file.ReadAt(body[:], at+header); err != nil {
+				return 0
+			}
+			if body[0] == 1 {
+				scale, span := binary.BigEndian.Uint32(body[20:]), binary.BigEndian.Uint64(body[24:])
 				if scale == 0 {
 					return 0
 				}
 				return float64(span) / float64(scale)
 			}
-			at += length
+			scale, span := binary.BigEndian.Uint32(body[12:]), binary.BigEndian.Uint32(body[16:])
+			if scale == 0 {
+				return 0
+			}
+			return float64(span) / float64(scale)
 		}
-		return 0
+		at += length
 	}
-	return walk(0, size)
+	return 0
 }
 
 // MPEG audio bitrates in kbit/s for MPEG-1 and MPEG-2/2.5 Layer III, and sample rates by version.

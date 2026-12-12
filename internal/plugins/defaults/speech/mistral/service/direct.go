@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/mistral/config"
-	openaiservice "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/service"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 )
 
 // direct resolves Mistral speech to text for a client calling the service itself through its OpenAI-compatible transcription route.
@@ -19,6 +19,6 @@ func direct(ctx context.Context, job *speech.Job) speech.Route {
 	if err != nil {
 		return speech.Relay(err.Error())
 	}
-	return speech.Route{Direct: true, Wire: openaiservice.WireTranscriptions, BaseURL: config.DefaultBase + "/v1", Key: apiKey, Model: model,
+	return speech.Route{Direct: true, Wire: compatible.WireTranscriptions, BaseURL: config.DefaultBase + "/v1", Key: apiKey, Model: model,
 		Language: language, Timeout: deadline}
 }

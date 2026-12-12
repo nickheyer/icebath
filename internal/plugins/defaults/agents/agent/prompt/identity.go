@@ -73,7 +73,7 @@ func identity(ctx context.Context, env *prompt.Env) string {
 	if text = strings.TrimSpace(text); !ok || text == "" {
 		return defaultIdentity
 	}
-	if found := prompt.Threats(text, prompt.Context); len(found) > 0 {
+	if found := env.Threats(text, prompt.Context); len(found) > 0 {
 		if !ownSoul(filepath.Dir(soul)) {
 			env.Flag(prompt.Found{Source: prompt.SourceContext, From: "the distribution's " + soulFile, Threats: found, Did: prompt.DidRemove,
 				See: "It came from the profile distribution rather than your own config. Open " + soul + " to inspect it."})

@@ -113,9 +113,12 @@ func lintFrontmatter(fm Frontmatter, dir string, width int) []Lint {
 		}
 	}
 	var meta map[string]any
-	for _, key := range metadataKeys {
-		if meta = mapping(mapping(fm["metadata"])[key]); meta != nil {
-			break
+	if top := mapping(fm["metadata"]); top != nil {
+		for _, key := range metadataKeys {
+			if m := mapping(top[key]); m != nil {
+				meta = m
+				break
+			}
 		}
 	}
 	if meta == nil {

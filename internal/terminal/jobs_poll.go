@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -22,6 +23,13 @@ const (
 // background job's poll that got such an answer never reached the job and is no exit.
 type Unreacher interface {
 	Unreached(result *Result) bool
+}
+
+// Asker is an Environment on a computer whose owner allows each piece of work, such as the user's own computer through their app.
+// Unasked reports whether a command run under ctx would start there without asking the owner: under the grant of the tool call ctx
+// belongs to, or under one the owner left standing.
+type Asker interface {
+	Unasked(ctx context.Context) bool
 }
 
 // pollEnv reads new log bytes and the exit status of a sandbox job until it exits, the environment is lost, or icebath shuts down.

@@ -371,17 +371,22 @@ func (p *Program) leaveHost() {
 	}
 }
 
-// unhost ends the publication once this process's teardown finished and its record is gone, so the next host of the folder finds no
-// session still held by this process, and waits for everything closing in the background.
-func (p *Program) unhost() {
+// unhost drains attached terminals and stops the shared-session HTTP listener while stores, config and logs are open, returning a
+// function that closes the control channel once sessions and the process record have closed.
+func (p *Program) unhost() func() {
+	p.unclaim()
 	p.share.mu.Lock()
 	hosted := p.share.hosted
 	p.share.hosted = nil
 	p.share.mu.Unlock()
 	if hosted != nil {
-		hosted.Close()
+		hosted.Drain()
 	}
 	p.share.closing.Wait()
+	if hosted == nil {
+		return func() {}
+	}
+	return hosted.Close
 }
 
 // follow watches the host on this computer the window attached to, until the returned function runs once the window's run ended. When

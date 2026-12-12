@@ -59,7 +59,8 @@ func (c commands) blueprint(ctx context.Context, call *slash.Call) (string, erro
 	if call.SessionID != "" {
 		origin = &runner.Origin{Session: call.SessionID}
 	}
-	job, err := c.scheduler.Instantiate(ctx, cfg, b.Key, values, "", "", origin)
+	author, place := chatter(ctx, call)
+	job, err := c.scheduler.Instantiate(ctx, cfg, b.Key, values, "", "", origin, author, place)
 	if err != nil {
 		return "", fmt.Errorf("Could not set up %q: %s Or run /blueprint %s and I will ask you for the values.", b.Title, strs.Full(err.Error()), b.Key)
 	}

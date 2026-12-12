@@ -387,7 +387,7 @@ func (o *ops) read(raw string, offset, limit int) string {
 		return o.hexView(resolved, offset, limit)
 	}
 	m := o.r.memory
-	if cached, ok := m.cachedMissing(o.track, "read", resolved); ok {
+	if cached, ok := m.cachedMissing(o.track, "read", resolved, o.host); ok {
 		return cached
 	}
 	key := dedupKey{resolved, offset, limit}
@@ -410,7 +410,7 @@ func (o *ops) read(raw string, offset, limit int) string {
 		return o.stub(key, raw)
 	}
 	var r *readResult
-	if archived := tools.Archived(o.cfg, raw); archived != "" && tools.PrunedArchive(archived) {
+	if archived := o.archivedPath(raw, resolved); archived != "" {
 		r = o.readArchive(archived, offset, limit)
 	} else {
 		r = o.readFile(resolved, offset, limit)
@@ -424,8 +424,10 @@ func (o *ops) read(raw string, offset, limit int) string {
 		return o.hexView(resolved, offset, limit)
 	}
 	if r.NotFound {
-		if hint := tools.Expired(raw); hint != "" {
-			r.Expired, r.Hint = true, hint
+		if !o.remoteBackend() {
+			if hint := tools.Expired(raw); hint != "" {
+				r.Expired, r.Hint = true, hint
+			}
 		}
 		m.rememberMissing(o.track, "read", resolved, result(r))
 	}
@@ -476,4 +478,28 @@ func (o *ops) read(raw string, offset, limit int) string {
 			"Use the information you already have. If you are stuck in a loop, stop reading and proceed with writing or responding.", count)
 	}
 	return result(r)
+}
+
+// remoteBackend reports whether the active terminal lease executes on a bound user device or remote machine.
+func (o *ops) remoteBackend() bool {
+	return o.lease != nil && (o.lease.Backend.Bound || o.lease.Backend.Remote)
+}
+
+// archivedPath resolves raw to a local pruned tool-result archive when the active backend shares that archive directory, and returns
+// "" for bound user devices, remote backends, or unmounted sandboxes.
+func (o *ops) archivedPath(raw, resolved string) string {
+	if o.remoteBackend() {
+		return ""
+	}
+	candidate := raw
+	if !o.host {
+		candidate = o.hostPath(resolved)
+		if candidate == "" {
+			return ""
+		}
+	}
+	if archived := tools.Archived(o.cfg, candidate); archived != "" && tools.PrunedArchive(archived) {
+		return archived
+	}
+	return ""
 }

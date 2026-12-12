@@ -52,27 +52,21 @@ func expected(link *Link, message Message, named, command bool) expectation {
 	return replyOptional
 }
 
-// asked records message as the active prompt for r, applies chat rules, and saves what the message asks of its reply. With marks
-// set the message is also recorded as carrying the working reaction, before its session can begin or end the reply to it, so the
-// reaction never outlives that reply (receive.go working).
-func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, message string, need expectation, spoke, marks bool) string {
+// Records message as the active prompt for r, applies chat rules, and persists reply expectations.
+func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, message string, need expectation, spoke, marks,
+	human bool) (string, bool) {
 	rules := g.tune(ctx, link, r, agent)
 	// A message known to need no reply may always go unanswered; otherwise the chat's silence rule decides for unaddressed messages.
 	quiet := need == replyUnneeded || rules.Silence == accessconfig.May || rules.Silence != accessconfig.MayNot && need != replyNeeded
 	r.mu.Lock()
 	// A message behind a running reply does not rewrite what that reply owes: its rule waits for its own reply (replyrule.go).
-	changed := r.ruled(message, quiet, spoke)
+	changed, fresh := r.ruled(message, quiet, spoke, human)
 	if marks && message != "" {
 		r.mark(message)
 	}
-	// The sender of this message starts the reply, so prompts it raises answer to them (prompts.go). A message from someone else while
-	// a reply runs joins or follows that reply, which then belongs to no single sender: its questions answer to the approvers and the
-	// chat's admins, never to whoever wrote last.
-	switch {
-	case !r.busy:
+	// Keeps the running reply's starter while busy so queued messages do not overwrite it before their own turns begin.
+	if !r.busy {
 		r.starter = r.User
-	case r.starter.ID != r.User.ID:
-		r.starter = Person{}
 	}
 	session := r.Session
 	r.mu.Unlock()
@@ -82,7 +76,7 @@ func (g *Gateway) asked(ctx context.Context, link *Link, r *route, agent Agent, 
 			link.Log().Warn().Str("chat", r.chat().ID).Err(err).Msg("Failed to save chat reply rules")
 		}
 	}
-	return session
+	return session, fresh
 }
 
 // tune resolves and applies chat rules (instructions, silence mode, skills, model, writable folders)

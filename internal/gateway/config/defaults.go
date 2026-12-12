@@ -320,7 +320,7 @@ func Common(name, title string, has Has) []config.Setting {
 			Help: "Applies when job results are mirrored. Chats without threads post it in the chat itself.", Default: SurfaceThread,
 			Advanced: true, Options: config.Options(
 				config.Option{Value: SurfaceThread, Title: "Own thread", About: "Open a thread for the result and continue there"},
-				config.Option{Value: SurfaceChannel, Title: "In the chat", About: "Post in the chat and continue its own session"},
+				config.Option{Value: SurfaceChannel, Title: "In the chat", About: "Post in the chat and continue in a session for that result"},
 			)},
 		{Key: FreshThread(name), Title: "Fresh thread per run", About: "Open a new thread for each run of a job made in a thread.",
 			Help: "When off, results of a job created in a thread or topic go back to that thread.", Default: false, Advanced: true},
@@ -466,8 +466,8 @@ func display(name string, has Has) []config.Setting {
 		{Key: Display(name, LeafLiveStatus), Title: "Status line",
 			About:   "Activity details shown in the app's status line, when supported.",
 			Default: displayed(has, LeafLiveStatus, StatusFull), Env: variable(LeafLiveStatus), Advanced: true, Options: config.Options(
-				config.Option{Value: StatusFull, Title: "Full", About: "Active tool and its target"},
-				config.Option{Value: StatusVerb, Title: "Tool", About: "Active tool without its target"},
+				config.Option{Value: StatusFull, Title: "Full", About: "Active tool and what it works on"},
+				config.Option{Value: StatusVerb, Title: "Tool", About: "Active tool only"},
 				config.Option{Value: StatusOff, Title: "Off"},
 			)},
 		{Key: Display(name, LeafQuietWarnings), Title: "Hide warnings", About: "Keep the agent's warnings out of the chat.",

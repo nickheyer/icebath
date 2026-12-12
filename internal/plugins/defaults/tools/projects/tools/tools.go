@@ -29,10 +29,12 @@ type registrant struct {
 	projects *projects.Projects
 	// Unattended runner registry used to hide the tool in non-interactive runs
 	runs *runner.Registry
+	// Prompt registry whose scanner screens a new project's name and purpose, which go into every prompt of the project.
+	prompts *prompt.Registry
 }
 
-func Register(registry *tools.Registry, host *projects.Projects, runs *runner.Registry) {
-	registry.Register(registrant{projects: host, runs: runs})
+func Register(registry *tools.Registry, host *projects.Projects, runs *runner.Registry, prompts *prompt.Registry) {
+	registry.Register(registrant{projects: host, runs: runs, prompts: prompts})
 }
 
 func (r registrant) Tools() []tools.Def {
@@ -183,10 +185,10 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	if strings.TrimSpace(in.Name) == "" {
 		return "", errors.New("name is required for create, such as Payments.")
 	}
-	if err := steers("The name", in.Name, "Give the project a plain name."); err != nil {
+	if err := r.steers("The name", in.Name, "Give the project a plain name."); err != nil {
 		return "", err
 	}
-	if err := steers("The purpose", in.Description, "Describe plainly what the project is for."); err != nil {
+	if err := r.steers("The purpose", in.Description, "Describe plainly what the project is for."); err != nil {
 		return "", err
 	}
 	spec := projects.Spec{Name: in.Name, Description: in.Description, Folders: []string{whole(in.Path, call.Env.Cwd)}}
@@ -214,9 +216,9 @@ func (r registrant) create(ctx context.Context, call *tools.Call, in input) (str
 	return r.moved(ctx, call, made, true)
 }
 
-// Rejects text that matches prompt-injection patterns
-func steers(what, text, remedy string) error {
-	found := prompt.Threats(text, prompt.Context)
+// steers rejects text that matches a prompt-injection pattern of the prompt registry's scanner.
+func (r registrant) steers(what, text, remedy string) error {
+	found := r.prompts.Threats(text, prompt.Context)
 	if len(found) == 0 {
 		return nil
 	}

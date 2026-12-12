@@ -19,7 +19,6 @@ func Register(cfg *config.Config) {
 			{Key: NoiseWScale, Title: "Timing", About: "Variation in word timing.",
 				Help: "Leave empty for the voice default. Set 0 to disable.", Default: 0.0, Nullable: true, Least: config.Num(0), Advanced: true},
 			{Key: Normalize, Title: "Normalize", About: "Normalize speech volume.", Default: true, Advanced: true},
-			{Key: CUDA, Title: "GPU", About: "Use the GPU for speech generation.", Default: false, Advanced: true},
 			{Key: SpeakerID, Title: "Speaker", About: "Speaker ID for voices with multiple speakers.", Default: 0,
 				Counts: config.Plain, Least: config.Num(0), Advanced: true},
 			{Key: VoicesDir, Title: "Folder", About: "Folder for custom voices, looked up by name.", Default: VoicesFolder,

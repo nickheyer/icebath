@@ -30,19 +30,23 @@ func (l links) Prefixes(*config.Config) []Prefix {
 	}
 }
 
-// pull attaches the pull request named by ref. Chat app users only reach public repositories, since the lookup uses this profile's
-// GitHub credentials.
+// pull attaches the pull request named by ref. Chat app users reach public repositories only, looked up without this profile's GitHub
+// credentials, and a private pull request answers them exactly as a missing one does.
 func (l links) pull(ctx context.Context, ask Ask, ref Reference) (string, error) {
 	owner, repo, number, ok := preview.PullLink(ref.Target)
 	if !ok {
 		return "", errors.New("Name a pull request as owner/repo#12 or paste its GitHub link.")
 	}
-	pr, err := l.previews.PullRequest(ctx, ask.Config, owner, repo, number)
+	look := l.previews.PullRequest
+	if ask.Chat {
+		look = l.previews.PublicPullRequest
+	}
+	pr, err := look(ctx, ask.Config, owner, repo, number)
 	if err != nil {
 		return "", err
 	}
 	if ask.Chat && pr.Private {
-		return "", errors.New("Chat app users can only attach pull requests of public repositories.")
+		return "", preview.PublicMissed
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "Title: %s\nState: %s\n", pr.Title, pr.State)

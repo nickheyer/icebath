@@ -64,7 +64,8 @@ func (r *Relay) reachable(ctx context.Context, m mail.Mail) error {
 // first: those the bot of profile sent, or every one when profile is empty. A replayed delivery keeps its ID, so the receiving icebath
 // admits it once however often it is carried, and it carries the stop reason once its sender asked to stop it.
 func (r *Relay) Drain(ctx context.Context, profile string) ([]Carried, error) {
-	r.lapseLinks(ctx, time.Now())
+	now := time.Now()
+	r.lapseLinks(ctx, now)
 	out, err := r.store.Outgoing(ctx, profile)
 	if err != nil {
 		return nil, err
@@ -92,6 +93,9 @@ func (r *Relay) Drain(ctx context.Context, profile string) ([]Carried, error) {
 		carried[i] = Carried{Delivery: d, Replayed: !mine[d.ID]}
 		if mine[d.ID] {
 			carried[i].Status, carried[i].Tries = mail.Running, d.Tries+1
+			if carried[i].Started.IsZero() {
+				carried[i].Started = now
+			}
 		}
 		for _, link := range links {
 			if strings.EqualFold(link.Connection, d.Link) && strings.EqualFold(link.Handle, d.Bot) {
@@ -151,9 +155,9 @@ func (r *Relay) lapseLinks(ctx context.Context, now time.Time) {
 		return
 	}
 	for _, d := range out {
-		age := now.Sub(d.Created)
-		switch {
-		case d.Status == mail.Queued:
+		switch d.Status {
+		case mail.Queued:
+			age := now.Sub(d.Created)
 			life := r.lifetime(d.Author.Profile)
 			if life <= 0 {
 				life = linkStale
@@ -163,10 +167,19 @@ func (r *Relay) lapseLinks(ctx context.Context, now time.Time) {
 			}
 			r.settleRelayed(ctx, d, refusal(mail.Expired, fmt.Sprintf("The message to @%s waited %s for a relaying client to pick it up, so "+
 				"it was not delivered. It is safe to send it again once the client reconnects.", d.To(), waited(age, life))))
-		case age > linkWait:
-			r.settleRelayed(ctx, d, mail.End{Status: mail.Ambiguous, Reason: mail.Lapsed, Error: fmt.Sprintf("A relaying client picked up the "+
-				"message to @%s but never reported how it ended within %s. It will not be retried, so resend it only if it matters.", d.To(),
-				strs.Span(linkWait))})
+		default:
+			started := d.Started
+			if started.IsZero() {
+				started = d.Updated
+			}
+			if started.IsZero() {
+				started = d.Created
+			}
+			if now.Sub(started) > linkWait {
+				r.settleRelayed(ctx, d, mail.End{Status: mail.Ambiguous, Reason: mail.Lapsed, Error: fmt.Sprintf("A relaying client picked up "+
+					"the message to @%s but never reported how it ended within %s. It will not be retried, so resend it only if it matters.",
+					d.To(), strs.Span(linkWait))})
+			}
 		}
 	}
 }

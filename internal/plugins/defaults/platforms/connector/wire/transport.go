@@ -673,8 +673,13 @@ func (t *Transport) redial() {
 		}
 		ws, err := t.dial(t.ctx)
 		if err == nil {
-			if t.finished(ws) {
-				t.log.Info().Msg("Reconnected to the connector")
+			if ended, live, dropped := t.finished(ws); ended {
+				switch {
+				case live:
+					t.log.Info().Msg("Reconnected to the connector")
+				case dropped != nil:
+					t.handler.Dropped(dropped)
+				}
 				return
 			}
 			wait = min(wait*2, lastRedial)
@@ -707,8 +712,14 @@ func (t *Transport) redialFresh() {
 	defer t.group.Done()
 	ws, err := t.dial(t.ctx)
 	if err == nil {
-		t.log.Info().Msg("Reconnected to the connector with a fresh upgrade token")
-		if !t.finished(ws) {
+		ended, live, dropped := t.finished(ws)
+		switch {
+		case live:
+			t.log.Info().Msg("Reconnected to the connector with a fresh upgrade token")
+		case dropped != nil:
+			t.handler.Dropped(dropped)
+		}
+		if !ended {
 			t.group.Add(1)
 			go t.redial()
 		}
@@ -728,16 +739,24 @@ func (t *Transport) redialFresh() {
 	go t.redial()
 }
 
-// finished ends a dialer after a successful dial, unless the socket it installed already died: that socket's reader saw this dialer
-// running and armed nothing, so the dialer must keep going. The check shares the lock the reader decides under.
-func (t *Transport) finished(ws *websocket.Conn) bool {
+// finished ends a dialer after a successful dial and reports whether it ended, whether the socket it installed is still the live one,
+// and the error the dialer reports as the link dropping. A socket that already died keeps the dialer going, since that socket's reader
+// saw this dialer running and armed nothing, unless that reader found the credentials revoked, which it reported, or the connector
+// refusing this uncredentialed dial, which the dialer reports as missing credentials: no redial can succeed either way. The check
+// shares the lock the reader decides under.
+func (t *Transport) finished(ws *websocket.Conn) (bool, bool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.ws != ws && !t.closing {
-		return false
+	live := t.ws == ws
+	switch {
+	case live || t.closing || t.revoked:
+		t.dialers--
+		return true, live, nil
+	case t.refusedBare():
+		t.dialers--
+		return true, false, t.missing()
 	}
-	t.dialers--
-	return true
+	return false, false, nil
 }
 
 // idleDialer records that a dialer stopped.

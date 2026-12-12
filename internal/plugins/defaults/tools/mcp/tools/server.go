@@ -493,6 +493,9 @@ func (s *server) reconnecting() bool {
 // serve runs one transport life: it opens and negotiates the transport, lists the tools and serves until a lifecycle event
 func (s *server) serve(ctx context.Context) (string, error) {
 	spec := s.currentSpec()
+	if spec.Unavailable != "" {
+		return "", &unavailable{msg: spec.Unavailable}
+	}
 	s.setHandlers(spec)
 	if spec.remote() {
 		return s.serveHTTP(ctx, spec)

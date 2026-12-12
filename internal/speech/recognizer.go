@@ -14,8 +14,6 @@ type Recognizer struct {
 	Detected string
 	// Custom warning logged when stt.provider selects this recognizer and neither it nor its fallback is ready.
 	Warning string
-	// Info message logged when Fallback handles transcription instead.
-	Instead string
 	// Local indicates on-device execution without upload size limits or CAF conversion.
 	Local bool
 	// Program indicates a user-configured CLI command.
@@ -26,8 +24,8 @@ type Recognizer struct {
 	Rank int
 	// Missing returns why the recognizer cannot run with current settings, or empty if ready (must not install anything).
 	Missing func(ctx context.Context, job *Job) string
-	// Fallback recognizer name tried when this recognizer is selected but unavailable.
-	Fallback string
+	// Fallback lets the highest-ranked ready recognizer on this computer transcribe when this one is selected but unavailable.
+	Fallback bool
 	// Model resolves the transcription model from call hints and settings.
 	Model func(job *Job, model string) string
 	// Language returns a recognizer-specific language override, or empty to fall back to stt.language.

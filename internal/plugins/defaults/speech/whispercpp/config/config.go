@@ -10,4 +10,6 @@ const (
 	Key   = speechconfig.STT + ".whispercpp"
 	Model = Key + "." + speechconfig.ModelKey
 	VAD   = Key + ".vad_model"
+	// Language is the spoken language passed to whisper.cpp and to your own command as {language}.
+	Language = Key + ".language"
 )

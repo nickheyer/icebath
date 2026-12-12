@@ -224,10 +224,20 @@ func (p *page) partState(part string) string {
 		s := p.voice.GetSpeaking()
 		return s.GetTitle() + " · " + p.stateWords(s.GetState(), s.GetHindrance() != nil)
 	case speechconfig.Live:
-		if p.voice.GetMode().GetChatMode() == speechconfig.LiveChat {
-			return "On · " + p.options.Setting(speechconfig.LiveService).GetShown()
+		if p.voice.GetMode().GetChatMode() != speechconfig.LiveChat {
+			return "Off"
 		}
-		return "Off"
+		chosen, auto := p.chosen(talkers), p.find(talkers, p.automatic(talkers))
+		switch s := p.find(talkers, chosen); {
+		case chosen == "" && auto == nil:
+			return "On · Automatic · " + render.Warm("None ready", t)
+		case chosen == "":
+			return "On · Automatic · " + auto.GetTitle()
+		case s == nil:
+			return "On · " + render.Warm(chosen+" is not offered", t)
+		default:
+			return "On · " + s.GetTitle() + " · " + p.stateWords(s.GetState(), s.GetHindrance() != nil)
+		}
 	}
 	switch w := p.voice.GetWake(); {
 	case !w.GetEnabled():
@@ -258,7 +268,7 @@ func (p *page) openPart(part string) tea.Cmd {
 	case speechconfig.TTS:
 		return p.servicesPage(voices)
 	case speechconfig.Live:
-		return p.livePage()
+		return p.servicesPage(talkers)
 	}
 	return p.wakePage()
 }
@@ -288,7 +298,7 @@ func (p *page) reach(target string) tea.Cmd {
 		p.selectRow(func(row voiceRow) bool { return row.part == speechconfig.TTS })
 		return nil
 	}
-	// A part:name target opens the matching service, program, or wake listener page.
+	// A part:name target opens the matching service, program, live voice service, or wake listener page.
 	part, name, _ := strings.Cut(target, ":")
 	switch {
 	case name == "":
@@ -296,6 +306,8 @@ func (p *page) reach(target string) tea.Cmd {
 		return tea.Batch(p.openPart(speechconfig.STT), p.servicePage(recognizers, name))
 	case part == AtSpeech:
 		return tea.Batch(p.openPart(speechconfig.TTS), p.servicePage(voices, name))
+	case part == AtLive:
+		return tea.Batch(p.openPart(speechconfig.Live), p.servicePage(talkers, name))
 	case part == AtWake:
 		return tea.Batch(p.openPart(speechconfig.Wake), p.listenersPage(name))
 	}

@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
 // Verify Quicks lists unexpanded ${NAME} placeholders while quickEntry expands them.
@@ -56,5 +58,41 @@ func TestQuickCommandsAreListedAsWritten(t *testing.T) {
 	}
 	if err := oddKind("/odd", shown); !strings.Contains(err.Error(), "“${ICEBATH_TEST_KIND}”") || strings.Contains(err.Error(), "never-shown") {
 		t.Fatalf("oddKind = %v", err)
+	}
+}
+
+// A command the chat app did not admit by name, such as the target of a quick command or what a hook rewrote the typed command into,
+// runs for a sender whose commands are limited only when that sender holds it.
+func TestAnIndirectCommandNeedsTheSendersOwnPermission(t *testing.T) {
+	ran := 0
+	counted := func(context.Context, *slash.Call) (string, error) {
+		ran++
+		return "done", nil
+	}
+	a, r := &Agent{}, &run{}
+	powerful := slash.Command{Name: "model", Aliases: []string{"m"}, Run: counted}
+	limited := &slash.Call{Commands: []string{"jump"}}
+	if _, err := a.commanded(context.Background(), r, powerful, limited, true); err == nil || ran != 0 ||
+		!strings.Contains(err.Error(), "Only command admins can run /model here.") {
+		t.Fatalf("a limited sender reached /model through a quick command: err=%v ran=%d", err, ran)
+	}
+	// The command the chat app admitted by name runs as before, and so does one the sender holds, by name or alias.
+	if _, err := a.commanded(context.Background(), r, powerful, limited, false); err != nil || ran != 1 {
+		t.Fatalf("the command the chat app admitted did not run: err=%v ran=%d", err, ran)
+	}
+	for _, held := range [][]string{{"model"}, {"m"}} {
+		if _, err := a.commanded(context.Background(), r, powerful, &slash.Call{Commands: held}, true); err != nil {
+			t.Fatalf("a sender holding %v was refused /model: %v", held, err)
+		}
+	}
+	// A sender with no limits runs everything, and every admitted sender runs the commands no restriction takes away.
+	if _, err := a.commanded(context.Background(), r, powerful, &slash.Call{}, true); err != nil {
+		t.Fatalf("an unrestricted sender was refused: %v", err)
+	}
+	if _, err := a.commanded(context.Background(), r, slash.Command{Name: "help", Run: counted}, limited, true); err != nil {
+		t.Fatalf("a limited sender was refused /help: %v", err)
+	}
+	if ran != 5 {
+		t.Fatalf("%d commands ran, want 5", ran)
 	}
 }

@@ -416,3 +416,42 @@ func TestListingsMarkTheSessionsATurnRunsIn(t *testing.T) {
 	}
 	answered("after lease released", false)
 }
+
+// TestDeleteMarksGuardContextAsEndingWhileRenameAndMarkDoNot verifies that SessionService.Delete marks the guard context with
+// sessions.WithEnd while Rename and Mark leave sessions.Ending false, and that a guard refusal prevents deletion.
+func TestDeleteMarksGuardContextAsEndingWhileRenameAndMarkDoNot(t *testing.T) {
+	srv, _, store := sqliteService(t)
+	ctx := t.Context()
+	made, err := srv.Create(ctx, &sessionsv1.CreateRequest{Directory: t.TempDir(), Title: "Shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := made.GetSession().GetId()
+	var seen []bool
+	srv.sessions.Guarding(func(ctx context.Context, session string) error {
+		if session != id {
+			return nil
+		}
+		ending := sessions.Ending(ctx)
+		seen = append(seen, ending)
+		if ending {
+			return connect.NewError(connect.CodeFailedPrecondition, "held elsewhere")
+		}
+		return nil
+	})
+	if _, err := srv.Rename(ctx, &sessionsv1.RenameRequest{Id: id, Title: "Renamed"}); err != nil {
+		t.Fatalf("Rename returned %v, want nil", err)
+	}
+	if _, err := srv.Mark(ctx, &sessionsv1.MarkRequest{Id: id, Pinned: new(true)}); err != nil {
+		t.Fatalf("Mark returned %v, want nil", err)
+	}
+	if _, err := srv.Delete(ctx, &sessionsv1.DeleteRequest{Id: id}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("Delete returned %v, want FailedPrecondition", err)
+	}
+	if !slices.Equal(seen, []bool{false, false, true}) {
+		t.Fatalf("guard Ending flags = %v, want [false false true]", seen)
+	}
+	if kept, err := store.Get(ctx, id); err != nil || kept.GetTitle() != "Renamed" || !kept.GetPinned() {
+		t.Fatalf("session after refused Delete = (%v, %v), want Renamed and Pinned", kept, err)
+	}
+}

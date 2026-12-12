@@ -29,7 +29,8 @@ func classify(err error) string {
 	_, invalid := errors.AsType[*mcp.InvalidURLError](err)
 	_, abi := errors.AsType[*abiError](err)
 	_, unset := errors.AsType[*unsetError](err)
-	if foreign || invalid || abi || unset || missing(err) != "" {
+	_, absent := errors.AsType[*unavailable](err)
+	if foreign || invalid || abi || unset || absent || missing(err) != "" {
 		return "permanent"
 	}
 	if status, ok := errors.AsType[*mcp.HTTPStatusError](err); ok && (status.Status == 401 || status.Status == 403) {
@@ -37,6 +38,12 @@ func classify(err error) string {
 	}
 	return "transient"
 }
+
+// unavailable refuses a connection to a server whose desktop application is missing, too old or not running here, with the sentence
+// that says what to do. It is permanent until the person acts, so the server waits for the next reload or reconnect.
+type unavailable struct{ msg string }
+
+func (e *unavailable) Error() string { return e.msg }
 
 // missing extracts the executable or file path from a not-found error, or returns empty.
 func missing(err error) string {

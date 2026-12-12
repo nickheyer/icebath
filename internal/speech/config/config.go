@@ -36,6 +36,9 @@ const (
 	LiveChat = "live"
 )
 
+// GPU runs the shared local speech engine, which local voices and wake word listeners load, on the GPU.
+const GPU = Voice + ".gpu"
+
 // Values of ClientDirect: which apps may receive the profile's own API keys to call online speech services themselves.
 const (
 	// DirectOff relays every speech request through icebath, so no API key leaves the server.

@@ -35,15 +35,15 @@ func (s sections) Sections(_ context.Context, env *prompt.Env) ([]prompt.Section
 		return nil, nil
 	}
 	lines := []string{"# This session's project"}
-	if steers(project.Name) == "" {
+	if steers(env, project.Name) == "" {
 		lines = append(lines, "This session is in project "+strs.Line(project.Name)+" (slug "+project.Slug+"), a user-configured folder group.")
 	} else {
 		lines = append(lines, "This session is in project "+project.Slug+", a user-configured folder group.")
-		env.Flag(prompt.Found{Source: prompt.SourceProject, From: "project " + project.Slug + " name", Threats: []string{steers(project.Name)},
+		env.Flag(prompt.Found{Source: prompt.SourceProject, From: "project " + project.Slug + " name", Threats: []string{steers(env, project.Name)},
 			Did: prompt.DidRemove, See: "/projects rename sets a different name."})
 	}
 	if description := strs.Line(project.Description); description != "" {
-		if pattern := steers(project.Description); pattern == "" {
+		if pattern := steers(env, project.Description); pattern == "" {
 			lines = append(lines, "It is for: "+description)
 		} else {
 			lines = append(lines, "It is for: [removed because it matches "+pattern+", a text pattern that could steer the agent]")
@@ -66,11 +66,11 @@ func (s sections) Sections(_ context.Context, env *prompt.Env) ([]prompt.Section
 			path = strconv.Quote(path)
 		}
 		line := "- " + path
-		if label := strs.Line(folder.Label); label != "" && steers(folder.Label) == "" {
+		if label := strs.Line(folder.Label); label != "" && steers(env, folder.Label) == "" {
 			line += ", " + label
 		} else if label != "" {
 			env.Flag(prompt.Found{Source: prompt.SourceProject, From: "the label for the folder " + fsx.Tilde(folder.Path) + " in the project " +
-				project.Slug, Threats: []string{steers(folder.Label)}, Did: prompt.DidRemove, See: "/projects label changes it."})
+				project.Slug, Threats: []string{steers(env, folder.Label)}, Did: prompt.DidRemove, See: "/projects label changes it."})
 		}
 		if i == 0 {
 			line += ", main folder"
@@ -88,9 +88,9 @@ func (s sections) Sections(_ context.Context, env *prompt.Env) ([]prompt.Section
 	return []prompt.Section{{Tier: prompt.Project, Name: "projects", Text: strings.Join(lines, "\n")}}, nil
 }
 
-// Returns the first prompt-injection threat pattern matched in text, or empty
-func steers(text string) string {
-	if found := prompt.Threats(text, prompt.Context); len(found) > 0 {
+// steers returns the first prompt-injection threat pattern text matches under env's scanner, or "" when it matches none.
+func steers(env *prompt.Env, text string) string {
+	if found := env.Threats(text, prompt.Context); len(found) > 0 {
 		return found[0]
 	}
 	return ""

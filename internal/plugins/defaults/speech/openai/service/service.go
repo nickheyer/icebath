@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -35,9 +36,9 @@ const noKey = "OpenAI requires an API key. Configure it in Settings â€º Voice â€
 
 // Model choices for speech, transcription and live transcription.
 var (
-	speechModel   = Ask{Setting: config.TTSModel, Kind: speech.KindSpeech, What: "speech model"}
-	transcriber   = Ask{Setting: config.STTModel, Kind: speech.KindTranscription, What: "transcription model"}
-	realtimeModel = Ask{Setting: config.StreamingModel, Kind: speech.KindRealtime, What: "live transcription model"}
+	speechModel   = compatible.Ask{Setting: config.TTSModel, Kind: speech.KindSpeech, What: "speech model"}
+	transcriber   = compatible.Ask{Setting: config.STTModel, Kind: speech.KindTranscription, What: "transcription model"}
+	realtimeModel = compatible.Ask{Setting: config.StreamingModel, Kind: speech.KindRealtime, What: "live transcription model"}
 )
 
 func Register(registry *speech.Registry) {
@@ -103,14 +104,15 @@ func Register(registry *speech.Registry) {
 	})
 }
 
-// offered returns a choice loader listing models of the given kind from route.
-func offered(route func(job *speech.Job) (Catalog, speech.OpenAI, error), kind string) func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
+// offered returns a choice loader listing the models of the given kind from route that a person may pick.
+func offered(route func(job *speech.Job) (compatible.Catalog, speech.OpenAI, error), kind string) func(ctx context.Context,
+	job *speech.Job) ([]speech.Row, error) {
 	return func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 		c, _, err := route(job)
 		if err != nil {
 			return nil, err
 		}
-		return c.Offer(ctx, job, kind)
+		return c.Choices(ctx, job, kind)
 	}
 }
 
@@ -142,28 +144,28 @@ func speakRoute(job *speech.Job) (string, string, error) {
 		return key, base, nil
 	}
 	if private(base) {
-		return keyless, base, nil
+		return compatible.Keyless, base, nil
 	}
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Text to speech"))
 }
 
 // speaker returns the model catalog and TTS client for OpenAI.
-func speaker(job *speech.Job) (Catalog, speech.OpenAI, error) {
+func speaker(job *speech.Job) (compatible.Catalog, speech.OpenAI, error) {
 	key, base, err := speakRoute(job)
 	if err != nil {
-		return Catalog{}, speech.OpenAI{}, err
+		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
 	headers, err := attributed(job, base)
 	if err != nil {
-		return Catalog{}, speech.OpenAI{}, err
+		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
 	client := speech.SpeechClient(job.Config.Getenv, key, base)
 	client.Headers = headers
-	return Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, client, nil
+	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, client, nil
 }
 
-// Extra returns optional request fields supported by OpenAI-compatible TTS servers, such as lang_code and consent_attestation.
-func Extra(job *speech.Job) map[string]any {
+// extra returns optional request fields supported by OpenAI-compatible TTS servers, such as lang_code and consent_attestation.
+func extra(job *speech.Job) map[string]any {
 	extra := map[string]any{}
 	if language := job.Text(config.TTSLanguage, ""); language != "" {
 		extra["lang_code"] = language
@@ -185,7 +187,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 		return c.Speak(ctx, job, model, voice, job.Text(config.TTSVoice, "") == "", request.Text, request.Path,
 			func(ctx context.Context, voice, text, path string) error {
 				return client.Speak(ctx, speech.SpeechRequest{Model: model, Voice: voice, Text: text, Path: path, Speed: speed,
-					Instructions: request.Instructions, Extra: Extra(job)})
+					Instructions: request.Instructions, Extra: extra(job)})
 			})
 	})
 	return request.Path, err
@@ -238,7 +240,7 @@ func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, err
 		voice := c.Voice(ctx, job, config.TTSVoice, model)
 		return c.Speak(ctx, job, model, voice, job.Text(config.TTSVoice, "") == "", text, "", func(ctx context.Context, voice, text, _ string) error {
 			body := map[string]any{"model": model, "voice": voice, "input": text, "response_format": "pcm"}
-			for name, value := range Extra(job) {
+			for name, value := range extra(job) {
 				body[name] = value
 			}
 			opened, err := client.SpeechStream(ctx, body, nil)
@@ -280,7 +282,7 @@ func listenRoute(job *speech.Job) (string, string, error) {
 	case key != "":
 		return key, base, nil
 	case private(base):
-		return keyless, base, nil
+		return compatible.Keyless, base, nil
 	}
 	if key := job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name); key != "" {
 		if _, setting, ok := job.Config.Setting(config.STTBaseURL); ok {
@@ -294,27 +296,26 @@ func listenRoute(job *speech.Job) (string, string, error) {
 }
 
 // listener returns the model catalog and transcription client for OpenAI.
-func listener(job *speech.Job) (Catalog, speech.OpenAI, error) {
+func listener(job *speech.Job) (compatible.Catalog, speech.OpenAI, error) {
 	key, base, err := listenRoute(job)
 	if err != nil {
-		return Catalog{}, speech.OpenAI{}, err
+		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
-	client, err := Client(job, key, base)
+	client, err := hearer(job, key, base)
 	if err != nil {
-		return Catalog{}, speech.OpenAI{}, err
+		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
-	return Catalog{Service: config.Name, Base: base, Key: key, Headers: client.Headers}, client, nil
+	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: client.Headers}, client, nil
 }
 
-// Client builds an OpenAI-compatible transcription client using the configured retry, timeout, and OpenAI attribution headers.
-func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
+// hearer builds the OpenAI transcription client with the OpenAI retry and timeout settings and the OpenAI attribution headers.
+func hearer(job *speech.Job, key, base string) (speech.OpenAI, error) {
 	headers, err := attributed(job, base)
 	if err != nil {
 		return speech.OpenAI{}, err
 	}
-	return speech.OpenAI{Key: key, BaseURL: base, Retries: job.Config.GetInt(config.MaxRetries),
-		Timeout: time.Duration(job.Seconds(config.Timeout, time.Second) * float64(time.Second)), Env: job.Config.Getenv,
-		Headers: headers}, nil
+	return compatible.Client(job, key, base, job.Config.GetInt(config.MaxRetries),
+		time.Duration(job.Seconds(config.Timeout, time.Second)*float64(time.Second)), headers), nil
 }
 
 // attributed returns OpenAI organization, project, and custom headers when targeting the OpenAI host.
@@ -337,7 +338,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 		return r.Failure(err.Error())
 	}
 	ask := transcriber
-	ask.Start, ask.Fits = hints.Model, Speaking(hints.Language)
+	ask.Start, ask.Fits = hints.Model, compatible.Speaking(hints.Language)
 	model, err := c.Transcriber(ctx, job, client, ask)
 	if err != nil {
 		return r.Failure(err.Error())
@@ -347,12 +348,4 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 		c.Worked(job, speech.KindTranscription, model)
 	}
 	return t
-}
-
-// Speaking returns a row filter for language, or nil when language is empty.
-func Speaking(language string) func(speech.Row) bool {
-	if language == "" {
-		return nil
-	}
-	return func(row speech.Row) bool { return row.Speaks(language) }
 }

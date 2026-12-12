@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"strings"
 
 	"github.com/rs/zerolog/log"
 
@@ -191,45 +190,18 @@ func (x *executor) shielded(ctx context.Context, p *pending, env tools.Env, wait
 // agent's own lock. memlock records which goroutine holds each lock, so a lock still recorded for this goroutine after the recover was
 // taken by the frames that unwound. Must run on the goroutine that recovered the panic, before anything takes r.mu.
 func (a *Agent) unwound(r *run) {
-	held := memlock.Held()
-	if len(held) == 0 {
+	if len(memlock.Held()) == 0 {
 		return
 	}
-	var restore []*memlock.Lock
-	for _, own := range []struct {
-		name string
-		lock *memlock.Lock
-	}{{"run", &r.mu}, {"agent", &a.mu}, {"ongoing", &a.ongoing.mu}, {"listings", &a.listings.mu}} {
-		before := locksNamed(held, own.name)
-		if before == 0 || !own.lock.Locked() {
-			continue
-		}
-		own.lock.Unlock()
-		held = memlock.Held()
-		// The lock this goroutine holds is another one of the same name when the count did not drop: the released one belongs to a step
-		// running elsewhere, which gets it back below.
-		if locksNamed(held, own.name) == before {
-			restore = append(restore, own.lock)
-		}
+	// Every run shares one lock name and so does every agent lock, so a name tells nothing about who holds a lock: each lock gives up
+	// only what this goroutine took, and a lock a step running elsewhere holds is left with that step.
+	for _, lock := range []*memlock.Lock{&r.mu, &a.mu, &a.ongoing.mu, &a.listings.mu} {
+		lock.UnlockIfHeld()
 	}
-	for _, lock := range restore {
-		lock.Lock()
-	}
-	if len(held) > 0 {
+	if held := memlock.Held(); len(held) > 0 {
 		log.Error().Str("session", r.sessionID()).Strs("held", held).
 			Msg("A recovered panic left locks held that icebath could not release, so the session may stop responding")
 	}
-}
-
-// locksNamed counts the lock sections in held that belong to locks called name.
-func locksNamed(held []string, name string) int {
-	count := 0
-	for _, section := range held {
-		if strings.HasPrefix(section, name+" ") {
-			count++
-		}
-	}
-	return count
 }
 
 // preparedSafely runs a tool's pre-approval step. A panic in it counts as no pre-approval, so the call asks at run time as usual.

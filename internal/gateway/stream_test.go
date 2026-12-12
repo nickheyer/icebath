@@ -13,9 +13,12 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // board is a test connection supporting message edits and deletions while recording operations.
@@ -651,5 +654,118 @@ func TestTextTheChatIsShownBesideAReplyHasItsSecretsMasked(t *testing.T) {
 	}
 	if raw := rawRuns(texts, token[len("ghp_"):]); len(raw) > 0 {
 		t.Fatalf("chat leaked token fragments %q: %q", raw, conn.did)
+	}
+}
+
+type flakyBoard struct {
+	board
+	sendErr error
+}
+
+func (b *flakyBoard) Send(ctx context.Context, chat Chat, message Outgoing) (Sent, error) {
+	if b.sendErr != nil {
+		err := b.sendErr
+		b.sendErr = nil
+		return Sent{}, err
+	}
+	return b.board.Send(ctx, chat, message)
+}
+
+func TestReplacedStreamKeepsTextUntilRepostLands(t *testing.T) {
+	conn := &flakyBoard{}
+	g, f, now := streamed(t, conn)
+	cfg := f.link.Config
+	if err := cfg.Set(gatewayconfig.BufferThreshold, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(gatewayconfig.FreshFinal, "30s"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := g.store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendRow := func(text string) int64 {
+		t.Helper()
+		if err := store.Append(g.ctx, f.route.Session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := store.Messages(g.ctx, f.route.Session, sessions.Display)
+		if err != nil || len(rows) == 0 {
+			t.Fatalf("Messages = %v, %v", rows, err)
+		}
+		return rows[len(rows)-1].GetId()
+	}
+
+	// Permanent refusal on replacement keeps and unsticks the streamed preview instead of deleting it.
+	conn.did = nil
+	g.heard(g.ctx, f, Event{Delta: "Thinking hard"})
+	*now = now.Add(time.Minute)
+	refusedRow := appendRow("Done at last.")
+	conn.sendErr = &Refusal{Err: errors.New("chat rejected post")}
+	g.heard(g.ctx, f, Event{Message: refusedRow, Text: "Done at last."})
+	if want := []string{"post p1 Thinking hard ▉", "edit p1 Thinking hard"}; !slices.Equal(conn.did, want) {
+		t.Fatalf("after permanent refusal, did = %q, want %q", conn.did, want)
+	}
+	if f.replaced != nil || f.route.Replaced != nil || f.route.Sent != refusedRow {
+		t.Fatalf("after permanent refusal: f.replaced=%v r.Replaced=%+v r.Sent=%d", f.replaced, f.route.Replaced, f.route.Sent)
+	}
+
+	// A transient failure unsticks the preview without deleting it. The reply recovery ledger owes the final reply from then on, and
+	// the saved r.Replaced deletes the preview once the ledger's retry posts the reply.
+	conn.did = nil
+	g.heard(g.ctx, f, Event{Delta: "Working now"})
+	*now = now.Add(time.Minute)
+	retryRow := appendRow("Final answer.")
+	conn.sendErr = errors.New("temporary 502")
+	g.heard(g.ctx, f, Event{Message: retryRow, Text: "Final answer."})
+	if want := []string{"post p2 Working now ▉", "edit p2 Working now"}; !slices.Equal(conn.did, want) {
+		t.Fatalf("after transient failure, did = %q, want %q", conn.did, want)
+	}
+	if f.route.Replaced == nil || f.route.Replaced.Message != retryRow || !slices.Equal(f.route.Replaced.IDs, []string{"p2"}) {
+		t.Fatalf("persisted r.Replaced = %+v", f.route.Replaced)
+	}
+	// The stream held in memory is dropped, so only the saved route state can clean p2 up.
+	f.replaced = nil
+	f.route.mu.Lock()
+	key := f.route.Key
+	f.route.mu.Unlock()
+	g.redeliver(g.ctx, f.link, authority.ClaimedObligation{Obligation: authority.Obligation{
+		ID: obligationID(key, obligationRef(retryRow), "Final answer."), SessionKey: key, Platform: f.link.Platform.Name, Chat: "u1",
+		Content: "Final answer.", Profile: f.link.Profile()}, Attempts: 1, Runtime: true})
+	if want := []string{"post p2 Working now ▉", "edit p2 Working now", "post p3 Final answer.", "delete p2"}; !slices.Equal(conn.did, want) {
+		t.Fatalf("after ledger retry, did = %q, want %q", conn.did, want)
+	}
+	if f.route.Replaced != nil || f.route.Sent != retryRow {
+		t.Fatalf("after ledger retry: r.Replaced=%+v r.Sent=%d", f.route.Replaced, f.route.Sent)
+	}
+
+	// Without the ledger the catch-up owes the reply: it posts it on its next pass and deletes the preview from the saved route state.
+	if err := cfg.Set(gatewayconfig.DeliveryLedger, false); err != nil {
+		t.Fatal(err)
+	}
+	conn.did = nil
+	g.heard(g.ctx, f, Event{Delta: "Looking again"})
+	*now = now.Add(time.Minute)
+	lateRow := appendRow("Last answer.")
+	conn.sendErr = errors.New("temporary 502")
+	g.heard(g.ctx, f, Event{Message: lateRow, Text: "Last answer."})
+	if want := []string{"post p4 Looking again ▉", "edit p4 Looking again"}; !slices.Equal(conn.did, want) {
+		t.Fatalf("after transient failure without the ledger, did = %q, want %q", conn.did, want)
+	}
+	if f.route.Replaced == nil || f.route.Replaced.Message != lateRow || !slices.Equal(f.route.Replaced.IDs, []string{"p4"}) ||
+		f.route.Sent >= lateRow {
+		t.Fatalf("without the ledger: r.Replaced=%+v r.Sent=%d", f.route.Replaced, f.route.Sent)
+	}
+	f.replaced = nil
+	f.route.mu.Lock()
+	f.route.behind = time.Time{}
+	f.route.mu.Unlock()
+	g.catchUp(g.ctx, f.link, f.route)
+	if want := []string{"post p4 Looking again ▉", "edit p4 Looking again", "post p5 Last answer.", "delete p4"}; !slices.Equal(conn.did, want) {
+		t.Fatalf("after catchUp retry, did = %q, want %q", conn.did, want)
+	}
+	if f.route.Replaced != nil || f.route.Sent != lateRow {
+		t.Fatalf("after catchUp retry: r.Replaced=%+v r.Sent=%d", f.route.Replaced, f.route.Sent)
 	}
 }

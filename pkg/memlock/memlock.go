@@ -177,6 +177,16 @@ func (l *Lock) Unlock() {
 	}
 }
 
+// UnlockIfHeld releases every acquisition of l held by the calling goroutine and returns how many were released; a lock held by another
+// goroutine or not held at all is left alone.
+func (l *Lock) UnlockIfHeld() int {
+	n := unheld(&l.state, goid())
+	if n > 0 {
+		<-l.token()
+	}
+	return n
+}
+
 // Locked reports whether the lock is currently acquired.
 func (l *Lock) Locked() bool {
 	tracks.Lock()
@@ -250,6 +260,21 @@ func release(l *state, g int64) bool {
 	}
 	l.holder = 0
 	return true
+}
+
+// unheld closes every exclusive entry g holds on l and returns how many it closed, or 0 when g does not own l.
+func unheld(l *state, g int64) int {
+	tracks.Lock()
+	defer tracks.Unlock()
+	if l.depth == 0 || l.holder != g {
+		return 0
+	}
+	n := l.depth
+	for range n {
+		drop(l, g, false)
+	}
+	l.holder, l.depth = 0, 0
+	return n
 }
 
 // add appends an entry to tracks for goroutine g (caller must lock tracks).

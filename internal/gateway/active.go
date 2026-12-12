@@ -10,58 +10,76 @@ import (
 // result, a finished background command, a message an integration injected) leaves the clock alone, or a chat that gets an hourly
 // report would never reset however long nobody wrote in it.
 
-// personWrote records that a person's message reached the route at now and is owed a reply.
+// Advances the activity clock before requesting a turn from the session.
+func (r *route) personSeen(now time.Time) {
+	r.mu.Lock()
+	r.Active = now
+	r.mu.Unlock()
+}
+
+// Records an incoming human message timestamp and increments the pending human reply count.
 func (r *route) personWrote(now time.Time) {
 	r.mu.Lock()
-	r.Active, r.Awaited = now, true
+	r.Active = now
+	r.Awaiting++
 	r.mu.Unlock()
 }
 
-// replyBegan settles, when a reply begins, whether it answers a person's message. A reply already under way when the chat follows
-// it again, after a restart or when the chat app reconnected, keeps what was settled at its start.
+// Claims one pending human message when a reply starts so completion advances the activity clock.
 func (r *route) replyBegan() {
 	r.mu.Lock()
-	r.took = r.Awaited
-	r.Theirs, r.Awaited = r.Theirs || r.Awaited, false
+	if !r.Theirs && r.Awaiting > 0 {
+		r.Awaiting--
+		r.Theirs, r.took = true, true
+	} else {
+		r.took = false
+	}
 	r.mu.Unlock()
 }
 
-// replyUnasked settles that the reply that begins answers nobody's message, as the agent tells of a scheduled result or a finished
-// background command: its end moves no clock, and a person's message that was taken for its start still waits for its own reply. It
-// reports whether that changed the saved route.
+// Releases any claimed human message count when a starting turn is unasked or non-human, reporting whether saved state changed.
 func (r *route) replyUnasked() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.Theirs {
+	if !r.Theirs && !r.took {
 		return false
 	}
-	r.Theirs, r.Awaited, r.took = false, r.Awaited || r.took, false
+	if r.took {
+		r.Awaiting++
+		r.took = false
+	}
+	r.Theirs = false
 	return true
 }
 
-// replyCaughtUp moves the clock to now for a reply to a person that reached the chat after it ended with nothing following the
-// session, such as one written while the chat app was away. With over set, no reply to a person is under way in the session, so
-// unless a message still waits for its reply, none is left to move the clock.
+// Advances the activity clock after catch-up delivers a completed human reply while disconnected.
 func (r *route) replyCaughtUp(now time.Time, over bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.Active = now
 	if over && !slices.ContainsFunc(r.Waiters, func(w waiter) bool { return w.Session == r.Session }) {
-		r.Theirs, r.Awaited, r.took = false, false, false
+		r.Theirs, r.Awaiting, r.took = false, 0, false
 	}
 }
 
-// replyJoined settles that a person's message which joined the running reply, instead of waiting for the next one, has its reply.
-func (r *route) replyJoined() {
+// Consumes one pending human message that steered into the running reply, which is that person's reply from now on, so the activity
+// clock moves to now. It reports whether saved state changed.
+func (r *route) replyJoined(now time.Time) bool {
 	r.mu.Lock()
-	r.Theirs, r.Awaited = r.Theirs || r.Awaited, false
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if r.Awaiting > 0 {
+		r.Awaiting--
+		r.Theirs, r.Active = true, now
+		return true
+	}
+	return false
 }
 
-// replyEnded moves the clock to now when the reply that ended answered a person, and reports whether it moved.
+// Advances the activity clock when a human turn finishes and reports whether the clock moved.
 func (r *route) replyEnded(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.took = false
 	if !r.Theirs {
 		return false
 	}

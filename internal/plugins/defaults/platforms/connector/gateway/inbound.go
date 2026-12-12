@@ -97,7 +97,8 @@ func (c *conn) inbound(event wire.Event, taken func(error)) {
 	}
 	message := c.pick(c.message(platform, event))
 	// A prompt answer resolves its prompt and is never also delivered as chat.
-	if c.answer(event.Answer, message, taken) {
+	if press, consumed := c.pressed(event.Answer, message); consumed {
+		c.deliver(press, taken)
 		return
 	}
 	message.Taken = taken

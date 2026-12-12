@@ -361,8 +361,9 @@ func refuseLinks(staged string) error {
 	})
 }
 
-// Plan stages source, validates its manifest and version requirements, and constructs an installation plan.
-func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Plan, error) {
+// Plan stages source, validates its manifest and version requirements, and constructs an installation plan. allow, when set, refuses
+// the resolved profile name, the manifest's own when name is empty, for a caller that may act only for some profiles.
+func (p *Profiles) Plan(ctx context.Context, source, workdir, name string, allow func(target string) error) (*Plan, error) {
 	staged, provenance, err := p.stage(ctx, source, workdir)
 	if err != nil {
 		return nil, err
@@ -380,12 +381,17 @@ func (p *Profiles) Plan(ctx context.Context, source, workdir, name string) (*Pla
 	if err := checkRequires(manifest.Requires, provider.Version()); err != nil {
 		return nil, err
 	}
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		name = manifest.Name
 	}
 	canon, err := Canon(name)
 	if err != nil {
 		return nil, err
+	}
+	if allow != nil {
+		if err := allow(canon); err != nil {
+			return nil, err
+		}
 	}
 	if canon == Default {
 		return nil, distError("Cannot install a distribution as default, the built-in profile in %s. Specify a different name.", p.Dir(Default))
@@ -838,8 +844,9 @@ func (p *Profiles) fileTooling(what string) error {
 	return nil
 }
 
-// Install stages and installs a distribution from a git URL or directory into a profile, overwriting if force is true.
-func (p *Profiles) Install(ctx context.Context, source, name string, force bool) (*Plan, error) {
+// Install stages and installs a distribution from a git URL or directory into a profile, overwriting if force is true. allow, when set,
+// refuses the resolved profile name before anything is written, as for Plan.
+func (p *Profiles) Install(ctx context.Context, source, name string, force bool, allow func(target string) error) (*Plan, error) {
 	if err := p.fileTooling("Installing a profile distribution"); err != nil {
 		return nil, err
 	}
@@ -848,7 +855,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	plan, err := p.Plan(ctx, source, work, name)
+	plan, err := p.Plan(ctx, source, work, name, allow)
 	if err != nil {
 		return nil, err
 	}
@@ -943,7 +950,7 @@ func (p *Profiles) Update(ctx context.Context, name string, forceConfig bool) (*
 		return nil, err
 	}
 	defer os.RemoveAll(work)
-	plan, err := p.Plan(ctx, current.Source, work, canon)
+	plan, err := p.Plan(ctx, current.Source, work, canon, nil)
 	if err != nil {
 		return nil, err
 	}

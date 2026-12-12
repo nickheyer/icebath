@@ -637,7 +637,21 @@ func (s *Sessions) Freeze(profiles []string) (release func()) {
 	}
 }
 
-type resumeKey struct{}
+type (
+	resumeKey   struct{}
+	endGuardKey struct{}
+)
+
+// WithEnd returns ctx marked as ending or deleting a session, so write guards can refuse shared beside windows.
+func WithEnd(ctx context.Context) context.Context {
+	return context.WithValue(ctx, endGuardKey{}, true)
+}
+
+// Ending reports whether ctx carries a WithEnd mark for ending or deleting a session.
+func Ending(ctx context.Context) bool {
+	ending, _ := ctx.Value(endGuardKey{}).(bool)
+	return ending
+}
 
 // WithResume returns a context specifying a session ID to open on app launch.
 func WithResume(ctx context.Context, id string) context.Context {

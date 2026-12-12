@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // security holds authentication, authorization, listener binding, and push-signing settings.
@@ -204,23 +207,63 @@ func namesHere(host, public string) bool {
 	return err == nil && parsed.Hostname() != "" && name == strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
 }
 
-// safeCallback validates a push callback URL. Loopback is allowed only in local mode. An address literal goes through the shared
-// private-address policy, which refuses private, shared, reserved and metadata addresses unless private URLs are allowed (never metadata).
-// A host name passes here because the push client judges every address it resolves to when it connects, so a name cannot answer public
-// for this check and private for the socket.
+// safeCallback validates a push callback URL: http or https with a host and no userinfo. A loopback name or address is allowed only in
+// local mode. Every other host goes through the shared private-address policy, which reads IPv4 written as one number or in octal or
+// hexadecimal as the address it dials, refuses metadata names, and resolves names to refuse private, shared, reserved and metadata
+// answers unless private URLs are allowed (never metadata). The push client never uses a proxy and judges every address again when it
+// connects, so a name that does not resolve here cannot answer public for this check and private for the socket.
 func safeCallback(cfg *config.Config, address string, local bool) bool {
 	parsed, err := url.Parse(address)
-	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Hostname() == "" {
+	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
 		return false
 	}
-	host := strings.ToLower(parsed.Hostname())
-	if loopback(host) {
+	if loopback(parsed.Hostname()) {
 		return local
 	}
-	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		return web.SafeURL(cfg, address)
+	return web.SafeDirect(cfg, address)
+}
+
+// nearby returns the push client for loopback callbacks. It never uses a proxy or follows a redirect, and dials a callback only when
+// every address its host resolves to is loopback, so a loopback name that resolves elsewhere is refused.
+func nearby(env httpx.Env) *http.Client {
+	transport := httpx.Transport(httpx.Unproxied(env)).Clone()
+	transport.DialContext = loopbackOnly(transport.DialContext)
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// loopbackOnly wraps dial so it connects only to loopback addresses, resolving a host name first and refusing it when any address it
+// resolves to is not loopback.
+func loopbackOnly(dial func(ctx context.Context, network, address string) (net.Conn, error)) func(ctx context.Context, network,
+	address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		found := []netip.Addr{}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			found = append(found, ip)
+		} else if found, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host); err != nil {
+			return nil, err
+		}
+		if len(found) == 0 {
+			return nil, fmt.Errorf("the push callback host %s resolves to no address", host)
+		}
+		for _, ip := range found {
+			if !ip.Unmap().IsLoopback() {
+				return nil, fmt.Errorf("the push callback host %s resolves to %s, which is not a loopback address", host, ip)
+			}
+		}
+		var last error
+		for _, ip := range found {
+			conn, err := dial(ctx, network, net.JoinHostPort(ip.Unmap().WithZone("").String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			last = err
+		}
+		return nil, last
 	}
-	return true
 }
 
 // injections matches common prompt-injection markers in peer messages.

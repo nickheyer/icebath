@@ -51,7 +51,7 @@ type stagedPayload struct {
 
 // PendingOf returns the Pending queue for cfg's profile.
 func PendingOf(cfg *config.Config) *Pending {
-	return StoreOf(cfg).Pending()
+	return storeOf(cfg).Pending()
 }
 
 // Pending returns the Pending queue for this store's profile.
@@ -163,7 +163,7 @@ const heldNotice = "Pending changes to the agent's notes await your approval. Re
 
 // Hold stages a memory write for approval and posts a notice to active sessions in the profile.
 func (m *Memory) Hold(ctx context.Context, cfg *config.Config, write Staged, reason string) (Staged, error) {
-	staged, err := PendingOf(cfg).Stage(ctx, write, reason)
+	staged, err := m.StoreOf(cfg).Pending().Stage(ctx, write, reason)
 	if err == nil && m.sessions != nil {
 		m.sessions.TellIn(cfg.Profile(), heldNotice)
 	}
@@ -178,7 +178,7 @@ var ErrOff = errors.New("Writes to that file are disabled.")
 
 // Approve applies the staged write for id under the queue lock, keeping it pending if application fails.
 func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Result, error) {
-	store := StoreOf(cfg)
+	store := m.StoreOf(cfg)
 	queue := store.Pending()
 	queue.expire(ctx)
 	var write Staged
@@ -226,7 +226,7 @@ func unreadable(err error) bool {
 
 // Reject discards the staged write for id from the pending queue.
 func (m *Memory) Reject(ctx context.Context, cfg *config.Config, id string) error {
-	err := PendingOf(cfg).queue.Discard(ctx, id)
+	err := m.StoreOf(cfg).Pending().queue.Discard(ctx, id)
 	if errors.Is(err, pending.ErrGone) {
 		return ErrNoStaged
 	}

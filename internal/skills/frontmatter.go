@@ -19,7 +19,7 @@ import (
 // Frontmatter holds parsed SKILL.md YAML frontmatter using YAML 1.1 scalar rules.
 type Frontmatter map[string]any
 
-// metadataKeys lists metadata keys checked in order, supporting the pre-rename hermes key.
+// metadataKeys lists the metadata keys icebath checks in order for portable skill tags, related skills, and config.
 var metadataKeys = []string{"icebath", "hermes"}
 
 var (
@@ -200,7 +200,7 @@ func list(v any) []string {
 	return nil
 }
 
-// Meta returns the icebath metadata mapping, falling back to the legacy hermes key.
+// Meta returns the icebath metadata mapping, falling back to the portable hermes key, or empty when the skill declares none.
 func (fm Frontmatter) Meta() map[string]any {
 	meta := mapping(fm["metadata"])
 	for _, key := range metadataKeys {

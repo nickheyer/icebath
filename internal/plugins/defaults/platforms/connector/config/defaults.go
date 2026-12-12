@@ -72,7 +72,7 @@ func Register(cfg *config.Config) {
 		{Key: ReplyInThread, Title: "Slack reply threads", About: "Answer each top-level Slack message in a thread under it.",
 			Help:    "Turn this off to answer Slack direct messages in place, as one rolling session.",
 			Default: true, Env: []string{"GATEWAY_RELAY_SLACK_REPLY_IN_THREAD"}},
-		{Key: ThreadSessions, Title: "Slack thread sessions", About: "Give each top-level Slack message a session of its own.",
+		{Key: ThreadSessions, Title: "Slack thread sessions", About: "Start a separate session for each top-level Slack message.",
 			Help:    "Turn this off to keep threaded replies while every message in a direct chat shares one session.",
 			Default: true, Env: []string{"GATEWAY_RELAY_SLACK_DM_THREAD_SESSIONS"}, Advanced: true},
 		{Key: UnfurlLinks, Title: "Slack link previews", About: "Whether Slack shows previews of links in replies.",

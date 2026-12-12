@@ -16,8 +16,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 )
 
-// ticketWait bounds one ticket request on the control channel.
-const ticketWait = 2 * time.Second
+// ticketWait bounds one ticket request on the control channel, and ticketFresh is how long an unredeemed ticket is reused before minting
+// a replacement.
+const (
+	ticketWait  = 2 * time.Second
+	ticketFresh = server.TicketLife - 5*time.Second
+)
 
 // Local connects to the ready server of the settings folder dir at its loopback address. It authenticates with single-use tickets
 // minted over the private control channel instead of the server password, so the connection proves it is this account on this machine
@@ -44,8 +48,15 @@ func reach(ctx context.Context, dir string, window *Window) (*connect.Client, se
 	protocols.SetUnencryptedHTTP2(true)
 	shared := &http.Transport{Proxy: nil, Protocols: protocols}
 	next := lively(shared, address, window.waited())
-	next.DialContext = vouched(dir, identity, next.DialContext)
-	transport := &ticketed{dir: dir, identity: identity, window: window, next: next}
+	dial := vouched(dir, identity, next.DialContext)
+	transport := &ticketed{dir: dir, identity: identity, window: window, next: next, live: map[uint64]bool{}}
+	next.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return transport.track(conn), nil
+	}
 	conn := connected(connecthttp.NewTransport(&http.Client{Transport: transport, CheckRedirect: unfollowed}, address), window,
 		&served{dir: dir, instance: identity.Instance})
 	return conn, identity, next, nil
@@ -103,27 +114,165 @@ func Ticket(ctx context.Context, dir string, identity server.Identity, profile, 
 	return answer.Ticket, err
 }
 
-// ticketed attaches the current ticket to each request. The server spends a ticket on a connection's first request and ignores it on
-// later ones, so a refused request on a new connection gets a fresh ticket and is sent once more when its body can be replayed.
+// trackedConn reports when a connection opened for a ticketed transport fails or closes so the next request mints a fresh ticket.
+type trackedConn struct {
+	net.Conn
+	tickets *ticketed
+	id      uint64
+	once    sync.Once
+}
+
+func (c *trackedConn) drop() {
+	c.once.Do(func() { c.tickets.dropped(c.id) })
+}
+
+func (c *trackedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil && !timedOut(err) {
+		c.drop()
+	}
+	return n, err
+}
+
+func (c *trackedConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if err != nil && !timedOut(err) {
+		c.drop()
+	}
+	return n, err
+}
+
+func (c *trackedConn) Close() error {
+	err := c.Conn.Close()
+	c.drop()
+	return err
+}
+
+func timedOut(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// ticketed attaches the current ticket to each request. The server spends a ticket on a connection's first request and recalls that
+// grant on later requests over the same connection, while a dropped connection clears the spent ticket so streaming and unary reconnects
+// mint a fresh ticket.
 type ticketed struct {
 	dir      string
 	identity server.Identity
 	window   *Window
 	next     http.RoundTripper
+
 	mu       sync.Mutex
 	current  string
-	// minting is closed when the ticket request under way ends, and nil while none is.
+	until    time.Time
+	redeemed bool
+	conns    uint64
+	latest   uint64
+	live     map[uint64]bool
+	// minting is closed when an in-flight ticket request ends, or nil while idle.
 	minting chan struct{}
 }
 
+func (t *ticketed) track(conn net.Conn) net.Conn {
+	t.mu.Lock()
+	t.conns++
+	id := t.conns
+	t.latest = id
+	t.live[id] = true
+	if t.redeemed {
+		t.current, t.redeemed = "", false
+	}
+	t.mu.Unlock()
+	return &trackedConn{Conn: conn, tickets: t, id: id}
+}
+
+func (t *ticketed) dropped(id uint64) {
+	t.mu.Lock()
+	delete(t.live, id)
+	if id == t.latest || len(t.live) == 0 {
+		t.current, t.redeemed = "", false
+	}
+	t.mu.Unlock()
+}
+
+func (t *ticketed) invalidate(text string) {
+	if text == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.current == text {
+		t.current, t.redeemed = "", false
+	}
+	t.mu.Unlock()
+}
+
+func (t *ticketed) noteRedeemed(text string) {
+	if text == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.current == text && len(t.live) > 0 {
+		t.redeemed = true
+	}
+	t.mu.Unlock()
+}
+
+func (t *ticketed) hasRedeemed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.redeemed
+}
+
 func (t *ticketed) RoundTrip(request *http.Request) (*http.Response, error) {
+	streaming := request.Body != nil && request.Body != http.NoBody && request.GetBody == nil
+	if streaming && t.hasRedeemed() {
+		if err := t.ensure(request); err != nil {
+			return nil, err
+		}
+	}
+	return t.roundTrip(request, streaming)
+}
+
+// ensure checks that an authenticated connection is ready before sending a streaming request body that cannot be replayed.
+func (t *ticketed) ensure(request *http.Request) error {
+	probe, err := http.NewRequestWithContext(request.Context(), http.MethodHead, request.URL.String(), nil)
+	if err != nil {
+		return nil
+	}
+	if profile := request.Header.Get(server.ProfileHeader); profile != "" {
+		probe.Header.Set(server.ProfileHeader, profile)
+	}
+	response, err := t.roundTrip(probe, false)
+	if err != nil {
+		if request.Context().Err() != nil {
+			return err
+		}
+		return nil
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
+	response.Body.Close()
+	return nil
+}
+
+func (t *ticketed) roundTrip(request *http.Request, streaming bool) (*http.Response, error) {
 	text, err := t.ticket(request.Context(), "")
 	if err != nil {
 		return nil, err
 	}
 	response, err := t.send(request, text)
-	if err != nil || response.StatusCode != http.StatusUnauthorized || request.Body != nil && request.GetBody == nil {
-		return response, err
+	if err != nil {
+		if request.Context().Err() == nil {
+			t.invalidate(text)
+		}
+		return nil, err
+	}
+	if response.StatusCode != http.StatusUnauthorized {
+		t.noteRedeemed(text)
+		return response, nil
+	}
+	t.invalidate(text)
+	if streaming {
+		return response, nil
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
 	response.Body.Close()
@@ -136,7 +285,19 @@ func (t *ticketed) RoundTrip(request *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	return t.send(retry, text)
+	response, err = t.send(retry, text)
+	if err != nil {
+		if request.Context().Err() == nil {
+			t.invalidate(text)
+		}
+		return nil, err
+	}
+	if response.StatusCode != http.StatusUnauthorized {
+		t.noteRedeemed(text)
+	} else {
+		t.invalidate(text)
+	}
+	return response, nil
 }
 
 // send sends request with the ticket header set.
@@ -146,12 +307,12 @@ func (t *ticketed) send(request *http.Request, text string) (*http.Response, err
 	return t.next.RoundTrip(request)
 }
 
-// ticket returns the current ticket, minting a new one when there is none or when spent is the current one. Requests that need a
-// ticket while one is being minted wait for it instead of minting their own, and a request whose context ends stops waiting.
+// ticket returns the current ticket, minting a new ticket when none is cached or when spent matches the current ticket. Concurrent
+// callers wait for an in-flight mint rather than minting duplicates, stopping early when ctx ends.
 func (t *ticketed) ticket(ctx context.Context, spent string) (string, error) {
 	for {
 		t.mu.Lock()
-		if t.current != "" && t.current != spent {
+		if t.current != "" && t.current != spent && (t.redeemed || time.Now().Before(t.until)) {
 			current := t.current
 			t.mu.Unlock()
 			return current, nil
@@ -173,9 +334,14 @@ func (t *ticketed) ticket(ctx context.Context, spent string) (string, error) {
 			profile = t.identity.Profiles[0]
 		}
 		text, err := Ticket(ctx, t.dir, t.identity, profile, server.PurposeInteractive, server.ScopeHost)
+		if err != nil && len(t.identity.Profiles) > 0 && profile != t.identity.Profiles[0] && ctx.Err() == nil {
+			text, err = Ticket(ctx, t.dir, t.identity, t.identity.Profiles[0], server.PurposeInteractive, server.ScopeHost)
+		}
 		t.mu.Lock()
 		if err == nil {
 			t.current = text
+			t.until = time.Now().Add(ticketFresh)
+			t.redeemed = false
 		}
 		t.minting = nil
 		close(done)

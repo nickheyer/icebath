@@ -276,7 +276,7 @@ func on(enabled bool) string {
 // status describes the built-in notes, the memory tool, and the memory service with what it still needs.
 func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	own := c.memory.Own(cfg)
-	store := memory.StoreOf(own)
+	store := c.memory.StoreOf(own)
 	lines := []string{"**Memory**",
 		"- " + memory.Title(memory.Notes) + ": " + on(store.Enabled(memory.Notes)),
 		"- " + memory.Title(memory.User) + ": " + on(store.Enabled(memory.User)),

@@ -164,7 +164,11 @@ func decoded(output string) ([]byte, error) {
 
 func (s *shellPlace) read(ctx context.Context, file string, most, limit int64) ([]byte, int64, string, error) {
 	reader := `base64 < "$p"`
-	if limit >= 0 {
+	switch {
+	case limit == 0:
+		// BSD and macOS head refuse a count of 0, and no byte is wanted anyway.
+		reader = `:`
+	case limit > 0:
 		reader = `head -c ` + strconv.FormatInt(limit, 10) + ` < "$p" | base64`
 	}
 	script := `p=` + quote(file) + `
@@ -194,9 +198,28 @@ printf '` + markSize + `%s\n' "$size"
 	return data, size, file, nil
 }
 
+// realOf is the shell function that prints the path its argument leads to with every link resolved: through realpath or readlink -f
+// where the system has them, else by following the links one at a time and asking the shell for the physical folder, as on older macOS
+// and BSD systems. It fails past 40 links, as the kernel does.
+const realOf = `real_of() {
+  realpath "$1" 2>/dev/null && return 0
+  readlink -f "$1" 2>/dev/null && return 0
+  q=$1; n=0
+  while [ -L "$q" ]; do
+    n=$((n+1)); [ "$n" -gt 40 ] && return 1
+    l=$(readlink "$q") || return 1
+    case "$l" in /*) q=$l ;; *) q="${q%/*}/$l" ;; esac
+  done
+  if [ -d "$q" ]; then (cd -P -- "$q" 2>/dev/null && pwd -P); return; fi
+  d=${q%/*}; [ -n "$d" ] || d=/
+  d=$(cd -P -- "$d" 2>/dev/null && pwd -P) || return 1
+  case "$d" in */) printf '%s\n' "$d${q##*/}" ;; *) printf '%s\n' "$d/${q##*/}" ;; esac
+}
+`
+
 func (s *shellPlace) probe(ctx context.Context, file string) (string, int64, string, error) {
-	script := `p=` + quote(file) + `
-target=$(realpath "$p" 2>/dev/null || readlink -f "$p" 2>/dev/null) || { printf '` + markError + `ENOENT\n'; exit 44; }
+	script := realOf + `p=` + quote(file) + `
+target=$(real_of "$p") || { printf '` + markError + `ENOENT\n'; exit 44; }
 if [ ! -e "$target" ]; then printf '` + markError + `ENOENT\n'; exit 44; fi
 if [ ! -f "$target" ]; then printf '` + markError + `ENOTREG\n'; exit 45; fi
 printf '` + markPath + `%s\n' "$(printf '%s' "$target" | base64 | tr -d '\r\n')"
@@ -458,10 +481,10 @@ head -c ` + strconv.Itoa(headMost) + ` "$g/HEAD"`
 // resolve resolves the links along the existing part of file on the workspace machine: the part that exists is resolved there and
 // the missing rest is put back after it.
 func (s *shellPlace) resolve(ctx context.Context, file string) string {
-	script := `p=` + quote(file) + `
+	script := realOf + `p=` + quote(file) + `
 rest=
 while [ "$p" != / ] && [ ! -e "$p" ] && [ ! -L "$p" ]; do rest="/${p##*/}$rest"; p=${p%/*}; [ -n "$p" ] || p=/; done
-real=$(realpath "$p" 2>/dev/null || readlink -f "$p" 2>/dev/null) || exit 1
+real=$(real_of "$p") || exit 1
 printf '` + markPath + `%s\n' "$(printf '%s' "$real$rest" | base64 | tr -d '\r\n')"`
 	result, err := s.run(ctx, script, nil, shellTimeout)
 	if err != nil || result.Code != 0 {

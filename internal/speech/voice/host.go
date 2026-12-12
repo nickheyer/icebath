@@ -3,6 +3,7 @@ package voice
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,10 @@ type hold struct {
 	phrase   string
 	engine   string
 	external bool
-	watch    *Watch
+	// The stream that hears the listener's detections, guarded by Host.mu: the same client arming again replaces it.
+	watch *Watch
+	// ending runs the teardown once, whoever asks for it first.
+	ending sync.Once
 }
 
 // Watch carries a hosted listener's detections to its holder until the listener ends or another stream takes it over.
@@ -106,7 +110,7 @@ func (w *Watch) Leave() {
 	}
 	h.held = nil
 	h.mu.Unlock()
-	held.teardown(EndStopped)
+	held.end(w, EndStopped)
 }
 
 // NewHost returns the wake-word host for sp.
@@ -211,7 +215,7 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 			watch.Leave()
 			return Armed{}, err
 		}
-		return h.armed(held, persisted), nil
+		return h.armed(held, watch, persisted), nil
 	}
 	h.mu.Unlock()
 	release, ok, err := fsx.TryLock(filepath.Join(h.speech.Dir(), "runtime", "wake-word.lock"))
@@ -230,11 +234,9 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 	}
 	held := &hold{id: strs.Random(16), surface: surface, session: in.Session, profile: in.Settings.GetProfile(), release: release,
 		phrase: w.GetPhrase(), engine: e.Title, external: capture == speechconfig.CaptureClient}
-	held.watch = h.watch()
-	d := &detector{engine: hotword, input: inputSelector(w.GetInputDevice()), failed: h.failed}
-	if held.external {
-		d.fed = make(chan []int16, fedQueue)
-	}
+	watch := h.watch()
+	held.watch = watch
+	d := newDetector(hotword, inputSelector(w.GetInputDevice()), h.failed, held.external)
 	held.detector = d
 	d.onWake = func() { h.woke(held, hotword) }
 	h.mu.Lock()
@@ -247,11 +249,11 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 	h.held = held
 	h.mu.Unlock()
 	if err := d.start(); err != nil {
-		held.watch.Leave()
+		watch.Leave()
 		return Armed{}, err
 	}
-	log.Info().Msgf("wake.start(%s): listening for %q (%s) capture=%s frame=%d", surface, held.phrase, held.engine, capture, hotword.FrameLength())
-	return h.armed(held, persisted), nil
+	log.Info().Msgf("wake.start(%s): listening for %q (%s) capture=%s frame=%d", surface, held.phrase, held.engine, capture, d.frame)
+	return h.armed(held, watch, persisted), nil
 }
 
 // watch creates a watch for a holder's stream.
@@ -259,14 +261,14 @@ func (h *Host) watch() *Watch {
 	return &Watch{host: h, woken: make(chan Woke, 4), done: make(chan struct{})}
 }
 
-// armed reports a started listener.
-func (h *Host) armed(held *hold, persisted bool) Armed {
+// armed reports a started listener and the watch that hears it.
+func (h *Host) armed(held *hold, watch *Watch, persisted bool) Armed {
 	capture := speechconfig.CaptureLocal
 	if held.external {
 		capture = speechconfig.CaptureClient
 	}
 	return Armed{Started: true, Holder: held.id, Phrase: held.phrase, Engine: held.engine, Surface: held.surface, Persisted: persisted,
-		Capture: capture, Frame: held.detector.engine.FrameLength(), Watch: held.watch}
+		Capture: capture, Frame: held.detector.frame, Watch: watch}
 }
 
 // wakeFor converts proto voice settings into the engine's wake configuration.
@@ -318,21 +320,20 @@ func (h *Host) failed(d *detector) {
 		return
 	}
 	h.held = nil
+	watch := held.watch
 	h.mu.Unlock()
-	held.closed(EndFailed)
+	held.end(watch, EndFailed)
 }
 
-// teardown stops the detector, closes the engine, releases the machine lock, and ends the watch.
-func (held *hold) teardown(reason string) {
-	held.detector.halt()
-	held.closed(reason)
-}
-
-// closed closes the engine, releases the machine lock, and ends the watch of a detector that has stopped.
-func (held *hold) closed(reason string) {
-	held.detector.engine.Close()
-	held.release()
-	held.watch.end(reason)
+// end stops the detector for good, closes its engine, releases the machine lock, and ends watch, the stream that heard the listener
+// when it left the host. The detector's own lock keeps the engine open under a start, a feed or a pause still in flight, and a
+// detector that was closed never starts again, so nothing runs on a closed engine.
+func (held *hold) end(watch *Watch, reason string) {
+	held.ending.Do(func() {
+		held.detector.close()
+		held.release()
+		watch.end(reason)
+	})
 }
 
 // owned returns the listener when holder holds it.
@@ -354,8 +355,9 @@ func (h *Host) Disarm(holder string) bool {
 		return false
 	}
 	h.held = nil
+	watch := held.watch
 	h.mu.Unlock()
-	held.teardown(EndStopped)
+	held.end(watch, EndStopped)
 	return true
 }
 
@@ -382,13 +384,18 @@ func (h *Host) Resume(holder string) bool {
 		log.Info().Msg("wake.resume: detector resumed")
 		return true
 	}
+	// A listener that was stopped meanwhile stays stopped: its holder lost it.
+	if errors.Is(err, errStopped) {
+		return false
+	}
 	log.Debug().Msgf("wake resume failed (will retry): %s", err)
 	h.mu.Lock()
-	if h.retrying {
+	if h.retrying || h.held != held {
 		h.mu.Unlock()
 		return false
 	}
 	h.retrying = true
+	gone := held.watch.Done()
 	h.mu.Unlock()
 	go func() {
 		defer func() {
@@ -396,7 +403,7 @@ func (h *Host) Resume(holder string) bool {
 			h.retrying = false
 			h.mu.Unlock()
 		}()
-		reopen(held.detector, held.watch.Done(), func() bool { return h.owned(held.id) == held })
+		reopen(held.detector, gone, func() bool { return h.owned(held.id) == held })
 	}()
 	return false
 }
@@ -439,7 +446,7 @@ func (h *Host) Status(settings *speechv1.VoiceReply, surface, holder string, cli
 	held := h.held
 	h.mu.Unlock()
 	if held != nil {
-		status.Surface, status.Frame = held.surface, held.detector.engine.FrameLength()
+		status.Surface, status.Frame = held.surface, held.detector.frame
 		status.Owned = holder != "" && held.id == holder
 		held.detector.mu.Lock()
 		status.Device, status.Silent = held.detector.device, held.detector.silent

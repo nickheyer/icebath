@@ -81,10 +81,10 @@ func anyCase(glob string) string {
 func handoffSnippet(names []string, generation string) string {
 	secret := slices.Concat(secretShaped, names)
 	candidates := make([]string, 0, len(candidateShaped)+len(names))
-	for _, glob := range candidateShaped {
+	// Managed names are kept uppercase while the export may be lowercase or mixed case, so they are widened like the shaped globs.
+	for _, glob := range slices.Concat(candidateShaped, names) {
 		candidates = append(candidates, anyCase(glob))
 	}
-	candidates = append(candidates, names...)
 	return "builtin set +e; builtin trap '' PIPE; builtin shopt -s extglob; " +
 		"__icebath_ifs=${IFS-}; IFS=$'\\n'; __icebath_bad=; " +
 		"builtin printf '__icebath_sgen=%s\\n' " + generation + "; " +

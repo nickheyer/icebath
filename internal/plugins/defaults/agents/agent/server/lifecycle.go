@@ -532,6 +532,9 @@ func (a *Agent) writable(ctx context.Context, id string) error {
 	switch {
 	case a.mayWrite(r, server.WindowID(ctx), server.Own(ctx)):
 		return nil
+	case r.holder != "" && server.Attached(ctx, id) && sessions.Ending(ctx):
+		// The session's life stays the holder's: a window beside it never ends or deletes it.
+		return connect.NewError(connect.CodeFailedPrecondition, heldElsewhere)
 	case r.holder != "" && server.Attached(ctx, id):
 		// A window that shares the sessions of the window hosting them writes beside the holder.
 		return nil

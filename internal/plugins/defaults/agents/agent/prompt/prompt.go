@@ -40,6 +40,15 @@ func Register(registry *prompt.Registry, keeper prompt.Keeper, skillset *skills.
 	}
 }
 
+// InstructionFiles reports the project instruction filenames this registrant loads so Strict threat scanning protects them.
+func (sections) InstructionFiles() []string {
+	var out []string
+	for _, group := range InstructionFiles {
+		out = append(out, group...)
+	}
+	return out
+}
+
 func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	help := helpGuidance
 	if listed, err := s.skills.Listed(ctx, env, "icebath-agent"); err != nil {

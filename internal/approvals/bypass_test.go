@@ -104,6 +104,10 @@ func TestEveryCommandOfALineIsReadForAnActOnTheProgram(t *testing.T) {
 
 		{"a kill by its pid", "kill " + pid, runtimeStopped},
 		{"a kill with a signal by its pid", "kill -9 " + pid, runtimeStopped},
+		{"a kill with signal 0 then signal 9 by its pid", "kill -0 -9 " + pid, runtimeStopped},
+		{"a kill with -s 0 then -s 9 by its pid", "kill -s 0 -s 9 " + pid, runtimeStopped},
+		{"a kill with signal 9 then -0 by its pid", "kill -9 -0 " + pid, runtimeStopped},
+		{"a kill with pid before -s 0", "kill " + pid + " -s 0", runtimeStopped},
 		{"a kill of $PPID", "kill $PPID", runtimeStopped},
 		{"killing every process", "kill -9 -1", runtimeStopped},
 		{"killing every process after --", "kill -- -1", runtimeStopped},

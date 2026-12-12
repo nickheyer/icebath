@@ -150,3 +150,26 @@ func TestServed(t *testing.T) {
 		}
 	}
 }
+
+// TestReplyToTheBotExpectsAnAnswer verifies that a group reply to one of the bot's own messages, which carries no mention, is recorded
+// as expecting a reply once the reply it quotes is known.
+func TestReplyToTheBotExpectsAnAnswer(t *testing.T) {
+	api := &fake{t: t, updates: []map[string]any{
+		{"update_id": 20, "message": map[string]any{"message_id": 8, "date": 1700000000, "text": "sounds good",
+			"chat": map[string]any{"id": -100, "type": "supergroup", "title": "Team"}, "from": map[string]any{"id": 77, "first_name": "Ada"},
+			"reply_to_message": map[string]any{"message_id": 3, "text": "Shall I book it", "chat": map[string]any{"id": -100},
+				"from": map[string]any{"id": 42, "is_bot": true, "first_name": "Ice", "username": "IceBot"}}}},
+	}}
+	conn, heard, _ := connected(t, api)
+	got := heard.Next(t)
+	if got.Reply == nil || !got.Reply.Own || !got.Mentioned {
+		t.Fatalf("reply to the bot = %+v", got)
+	}
+	b := conn.(*bot)
+	b.mu.Lock()
+	expected, known := b.expects["-100\x00"+"8"]
+	b.mu.Unlock()
+	if !known || !expected {
+		t.Errorf("expectation for a reply to the bot = %v, known %v, want expected", expected, known)
+	}
+}

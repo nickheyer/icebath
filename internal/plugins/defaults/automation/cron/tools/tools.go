@@ -310,12 +310,7 @@ func (in input) spec(ctx context.Context, s *server.Scheduler, call *tools.Call,
 		spec.Triage = &server.Triage{Criteria: in.Triage.Criteria, Threshold: in.Triage.Threshold, Format: in.Triage.Format}
 	}
 	// A chat user saving a job binds it to their limits in that chat; a scheduled run's job keeps the limits of the job that runs it.
-	switch author := call.Env.Author; {
-	case tools.Scheduled(call.Env.Platform):
-		spec.Author, spec.Place = s.CreatorLimits(ctx, call.Env.Config, call.SessionID)
-	case author.ID != "":
-		spec.Author, spec.Place = &author, call.Env.Platform
-	}
+	spec.Author, spec.Place, spec.Asked = callerLimits(ctx, s, call)
 	if in.CatchUp != nil {
 		word := server.CatchUpSkip
 		if *in.CatchUp {
@@ -474,12 +469,10 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		if err != nil {
 			return "", err
 		}
-		// One-time context from a chat user binds this run to their limits in that chat, as a job they made would be.
-		var author *tools.Author
-		if chatter := call.Env.Author; chatter.ID != "" && !tools.Scheduled(call.Env.Platform) {
-			author = &chatter
-		}
-		err = s.FireReporting(ctx, cfg, job.ID, strs.Deref(in.Prompt), call.SessionID, author, call.Env.Platform)
+		// One-time context from a chat user or a scheduled job they created binds this run to their limits in that chat, as a job they made
+		// would be.
+		author, place, asked := callerLimits(ctx, s, call)
+		err = s.FireReporting(ctx, cfg, job.ID, strs.Deref(in.Prompt), call.SessionID, author, place, asked)
 		if err != nil && !errors.Is(err, server.Queued) {
 			return "", err
 		}
@@ -516,6 +509,19 @@ func (r registrant) handle(ctx context.Context, call *tools.Call, in input) (str
 		return tools.JSON(map[string]any{"success": true, "suggestion_id": g.ID, "name": g.Title, "message": "Suggestion added under Jobs for the user to accept or dismiss. Nothing is scheduled until accepted."}), nil
 	}
 	return "", fmt.Errorf("Unknown action %q. Valid actions: %s.", in.Action, strs.Or(actions))
+}
+
+// callerLimits returns the chat user and chat app tool surface that bind jobs or runs started from call, or nil for a local caller,
+// and the session of the chat that decides whether that user may still start runs: the caller's own chat, or for a scheduled run the
+// chat of the user it acts for.
+func callerLimits(ctx context.Context, s *server.Scheduler, call *tools.Call) (creator *tools.Author, place, asked string) {
+	switch author := call.Env.Author; {
+	case tools.Scheduled(call.Env.Platform):
+		return s.CreatorLimits(ctx, call.Env.Config, call.SessionID)
+	case author.ID != "":
+		return &author, call.Env.Platform, call.SessionID
+	}
+	return nil, "", ""
 }
 
 // readable checks that every job a context list reads from exists, so a typo fails the create or update instead of every run.

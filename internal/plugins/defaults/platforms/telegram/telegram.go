@@ -11,6 +11,6 @@ func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway, &gateway.Hosts{Speech: registries.Speech.Host(), Providers: registries.Provider,
 		Credentials: registries.Credentials, Models: registries.Models, Sessions: registries.Sessions, Slash: registries.Slash,
-		Terminal: registries.Terminal.Host()})
+		Terminal: registries.Terminal.Host(), Packages: registries.Packages.Host()})
 	registerUninstall(registries.Uninstall)
 }

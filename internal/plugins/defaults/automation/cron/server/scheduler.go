@@ -277,9 +277,9 @@ func (s *Scheduler) due(ctx context.Context, cfg *config.Config, outside bool) (
 			// process cannot run it; claiming it here keeps it from starting twice.
 			if startable(store, job) && holdOf(holds, cfg, job, now) == nil && s.dispatchable(job) {
 				queued = append(queued, queuedRun{id: job.ID, extra: job.ManualRunPrompt, report: job.QueuedReport, author: job.QueuedAuthor,
-					place: job.QueuedPlace})
+					place: job.QueuedPlace, asked: job.QueuedAsked})
 				job.Queued, job.ManualRunPrompt, job.QueuedReport = time.Time{}, "", nil
-				job.QueuedAuthor, job.QueuedPlace = nil, ""
+				job.QueuedAuthor, job.QueuedPlace, job.QueuedAsked = nil, "", ""
 			}
 			if !job.Runnable() || job.NextRunAt.IsZero() || job.NextRunAt.After(now) || store.held(job, now) ||
 				holdOf(holds, cfg, job, now) != nil {
@@ -591,9 +591,11 @@ type fire struct {
 	manual    bool
 	report    func(ctx context.Context, done Done)
 	// author, when set, is the chat user who started this extra run with one-time context from the chat app whose tool surface is place:
-	// the run acts for them and keeps to their limits there, as a job they made does (Job.Author).
+	// the run acts for them and keeps to their limits there, as a job they made does (Job.Author). asked is the session of the chat
+	// that decides whether they may still start it (Job.Asked).
 	author *tools.Author
 	place  string
+	asked  string
 }
 
 // Done summarizes a finished job run for whoever started it by hand.
@@ -714,8 +716,16 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id string, f fi
 	if model == "" && provider == "" {
 		model, provider = cfg.GetString(cronconfig.Model), cfg.GetString(cronconfig.Provider)
 	}
-	// The job's delivery settings as it fires, which its runs answer from until they end however the job changes meanwhile.
-	snapshot := launched{deliver: job.Deliver}
+	// The job's delivery settings and caller limits as it fires, which its runs answer from until they end however the job changes meanwhile.
+	author, place, asked := job.Author, job.Place, job.asked()
+	if f.author != nil {
+		author, place, asked = f.author, f.place, f.asked
+	}
+	snapshot := launched{deliver: job.Deliver, place: place, asked: asked}
+	if author != nil {
+		copied := *author
+		snapshot.author = &copied
+	}
 	if job.Origin != nil {
 		origin := *job.Origin
 		snapshot.origin = &origin
@@ -737,7 +747,7 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id string, f fi
 			// Bind the request ID to the job and run ID for ledger tracking.
 			run.RequestID = authority.CronRequest(job.ID, run.ID)
 			firedRuns = s.remember(firedRuns, run.ID, snapshot)
-			early, promptText = s.prepare(ctx, cfg, store, job, jobs)
+			early, promptText = s.prepare(ctx, cfg, store, job, jobs, author, asked)
 			if early.status != "" {
 				return "", &runner.Reply{Text: early.answer, Failure: early.failure, Quiet: early.silent}, nil
 			}
@@ -751,10 +761,6 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id string, f fi
 	}
 	// A job a chat user made, or a run a chat user started with context of their own, acts for them and keeps to the tools their chat app
 	// gives them.
-	author, place := job.Author, job.Place
-	if f.author != nil {
-		author, place = f.author, f.place
-	}
 	if author != nil {
 		request.Author = *author
 		request.Toolsets, request.Restricted = s.bounded(cfg, place, request.Toolsets, request.Restricted), true
@@ -942,10 +948,19 @@ func judged(reply runner.Reply) outcome {
 }
 
 // prepare runs preflight checks, pre-run scripts, monitors, and prompt assembly/scanning.
-func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Store, job *Job, jobs []*Job) (outcome, string) {
-	// A job a chat user made runs only while that chat still accepts them, as a message from them would be.
-	if job.Author != nil && job.Origin != nil {
-		if why := s.host.Refuses(ctx, cfg, job.Origin.Session, *job.Author); why != "" {
+func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Store, job *Job, jobs []*Job, author *tools.Author,
+	asked string) (outcome, string) {
+	// A run that acts for a chat user starts only while their chat still accepts them, as a message from them would be: both the user
+	// who made the job and any user who started this run with context of their own, in their respective chats.
+	if job.Author != nil {
+		if made := job.asked(); made != "" {
+			if why := s.host.Refuses(ctx, cfg, made, *job.Author); why != "" {
+				return outcome{status: statusError, failure: strings.TrimSpace(why), kind: failBlocked}, ""
+			}
+		}
+	}
+	if author != nil && asked != "" && (job.Author == nil || *author != *job.Author || asked != job.asked()) {
+		if why := s.host.Refuses(ctx, cfg, asked, *author); why != "" {
 			return outcome{status: statusError, failure: strings.TrimSpace(why), kind: failBlocked}, ""
 		}
 	}

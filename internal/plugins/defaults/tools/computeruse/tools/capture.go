@@ -205,7 +205,7 @@ func (v *view) render(tc *tools.Call) string {
 }
 
 // respond formats a capture into a view, omitting repeated screenshots or routing through auxiliary vision when needed.
-func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture, most int) *view {
+func (r *registrant) respond(ctx context.Context, tc *tools.Call, device string, c *cua.Capture, most int) *view {
 	cfg := tc.Env.Config
 	visible := c.Elements[:min(most, len(c.Elements))]
 	var raw []byte
@@ -288,7 +288,7 @@ func (r *registrant) respond(ctx context.Context, tc *tools.Call, c *cua.Capture
 		fields["truncated_elements"] = truncated
 	}
 	mime, _ := format(c)
-	unchanged := withImage && tc.SessionID != "" && r.unchanged(cfg, tc.SessionID, digest(c), [2]string{c.App, c.Title})
+	unchanged := withImage && tc.SessionID != "" && r.unchanged(cfg, tc.SessionID, device, digest(c), [2]string{c.App, c.Title})
 	// Attach a display thumbnail for new captures.
 	if withImage && !unchanged {
 		if small, kind := tools.Thumbnail(raw); small != nil {

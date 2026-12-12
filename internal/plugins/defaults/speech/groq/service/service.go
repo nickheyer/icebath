@@ -4,14 +4,15 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/groq/config"
-	openaiservice "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/service"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 )
 
 // transcriber specifies the Groq STT model lookup parameters.
-var transcriber = openaiservice.Ask{Setting: config.Model, Kind: speech.KindTranscription, What: "transcription model"}
+var transcriber = compatible.Ask{Setting: config.Model, Kind: speech.KindTranscription, What: "transcription model"}
 
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Recognizing: []speech.Recognizer{{
@@ -38,8 +39,8 @@ func Register(registry *speech.Registry) {
 				return speech.Relay("Groq needs an API key.")
 			}
 			ask := transcriber
-			ask.Fits = openaiservice.Speaking(job.Text(config.Language, ""))
-			return openaiservice.Hearing(ctx, job, catalog(job), ask)
+			ask.Fits = compatible.Speaking(job.Text(config.Language, ""))
+			return compatible.Hearing(ctx, job, catalog(job), client(job, key(job)), ask)
 		},
 		Choices: []speech.Choices{speech.Offered(config.Model, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 			if key(job) == "" {
@@ -56,8 +57,14 @@ func key(job *speech.Job) string { return job.Key(config.KeyEnv) }
 func base(job *speech.Job) string { return job.Text(config.BaseURL, config.DefaultBase) }
 
 // catalog returns Groq's OpenAI-compatible model catalog.
-func catalog(job *speech.Job) openaiservice.Catalog {
-	return openaiservice.Catalog{Service: config.Name, Base: base(job), Key: key(job)}
+func catalog(job *speech.Job) compatible.Catalog {
+	return compatible.Catalog{Service: config.Name, Base: base(job), Key: key(job)}
+}
+
+// client returns Groq's transcription client with the Groq retry and timeout settings.
+func client(job *speech.Job, apiKey string) speech.OpenAI {
+	return compatible.Client(job, apiKey, base(job), job.Config.GetInt(config.MaxRetries),
+		time.Duration(job.Seconds(config.Timeout, time.Second)*float64(time.Second)), nil)
 }
 
 // limit returns prompt character limits derived from the model's context window (4 chars/token).
@@ -72,18 +79,15 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 	if apiKey == "" {
 		return r.Failure(config.KeyEnv + " not set")
 	}
-	client, err := openaiservice.Client(job, apiKey, base(job))
-	if err != nil {
-		return r.Failure(err.Error())
-	}
+	hearing := client(job, apiKey)
 	c := catalog(job)
 	ask := transcriber
-	ask.Start, ask.Fits = hints.Model, openaiservice.Speaking(hints.Language)
-	model, err := c.Transcriber(ctx, job, client, ask)
+	ask.Start, ask.Fits = hints.Model, compatible.Speaking(hints.Language)
+	model, err := c.Transcriber(ctx, job, hearing, ask)
 	if err != nil {
 		return r.Failure(err.Error())
 	}
-	t := job.OpenAITranscribe(ctx, r, client, path, model, hints, "Groq", c.Taught(speech.KindTranscription))
+	t := job.OpenAITranscribe(ctx, r, hearing, path, model, hints, "Groq", c.Taught(speech.KindTranscription))
 	if t.Success {
 		c.Worked(job, speech.KindTranscription, model)
 	}

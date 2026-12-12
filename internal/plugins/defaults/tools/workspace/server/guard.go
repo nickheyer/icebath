@@ -25,6 +25,11 @@ func under(p, base string) bool {
 // guarded reports whether p, a path off this computer, is one a write or rename never touches there: a shell startup file of the
 // workspace user's home, or an account or privilege file of the system. On this computer the tool write guards judge these.
 func guarded(p, home string) bool {
+	// Both are cleaned first, so a doubled or trailing separator never hides a guarded file.
+	p = path.Clean(p)
+	if home != "" {
+		home = path.Clean(home)
+	}
 	if home != "" && home != "/" && path.Dir(p) == home && slices.Contains(startupFiles, path.Base(p)) {
 		return true
 	}

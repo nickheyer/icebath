@@ -262,6 +262,8 @@ type device struct {
 	key string
 	// Temporary folder on the user's computer.
 	temp string
+	// Whether the user's computer runs Windows.
+	windows bool
 	// Runs commands there under the call's grant.
 	shell cua.Shell
 }
@@ -286,7 +288,7 @@ func (r *registrant) handle(ctx context.Context, tc *tools.Call) string {
 	if !ok {
 		return refusal("error", "computer_use backend unavailable: the user's computer cannot copy screenshots back to this machine")
 	}
-	return r.run(ctx, tc, &device{key: lease.Key, temp: lease.Env.TempDir(), shell: shell})
+	return r.run(ctx, tc, &device{key: lease.Key, temp: lease.Env.TempDir(), windows: tc.Env.Device != nil && tc.Env.Device.Windows(), shell: shell})
 }
 
 // run validates, authorizes, and dispatches a computer_use call. A non-nil dev drives the user's own computer, where this computer's
@@ -355,7 +357,11 @@ func (r *registrant) run(ctx context.Context, tc *tools.Call, dev *device) strin
 	if err := fence(); err != nil {
 		return taken(action, err)
 	}
-	out, err := r.dispatch(ctx, tc, h.backend, action, args, fence)
+	devKey := ""
+	if dev != nil {
+		devKey = dev.key
+	}
+	out, err := r.dispatch(ctx, tc, h.backend, devKey, action, args, fence)
 	if err == nil {
 		err = fence()
 	}
@@ -396,6 +402,7 @@ type call struct {
 	r        *registrant
 	tc       *tools.Call
 	backend  drivers.Backend
+	device   string
 	action   string
 	args     map[string]any
 	delivery cua.Delivery
@@ -404,7 +411,7 @@ type call struct {
 }
 
 // dispatch validates target constraints, runs the action, and handles follow-up captures.
-func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend drivers.Backend, action string, args map[string]any,
+func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend drivers.Backend, device, action string, args map[string]any,
 	fence func() error) (string, error) {
 	s, ok := actions[action]
 	if !ok {
@@ -423,7 +430,7 @@ func (r *registrant) dispatch(ctx context.Context, tc *tools.Call, backend drive
 				action, backend.App(), shown, shown)), nil
 		}
 	}
-	c := &call{ctx: ctx, r: r, tc: tc, backend: backend, action: action, args: args, fence: fence}
+	c := &call{ctx: ctx, r: r, tc: tc, backend: backend, device: device, action: action, args: args, fence: fence}
 	if s.input {
 		mode, isText := args["delivery_mode"].(string)
 		if raw := args["delivery_mode"]; raw != nil && !isText {
@@ -680,7 +687,7 @@ func (c *call) capture() (any, error) {
 	if err := c.fence(); err != nil {
 		return nil, err
 	}
-	return c.r.respond(c.ctx, c.tc, shot, maxElements).render(c.tc), nil
+	return c.r.respond(c.ctx, c.tc, c.device, shot, maxElements).render(c.tc), nil
 }
 
 // listing returns running apps or windows along with their count.
@@ -783,7 +790,7 @@ func (c *call) follow(a *cua.Action) (string, error) {
 	if err := c.fence(); err != nil {
 		return "", err
 	}
-	view := c.r.respond(c.ctx, c.tc, shot, maxElements)
+	view := c.r.respond(c.ctx, c.tc, c.device, shot, maxElements)
 	result := payload(a)
 	if view.media != nil {
 		view.summary = tools.JSON(result) + "\n\n" + view.summary

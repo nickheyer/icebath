@@ -17,10 +17,10 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	openaiservice "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/service"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
@@ -95,8 +95,8 @@ func Register(registry *speech.Registry) {
 var transcribers = speech.List{Service: config.Name, Name: "transcription taught"}
 
 // catalog returns the refusal cache for xAI TTS requests.
-func catalog(job *speech.Job) openaiservice.Catalog {
-	return openaiservice.Catalog{Service: config.Name, Base: speakBase(job)}
+func catalog(job *speech.Job) compatible.Catalog {
+	return compatible.Catalog{Service: config.Name, Base: speakBase(job)}
 }
 
 // taught records accepted models and duration/byte limits from xAI 4xx refusal responses.
@@ -104,7 +104,7 @@ func taught(job *speech.Job, model string, refusal listing.Refusal) {
 	if refusal.Status < 400 || refusal.Status >= 500 {
 		return
 	}
-	if openaiservice.Concerns(refusal, "model") && len(refusal.Accepted) > 0 {
+	if compatible.Concerns(refusal, "model") && len(refusal.Accepted) > 0 {
 		job.Taught(transcribers, speech.KindTranscription, refusal.Accepted)
 	}
 	if seconds, isTime := refusal.Seconds(); isTime {

@@ -111,6 +111,9 @@ type Def struct {
 	Tasks   bool
 	Handler Handler
 	Check   func(env *Env) bool
+	// True if Check follows what is there at the moment, such as a client showing a view or a driver that answers, so the tool joins
+	// a session's carried tool list on the first fold Check passes instead of waiting for the tool set to change.
+	Joins bool
 	// User-facing explanation returned when Check fails (e.g., "Requires a configured web search service.").
 	Lacks          func(env *Env) string
 	MaxResultChars int
@@ -839,11 +842,12 @@ func (r *Registry) Generation() uint64 {
 	return root.registrations() + root.changes.Load()
 }
 
-// Registered returns the set of all registered tool names with non-nil Schema and Handler, ignoring profile/runtime filters.
-func (r *Registry) Registered() map[string]bool {
+// Held returns the names of the registered tools with a Schema and a Handler that wait for the tool set to change before they join a
+// session's carried tool list, whatever profile and runtime filters say: every one but those that join the moment their Check passes.
+func (r *Registry) Held() map[string]bool {
 	names := map[string]bool{}
 	for _, def := range r.root().Tools() {
-		if def.Schema != nil && def.Handler != nil {
+		if def.Schema != nil && def.Handler != nil && !def.Joins {
 			names[def.Name] = true
 		}
 	}

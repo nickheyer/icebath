@@ -428,3 +428,44 @@ func TestModesAndLocksHaveNames(t *testing.T) {
 		t.Errorf("unlocked RW.String() = %q", got)
 	}
 }
+
+// TestUnlockIfHeldReleasesOnlyTheCallersOwnHold verifies that a lock gives up every hold of the calling goroutine and none of another's.
+func TestUnlockIfHeldReleasesOnlyTheCallersOwnHold(t *testing.T) {
+	moded(t, Raise)
+	free := New("route")
+	if n := free.UnlockIfHeld(); n != 0 || free.Locked() {
+		t.Fatalf("UnlockIfHeld on a free lock released %d hold(s), locked=%v", n, free.Locked())
+	}
+	nested := Reentrant("run")
+	nested.Lock()
+	nested.Lock()
+	if n := nested.UnlockIfHeld(); n != 2 || nested.Locked() {
+		t.Fatalf("UnlockIfHeld released %d of 2 holds, locked=%v", n, nested.Locked())
+	}
+	holds(t)
+	// The lock is free again for anybody.
+	if !nested.TryLock() {
+		t.Fatal("the lock could not be taken after UnlockIfHeld")
+	}
+	nested.Unlock()
+
+	// A lock another goroutine holds, under the same name as one of this goroutine's, stays with that goroutine.
+	other := New("route")
+	locked, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		other.Lock()
+		close(locked)
+		<-release
+		other.Unlock()
+	}()
+	<-locked
+	if n := other.UnlockIfHeld(); n != 0 || !other.Locked() {
+		t.Fatalf("UnlockIfHeld released %d hold(s) of another goroutine, locked=%v", n, other.Locked())
+	}
+	close(release)
+	<-done
+	if other.Locked() {
+		t.Fatal("the other goroutine's own unlock did not free the lock")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
@@ -33,6 +34,12 @@ var keys = []string{"key-secret-a", "pass-secret-a", token}
 
 // served starts an in-process BrowserService server with a fresh default profile and returns its client, browser manager, and config.
 func served(t *testing.T) (browserv1connect.BrowserServiceClient, *browsertools.Browser, *config.Config) {
+	client, b, cfg, _ := servedWithHost(t)
+	return client, b, cfg
+}
+
+// servedWithHost starts an in-process BrowserService server and also returns its browser host.
+func servedWithHost(t *testing.T) (browserv1connect.BrowserServiceClient, *browsertools.Browser, *config.Config, *browser.Browser) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -54,7 +61,7 @@ func served(t *testing.T) (browserv1connect.BrowserServiceClient, *browsertools.
 	b := browsertools.Register(&tools.Registry{}, &sessions.Registry{}, &profile.Registry{}, cfg, host, nil, nil, nil, nil)
 	services := connect.NewServer()
 	(&service{config: cfg, browser: b, host: host}).Mount(services)
-	return browserv1connect.NewBrowserServiceClient(connect.NewClient(connectinprocess.New(services))), b, cfg
+	return browserv1connect.NewBrowserServiceClient(connect.NewClient(connectinprocess.New(services))), b, cfg, host
 }
 
 // connectTo calls Connect for address and collects all streamed events and any terminal error.
@@ -132,5 +139,59 @@ func TestConnectAndStatusShowNoKey(t *testing.T) {
 			continue
 		}
 		showsNoKey(t, "error message", failure.Error(), c.host)
+	}
+}
+
+// TestCodesStreamSendsHeadersBeforeOfferingPrompts verifies Codes sends headers before registering the stream asker and delivers codes cleanly.
+func TestCodesStreamSendsHeadersBeforeOfferingPrompts(t *testing.T) {
+	client, _, _, host := servedWithHost(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stream, err := client.Codes(ctx, &browserv1.CodesRequest{Session: "sess-a"})
+	if err != nil {
+		t.Fatalf("Codes() failed: %v", err)
+	}
+	defer stream.Close()
+
+	type askResult struct {
+		code string
+		err  error
+	}
+	asked := make(chan askResult, 1)
+	go func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if host.Codes().Offered("default", "sess-a") {
+				code, err := host.Codes().Ask(ctx, "default", "sess-a", "example.com", "SMS")
+				asked <- askResult{code: code, err: err}
+				return
+			}
+			if time.Now().After(deadline) {
+				asked <- askResult{err: errors.New("timed out waiting for Codes offer")}
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+
+	prompt, err := stream.Receive()
+	if err != nil {
+		t.Fatalf("stream.Receive() failed: %v", err)
+	}
+	if prompt.GetSite() != "example.com" || prompt.GetEnded() {
+		t.Fatalf("unexpected prompt: %+v", prompt)
+	}
+	reply, err := client.Code(ctx, &browserv1.CodeRequest{Id: prompt.GetId(), Code: "654321"})
+	if err != nil || !reply.GetAccepted() {
+		t.Fatalf("Code() = (%+v, %v), want accepted", reply, err)
+	}
+	got := <-asked
+	if got.err != nil || got.code != "654321" {
+		t.Fatalf("Ask() = (%q, %v), want (\"654321\", nil)", got.code, got.err)
+	}
+	ended, err := stream.Receive()
+	if err != nil || !ended.GetEnded() || ended.GetId() != prompt.GetId() {
+		t.Fatalf("withdrawal event = (%+v, %v), want Ended=true for %q", ended, err, prompt.GetId())
 	}
 }

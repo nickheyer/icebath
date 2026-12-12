@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -263,12 +264,48 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 	return out, fmt.Errorf("%q is not a supported chat action. Valid actions: %s.", errand.Kind, strings.Join(Errands, ", "))
 }
 
-// Inject injects a synthetic user message into aim's session on behalf of the most recent sender in that chat.
+// Sends a synthetic user message into aim's session on behalf of the latest sender in that chat.
 func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Place, error) {
+	return g.InjectSession(ctx, profile, aim, "", text, by)
+}
+
+// Sends a synthetic user message into a chat session, preserving chat metadata and per-user session ownership when session is set.
+func (g *Gateway) InjectSession(ctx context.Context, profile, aim, session, text, by string) (Place, error) {
 	cfg := g.settings(profile)
-	link, chat, home, err := g.aimed(ctx, cfg, aim)
-	if err != nil {
-		return Place{}, err
+	var (
+		link *Link
+		chat Chat
+		home bool
+		err  error
+	)
+	if strings.TrimSpace(aim) == "" && session != "" {
+		r := g.routeOf(cfg.Profile(), session)
+		if r == nil {
+			return Place{}, fmt.Errorf("Session %s is not linked to a chat any more, so the message was not injected.", session)
+		}
+		r.mu.Lock()
+		app, at := r.Platform, r.Chat
+		r.mu.Unlock()
+		platform, ok := g.Platform(cfg, app)
+		if !ok {
+			return Place{}, fmt.Errorf("Session %s uses a chat app that is not available.", session)
+		}
+		link, ok = g.linked(cfg.Profile(), platform.Name)
+		if !ok {
+			return Place{}, fmt.Errorf("%s is not connected in this icebath instance, so messages cannot be sent there.", platform.Title)
+		}
+		if !g.borrows(link, at) {
+			return Place{}, errBorrowed(link)
+		}
+		if homeChat, homeErr := g.address(cfg, platform, ""); homeErr == nil && homeChat.ID == at.ID && homeChat.Thread == at.Thread {
+			home = true
+		}
+		chat = at
+	} else {
+		link, chat, home, err = g.aimed(ctx, cfg, aim)
+		if err != nil {
+			return Place{}, err
+		}
 	}
 	platform := link.Platform
 	place := Place{App: platform.Name, AppTitle: platform.Title, Chat: chat, Home: home, Target: target(platform, chat)}
@@ -281,19 +318,32 @@ func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Pl
 		routes = append(routes, r)
 	}
 	g.mu.Unlock()
-	var person Person
-	var newest time.Time
+	var (
+		person   Person
+		seen     Chat
+		routeKey string
+		newest   time.Time
+	)
 	for _, r := range routes {
 		r.mu.Lock()
 		if r.Profile == cfg.Profile() && r.Platform == platform.Name && r.Chat.ID == chat.ID && r.Chat.Thread == chat.Thread &&
-			r.User.ID != "" && !r.Updated.Before(newest) {
-			person, newest = r.User, r.Updated
+			r.User.ID != "" && r.moved == "" && (session == "" || r.Session == session) && !r.Updated.Before(newest) {
+			person, seen, routeKey, newest = r.User, r.Chat, r.Key, r.Updated
 		}
 		r.mu.Unlock()
 	}
 	if person.ID == "" {
+		if session != "" {
+			return place, fmt.Errorf("Session %s is not linked to that %s chat any more, so the message was not injected.", session,
+				platform.Title)
+		}
 		return place, fmt.Errorf("No user has sent a message in that %s chat yet, so the message cannot be attributed to a sender.", platform.Title)
 	}
+	// Applies kind, title, scope, and topic from the matched route so group policies, scope routing, and session keying apply.
+	chat.Kind, chat.Title, chat.Scope = cmp.Or(seen.Kind, chat.Kind), cmp.Or(seen.Title, chat.Title), cmp.Or(seen.Scope, chat.Scope)
+	chat.Topic = cmp.Or(seen.Topic, chat.Topic)
+	place.Chat = chat
+	place.Target = cmp.Or(target(platform, chat), place.Target)
 	if !g.running() || g.winding() || link.ctx.Err() != nil {
 		return place, errors.New("Chat apps are stopping in this icebath instance, so the message was not injected.")
 	}
@@ -320,8 +370,12 @@ func (g *Gateway) Inject(ctx context.Context, profile, aim, text, by string) (Pl
 	// the agent only: the opening line keeps it from being a command, a reset word or the person's own words, and the receive path
 	// never takes it for an answer to a prompt. It waits behind a running reply instead of steering or stopping it.
 	by = strs.Filled(strs.Line(by), "an integration")
-	link.Receive(Message{Chat: chat, From: person, Text: fmt.Sprintf(injectedNote, by) + "\n\n" + text, Mentioned: true, Time: time.Now(),
-		injected: true, by: by, Waits: true})
+	injected := Message{Chat: chat, From: person, Text: fmt.Sprintf(injectedNote, by) + "\n\n" + text, Mentioned: true, Time: time.Now(),
+		injected: true, by: by, Waits: true}
+	if session != "" {
+		injected.routeKey = routeKey
+	}
+	link.Receive(injected)
 	return place, nil
 }
 

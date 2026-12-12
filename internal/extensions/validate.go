@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -163,6 +164,12 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 			add(ManifestFile, 0, manifests.Warned, "Skills directory %s does not exist.", folder)
 		}
 	}
+	for _, line := range slices.Concat(m.availabilityLines(), m.liveLines(ctx, cfg.Getenv)) {
+		add(ManifestFile, 0, manifests.Noted, "%s", line)
+	}
+	if why := m.unavailable(); why != "" {
+		add(ManifestFile, 0, manifests.Warned, "Install would refuse this extension on this computer: %s", why)
+	}
 	notes, err := h.Examine(cfg, m, dir)
 	if err != nil {
 		add(ManifestFile, 0, manifests.Refused, "Install would reject this extension: %s", strs.Full(err.Error()))
@@ -203,11 +210,19 @@ func (h *Extensions) portableFindings(dir string, add func(file string, line int
 			return
 		}
 		add(file, 0, manifests.Noted, "Loaded as an Agent Plugins manifest (using name, version, description, author, homepage, "+
-			"repository, license, keywords, commands, skills, and mcp.json servers).")
-		read := []string{"name", "version", "description", "author", "homepage", "repository", "license", "keywords"}
-		for key := range doc {
+			"repository, license, keywords, commands, skills, mcp.json servers, and the extensions.%s namespace).", portableVendors[0])
+		read := []string{"name", "version", "description", "author", "homepage", "repository", "license", "keywords", "extensions"}
+		for _, key := range slices.Sorted(maps.Keys(doc)) {
 			if !slices.Contains(read, key) {
 				add(file, 0, manifests.Noted, "Key %s is ignored by icebath.", key)
+			}
+		}
+		var namespaces map[string]json.RawMessage
+		if raw, ok := doc["extensions"]; ok && json.Unmarshal(raw, &namespaces) == nil {
+			for _, vendor := range slices.Sorted(maps.Keys(namespaces)) {
+				if !slices.Contains(portableVendors, vendor) {
+					add(file, 0, manifests.Noted, "Namespace extensions.%s belongs to another program and is ignored by icebath.", vendor)
+				}
 			}
 		}
 		for _, field := range []string{"version", "description"} {

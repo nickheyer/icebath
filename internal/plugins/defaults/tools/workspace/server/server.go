@@ -275,11 +275,9 @@ func (o *opened) reader(raw string) (place, string, error) {
 func (s *service) reach(ctx context.Context, o *opened, files place, raw, resolved string, write bool) error {
 	local := files.local()
 	if resolved == "" {
-		// Off this computer an unconfined caller is judged by the path it names, which saves a round trip per check.
-		resolved = raw
-		if local || o.here || o.root != "" {
-			resolved = files.resolve(ctx, raw)
-		}
+		// Every caller is judged by where the path leads as well as by its name, so a link never carries a read, write or rename to
+		// credentials, a startup file or an account file.
+		resolved = files.resolve(ctx, raw)
 	}
 	if local && o.stagedCopy(resolved) {
 		if write {
@@ -553,10 +551,11 @@ func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest
 		if entry != source {
 			mapped = destination + entry[len(source):]
 		}
-		if err := s.reach(ctx, o, o.files, entry, real+entry[len(parent):], true); err != nil {
+		// Joined, not concatenated, so a parent that leads to the root never yields a doubled separator that no check recognizes.
+		if err := s.reach(ctx, o, o.files, entry, join(real, entry[len(parent):]), true); err != nil {
 			return nil, failed(err)
 		}
-		if err := s.reach(ctx, o, o.files, mapped, real+mapped[len(parent):], true); err != nil {
+		if err := s.reach(ctx, o, o.files, mapped, join(real, mapped[len(parent):]), true); err != nil {
 			return nil, failed(err)
 		}
 	}

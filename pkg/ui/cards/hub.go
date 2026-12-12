@@ -796,17 +796,19 @@ func (h *Hub) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		return h, nil
 	case wm.FocusMsg:
-		// Window manager dismisses a hub overlay on blur; notify views and onClose callbacks.
 		Stir()
 		h.shown = msg.Focused
-		cmds := []tea.Cmd{h.send(h.Top(), msg)}
-		if !msg.Focused {
-			for _, view := range h.stack {
-				cmds = append(cmds, closed(view))
-			}
-			for _, fn := range h.onClose {
-				cmds = append(cmds, fn())
-			}
+		return h, h.send(h.Top(), msg)
+	case wm.ClosedMsg:
+		// Window manager closed this hub; notify stacked views and onClose callbacks.
+		Stir()
+		h.shown = false
+		var cmds []tea.Cmd
+		for _, view := range h.stack {
+			cmds = append(cmds, closed(view))
+		}
+		for _, fn := range h.onClose {
+			cmds = append(cmds, fn())
 		}
 		return h, tea.Batch(cmds...)
 	case wm.ActionMsg:

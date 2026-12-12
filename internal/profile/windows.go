@@ -42,7 +42,7 @@ type Attendance struct {
 	ready chan struct{}
 }
 
-// windows tracks local window attendances, active session profiles, and peer-install warnings.
+// windows tracks local window attendances and active session profiles.
 type windows struct {
 	mu   sync.Mutex
 	here []*Attendance
@@ -60,12 +60,6 @@ type windows struct {
 	worked chan struct{}
 	// Serializes session profile refresh checks so stale reads cannot overwrite newer ones.
 	refreshing sync.Mutex
-	// Peer install+profile pairs already warned about.
-	told map[string]bool
-	// Last observed process-directory stamp, settled state, and in-use profile list.
-	looked  string
-	trusted bool
-	inUse   []string
 }
 
 // Attend registers a window on profile name until Close is called.
@@ -327,7 +321,6 @@ func (p *Profiles) watch() {
 		watch := fsx.NewWatch(p.journalPath(), running.Folder(p.config.Dir()))
 		defer watch.Close()
 		p.follow()
-		p.strangers()
 		for {
 			// Poll periodically while a peer operation is pending, an outcome is queued, or the filesystem watch is untrusted.
 			var timer *time.Timer
@@ -340,13 +333,10 @@ func (p *Profiles) watch() {
 			case <-ctx.Done():
 			case <-worked:
 				p.refresh()
-				p.strangers()
 			case <-watch.Changed():
 				p.follow()
-				p.strangers()
 			case <-tick:
 				p.follow()
-				p.strangers()
 			}
 			if timer != nil {
 				timer.Stop()
@@ -363,60 +353,6 @@ func (p *Profiles) followDue() bool {
 	p.journal.mu.Lock()
 	defer p.journal.mu.Unlock()
 	return p.journal.blocker != "" || len(p.journal.owed) > 0
-}
-
-// strangers warns once per active profile if another icebath installation is concurrently running on it.
-func (p *Profiles) strangers() {
-	self := p.Self()
-	if self == nil {
-		return
-	}
-	mine := self.Process().Install
-	using := p.InUse()
-	stamp, settled := running.Settled(p.config.Dir())
-	p.windows.mu.Lock()
-	same := stamp == p.windows.looked && p.windows.trusted && slices.Equal(using, p.windows.inUse)
-	p.windows.looked, p.windows.trusted, p.windows.inUse = stamp, settled, using
-	p.windows.mu.Unlock()
-	if same {
-		return
-	}
-	// Restore our lock or process record if manually removed while running.
-	self.Mend()
-	for _, other := range running.List(p.config.Dir()) {
-		if other.Install == mine || other.Install == "" {
-			continue
-		}
-		for _, name := range other.Profiles() {
-			if !slices.Contains(using, name) {
-				continue
-			}
-			key := other.Install + "\x00" + name
-			p.windows.mu.Lock()
-			told := p.windows.told[key]
-			if !told {
-				if p.windows.told == nil {
-					p.windows.told = map[string]bool{}
-				}
-				p.windows.told[key] = true
-			}
-			teller := p.teller
-			p.windows.mu.Unlock()
-			if told || teller == nil {
-				continue
-			}
-			teller(name, "Another icebath installation ("+programOf(other)+") is also running on "+name+". Close one before "+
-				"changing settings so they do not overwrite each other.")
-		}
-	}
-}
-
-// programOf returns the executable path of p, falling back to its install ID.
-func programOf(p running.Process) string {
-	if p.Program != "" {
-		return p.Program
-	}
-	return p.Install
 }
 
 // Close stops the watcher, detaches all open windows, records a clean container stop, and finalizes directory ownership if running as

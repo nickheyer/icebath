@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
@@ -157,5 +158,73 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 	link.mu.Unlock()
 	if _, _, err := g.Mark(ctx, "default", "testapp:c1", "m77", "👍", false); !errors.Is(err, ErrNoMarks) {
 		t.Errorf("Mark without Reactor error = %v, want ErrNoMarks", err)
+	}
+}
+
+func TestInjectAndKeylessPreserveGroupMetadataAndSessionIdentity(t *testing.T) {
+	g, link, agent, _, cfg := routed(t)
+	ctx := context.Background()
+	link.mu.Lock()
+	link.lanes = map[string][]Message{}
+	link.mu.Unlock()
+	g.mu.Lock()
+	g.up = true
+	g.mu.Unlock()
+
+	section := gatewayconfig.Platform("testapp")
+	if err := cfg.Set(gatewayconfig.Home("testapp"), "g1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.AllowFrom), []string{"u1", "u2"}); err != nil {
+		t.Fatal(err)
+	}
+	group := Chat{ID: "g1", Kind: Group, Title: "#Lab", Scope: "s1", Topic: "builds"}
+	ann := talk(t, g, link, wrote(group, "u1", "hello"))
+	bo := talk(t, g, link, wrote(group, "u2", "later"))
+	if ann == bo {
+		t.Fatalf("expected distinct GroupPerUser sessions, got %s", ann)
+	}
+
+	// Home and chat-ID targets preserve group metadata from known routes, so disabled group policy blocks injection.
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.GroupPolicy), accessconfig.Disabled); err != nil {
+		t.Fatal(err)
+	}
+	for _, aim := range []string{"testapp", "testapp:g1"} {
+		if _, err := g.Inject(ctx, "default", aim, "alert", "cron"); err == nil || !strings.Contains(err.Error(), "not allowed") {
+			t.Fatalf("Inject(%q) with groups disabled returned %v", aim, err)
+		}
+	}
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.GroupPolicy), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keyless with a serving session returns both the enriched home place and the exact session ID.
+	place, isChat, gotSession, err := g.Keyless(cfg, ann)
+	if err != nil || !isChat || gotSession != ann || !place.Home || place.Chat.Kind != Group || place.Chat.Title != "#Lab" ||
+		place.Chat.Scope != "s1" || place.Chat.Topic != "builds" {
+		t.Fatalf("Keyless(%s) = (%+v, %v, %q, %v)", ann, place, isChat, gotSession, err)
+	}
+
+	// Revoking u2 still allows InjectSession for u1's session ann and routes into ann rather than u2's newer session bo.
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.AllowFrom), []string{"u1"}); err != nil {
+		t.Fatal(err)
+	}
+	injectedPlace, err := g.InjectSession(ctx, "default", place.Target, ann, "build finished", "cron")
+	if err != nil || injectedPlace.Chat.Kind != Group || injectedPlace.Chat.Scope != "s1" || injectedPlace.Chat.Topic != "builds" {
+		t.Fatalf("InjectSession(%s) = (%+v, %v)", ann, injectedPlace, err)
+	}
+	g.group.Wait()
+	said := agent.said()
+	agent.mu.Lock()
+	lastSent := agent.sent[len(agent.sent)-1]
+	agent.mu.Unlock()
+	if !strings.HasPrefix(lastSent, ann+" ") || said.From.ID != "u1" || said.Chat.Kind != Group || said.Chat.Title != "#Lab" ||
+		said.Chat.Scope != "s1" || said.Chat.Topic != "builds" {
+		t.Fatalf("injected message landed as sent=%q said=%+v", lastSent, said)
+	}
+
+	// InjectSession for u2's session bo is refused because u2 was removed from AllowFrom.
+	if _, err := g.InjectSession(ctx, "default", "testapp:g1", bo, "should fail", "cron"); err == nil || !strings.Contains(err.Error(), "not allowed") {
+		t.Fatalf("InjectSession(%s) for revoked sender returned %v", bo, err)
 	}
 }

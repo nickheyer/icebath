@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	chatconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/googlechat/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -130,7 +131,8 @@ func (a *app) metadata(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	request.Header.Set("Metadata-Flavor", "Google")
-	response, err := (&http.Client{Timeout: metadataLimit}).Do(request)
+	// The metadata server is link-local, so the request never goes through a configured proxy.
+	response, err := httpx.Client(httpx.Unproxied(a.link.Env()), metadataLimit).Do(request)
 	if err != nil {
 		return "", err
 	}
@@ -140,7 +142,7 @@ func (a *app) metadata(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	if response.StatusCode != http.StatusOK || response.Header.Get("Metadata-Flavor") != "Google" {
-		return "", fmt.Errorf("metadata server answered HTTP %d", response.StatusCode)
+		return "", fmt.Errorf("the metadata server answered HTTP %d", response.StatusCode)
 	}
 	return string(body), nil
 }

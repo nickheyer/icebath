@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
@@ -126,7 +128,7 @@ func (c commands) runNow(ctx context.Context, call *slash.Call, cfg *config.Conf
 		return "", err
 	}
 	author, place := chatter(ctx, call)
-	err = c.scheduler.FireReporting(ctx, cfg, job.ID, strings.TrimSpace(extra), call.SessionID, author, place)
+	err = c.scheduler.FireReporting(ctx, cfg, job.ID, strings.TrimSpace(extra), call.SessionID, author, place, call.SessionID)
 	switch {
 	case errors.Is(err, server.Queued):
 		return job.Name + " is already running, so this run is queued and starts as soon as the current run ends.", nil
@@ -201,12 +203,34 @@ func (c commands) notepad(ctx context.Context, cfg *config.Config, rest string) 
 		}
 		return "Deleted notepad key " + key + " of " + job.Name + ".", nil
 	}
-	// The value is everything after the key, spaces kept.
-	value := strings.TrimSpace(rest[strings.Index(rest, key)+len(key):])
+	// The value is everything after the third token (<job> set <key>), spaces kept.
+	value := strings.TrimSpace(afterTokens(rest, 3))
 	if err := c.scheduler.Note(ctx, cfg, job.ID, key, value); err != nil {
 		return "", err
 	}
 	return "Set notepad key " + key + " of " + job.Name + ".", nil
+}
+
+// afterTokens returns text after skipping n whitespace-delimited tokens matching strings.Fields boundaries.
+func afterTokens(text string, n int) string {
+	i := 0
+	for range n {
+		for i < len(text) {
+			r, size := utf8.DecodeRuneInString(text[i:])
+			if !unicode.IsSpace(r) {
+				break
+			}
+			i += size
+		}
+		for i < len(text) {
+			r, size := utf8.DecodeRuneInString(text[i:])
+			if unicode.IsSpace(r) {
+				break
+			}
+			i += size
+		}
+	}
+	return text[i:]
 }
 
 // historyMost caps the runs /cron runs lists.

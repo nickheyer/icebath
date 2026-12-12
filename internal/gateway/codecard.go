@@ -52,9 +52,7 @@ type codeCard struct {
 	withdraw func()
 }
 
-// coded offers a code card for the turn f's session starts, replacing the previous turn's offer. A card is offered only when the
-// link's connection shows code cards and the turn answers a person's chat message: a card with no author would accept a code from
-// anyone the chat app admits.
+// Offers a private one-time code card to the human sender answered by f's active turn.
 func (g *Gateway) coded(f *follow) {
 	g.uncoded(f)
 	if g.codes == nil {
@@ -68,17 +66,40 @@ func (g *Gateway) coded(f *follow) {
 		return
 	}
 	f.route.mu.Lock()
-	// The author is whoever sent the message the turn answers, not someone who wrote in the chat after it.
+	// Binds the card only to the sender of the answered message, never to a later writer in the chat.
 	session, chat, author, asked := f.route.Session, f.route.Chat, f.route.starter, f.route.Asked
-	if author.ID == "" {
-		author = f.route.User
+	if author.ID == "" && asked != "" {
+		if at := f.route.waiterOf(asked, session); at >= 0 {
+			author = f.route.Waiters[at].From
+		}
 	}
 	f.route.mu.Unlock()
-	if author.ID == "" || asked == "" || session == "" {
+	if author.ID == "" || author.Bot || asked == "" || session == "" {
 		return
 	}
 	asker := cardAsker{link: f.link, chat: chat, author: author}
 	f.coding = &codeCard{asker: asker, session: session, withdraw: g.codes.Offer(session, asker)}
+}
+
+// Updates the active code card offer once a turn or steer resolves the answered sender.
+func (g *Gateway) rebindCoded(f *follow) {
+	f.route.mu.Lock()
+	session, chat, author, asked, nonHuman := f.route.Session, f.route.Chat, f.route.starter, f.route.Asked, f.route.nonHumanTurn
+	if author.ID == "" && !nonHuman && asked != "" {
+		if at := f.route.waiterOf(asked, session); at >= 0 {
+			author = f.route.Waiters[at].From
+		}
+	}
+	f.route.mu.Unlock()
+	if nonHuman || author.ID == "" || author.Bot || asked == "" || session == "" {
+		g.uncoded(f)
+		return
+	}
+	if f.coding != nil && f.coding.session == session && f.coding.asker.author.ID == author.ID &&
+		f.coding.asker.chat.ID == chat.ID && f.coding.asker.chat.Thread == chat.Thread {
+		return
+	}
+	g.coded(f)
 }
 
 // recoded moves a running turn's code card offer to the session compression continued it in, keeping the turn's author.

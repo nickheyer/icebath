@@ -37,10 +37,11 @@ func (a *API) chats() []Route {
 
 // chatRequest is the JSON request body for /v1/chat/completions.
 type chatRequest struct {
-	Model    string        `json:"model"`
-	Provider string        `json:"provider"`
-	Messages []chatMessage `json:"messages"`
-	Stream   any           `json:"stream"`
+	Model    string          `json:"model"`
+	Provider string          `json:"provider"`
+	Messages []chatMessage   `json:"messages"`
+	Stream   any             `json:"stream"`
+	Author   json.RawMessage `json:"author"`
 }
 
 // chatMessage is a single role/content entry in a chat request.
@@ -108,7 +109,8 @@ func (a *API) messages(ctx context.Context, cfg *config.Config, messages []chatM
 }
 
 // route resolves a requested model and provider against configured aliases and direct provider models.
-func (a *API) route(cfg *config.Config, model, from string) modelRoute {
+// An explicit provider is always honored, and a bare model without provider is honored only when allowBare is true.
+func (a *API) route(cfg *config.Config, model, from string, allowBare bool) modelRoute {
 	model, from = strings.TrimSpace(model), strings.TrimSpace(from)
 	// A mixture preset is named by provider MixtureProvider, or as MixtureProvider/<preset>.
 	if preset, named := strings.CutPrefix(model, MixtureProvider+"/"); named || strings.EqualFold(from, MixtureProvider) {
@@ -118,13 +120,20 @@ func (a *API) route(cfg *config.Config, model, from string) modelRoute {
 		if presets, _ := a.mixture(cfg); slices.Contains(presets, preset) {
 			return modelRoute{Provider: MixtureProvider, Model: preset}
 		}
+		return modelRoute{}
 	}
 	if _, routes := modelRoutes(cfg); model != "" {
 		if named, ok := routes[model]; ok {
+			if from != "" {
+				named.Provider = from
+			}
 			return named
 		}
 	}
-	if model == "" || agentNamed(cfg, model) || !cfg.GetBool(apiconfig.DirectModels) {
+	if agentNamed(cfg, model) {
+		model = ""
+	}
+	if from == "" && (model == "" || !allowBare) {
 		return modelRoute{}
 	}
 	// Treat "provider/model" as a direct provider route when the prefix matches a configured instance.
@@ -207,6 +216,10 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	if err != nil {
 		return err
 	}
+	author, err := authorOf(body.Author)
+	if err != nil {
+		return err
+	}
 	ctx := r.Context()
 	asked, err := a.messages(ctx, cfg, body.Messages)
 	if err != nil {
@@ -237,7 +250,8 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
 	id, created := "chatcmpl-"+strs.Random(15)[:29], time.Now().Unix()
 	ask := asking{title: sessions.DeriveTitle(asked.first, ""), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
-		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tuning: tuning}
+		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider, cfg.GetBool(apiconfig.DirectModels)),
+		tuning: tuning, author: author}
 	headers := map[string]string{}
 	if key != "" {
 		headers[keyHeader] = key
@@ -248,6 +262,9 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 			return err
 		}
 		ask.session, headers[sessionHeader] = session, strs.Filled(given, session)
+		if answered, err := a.botChatStream(w, r, cfg, session, given, ask, id, model, created, headers); answered || err != nil {
+			return err
+		}
 		return a.chatStream(w, r, cfg, ask, id, model, created, headers)
 	}
 	ask.unattended, ask.whole = true, true
@@ -257,6 +274,9 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 			return 0, nil, nil, err
 		}
 		ask.session, headers[sessionHeader] = session, strs.Filled(given, session)
+		if status, answer, answered, err := a.botChatCompletion(ctx, cfg, session, given, ask, id, model, created, headers); answered || err != nil {
+			return status, headers, answer, err
+		}
 		t, err := a.begin(ctx, cfg, ask)
 		if err != nil {
 			return 0, nil, nil, err

@@ -297,7 +297,7 @@ func (l *Loops) fire(ctx context.Context, cfg *config.Config, w wake) {
 	l.settling(cfg.Profile(), w.session, true)
 	_, err := l.host.Dispatch(ctx, runner.Request{Profile: cfg.Profile(), Source: w.kind, Origin: w.session, Title: titleOf(w.kind),
 		Session: w.session, Text: w.text, Display: w.shown, WhenIdle: true, Settings: filesconfig.JobSettings(w.writable),
-		RequestID: claimRequest(w.kind, w.claim, 1), Prepare: l.admission(cfg, w)},
+		RequestID: claimRequest(w.kind, w.claim, 1), Quiet: w.quiet, Prepare: l.admission(cfg, w)},
 		func(run *runner.Run) { l.ended(cfg, w, run) })
 	if err == nil {
 		return

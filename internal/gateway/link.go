@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -596,8 +597,9 @@ func fingerprint(cfg *config.Config, platform Platform) string {
 		hosted = append(hosted, gatewayconfig.Display(name, leaf))
 	}
 	hash := sha256.New()
-	// Include TrustEnv because changing it alters the proxy/CA environment used by new connections.
-	fmt.Fprintf(hash, "%s=%v\x00", gatewayconfig.TrustEnv, cfg.Get(gatewayconfig.TrustEnv))
+	// Tracks TrustEnv and profile-wide AllowAll because changing either alters whether and how connections start.
+	fmt.Fprintf(hash, "%s=%v\x00%s=%v\x00", gatewayconfig.TrustEnv, cfg.Get(gatewayconfig.TrustEnv),
+		accessconfig.AllowAll, cfg.Get(accessconfig.AllowAll))
 	if section, ok := cfg.Section(gatewayconfig.Platform(name)); ok {
 		for _, setting := range section.Settings {
 			if slices.Contains(hosted, setting.Key) {
@@ -1001,6 +1003,17 @@ func (g *Gateway) closeLate(link *Link, done <-chan dialed) {
 
 // connect opens the platform connection, acquires its account lock, and starts catch-up and obligation recovery (accounts.go).
 func (g *Gateway) connect(link *Link) {
+	if g.access != nil {
+		if refusal := g.access.RefusesStart(link.Config, link.Platform.Name, link.Platform.Title, link.Platform.Access); refusal != nil {
+			link.mu.Lock()
+			if link.ctx.Err() == nil {
+				link.outage.parked = true
+				link.fail(refusal)
+			}
+			link.mu.Unlock()
+			return
+		}
+	}
 	if refusal := g.waiting(link); refusal != nil {
 		link.mu.Lock()
 		if link.ctx.Err() == nil {
@@ -1262,6 +1275,11 @@ func (g *Gateway) Reconnect(profile, platform string) error {
 	if carrier, carried := g.carrier(cfg); carried && carrier.Name != found.Name {
 		return fmt.Errorf("%s carries every chat of %s, so %s stays off. Turn on Direct apps alongside in %s settings to connect it.",
 			carrier.Title, cfg.Profile(), found.Title, carrier.Title)
+	}
+	if g.access != nil {
+		if refusal := g.access.RefusesStart(cfg, found.Name, found.Title, found.Access); refusal != nil {
+			return refusal
+		}
 	}
 	if !g.running() {
 		return errors.New("Chat apps are stopped in this icebath instance. Start them in /services.")

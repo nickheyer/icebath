@@ -15,10 +15,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	piperconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/models"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -70,10 +70,10 @@ func fetch(ctx context.Context, wake *speech.Wake, say func(string)) error {
 	return err
 }
 
-// cuda reports whether the profile enables GPU execution via the Piper CUDA setting.
+// cuda reports whether the profile runs the shared local speech engine on the GPU.
 func cuda(wake *speech.Wake) bool {
 	if cfg, err := wake.Speech.Profile(wake.Profile); err == nil {
-		return cfg.GetBool(piperconfig.CUDA)
+		return cfg.GetBool(speechconfig.GPU)
 	}
 	return false
 }
@@ -270,7 +270,7 @@ func (v *vocabulary) spell(phrase string) (pieces []string, spelled string, ok b
 
 // open initializes a sherpa-onnx keyword spotter with tokenized wake phrases and configured sensitivity.
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
-	// Load sherpa-onnx for the configured CUDA setting, falling back to the already-loaded variant if another plugin initialized it.
+	// Load sherpa-onnx for the configured GPU setting, falling back to the already-loaded variant if another plugin initialized it.
 	gpu := cuda(wake)
 	module, err := sherpa.Load(ctx, wake.Getenv, wake.Speech, gpu)
 	if err != nil && strings.Contains(err.Error(), "already runs on the") {

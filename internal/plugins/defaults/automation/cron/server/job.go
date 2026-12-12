@@ -115,9 +115,11 @@ type Job struct {
 	Queued          time.Time `json:"manual_run_at,omitzero"`
 	ManualRunPrompt string    `json:"manual_run_prompt,omitempty"`
 	QueuedReport    []string  `json:"manual_run_report,omitempty"`
-	// QueuedAuthor and QueuedPlace bind the queued run-now to the chat user who asked for it from a chat app, as Author binds the job.
+	// QueuedAuthor and QueuedPlace bind the queued run-now to the chat user who asked for it from a chat app, as Author binds the job,
+	// and QueuedAsked is the session of the chat that decides whether they may still start it, as Asked is for the job.
 	QueuedAuthor *tools.Author `json:"manual_run_author,omitempty"`
 	QueuedPlace  string        `json:"manual_run_place,omitempty"`
+	QueuedAsked  string        `json:"manual_run_session,omitempty"`
 	// FromSuggestion records the suggestion or blueprint ID that created the job.
 	FromSuggestion string `json:"from_suggestion,omitempty"`
 	// Claim tracks an active fire claim across processes; Fired records the last fired schedule timestamp to prevent duplicate triggers.
@@ -142,6 +144,17 @@ type Job struct {
 	// local user or a client made.
 	Author *tools.Author `json:"author,omitempty"`
 	Place  string        `json:"place,omitempty"`
+	// Asked is the session of the chat whose access rules decide whether Author may still start runs, when that is not the session
+	// the job came from (Origin): a job a scheduled run saved keeps the chat of the user that run acts for.
+	Asked string `json:"author_session,omitempty"`
+}
+
+// asked returns the session of the chat that decides whether the job's author may still start runs, or "" when no chat does.
+func (j *Job) asked() string {
+	if j.Asked != "" || j.Origin == nil {
+		return j.Asked
+	}
+	return j.Origin.Session
 }
 
 // Triage configures the scoring stage applied to a job script's JSON items.

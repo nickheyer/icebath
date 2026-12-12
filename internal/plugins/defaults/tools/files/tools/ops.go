@@ -115,18 +115,26 @@ func (o *ops) execStdin(command, cwd string, timeout time.Duration, stdin *strin
 	return out
 }
 
-// path quotes a path for shell execution, converting Windows paths to Git Bash format.
-func (o *ops) path(p string) string { return quote(bashPath(p)) }
+// path quotes a path for shell execution, converting Windows paths to Git Bash format when targeting Windows.
+func (o *ops) path(p string) string { return quote(bashPathFor(p, o.windowsTarget())) }
 
 // quote single-quotes a string for a POSIX shell.
 func quote(word string) string { return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'" }
 
 // nativeArg quotes a path for native Windows tools using forward-slash drive paths.
 func (o *ops) nativeArg(p string) string {
-	if windows && p != "" {
-		p = strings.ReplaceAll(msysToWindows(p), `\`, "/")
+	if o.windowsTarget() && p != "" {
+		p = strings.ReplaceAll(msysToWindowsFor(p, true), `\`, "/")
 	}
 	return quote(p)
+}
+
+// lockKey scopes an in-process path mutex to the remote lease when not operating on local host files.
+func (o *ops) lockKey(p string) string {
+	if o.host || o.lease == nil || o.lease.Key == "" || p == "" {
+		return p
+	}
+	return o.lease.Key + "\x00" + p
 }
 
 // has reports whether cmd is available in the environment, caching results except for rg.

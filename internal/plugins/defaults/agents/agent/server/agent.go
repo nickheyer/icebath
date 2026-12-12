@@ -686,6 +686,8 @@ type writing struct {
 	request string
 	// Where a slash command's answer goes instead of the session's notices (nil posts it as a notice, dispatched.go).
 	outcome *commandOutcome
+	// True for the target a quick command expands to, which the chat app never checked against the sender's command permissions.
+	derived bool
 	// Author attribution and original chat text metadata (zero if unset).
 	byline
 }
@@ -744,7 +746,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		return err
 	}
 	line, _, _ := strings.Cut(text, "\n")
-	word, _, _ := strings.Cut(line, " ")
+	word, _, _ := slash.Split(line)
 	// Run commands using session settings merged with caller per-turn wants, excluding unrelated turn wants.
 	settings := a.settingsWith(r, wantsOf(ctx))
 	if command, argument, ok := a.slash.Command(settings, text); ok {
@@ -757,6 +759,9 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 				return ctx.Err()
 			}
 		}
+		// A command the chat app did not admit by name is checked against the sender's command permissions before it runs: the target of
+		// a quick command, and the command a hook rewrote the typed one into.
+		indirect := message.derived
 		switch verdict.Action {
 		case hooks.Block, hooks.Handled:
 			if message.outcome != nil {
@@ -778,6 +783,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 				a.tell(r, echo(line)+"\n\n"+a.unknownCommand(settings, folder, "/"+verdict.Command, message.known))
 				return nil
 			}
+			indirect = true
 		}
 		store, err := a.store()
 		if err != nil {
@@ -795,17 +801,19 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 			Launched: launched})
 		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
 		// A command run from inside another one, such as the target of a quick command, keeps the standing of the chat sender who
-		// started the outer one.
+		// started the outer one, and the window the outer one came from.
+		outer, _ := ctx.Value(sentByKey{}).(sentBy)
 		stand := message.stand
-		if outer, _ := ctx.Value(sentByKey{}).(sentBy); !stand.chat && outer.stand.chat {
+		if !stand.chat && outer.stand.chat {
 			stand = outer.stand
 		}
 		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, author: message.author, platform: message.platform,
-			window: !message.picks && message.surface != "", stand: stand})
+			window: !message.picks && message.surface != "" || message.derived && outer.window, stand: stand})
 		// A chat sender rides with the command, so a loop or heartbeat it sets records who set it and stops when they lose access.
 		ctx = tools.WithAuthor(ctx, message.author)
 		note, err := a.commanded(ctx, r, command, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(),
-			Platform: platformOf(session), Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks})
+			Platform: platformOf(session), Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks},
+			indirect)
 		if err != nil {
 			note = refused(ctx, err)
 		}

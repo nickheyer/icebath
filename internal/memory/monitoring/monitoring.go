@@ -46,7 +46,7 @@ func (m measures) each(read func(store *memory.Store, profile string) []monitori
 		}
 		var out []monitoring.Point
 		for _, name := range names {
-			out = append(out, read(memory.StoreOf(m.memory.Own(m.config.In(name))), name)...)
+			out = append(out, read(m.memory.StoreOf(m.memory.Own(m.config.In(name))), name)...)
 		}
 		return out
 	}

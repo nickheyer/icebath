@@ -292,6 +292,12 @@ func (a *Apps) Notices(ctx context.Context, cfg *config.Config) []string {
 			platform.Title, platform.Title))
 	}
 	for _, opening := range a.access.Open(cfg) {
+		if opening.Unconfirmed {
+			out = append(out, strs.Capital(opening.Where)+", access is set to Anyone without Allow everyone turned on, so "+
+				opening.Title+" will not connect. Turn on Allow everyone in "+opening.Title+" settings or /access, or restrict "+
+				"access to allowed users.")
+			continue
+		}
 		who := "anyone"
 		if opening.Bots {
 			who = "any bot"
@@ -375,10 +381,18 @@ func (a *Apps) Signature(cfg *config.Config, apps []App, offers []Offer, notices
 	return hex.EncodeToString(sum.Sum(nil))[:16]
 }
 
-// Attend logs each pending catalog chat app notice for cfg's profile at startup, once per settings fingerprint, so credentials added
-// later are noticed by the next pass without repeating the same lines.
+// Attend logs each unconfirmed open-access startup refusal and pending catalog chat app notice for cfg's profile at startup, once per
+// settings fingerprint, so changes are noticed by the next pass without repeating the same lines.
 func (a *Apps) Attend(ctx context.Context, cfg *config.Config) {
-	notices := a.pending(ctx, cfg)
+	var notices []string
+	for _, platform := range a.gateway.Platforms(cfg) {
+		if gateway.Wanted(cfg, platform) {
+			if refusal := a.access.RefusesStart(cfg, platform.Name, platform.Title, platform.Access); refusal != nil {
+				notices = append(notices, refusal.Error())
+			}
+		}
+	}
+	notices = append(notices, a.pending(ctx, cfg)...)
 	text := strings.Join(notices, "\n")
 	a.mu.Lock()
 	seen := a.noticed[cfg.Profile()] == text

@@ -277,7 +277,7 @@ func (a answers) landed(ctx context.Context, asker extensions.Asker, place gatew
 			return nil, wire.Denied("%s is not permitted to act in %s on %s. Allow it under Allowed in extension settings via /extensions.",
 				asker.Title(), placeName(place), place.AppTitle)
 		}
-		injected, err := a.gateway.Inject(ctx, cfg.Profile(), place.Target, text, "extension "+asker.Extension.Name)
+		injected, err := a.gateway.InjectSession(ctx, cfg.Profile(), place.Target, session, text, "extension "+asker.Extension.Name)
 		if err != nil {
 			return nil, err
 		}

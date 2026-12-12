@@ -8,6 +8,7 @@ import (
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
 // asking ranks the approval modes by how much they ask a person before a risky command: a lower rank asks less.
@@ -22,7 +23,7 @@ func (c Chats) Loosens(ctx context.Context, session, text string) bool {
 	if a.slash == nil || a.approvals == nil {
 		return false
 	}
-	word, argument, _ := strings.Cut(strings.TrimSpace(text), " ")
+	word, argument, _ := slash.Split(strings.TrimSpace(text))
 	word, _, _ = strings.Cut(word, "@")
 	settings := a.loosening(ctx, session)
 	command, argument, ok := a.slash.Command(settings, word+" "+argument)

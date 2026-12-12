@@ -90,8 +90,8 @@ func mixturePick(settings *config.Config, name string) (string, error) {
 	return "", fmt.Errorf("There is no enabled mixture named %s. Pick one of: %s.", name, strings.Join(enabled, ", "))
 }
 
-// Hold updates a session's provider, model, effort, and speed overrides, clearing all overrides when provider and model are empty.
-// The mixture provider locks the session to the named mixture preset instead of a model.
+// Hold updates a session's provider, model, effort, and speed overrides; empty fields clear those overrides, and a zero Hold clears
+// all overrides. The mixture provider locks the session to the named mixture preset instead of a model.
 func (n Answers) Hold(ctx context.Context, session string, to api.Hold) error {
 	if to.Provider == api.MixtureProvider {
 		r, err := n.Agent.run(session)
@@ -105,15 +105,6 @@ func (n Answers) Hold(ctx context.Context, session string, to api.Hold) error {
 		_, err = n.Agent.SetMixture(ctx, session, preset, false)
 		return err
 	}
-	// A model lock, and clearing the lock, both release a mixture the session was locked to.
-	if own := n.heldMixture(ctx, session); own != "" {
-		if _, err := n.Agent.SetMixture(ctx, session, "", true); err != nil {
-			return err
-		}
-	}
-	if to.Provider == "" && to.Model == "" {
-		to = api.Hold{}
-	}
 	// Reject invalid effort or speed before mutating session state.
 	if to.Effort != "" {
 		if _, err := effortValue(to.Effort); err != nil {
@@ -125,7 +116,13 @@ func (n Answers) Hold(ctx context.Context, session string, to api.Hold) error {
 			return err
 		}
 	}
-	if _, err := n.Agent.SetModel(ctx, session, to.Provider, to.Model, to == api.Hold{}); err != nil {
+	// A model lock, and clearing the lock, both release a mixture the session was locked to.
+	if own := n.heldMixture(ctx, session); own != "" {
+		if _, err := n.Agent.SetMixture(ctx, session, "", true); err != nil {
+			return err
+		}
+	}
+	if _, err := n.Agent.SetModel(ctx, session, to.Provider, to.Model, to.Provider == "" && to.Model == ""); err != nil {
 		return err
 	}
 	if _, err := n.Agent.SetEffort(ctx, session, to.Effort, to.Effort == ""); err != nil {

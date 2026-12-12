@@ -80,19 +80,35 @@ func systemctl(own bool, args ...string) []string {
 	return append(argv, args...)
 }
 
+// serviceCommand builds a service manager command that reaches this account's systemd manager and runit service directory, even when
+// the inherited environment lacks a session bus or points at another account's runtime folder after su or sudo -u.
+func serviceCommand(ctx context.Context, argv ...string) *exec.Cmd {
+	cmd := proc.Helper(ctx, managerVariables, argv...)
+	inherited := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime := runtimeFolder(); runtime != "" {
+		cmd.Env = withVariable(cmd.Env, "XDG_RUNTIME_DIR", runtime)
+		bus := filepath.Join(runtime, "bus")
+		switch {
+		case (inherited != runtime || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "") && fsx.Exists(bus):
+			cmd.Env = withVariable(cmd.Env, "DBUS_SESSION_BUS_ADDRESS", "unix:path="+bus)
+		case inherited != "" && inherited != runtime:
+			cmd.Env = withoutVariable(cmd.Env, "DBUS_SESSION_BUS_ADDRESS")
+		}
+	} else if inherited != "" {
+		cmd.Env = withoutVariable(cmd.Env, "XDG_RUNTIME_DIR")
+		if strings.Contains(os.Getenv("DBUS_SESSION_BUS_ADDRESS"), inherited) {
+			cmd.Env = withoutVariable(cmd.Env, "DBUS_SESSION_BUS_ADDRESS")
+		}
+	}
+	return cmd
+}
+
 // manage runs a service manager command and returns its standard output. The command reaches this account's systemd manager through
 // its own runtime folder and session bus, even when the environment names another account's, as it does after su or sudo -u.
 func manage(ctx context.Context, argv ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
-	cmd := proc.Helper(ctx, managerVariables, argv...)
-	if runtime := runtimeFolder(); runtime != "" {
-		inherited := os.Getenv("XDG_RUNTIME_DIR")
-		cmd.Env = withVariable(cmd.Env, "XDG_RUNTIME_DIR", runtime)
-		if bus := filepath.Join(runtime, "bus"); (inherited != runtime || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "") && fsx.Exists(bus) {
-			cmd.Env = withVariable(cmd.Env, "DBUS_SESSION_BUS_ADDRESS", "unix:path="+bus)
-		}
-	}
+	cmd := serviceCommand(ctx, argv...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -299,13 +315,14 @@ func scannedUnits(ctx context.Context, dir string) []Unit {
 				continue
 			}
 			service := filepath.Dir(run)
+			serviceKind := kind
 			// A runsv service keeps supervise/stat, an s6 one supervise/status, whatever folder holds it.
 			if fsx.Exists(filepath.Join(service, "supervise", "stat")) {
-				kind = Runit
+				serviceKind = Runit
 			} else if fsx.Exists(filepath.Join(service, "supervise", "status")) {
-				kind = S6
+				serviceKind = S6
 			}
-			unit := Unit{Supervisor: Supervisor{Kind: kind, Name: filepath.Base(service), Scope: folder}, File: run, Program: script.exec[0],
+			unit := Unit{Supervisor: Supervisor{Kind: serviceKind, Name: filepath.Base(service), Scope: folder}, File: run, Program: script.exec[0],
 				Owned: script.owned, Enabled: !fsx.Lexists(filepath.Join(service, "down")), Manual: script.owned && script.manual, Lingers: true,
 				loaded: true, search: script.env["PATH"]}
 			// A service in a system folder runs as root unless its script switches account; one in SVDIR or Termux runs as this account.
@@ -344,7 +361,7 @@ func scannedUnits(ctx context.Context, dir string) []Unit {
 				continue
 			}
 			unit.Folder = folder
-			unit.State = scannedState(ctx, kind, service)
+			unit.State = scannedState(ctx, serviceKind, service)
 			out = append(out, unit)
 		}
 	}
@@ -368,7 +385,9 @@ func scannedState(ctx context.Context, kind, service string) string {
 	switch {
 	case err != nil || len(fields) != 2 || fields[0] != "true":
 		return UnitStopped
-	case fields[1] == "true":
+	// s6 reports ready=false until a readiness byte arrives on notification-fd, so up=true without a notification-fd file means the
+	// service is already running.
+	case fields[1] == "true" || !fsx.Exists(filepath.Join(service, "notification-fd")):
 		return UnitRunning
 	}
 	return UnitStarting
@@ -436,17 +455,38 @@ func (u Unit) stop(ctx context.Context) error {
 }
 
 func (u Unit) restart(ctx context.Context) error {
-	if u.Kind == Systemd && u.State == UnitFailed {
-		manage(ctx, systemctl(u.Scope == "user", "reset-failed", u.Name)...)
+	switch u.Kind {
+	case Systemd:
+		if u.State == UnitFailed {
+			manage(ctx, systemctl(u.Scope == "user", "reset-failed", u.Name)...)
+		}
+	case Runit:
+		if u.Owned && !u.Manual {
+			os.Remove(filepath.Join(u.Scope, u.Name, "down"))
+		}
+	case S6:
+		service := filepath.Join(u.Scope, u.Name)
+		if u.Owned && !u.Manual {
+			os.Remove(filepath.Join(service, "down"))
+		}
+		// s6-svc -r does nothing when the service is down, so a stopped service is brought up with -u instead.
+		if scannedState(ctx, S6, service) == UnitStopped {
+			_, err := manage(ctx, u.command("start")...)
+			return err
+		}
 	}
 	_, err := manage(ctx, u.command("restart")...)
 	return u.asRoot("restart", err)
 }
 
+// withoutVariable returns a copy of env with every NAME=value entry matching name removed.
+func withoutVariable(env []string, name string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
+}
+
 // withVariable returns env, a list of NAME=value entries, with name set to value.
 func withVariable(env []string, name, value string) []string {
-	out := slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
-	return append(out, name+"="+value)
+	return append(withoutVariable(env, name), name+"="+value)
 }
 
 // runtimeFolder returns the runtime folder of this account's systemd manager: XDG_RUNTIME_DIR when this account owns it, else

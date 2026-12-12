@@ -86,7 +86,13 @@ func (o *ops) edited(raws []string, resolved map[string]string) {
 	m := o.r.memory
 	for _, raw := range raws {
 		r := resolved[raw]
-		if r == "" || !o.host {
+		if r == "" {
+			continue
+		}
+		if !o.host {
+			if o.track != nil {
+				m.invalidateEntry(o.track, r)
+			}
 			continue
 		}
 		m.stamp(o.track, r)
@@ -160,7 +166,7 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	if target, ok := o.notesTarget(resolved); ok {
 		return o.notesWrite(target, resolved, content)
 	}
-	unlock := o.r.memory.lock(resolved)
+	unlock := o.r.memory.lock(o.lockKey(resolved))
 	defer unlock()
 	if reason := o.staleBlock(raw, resolved); reason != "" {
 		return staleRefusal(raw, reason, resolved)

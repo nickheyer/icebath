@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -84,7 +85,7 @@ func (p *piper) load(ctx context.Context, job *speech.Job) (*sherpa.Voice, bool,
 			*scale = job.Float(key)
 		}
 	}
-	gpu := job.Config.GetBool(config.CUDA)
+	gpu := job.Config.GetBool(speechconfig.GPU)
 	key := fmt.Sprintf("%s::cuda=%t::scales=%g,%g,%g", files.model, gpu, files.lengthScale, files.noiseScale, files.noiseW)
 	return p.voices.Get(key, func() (*sherpa.Voice, error) {
 		log.Info().Msg("[Piper] Loading voice: " + files.model)

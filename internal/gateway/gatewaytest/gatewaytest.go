@@ -38,7 +38,10 @@ func Config(t *testing.T, register func(cfg *config.Config), values map[string]a
 			t.Fatalf("set %s: %v", key, err)
 		}
 	}
-	t.Cleanup(func() { cfg.Close() })
+	t.Cleanup(func() {
+		cfg.Close()
+		redact.New().Refresh()
+	})
 	return cfg
 }
 

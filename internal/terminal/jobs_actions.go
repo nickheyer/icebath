@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
@@ -306,12 +307,13 @@ func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source
 	if j == nil {
 		return notFound(id)
 	}
-	return r.kill(j, id, source, consume)
+	return r.kill(ctx, j, id, source, consume, true)
 }
 
 // kill terminates j and its process tree. Sweeps call it on the jobs they hold, which a lookup by ID could no longer find once the
-// profile's hosted setting changed.
-func (r *Jobs) kill(j *Job, id, source string, consume bool) *Report {
+// profile's hosted setting changed. asks is set for a kill somebody asked for, which may raise a question on a computer whose owner
+// allows each piece of work; a sweep never does.
+func (r *Jobs) kill(ctx context.Context, j *Job, id, source string, consume, asks bool) *Report {
 	source = cmp.Or(source, "process.kill")
 	if j.Exited() {
 		stopped := r.stopScope(j)
@@ -327,7 +329,7 @@ func (r *Jobs) kill(j *Job, id, source string, consume bool) *Report {
 		}
 		return report
 	}
-	if early := r.signal(j, id, consume); early != nil {
+	if early := r.signal(ctx, j, id, consume, asks); early != nil {
 		return early
 	}
 	stopped := r.stopScope(j)
@@ -368,17 +370,36 @@ func (r *Jobs) kill(j *Job, id, source string, consume bool) *Report {
 	return report
 }
 
-// signal delivers termination to a PTY, local process tree, sandbox process, or recovered host PID.
-func (r *Jobs) signal(j *Job, id string, consume bool) *Report {
+// signal delivers termination to a PTY, local process tree, sandbox process, or recovered host PID. It returns a report only when the
+// job is not to be recorded as killed: it had already exited, or the kill never reached it. A sandbox kill runs under ctx without its
+// cancellation, so the grant a tool call carries reaches a computer that asks for one and a caller that went away still stops the job.
+func (r *Jobs) signal(ctx context.Context, j *Job, id string, consume, asks bool) *Report {
 	switch {
 	case j.pty != nil:
 		j.pty.Terminate(true)
 	case j.proc != nil:
 		r.terminate(j.Config, j.proc.Pid(), j.start, false)
 	case j.env != nil && j.Pid != 0:
+		ctx = context.WithoutCancel(ctx)
+		unstopped := func(why string) *Report {
+			return &Report{Status: "error", Error: fmt.Sprintf("Background process %s was not stopped: %s", j.ID, why), SessionID: j.ID,
+				ProcessRunning: true}
+		}
+		// A sweep, such as the one at a session's end, raises no question on a computer whose owner allows each piece of work: nobody
+		// there is waiting for one. The process is left to that computer and reported as still running.
+		if asker, ok := j.env.(Asker); ok && !asks && !asker.Unasked(ctx) {
+			return unstopped("the computer it runs on would have to ask its owner first, who is not asked when nobody requested the stop.")
+		}
 		// The job runs in its own process group (set -m at launch), so the whole group is signalled before the leader alone.
-		j.env.Execute(context.Background(), fmt.Sprintf("kill -- -%d 2>/dev/null || kill %d 2>/dev/null", j.Pid, j.Pid), Exec{Cwd: "/",
+		result, err := j.env.Execute(ctx, fmt.Sprintf("kill -- -%d 2>/dev/null || kill %d 2>/dev/null", j.Pid, j.Pid), Exec{Cwd: "/",
 			Timeout: 5 * time.Second, Raw: true})
+		if err != nil {
+			return unstopped("the kill could not run where the process runs. " + strs.Sentence(err.Error()))
+		}
+		// A refusal or silence from the far side is no kill: the process still runs there.
+		if unreacher, ok := j.env.(Unreacher); ok && unreacher.Unreached(result) {
+			return unstopped("the kill never reached it. " + strs.Sentence(strings.TrimSpace(result.Output)))
+		}
 	case j.Detached && j.hostPid && j.Pid != 0:
 		if fate(j.Pid, j.start) != "running" {
 			stopped := r.stopScope(j)
@@ -882,7 +903,7 @@ func (r *Jobs) killWhere(ctx context.Context, match func(*Job) bool, source stri
 	r.mu.Unlock()
 	count := 0
 	for _, j := range targets {
-		switch report := r.kill(j, j.ID, source, consume); report.Status {
+		switch report := r.kill(ctx, j, j.ID, source, consume, false); report.Status {
 		case "killed", "already_exited":
 			if report.ScopeStopFailed == "" {
 				count++
@@ -897,6 +918,16 @@ func (r *Jobs) Release(ctx context.Context, session string) {
 	if killed := r.KillAll(ctx, session, "session_end", true); killed > 0 {
 		log.Info().Msgf("Killed %d background process(es) of session %s", killed, session)
 	}
+}
+
+// ReleaseOn terminates the non-persisted jobs of session that run on the named backend. A backend that lets go of a session before
+// the session's other work ends calls it first, while its environment can still carry the kills.
+func (r *Jobs) ReleaseOn(ctx context.Context, session, backend string) int {
+	if session == "" {
+		return 0
+	}
+	return r.killWhere(ctx, func(j *Job) bool { return j.Session == session && j.env != nil && j.env.Backend() == backend }, "session_end",
+		true)
 }
 
 // Close terminates all active jobs on shutdown (unless Outlive survives a crash).
@@ -1003,7 +1034,7 @@ func (r *Jobs) Forget(profile string) {
 	r.mu.Unlock()
 	for _, j := range jobs {
 		if !j.Exited() {
-			r.kill(j, j.ID, "profile_deleted", true)
+			r.kill(context.Background(), j, j.ID, "profile_deleted", true, false)
 		}
 		r.mu.Lock()
 		delete(r.running, j.ID)

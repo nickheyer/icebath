@@ -76,17 +76,23 @@ func (triage) Act(ctx context.Context, action gateway.Action) (string, error) {
 	}
 	running, cancel := context.WithTimeout(ctx, triageLimit)
 	defer cancel()
-	command := exec.CommandContext(running, path, append([]string{arg}, entry.extra...)...)
+	var env map[string]string
 	if b.hosts.Terminal != nil {
 		// A user script the agent can write runs with managed secrets filtered out, as automation scripts do.
-		for name, value := range b.hosts.Terminal.ChildEnv(cfg, nil) {
-			command.Env = append(command.Env, name+"="+value)
-		}
+		env = b.hosts.Terminal.ChildEnv(cfg, nil)
+	}
+	command, err := triageCommand(running, b.hosts, path, append([]string{arg}, entry.extra...), env)
+	if err != nil {
+		b.link.Log().Error().Str("verb", verb).Err(err).Msg("Gmail triage script cannot start")
+		return fmt.Sprintf("❌ %s failed: %s", verb, strs.Head(err.Error(), 80)), nil
+	}
+	for name, value := range env {
+		command.Env = append(command.Env, name+"="+value)
 	}
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	label := entry.done
-	err := command.Run()
+	err = command.Run()
 	switch {
 	case running.Err() == context.DeadlineExceeded:
 		b.link.Log().Error().Str("verb", verb).Msg("Gmail triage script timed out")

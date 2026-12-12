@@ -111,7 +111,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Open: func(kit *tui.Kit, _ string) tea.Cmd {
 				watcher.kit = kit
 				if watcher.stop == nil {
-					watcher.watch()
+					return watcher.watch()
 				}
 				return nil
 			},

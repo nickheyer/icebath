@@ -3,6 +3,7 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/browser"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
@@ -23,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
@@ -39,8 +42,9 @@ type echo struct {
 	// tuned records applied chat rules; answer overrides the default echo reply when non-empty.
 	tuned  []Tuning
 	answer string
-	// stopped records session IDs passed to Stop.
+	// Recorded session IDs passed to Stop, and an optional injected Stop error
 	stopped []string
+	stopErr error
 	// last holds the most recent Said payload sent to the agent.
 	last Said
 	// host is the gateway under test for handling server commands.
@@ -94,6 +98,9 @@ func (e *echo) Follow(context.Context, string, bool) (<-chan Event, error) { ret
 func (e *echo) Stop(_ context.Context, session string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.stopErr != nil {
+		return e.stopErr
+	}
 	e.stopped = append(e.stopped, session)
 	return nil
 }
@@ -194,6 +201,9 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	cfg.Register(config.Sections{{Key: gatewayconfig.Platform(platform.Name), Parent: gatewayconfig.Key, Title: platform.Title,
 		Settings: slices.Concat(gatewayconfig.Common(platform.Name, platform.Title, gatewayconfig.Has{}),
 			access.Settings(gatewayconfig.Platform(platform.Name), platform.Access))}})
+	masks := redact.New()
+	masks.Declaring(cfg.CredentialShapes)
+	masks.Refresh()
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +240,7 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 		g.group.Wait()
 		host.Close()
 		cfg.Close()
+		redact.New().Refresh()
 	})
 	return g, link, agent, conn, cfg
 }
@@ -743,5 +754,374 @@ func TestWantedOptInPlatformStaysOffUntilEnabled(t *testing.T) {
 	}
 	if !Wanted(cfg, platform) {
 		t.Fatal("opt-in platform should be wanted once explicitly enabled")
+	}
+}
+
+type cardWire struct {
+	wire
+	asked []string
+}
+
+func (c *cardWire) CodeCard(_ context.Context, _, _, author string, ask browser.CodeAsk) error {
+	c.mu.Lock()
+	c.asked = append(c.asked, author)
+	c.mu.Unlock()
+	ask.Submit("654321")
+	return nil
+}
+
+func TestTurnOwnershipCodeCardsAndAwaitingReplies(t *testing.T) {
+	g, link, agent, _, cfg := routed(t)
+	conn := &cardWire{}
+	link.conn = conn
+	codeCfg := config.New(t.TempDir())
+	t.Cleanup(func() { codeCfg.Close() })
+	codes := browser.New(codeCfg, nil).Codes()
+	g.Coding(codes)
+
+	if err := cfg.Set(gatewayconfig.GroupPerUser, false); err != nil {
+		t.Fatal(err)
+	}
+	group := Chat{ID: "g1", Kind: Group}
+	session := talk(t, g, link, wrote(group, "u1", "start"))
+	r := kept(t, g, link, wrote(group, "u1", "start"))
+	f := &follow{link: link, route: r}
+
+	// Ends the opening turn and verifies Idle clears Asked and starter before an unasked turn.
+	g.heard(g.ctx, f, Event{Busy: true})
+	g.heard(g.ctx, f, Event{Turn: true, Answers: "mu1start"})
+	if got, err := codes.Ask(g.ctx, "default", session, "example.com", "SMS"); err != nil || got != "654321" ||
+		!slices.Equal(conn.asked, []string{"u1"}) {
+		t.Fatalf("first code card = (%q, %v), asked=%v", got, err, conn.asked)
+	}
+	g.heard(g.ctx, f, Event{Idle: true})
+	r.mu.Lock()
+	cleared := r.Asked == "" && r.starter.ID == ""
+	r.mu.Unlock()
+	if !cleared {
+		t.Fatalf("Idle left Asked=%q starter=%+v", r.Asked, r.starter)
+	}
+	g.heard(g.ctx, f, Event{Busy: true})
+	g.heard(g.ctx, f, Event{Turn: true, Unasked: true})
+	if codes.Offered("default", session) {
+		t.Fatal("unasked turn offered a code card from stale r.User")
+	}
+	g.heard(g.ctx, f, Event{Idle: true})
+
+	// Queues three human senders and verifies code cards bind to the answered message, steer withdraws cross-sender cards without dropping
+	// remaining r.Awaiting counts, and r.Active advances on every human turn completion.
+	conn.asked = nil
+	t0 := time.Now().Add(-time.Hour)
+	r.personSeen(t0)
+	if _, fresh := g.asked(g.ctx, link, r, agent, "m1", replyNeeded, false, false, true); !fresh {
+		t.Fatal("expected m1 to be fresh")
+	}
+	r.mu.Lock()
+	r.User = Person{ID: "u1", Name: "Ann"}
+	r.Waiters[len(r.Waiters)-1].From = r.User
+	r.starter = r.User
+	r.mu.Unlock()
+
+	g.heard(g.ctx, f, Event{Busy: true})
+	// While m1 runs, u2 and u3 queue m2 and m3, advancing r.User to u3 without hijacking m1's code card.
+	for _, pair := range [][2]string{{"u2", "m2"}, {"u3", "m3"}} {
+		r.personSeen(t0.Add(time.Minute))
+		r.mu.Lock()
+		r.User = Person{ID: pair[0], Name: pair[0]}
+		r.mu.Unlock()
+		if _, fresh := g.asked(g.ctx, link, r, agent, pair[1], replyNeeded, false, false, true); !fresh {
+			t.Fatalf("expected %s to be fresh", pair[1])
+		}
+	}
+	g.heard(g.ctx, f, Event{Turn: true, Answers: "m1"})
+	if got, err := codes.Ask(g.ctx, "default", session, "example.com", "SMS"); err != nil || got != "654321" ||
+		!slices.Equal(conn.asked, []string{"u1"}) {
+		t.Fatalf("m1 code card = (%q, %v), asked=%v", got, err, conn.asked)
+	}
+	// u2 steers m2 into m1 while m3 remains queued: card withdraws because two senders share the turn, r.Active advances, and m3 still waits.
+	beforeSteer := r.Active
+	g.heard(g.ctx, f, Event{Taken: TakenSteered})
+	if codes.Offered("default", session) {
+		t.Fatal("cross-sender steer left u1's code card active")
+	}
+	r.mu.Lock()
+	afterSteer, leftAwaiting := r.Active, r.Awaiting
+	r.mu.Unlock()
+	if !afterSteer.After(beforeSteer) || leftAwaiting != 1 {
+		t.Fatalf("after steer: Active=%v (was %v), Awaiting=%d", afterSteer, beforeSteer, leftAwaiting)
+	}
+	// m3 begins right behind m1 via Next=true, offers a code card bound to u3, and advances r.Active again on Idle.
+	time.Sleep(2 * time.Millisecond)
+	g.heard(g.ctx, f, Event{Turn: true, Next: true, Answers: "m3"})
+	if got, err := codes.Ask(g.ctx, "default", session, "example.com", "SMS"); err != nil || got != "654321" ||
+		!slices.Equal(conn.asked, []string{"u1", "u3"}) {
+		t.Fatalf("m3 code card = (%q, %v), asked=%v", got, err, conn.asked)
+	}
+	beforeIdle := r.Active
+	time.Sleep(2 * time.Millisecond)
+	g.heard(g.ctx, f, Event{Idle: true})
+	r.mu.Lock()
+	afterIdle, finalAwaiting := r.Active, r.Awaiting
+	r.mu.Unlock()
+	if !afterIdle.After(beforeIdle) || finalAwaiting != 0 {
+		t.Fatalf("after m3 Idle: Active=%v (was %v), Awaiting=%d", afterIdle, beforeIdle, finalAwaiting)
+	}
+
+	// While a peer bot turn is running, a queued human message must not overwrite starter so answersBot stays true for the bot reply.
+	r.mu.Lock()
+	r.User = Person{ID: "b1", Name: "PeerBot", Bot: true}
+	r.mu.Unlock()
+	g.asked(g.ctx, link, r, agent, "mb1", replyNeeded, false, false, false)
+	g.heard(g.ctx, f, Event{Busy: true})
+	g.heard(g.ctx, f, Event{Turn: true, Answers: "mb1"})
+	r.mu.Lock()
+	r.User = Person{ID: "u1", Name: "Ann"}
+	r.mu.Unlock()
+	g.asked(g.ctx, link, r, agent, "mu1late", replyNeeded, false, false, true)
+	if !r.answersBot() || codes.Offered("default", session) {
+		t.Fatalf("queued human message hijacked running bot turn: answersBot=%v offered=%v", r.answersBot(), codes.Offered("default", session))
+	}
+	g.heard(g.ctx, f, Event{Idle: true})
+	// Clears the promoted rule from mu1late before testing unnamed command turns and stale Current waiters.
+	r.mu.Lock()
+	r.strayed()
+	r.mu.Unlock()
+
+	// An unnamed turn (Answers == "") for a turn-submitting command keeps Asked, offers the sender's code card, and advances r.Active.
+	conn.asked = nil
+	r.personSeen(t0.Add(2 * time.Minute))
+	r.mu.Lock()
+	r.User = Person{ID: "u2", Name: "Bo"}
+	r.mu.Unlock()
+	g.asked(g.ctx, link, r, agent, "mcmd", replyNeeded, false, false, true)
+	g.heard(g.ctx, f, Event{Busy: true})
+	g.heard(g.ctx, f, Event{Turn: true, Answers: ""})
+	if got, err := codes.Ask(g.ctx, "default", session, "example.com", "SMS"); err != nil || got != "654321" ||
+		!slices.Equal(conn.asked, []string{"u2"}) {
+		t.Fatalf("unnamed command code card = (%q, %v), asked=%v", got, err, conn.asked)
+	}
+	r.mu.Lock()
+	cmdAsked := r.Asked
+	r.mu.Unlock()
+	if cmdAsked != "mcmd" {
+		t.Fatalf("unnamed command turn overwrote Asked=%q, want mcmd", cmdAsked)
+	}
+	beforeCmdIdle := r.Active
+	time.Sleep(2 * time.Millisecond)
+	g.heard(g.ctx, f, Event{Idle: true})
+	r.mu.Lock()
+	afterCmdIdle, cmdAwaiting := r.Active, r.Awaiting
+	r.mu.Unlock()
+	if !afterCmdIdle.After(beforeCmdIdle) || cmdAwaiting != 0 {
+		t.Fatalf("after unnamed command Idle: Active=%v (was %v), Awaiting=%d", afterCmdIdle, beforeCmdIdle, cmdAwaiting)
+	}
+
+	// A stale Current human waiter from a synchronous command followed by a non-human turn leaves r.Awaiting at 0 without moving r.Active.
+	staleAt := time.Now().Add(-30 * time.Minute)
+	r.personSeen(staleAt)
+	r.mu.Lock()
+	r.User = Person{ID: "u1", Name: "Ann"}
+	r.mu.Unlock()
+	g.asked(g.ctx, link, r, agent, "mstatus", replyNeeded, false, false, true)
+	r.mu.Lock()
+	r.User = Person{ID: "b1", Name: "PeerBot", Bot: true}
+	r.mu.Unlock()
+	g.asked(g.ctx, link, r, agent, "mbot2", replyNeeded, false, false, false)
+	g.heard(g.ctx, f, Event{Busy: true})
+	g.heard(g.ctx, f, Event{Turn: true, Answers: "mbot2"})
+	g.heard(g.ctx, f, Event{Idle: true})
+	r.mu.Lock()
+	afterBotActive, afterBotAwaiting := r.Active, r.Awaiting
+	r.mu.Unlock()
+	if !afterBotActive.Equal(staleAt) || afterBotAwaiting != 0 {
+		t.Fatalf("after non-human turn displacing stale Current waiter: Active=%v (want %v), Awaiting=%d",
+			afterBotActive, staleAt, afterBotAwaiting)
+	}
+}
+
+func TestUnwoundReleasesOnlyHeldLocks(t *testing.T) {
+	g, link, _, _, _ := routed(t)
+	chat1, chat2 := Chat{ID: "u1", Kind: Direct}, Chat{ID: "u2", Kind: Direct}
+	talk(t, g, link, wrote(chat1, "u1", "one"))
+	talk(t, g, link, wrote(chat2, "u2", "two"))
+	r1 := kept(t, g, link, wrote(chat1, "u1", "one"))
+	r2 := kept(t, g, link, wrote(chat2, "u2", "two"))
+
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		r2.mu.Lock()
+		close(locked)
+		<-release
+		r2.mu.Unlock()
+		close(done)
+	}()
+	<-locked
+
+	g.mu.Lock()
+	r1.mu.Lock()
+	g.unwound(r1)
+	if g.mu.Locked() || r1.mu.Locked() {
+		t.Fatalf("unwound left current goroutine locks held: g.mu=%v r1.mu=%v", g.mu.Locked(), r1.mu.Locked())
+	}
+	if !r2.mu.Locked() {
+		t.Fatal("unwound unlocked r2.mu held by another goroutine")
+	}
+	close(release)
+	<-done
+}
+
+func TestBranchPersonalStopDropsAndMuteBounds(t *testing.T) {
+	g, link, agent, _, cfg := routed(t)
+	store, err := g.store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(gatewayconfig.ThreadPerUser, true); err != nil {
+		t.Fatal(err)
+	}
+	group := Chat{ID: "g1", Kind: Group}
+	parent := talk(t, g, link, wrote(group, "u1", "root"))
+	branched, err := store.Branch(g.ctx, &sessionsv1.BranchRequest{Id: parent, Title: "Side", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := Chat{ID: "g1", Kind: Group, Thread: "t9", Topic: "Side"}
+	from := Person{ID: "u1", Name: "Ann"}
+	if err := g.branchInto(g.ctx, link, store, thread, from, branched); err != nil {
+		t.Fatal(err)
+	}
+	r := kept(t, g, link, Message{Chat: thread, From: from})
+	r.mu.Lock()
+	isPersonal := r.Personal
+	r.mu.Unlock()
+	if !isPersonal {
+		t.Fatal("branchInto left Personal=false with GroupPerUser and ThreadPerUser enabled")
+	}
+
+	// Stop messages and /stop drop a held burst only after agent.Stop succeeds.
+	direct := Chat{ID: "u1", Kind: Direct}
+	talk(t, g, link, wrote(direct, "u1", "busy"))
+	agent.mu.Lock()
+	agent.stopErr = errors.New("stop failed")
+	agent.mu.Unlock()
+	for _, msg := range []Message{
+		{Chat: direct, From: from, Stop: true, held: &heldBurst{burst: wrote(direct, "u1", "queued")}},
+		{ID: "mstop", Chat: direct, From: from, Text: "/stop", held: &heldBurst{burst: wrote(direct, "u1", "queued")}},
+	} {
+		if err := g.converse(g.ctx, link, msg, true, nil); err == nil || msg.held.dropped {
+			t.Fatalf("failed Stop dropped held burst: err=%v dropped=%v", err, msg.held.dropped)
+		}
+	}
+	agent.mu.Lock()
+	agent.stopErr = nil
+	agent.mu.Unlock()
+	okStop := Message{Chat: direct, From: from, Stop: true, held: &heldBurst{burst: wrote(direct, "u1", "queued")}}
+	if err := g.converse(g.ctx, link, okStop, true, nil); err != nil || !okStop.held.dropped {
+		t.Fatalf("successful Stop: err=%v dropped=%v", err, okStop.held.dropped)
+	}
+
+	// muteLasting accepts up to 366 days and rejects larger or int64-overflowing values.
+	if got, ok := muteLasting("366d"); !ok || got != 366*24*time.Hour {
+		t.Fatalf("muteLasting(366d) = (%v, %v)", got, ok)
+	}
+	for _, huge := range []string{"367d", "200000d", "999999999999m"} {
+		if got, ok := muteLasting(huge); ok || got != 0 {
+			t.Fatalf("muteLasting(%q) = (%v, %v), want invalid", huge, got, ok)
+		}
+	}
+}
+
+func TestWarnHomesReachesBorrowedProfileRoutes(t *testing.T) {
+	g, _, _, conn, cfg := routed(t)
+	if err := os.MkdirAll(cfg.ProfileDir("work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform := Platform{
+		Name:   "credapp",
+		Title:  "Cred App",
+		Access: access.Shape{Groups: true, Mentions: true},
+		Ready:  func(c *config.Config) bool { return c.Profile() == "default" },
+	}
+	section := gatewayconfig.Platform(platform.Name)
+	cfg.Register(config.Sections{{Key: section, Parent: gatewayconfig.Key, Title: platform.Title,
+		Settings: slices.Concat(gatewayconfig.Common(platform.Name, platform.Title, gatewayconfig.Has{}),
+			access.Settings(section, platform.Access))}})
+	g.Register(platform)
+	parent := Detached(g.ctx, cfg, platform, func(Message) {}, func(error) {}, func(string) {})
+	parent.host, parent.conn = g, conn
+	g.mu.Lock()
+	g.links[linkKey{"default", platform.Name}] = parent
+	g.mu.Unlock()
+
+	if err := cfg.Set(gatewayconfig.ProfileRoutes, []any{
+		map[string]any{gatewayconfig.RouteProfile: "work", gatewayconfig.RouteApp: platform.Name, gatewayconfig.RouteChat: "office"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workCfg := cfg.In("work")
+	if Wanted(workCfg, platform) {
+		t.Fatal("borrowing profile without credentials should have Wanted=false")
+	}
+	// Creates the borrowed child link via g.routed and configures the borrowed home chat on work.
+	borrowed := g.routed(parent, wrote(Chat{ID: "office", Kind: Group}, "u1", "hi"))
+	if borrowed == parent || borrowed.Profile() != "work" {
+		t.Fatalf("expected borrowed work link, got %s", borrowed.Profile())
+	}
+	if err := workCfg.Set(gatewayconfig.Home(platform.Name), "office"); err != nil {
+		t.Fatal(err)
+	}
+	before := len(conn.posted)
+	if !g.WarnHomes(g.ctx, workCfg, "cron store degraded") || len(conn.posted) != before+1 || conn.last() != "office cron store degraded" {
+		t.Fatalf("WarnHomes over borrowed link: posted=%q", conn.posted[before:])
+	}
+	// Per-profile LeafQuietWarnings suppresses posting on the borrowing profile while reporting handled=true.
+	if err := workCfg.Set(gatewayconfig.Display(platform.Name, gatewayconfig.LeafQuietWarnings), true); err != nil {
+		t.Fatal(err)
+	}
+	before = len(conn.posted)
+	if !g.WarnHomes(g.ctx, workCfg, "cron store recovered") || len(conn.posted) != before {
+		t.Fatalf("WarnHomes with LeafQuietWarnings=true posted=%q", conn.posted[before:])
+	}
+	// A home chat not routed to the borrowing profile is skipped.
+	if err := workCfg.Set(gatewayconfig.Display(platform.Name, gatewayconfig.LeafQuietWarnings), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := workCfg.Set(gatewayconfig.Home(platform.Name), "unborrowed"); err != nil {
+		t.Fatal(err)
+	}
+	if g.WarnHomes(g.ctx, workCfg, "cron store degraded") || len(conn.posted) != before {
+		t.Fatalf("WarnHomes posted to unborrowed chat: %q", conn.posted[before:])
+	}
+}
+
+// TestSavedMessageIsJudgedAgainWhereItCameIn verifies that a message saved before a restart is admitted again by the access settings
+// of the profile whose chat app received it, whatever the settings of another profile say.
+func TestSavedMessageIsJudgedAgainWhereItCameIn(t *testing.T) {
+	g, _, _, _, cfg := routed(t)
+	if err := os.MkdirAll(cfg.ProfileDir("work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(accessconfig.AllowedUsers, []string{"u1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.In("work").Set(accessconfig.AllowedUsers, []string{"u2"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		intake, user string
+		want         bool
+	}{
+		{"default", "u1", true},
+		{"", "u1", true},
+		{"default", "u2", false},
+		{"work", "u1", false},
+		{"work", "u2", true},
+	} {
+		from := Person{ID: c.user, Name: "Person " + c.user, Roles: []string{"admins"}}
+		if got := g.Readmits(g.ctx, c.intake, "testapp", Chat{ID: c.user, Kind: Direct}, from); got != c.want {
+			t.Errorf("Readmits(intake %q, user %s) = %t, want %t", c.intake, c.user, got, c.want)
+		}
 	}
 }

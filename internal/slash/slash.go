@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -142,9 +143,22 @@ func folded(name string) string {
 	}, name)
 }
 
-// Command parses a leading slash command and its trailing argument from text, returning false if unmatched.
+// Split cuts text at its first whitespace character of any kind (space, tab, newline) into the command word and the rest, and
+// reports whether text had any whitespace to cut at. Only that one character is dropped and neither part is trimmed, so
+// "/plan\nbuild a parser" gives "/plan" and "build a parser".
+func Split(text string) (word, rest string, spaced bool) {
+	at := strings.IndexFunc(text, unicode.IsSpace)
+	if at < 0 {
+		return text, "", false
+	}
+	_, size := utf8.DecodeRuneInString(text[at:])
+	return text[:at], text[at+size:], true
+}
+
+// Command parses a leading slash command and its trailing argument from text, returning false if unmatched. The command word ends
+// at the first whitespace of any kind, so a command followed by a line break and its text still dispatches.
 func (r *Registry) Command(cfg *config.Config, text string) (Command, string, bool) {
-	word, argument, _ := strings.Cut(strings.TrimSpace(text), " ")
+	word, argument, _ := Split(strings.TrimSpace(text))
 	name, ok := strings.CutPrefix(word, "/")
 	if !ok || name == "" {
 		return Command{}, "", false

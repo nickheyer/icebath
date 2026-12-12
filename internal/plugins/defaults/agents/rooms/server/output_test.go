@@ -14,7 +14,7 @@ var testAt = time.Date(2026, 12, 8, 18, 30, 0, 0, time.UTC)
 
 // testLog builds a sample room log covering replies, settings changes, and membership updates, returning the final room and events.
 func testLog() (room.Room, []room.Event) {
-	hermes := room.Member{ID: "default", Profile: "default", Handle: "hermes"}
+	maple := room.Member{ID: "default", Profile: "default", Handle: "maple"}
 	helper := room.Member{ID: "helper", Profile: "helper", Handle: "helpy", Name: "Helper"}
 	reviewer := room.Member{ID: "reviewer", Profile: "reviewer", Handle: "reviewer"}
 	at := room.Coordinates{Discussion: "user:1", Thread: "topic", Member: "helper", Task: "dtask:1", Turn: "d2.r0.p0.s2.m1"}
@@ -24,9 +24,9 @@ func testLog() (room.Room, []room.Event) {
 		room.Reply{Coordinates: at, Text: "Inspected."},
 		room.Settlement{Coordinates: at, Seen: 2, Reply: "e3"},
 		room.Settings{Purpose: "Ship the release", Notes: "Line one\nLine two", Routing: room.RoutingLead, Lead: "helper"},
-		room.Membership{Previous: []room.Member{hermes, helper}, Members: []room.Member{hermes, reviewer}, Revision: 3},
+		room.Membership{Previous: []room.Member{maple, helper}, Members: []room.Member{maple, reviewer}, Revision: 3},
 		room.Settings{Routing: room.RoutingEveryone},
-		room.Membership{Previous: []room.Member{hermes, reviewer}, Members: []room.Member{reviewer, hermes}, Revision: 4},
+		room.Membership{Previous: []room.Member{maple, reviewer}, Members: []room.Member{reviewer, maple}, Revision: 4},
 	}
 	events := make([]room.Event, len(payloads))
 	for i, payload := range payloads {
@@ -34,7 +34,7 @@ func testLog() (room.Room, []room.Event) {
 	}
 	events[1].Actor = room.Actor{Kind: room.ActorUser, ID: "local", Name: "Nick"}
 	events[2].Actor = room.Actor{Kind: room.ActorMember, ID: "helper", Name: "Helper", Profile: "helper"}
-	return room.Room{ID: "team", Name: "Release", Members: []room.Member{reviewer, hermes}}, events
+	return room.Room{ID: "team", Name: "Release", Members: []room.Member{reviewer, maple}}, events
 }
 
 // TestChronicle verifies that chronicle formats member names using historical rosters and describes roster and settings changes accurately.
@@ -42,7 +42,7 @@ func TestChronicle(t *testing.T) {
 	found, events := testLog()
 	stamp := "#%d " + when(testAt) + "  "
 	lines := []string{
-		fmt.Sprintf(stamp, 1) + "Created room Release with members hermes and Helper.",
+		fmt.Sprintf(stamp, 1) + "Created room Release with members maple and Helper.",
 		fmt.Sprintf(stamp, 2) + "Nick: @helpy inspect the release",
 		fmt.Sprintf(stamp, 3) + "Helper: Inspected.",
 		fmt.Sprintf(stamp, 4) + "Helper answered.",
@@ -51,7 +51,7 @@ func TestChronicle(t *testing.T) {
 		fmt.Sprintf(stamp, 6) + "Updated members: reviewer joined and Helper left.",
 		fmt.Sprintf(stamp, 7) + "Updated room settings: all members reply to each message and no purpose is set. No notes are " +
 			"set.",
-		fmt.Sprintf(stamp, 8) + "Reordered members: reviewer and hermes.",
+		fmt.Sprintf(stamp, 8) + "Reordered members: reviewer and maple.",
 	}
 	got := chronicle(found, room.Page{Events: events, Cursor: 8, Latest: 8})
 	if want := strings.Join(append([]string{"Release, events 1 to 8 of 8:"}, lines...), "\n"); got != want {
@@ -118,14 +118,14 @@ func TestHappenedWordsEveryKind(t *testing.T) {
 		t.Errorf("initial roster: got %q", said)
 	}
 	// Routing events resolve members from the event roster and fall back to the raw ID for unknown members.
-	voices := cast{roster: []room.Member{{ID: "default", Handle: "hermes"}, {ID: "helper", Handle: "helpy", Name: "Helper"}}}
+	voices := cast{roster: []room.Member{{ID: "default", Handle: "maple"}, {ID: "helper", Handle: "helpy", Name: "Helper"}}}
 	for _, check := range []struct {
 		what    string
 		payload room.Payload
 		want    string
 	}{
 		{"members selected by router", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{"helper", "default"}},
-			"Routed the message to Helper and hermes."},
+			"Routed the message to Helper and maple."},
 		{"unlisted member", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{"gone"}},
 			"Routed the message to gone."},
 		{"all members selected by router", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true},
@@ -133,9 +133,9 @@ func TestHappenedWordsEveryKind(t *testing.T) {
 		{"router fallback", room.Routed{Discussion: "user:1", Thread: "topic", Members: []string{}, Everyone: true,
 			Fallback: true}, "Automatic routing failed; all members will reply."},
 		{"members assigned by lead", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
-			Members: []string{"helper", "default"}}, "Lead hermes assigned the message to Helper and hermes."},
+			Members: []string{"helper", "default"}}, "Lead maple assigned the message to Helper and maple."},
 		{"lead fallback", room.Assignment{Discussion: "user:1", Thread: "topic", Task: "dtask:1", Lead: "default",
-			Members: []string{"default"}, Fallback: true}, "Lead hermes is handling the message directly."},
+			Members: []string{"default"}, Fallback: true}, "Lead maple is handling the message directly."},
 	} {
 		if said, shown := happened(room.Event{Payload: check.payload}, voices); !shown || said != check.want {
 			t.Errorf("%s: expected %q, got %q", check.what, check.want, said)

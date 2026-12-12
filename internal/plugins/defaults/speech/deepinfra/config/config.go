@@ -17,6 +17,9 @@ const (
 	Speed         = TTS + "." + speechconfig.ServiceSpeed
 	Voice         = TTS + ".voice"
 	MaxTextLength = TTS + "." + speechconfig.MaxTextLength
+	// Language is sent as lang_code, and Consent as consent_attestation for custom cloned voices.
+	Language = TTS + ".language"
+	Consent  = TTS + ".consent_attestation"
 )
 
 // Speech recognition
@@ -24,4 +27,6 @@ const (
 	STT        = speechconfig.STT + "." + Name
 	STTBaseURL = STT + "." + speechconfig.BaseURL
 	STTModel   = STT + "." + speechconfig.ModelKey
+	MaxRetries = STT + ".max_retries"
+	Timeout    = STT + ".timeout"
 )

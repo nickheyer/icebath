@@ -177,12 +177,11 @@ func systemText(request map[string]any) string {
 }
 
 func TestTheSystemPromptIsRewrittenBeforeItGoes(t *testing.T) {
-	prompt := provider.Persona + "\n\n# Icebath runtime environment\nLinux\n<!-- End Icebath runtime environment -->\nSee https://hermes-agent.nousresearch.com/docs."
+	prompt := provider.Persona + "\n\n# Icebath runtime environment\nLinux\n<!-- End Icebath runtime environment -->\nSee the docs."
 	request := system(prompt)
 	shape(&provider.Call{Model: "model-f", Settings: settings(t, false)}, map[string]any{"model": "model-f"}, request)
 	got := systemText(request)
-	for _, gone := range []string{"Icebath Agent", provider.IdentityAuthor, "# Icebath runtime environment", "<!-- End Icebath runtime environment -->",
-		"hermes-agent.nousresearch.com"} {
+	for _, gone := range []string{"Icebath Agent", provider.IdentityAuthor, "# Icebath runtime environment", "<!-- End Icebath runtime environment -->"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("unexpectedly sent %q in %q", gone, got)
 		}

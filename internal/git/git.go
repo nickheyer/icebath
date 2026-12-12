@@ -54,9 +54,31 @@ func executable(env map[string]string) string {
 	return unshim(packages.Lookup("git", env), env)
 }
 
+// pathIn returns env's PATH entry and whether env explicitly defines one (matching case-insensitively on Windows).
+func pathIn(env map[string]string) (string, bool) {
+	if env == nil {
+		return "", false
+	}
+	if value, ok := env["PATH"]; ok {
+		return value, true
+	}
+	if runtime.GOOS == "windows" {
+		for key, value := range env {
+			if strings.EqualFold(key, "PATH") {
+				return value, true
+			}
+		}
+	}
+	return "", false
+}
+
 // Installed reports whether a git that can run is available in env (or on the host PATH when env is nil); the macOS developer tools
 // placeholder does not count.
 func Installed(env map[string]string) bool {
+	if path, ok := pathIn(env); ok {
+		found := packages.Which("git", path)
+		return found != "" && guard(found, env) == nil
+	}
 	if found := packages.Lookup("git", environ(env)); found != "git" {
 		return guard(found, env) == nil
 	}
@@ -74,7 +96,16 @@ func Run(ctx context.Context, dir string, env map[string]string, timeout time.Du
 	}
 	explicit := env
 	env = environ(env)
-	exe := executable(env)
+	var exe string
+	if _, ok := pathIn(explicit); ok {
+		found := packages.Which("git", searchPath(explicit, dir))
+		if found == "" {
+			return nil, &exec.Error{Name: "git", Err: exec.ErrNotFound}
+		}
+		exe = unshim(found, env)
+	} else {
+		exe = executable(env)
+	}
 	// Launching the macOS placeholder opens an install dialog and fails, so it is refused before any process starts.
 	if err := guard(exe, explicit); err != nil {
 		return nil, err

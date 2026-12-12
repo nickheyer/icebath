@@ -8,6 +8,8 @@ const (
 	BaseURL     = Key + "." + speechconfig.BaseURL
 	Language    = Key + ".language"
 	Model       = Key + "." + speechconfig.ModelKey
+	MaxRetries  = Key + ".max_retries"
+	Timeout     = Key + ".timeout"
 	DefaultBase = "https://api.groq.com/openai/v1"
 	KeyEnv      = "GROQ_API_KEY"
 	BaseURLEnv  = "GROQ_BASE_URL"

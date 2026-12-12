@@ -73,6 +73,9 @@ func entryConfig(entry mcp.Entry, installDir string) map[string]any {
 		}
 	case "http":
 		out["url"] = entry.Launch.URL
+		if entry.Strict {
+			out["strict_redirect_headers"] = true
+		}
 		headers := map[string]any{}
 		for name, value := range entry.Launch.Headers {
 			headers[name] = expand(value)

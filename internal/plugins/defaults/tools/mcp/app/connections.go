@@ -71,7 +71,7 @@ type connection struct {
 }
 
 // watch restarts the subscriptions: one operation watch per session the terminal shows, resynced whenever the session list changes.
-func (c *connections) watch() {
+func (c *connections) watch() tea.Cmd {
 	if c.stop != nil {
 		c.stop()
 	}
@@ -83,7 +83,7 @@ func (c *connections) watch() {
 	}
 	c.streams = map[tui.Shown]*stream{}
 	c.ctx = ctx
-	c.kit.Apply(c.sync)
+	return c.sync()
 }
 
 // sync starts a watch for every newly shown session and stops the watch of a session no longer shown, dismissing its cards.
@@ -174,8 +174,7 @@ func (c *connections) switched(kit *tui.Kit, value string) tea.Cmd {
 	}
 	c.profile = name
 	if c.stop == nil {
-		c.watch()
-		return nil
+		return c.watch()
 	}
 	return c.sync()
 }

@@ -383,6 +383,7 @@ func (d *Daemon) Install(ctx context.Context, start, boot, manual bool) (Unit, [
 		lines = append(lines, "An icebath server started outside the service serves this settings folder now (process "+
 			strconv.Itoa(server.PID)+"). The service takes over once that server stops.")
 	case start:
+		os.Remove(filepath.Join(d.dir, stopMark))
 		since := time.Now()
 		if err := unit.Start(ctx); err != nil {
 			return unit, lines, err
@@ -450,6 +451,7 @@ func (d *Daemon) Start(ctx context.Context) (Unit, []string, error) {
 	if err != nil {
 		return unit, nil, err
 	}
+	os.Remove(filepath.Join(d.dir, stopMark))
 	since := time.Now()
 	if err := unit.Start(ctx); err != nil {
 		return unit, rewrote, err
@@ -553,8 +555,21 @@ func (d *Daemon) Stop(ctx context.Context) (Unit, []string, error) {
 	words := "The icebath server was stopped on request."
 	switch {
 	case !live && has && err == nil && unit.State != UnitStopped:
+		if unit.Kind == Task {
+			os.Remove(filepath.Join(d.dir, restartMark))
+			fsx.Write(filepath.Join(d.dir, stopMark), nil, 0o600)
+		}
 		return unit, []string{"Asked " + unit.Said() + " to stop."}, unit.Stop(ctx)
 	case !live:
+		if has && unit.Kind == Task {
+			os.Remove(filepath.Join(d.dir, restartMark))
+			fsx.Write(filepath.Join(d.dir, stopMark), nil, 0o600)
+			if unit.Scope != StartupScope {
+				manageStop := unit
+				manageStop.State = UnitRunning
+				manageStop.Stop(ctx)
+			}
+		}
 		return unit, []string{"No icebath server is running for this settings folder."}, nil
 	case server.PID == os.Getpid() && has && unit.runs(server) && unit.Kind != Task:
 		d.later(func(ctx context.Context) { unit.Stop(ctx) })
@@ -573,6 +588,10 @@ func (d *Daemon) Stop(ctx context.Context) (Unit, []string, error) {
 		if presence == nil {
 			return unit, nil, refused(ServiceCommandFailed, "This server is not in the process registry, so it cannot be stopped from here. "+
 				"Stop it where it was started.")
+		}
+		if server.Supervisor.Kind == Task || has && unit.Kind == Task {
+			os.Remove(filepath.Join(d.dir, restartMark))
+			fsx.Write(filepath.Join(d.dir, stopMark), nil, 0o600)
 		}
 		d.later(func(context.Context) { presence.End(words) })
 		return unit, []string{"This icebath server is stopping."}, nil
@@ -628,6 +647,7 @@ func (d *Daemon) restart(ctx context.Context, unit Unit, server Process, live bo
 	words := "The icebath server is restarting on request."
 	switch {
 	case !live:
+		os.Remove(filepath.Join(d.dir, stopMark))
 		since := time.Now()
 		if err := unit.Restart(ctx); err != nil {
 			return unit, nil, err
@@ -648,6 +668,7 @@ func (d *Daemon) restart(ctx context.Context, unit Unit, server Process, live bo
 		if err := d.end(ctx, server, Stopping, words, endGrace, goneWait); err != nil {
 			return unit, nil, err
 		}
+		os.Remove(filepath.Join(d.dir, stopMark))
 		since := time.Now()
 		if err := unit.Start(ctx); err != nil {
 			return unit, nil, err
@@ -656,6 +677,7 @@ func (d *Daemon) restart(ctx context.Context, unit Unit, server Process, live bo
 		return d.started(ctx, unit, since, "The icebath server started by hand stopped. Asked "+unit.Said()+" to start.")
 	case unit.Kind == Task:
 		// A scheduled task has no restart of its own: the server leaves the restart mark, and the task's launcher starts it again.
+		os.Remove(filepath.Join(d.dir, stopMark))
 		if err := fsx.Write(filepath.Join(d.dir, restartMark), nil, 0o600); err != nil {
 			return unit, nil, refused(ServiceCommandFailed, "The restart mark could not be written: "+err.Error()+".")
 		}
@@ -664,6 +686,16 @@ func (d *Daemon) restart(ctx context.Context, unit Unit, server Process, live bo
 			if err := d.end(ctx, server, Restarting, words, endGrace, goneWait); err != nil {
 				os.Remove(filepath.Join(d.dir, restartMark))
 				return unit, nil, err
+			}
+			// If the scheduled task's script host had already exited before the restart mark was written, start the task through Task
+			// Scheduler when the server does not return promptly.
+			if unit.Scope != StartupScope {
+				waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				_, returned := d.back(waitCtx, unit, since)
+				cancel()
+				if !returned {
+					unit.Start(ctx)
+				}
 			}
 			return d.started(ctx, unit, since, "The icebath server (process "+strconv.Itoa(server.PID)+") stopped for its restart.")
 		}
@@ -746,6 +778,7 @@ func (d *Daemon) Retire(ctx context.Context, pid int) error {
 		}
 	}
 	if server.Supervisor.Kind == Task {
+		os.Remove(filepath.Join(d.dir, stopMark))
 		if err := fsx.Write(filepath.Join(d.dir, restartMark), nil, 0o600); err != nil {
 			return refused(ServiceCommandFailed, "The restart mark could not be written: "+err.Error()+".")
 		}
@@ -757,22 +790,37 @@ func (d *Daemon) Retire(ctx context.Context, pid int) error {
 // start-time guard when it stays.
 func (d *Daemon) end(ctx context.Context, server Process, reason Reason, words string, grace, wait time.Duration) error {
 	stayed := refused(OwnerStayed, "The icebath server (process "+strconv.Itoa(server.PID)+") did not stop. End that process yourself.")
+	markedStop := false
+	if reason == Stopping && server.Supervisor.Kind == Task && server.Settings != "" {
+		os.Remove(filepath.Join(server.Settings, restartMark))
+		if fsx.Write(filepath.Join(server.Settings, stopMark), nil, 0o600) == nil {
+			markedStop = true
+		}
+	}
+	clearStop := func() {
+		if markedStop && server.Live() {
+			os.Remove(filepath.Join(server.Settings, stopMark))
+		}
+	}
 	presence := d.here()
 	if presence == nil {
 		// Without a registry entry there is no way to ask, so the process gets the signal a service manager would send.
 		process, err := os.FindProcess(server.PID)
 		if err != nil || process.Signal(syscall.SIGTERM) != nil {
+			clearStop()
 			return stayed
 		}
 	} else {
 		asked, err := presence.Asking(Ask{Reason: reason, Settings: server.Settings, Want: Spare, Wants: map[int]Want{server.PID: End},
 			Until: time.Now().Add(grace), Coming: words})
 		if err != nil {
+			clearStop()
 			return refused(ServiceCommandFailed, err.Error())
 		}
 		defer asked.Close()
 		asked.Wait(ctx)
 		if err := asked.Go(words); err != nil {
+			clearStop()
 			return refused(ServiceCommandFailed, "The icebath server could not be told to stop: "+err.Error()+".")
 		}
 	}
@@ -780,6 +828,7 @@ func (d *Daemon) end(ctx context.Context, server Process, reason Reason, words s
 		return nil
 	}
 	if ctx.Err() != nil {
+		clearStop()
 		return stayed
 	}
 	// The start time guards against ending an unrelated process that took the number over. A process that no longer runs under its
@@ -789,13 +838,16 @@ func (d *Daemon) end(ctx context.Context, server Process, reason Reason, words s
 	case told && !runs:
 		return nil
 	case server.Start == 0 || !told:
+		clearStop()
 		return stayed
 	}
 	process, err := os.FindProcess(server.PID)
 	if err != nil || process.Kill() != nil {
+		clearStop()
 		return stayed
 	}
 	if !gone(ctx, server, killedWait) {
+		clearStop()
 		return stayed
 	}
 	return nil

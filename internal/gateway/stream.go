@@ -420,17 +420,28 @@ func (s *stream) lay(ctx context.Context, conn Connection, chat Chat, parts []st
 	return nil
 }
 
-// clear deletes all streamed messages for this reply if supported by the platform.
-func (s *stream) clear(ctx context.Context, conn Connection, chat Chat) bool {
+// Deletes the listed streamed message IDs on platforms supporting Deleter, retrying a failed delete once.
+func clearIDs(ctx context.Context, conn Connection, chat Chat, ids []string) bool {
 	deleter, ok := conn.(Deleter)
 	if !ok {
 		return false
 	}
-	for _, id := range s.ids {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
 		// The rate limit that broke an update can refuse the delete too, so a refused delete is tried once more after a moment.
 		if err := deleter.Delete(ctx, chat, id); err != nil && paced(ctx, deleteAgain) == nil {
 			deleter.Delete(ctx, chat, id)
 		}
+	}
+	return true
+}
+
+// clear deletes all streamed messages for this reply if supported by the platform.
+func (s *stream) clear(ctx context.Context, conn Connection, chat Chat) bool {
+	if !clearIDs(ctx, conn, chat, s.ids) {
+		return false
 	}
 	s.ids, s.texts = nil, nil
 	return true
@@ -467,7 +478,7 @@ const (
 // look like it is still being written.
 func (s *stream) unstick(ctx context.Context, link *Link, conn Connection, chat Chat) {
 	editor, ok := conn.(Editor)
-	if !ok || len(s.ids) == 0 || s.cursor == "" || strings.TrimSpace(s.seen) == "" {
+	if !ok || len(s.ids) == 0 || len(s.texts) != len(s.ids) || s.cursor == "" || strings.TrimSpace(s.seen) == "" {
 		return
 	}
 	parts := link.split(chat, s.seen)
@@ -614,6 +625,7 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 	// A reply that took long enough is posted fresh, so its time and notification reflect completion. The caller posts it, and the
 	// streamed messages go only once it landed.
 	if _, deletes := conn.(Deleter); deletes && s.fresh > 0 && !s.opened.IsZero() && clock().Sub(s.opened) >= s.fresh {
+		r.setReplaced(id, s.ids)
 		f.replaced = s
 		return false
 	}
@@ -665,20 +677,65 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 	return rest()
 }
 
-// replace deletes the streamed messages a completed reply was posted in place of (f.replaced), once that reply landed: until then
-// they hold the only copy the chat shows.
+// Records streamed message IDs to delete once row id is posted.
+func (r *route) setReplaced(id int64, ids []string) {
+	kept := slices.DeleteFunc(slices.Clone(ids), func(each string) bool { return each == "" })
+	r.mu.Lock()
+	if len(kept) > 0 {
+		r.Replaced = &replacedStream{Message: id, IDs: kept}
+	} else {
+		r.Replaced = nil
+	}
+	r.mu.Unlock()
+}
+
+// Deletes any streamed messages replaced by row id once the replacement post succeeds. Caller must hold r.posting.
+func (g *Gateway) clearReplaced(ctx context.Context, link *Link, r *route, id int64) {
+	r.mu.Lock()
+	var ids []string
+	chat := r.Chat
+	if r.Replaced != nil && r.Replaced.Message == id {
+		ids = r.Replaced.IDs
+		r.Replaced = nil
+	}
+	r.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	conn, err := link.connection()
+	if err != nil {
+		return
+	}
+	clearIDs(ctx, conn, chat, ids)
+}
+
+// Settles streamed messages awaiting replacement after deliver runs. Permanent refusals keep the unstuck streamed text in place,
+// and transient failures unstick the cursor while keeping the replacement state for retry cleanup.
 func (g *Gateway) replace(ctx context.Context, f *follow, id int64) {
 	s := f.replaced
-	f.replaced = nil
 	if s == nil {
 		return
 	}
 	r := f.route
 	r.mu.Lock()
-	landed := r.Sent >= id && (r.Partly == nil || r.Partly.Message != id)
+	pending := r.Replaced != nil && r.Replaced.Message == id
+	refused := pending && r.Replaced.refused
+	if refused {
+		r.Replaced = nil
+	}
 	r.mu.Unlock()
-	if !landed {
+	if !pending {
+		s.mu.Lock()
+		s.ids, s.texts = nil, nil
+		s.mu.Unlock()
+		f.replaced = nil
 		return
+	}
+	if refused {
+		f.replaced = nil
+		if err := g.save(ctx, f.link.Config, r); err != nil {
+			f.link.Log().Debug().Str("chat", r.chat().ID).Err(err).Msg("Could not clear refused replacement state")
+		}
 	}
 	conn, err := f.link.connection()
 	if err != nil {
@@ -688,7 +745,7 @@ func (g *Gateway) replace(ctx context.Context, f *follow, id int64) {
 	defer r.posting.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.clear(ctx, conn, r.chat())
+	s.unstick(ctx, f.link, conn, r.chat())
 }
 
 // followOn finishes a reply whose streamed messages can no longer be edited or replaced: what the chat shows stays (losing its cursor
@@ -740,6 +797,7 @@ func (g *Gateway) followOn(ctx context.Context, f *follow, s *stream, conn Conne
 			if _, deletes := conn.(Deleter); deletes {
 				if ids = slices.DeleteFunc(ids, func(id string) bool { return id == "" }); len(ids) > 0 {
 					s.ids, s.texts = ids, nil
+					r.setReplaced(id, ids)
 					f.replaced = s
 				}
 			}

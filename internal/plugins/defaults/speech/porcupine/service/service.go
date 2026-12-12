@@ -285,8 +285,8 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	}
 	access := strings.TrimSpace(wake.Getenv(config.KeyEnv))
 	if access == "" {
-		return nil, errors.New("Porcupine requires a Picovoice access key. Create a free key at " + config.KeyLink + " and set " + config.KeyEnv +
-			" in your keys file.")
+		return nil, errors.New("Porcupine requires a Picovoice access key on the computer that listens. Create a free key at " + config.KeyLink +
+			" and set " + config.KeyEnv + " in that computer's keys file.")
 	}
 	keyword := wake.Setting(config.Keyword)
 	if keyword == "" {

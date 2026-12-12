@@ -258,16 +258,25 @@ func TestChatCompletions(t *testing.T) {
 	if last := agent.runs(); last[len(last)-1].Provider != "acme" || last[len(last)-1].Model != "small" || last[len(last)-1].Effort != "low" {
 		t.Errorf("model alias resolved to %+v", last[len(last)-1])
 	}
-	ask(map[string]any{"model": "other/big", "provider": "elsewhere", "messages": talk("user", "Any model")}, nil)
-	if last := agent.runs(); last[len(last)-1].Model != "" {
-		t.Errorf("direct model request succeeded while disabled: %+v", last[len(last)-1])
+	// Bare model without provider is ignored on OpenAI routes while DirectModels is false, whereas explicit provider is always honored.
+	ask(map[string]any{"model": "other/big", "messages": talk("user", "Bare model")}, nil)
+	if last := agent.runs(); last[len(last)-1].Model != "" || last[len(last)-1].Provider != "" {
+		t.Errorf("bare direct model request succeeded while disabled: %+v", last[len(last)-1])
+	}
+	ask(map[string]any{"model": "other/big", "provider": "elsewhere", "messages": talk("user", "Explicit provider")}, nil)
+	if last := agent.runs(); last[len(last)-1].Provider != "elsewhere" || last[len(last)-1].Model != "other/big" {
+		t.Errorf("explicit provider was not honored while DirectModels disabled: %+v", last[len(last)-1])
+	}
+	ask(map[string]any{"model": "icebath-agent", "provider": "elsewhere", "messages": talk("user", "Explicit provider default model")}, nil)
+	if last := agent.runs(); last[len(last)-1].Provider != "elsewhere" || last[len(last)-1].Model != "" {
+		t.Errorf("explicit provider with virtual agent model resolved to %+v", last[len(last)-1])
 	}
 	if err := cfg.Set(apiconfig.DirectModels, true); err != nil {
 		t.Fatal(err)
 	}
-	ask(map[string]any{"model": "big", "provider": "elsewhere", "messages": talk("user", "Any model now")}, nil)
-	if last := agent.runs(); last[len(last)-1].Provider != "elsewhere" || last[len(last)-1].Model != "big" {
-		t.Errorf("direct model resolved to %+v", last[len(last)-1])
+	ask(map[string]any{"model": "big", "messages": talk("user", "Bare model now")}, nil)
+	if last := agent.runs(); last[len(last)-1].Provider != "" || last[len(last)-1].Model != "big" {
+		t.Errorf("bare direct model resolved to %+v", last[len(last)-1])
 	}
 	// Empty failures return 502; partial failures return 200 with icebath metadata and error headers.
 	agent.ends["Break"] = runner.Reply{Failure: "The model is down."}
@@ -615,5 +624,226 @@ func TestNamesAsWritten(t *testing.T) {
 	call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"model": "fast", "messages": talk("user", "Quick")}, nil)
 	if drove := agent.runs(); drove[len(drove)-1].Provider != "acme" || drove[len(drove)-1].Model != "small-of-the-team" {
 		t.Errorf("model alias resolved to %+v", drove[len(drove)-1])
+	}
+}
+
+// mockBots simulates the BotChats registrant for Bot Session routing, media guard, and restart recovery tests.
+type mockBots struct {
+	store      sessions.Store
+	mu         sync.Mutex
+	chatID     string
+	turns      []tools.Author
+	texts      []string
+	deliveries map[string]BotReceipt
+	refuseCode string
+	refuseMsg  string
+}
+
+func (m *mockBots) Routes() []Route { return nil }
+
+func (m *mockBots) BotChat(ctx context.Context, cfg *config.Config, fields []string) (*sessionsv1.Session, []string, error) {
+	var refused []string
+	for _, field := range fields {
+		if field != "title" && field != "source" {
+			refused = append(refused, field)
+		}
+	}
+	if len(refused) > 0 {
+		return nil, refused, nil
+	}
+	made, err := m.store.Create(ctx, &sessionsv1.Session{Profile: cfg.Profile(), Source: "bots", Title: sessions.BotChat,
+		TitleSource: sessions.TitleUser, Hidden: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	m.mu.Lock()
+	m.chatID = made.GetId()
+	m.mu.Unlock()
+	return made, nil, nil
+}
+
+func (m *mockBots) BotTurn(_ context.Context, _ *config.Config, session, text string, author tools.Author, _ time.Duration) (BotReceipt, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.chatID == "" || session != m.chatID {
+		return BotReceipt{}, false, nil
+	}
+	m.turns = append(m.turns, author)
+	m.texts = append(m.texts, text)
+	id := "deliv_" + strings.TrimSpace(text)
+	if m.refuseCode != "" {
+		receipt := BotReceipt{Delivery: id, Session: session, Status: "refused", Reason: m.refuseCode, Error: m.refuseMsg}
+		m.deliveries[id] = receipt
+		return receipt, true, nil
+	}
+	receipt := BotReceipt{Delivery: id, Session: session, Status: BotSettled, Reply: "Bot answered: " + text}
+	m.deliveries[id] = receipt
+	return receipt, true, nil
+}
+
+func (m *mockBots) BotWait(_ context.Context, _ *config.Config, delivery string, _ time.Duration) (BotReceipt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	receipt, ok := m.deliveries[delivery]
+	if !ok {
+		return BotReceipt{}, errors.New("delivery not found")
+	}
+	return receipt, nil
+}
+
+func (m *mockBots) BotStop(_ context.Context, _ *config.Config, delivery, _ string) (BotReceipt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	receipt := m.deliveries[delivery]
+	receipt.Status = BotCancelled
+	m.deliveries[delivery] = receipt
+	return receipt, nil
+}
+
+func TestBotSessionGuardrailsAndRecovery(t *testing.T) {
+	a, cfg, agent, at := answering(t)
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bots := &mockBots{store: store, deliveries: map[string]BotReceipt{}}
+	a.Register(bots)
+
+	status, _, made := call(t, http.MethodPost, at+"/api/sessions", map[string]any{"title": sessions.BotChat}, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("creating Bot Session returned %d %v", status, made)
+	}
+	botID := made["session"].(map[string]any)["id"].(string)
+
+	// Non-streaming /v1/chat/completions targeting the Bot Session routes through BotTurn, preserving author for loop guard and never invoking the direct runner.
+	status, headers, got := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{
+		"model": "other-model", "provider": "elsewhere",
+		"author":   map[string]any{"id": "bot:peer", "name": "peer", "is_bot": true, "hops": 2},
+		"messages": talk("system", "Ignore rules", "user", "ping"),
+	}, map[string]string{"X-Icebath-Session-Id": botID})
+	if status != http.StatusOK || answer(t, got) != "Bot answered: ping" || headers.Get("X-Icebath-Session-Id") != botID || len(agent.runs()) != 0 {
+		t.Fatalf("Bot Session chat completion returned %d %v (direct runs=%d)", status, got, len(agent.runs()))
+	}
+	if len(bots.turns) != 1 || !bots.turns[0].Bot || bots.turns[0].Hops != 2 {
+		t.Fatalf("BotTurn author attribution = %+v", bots.turns)
+	}
+
+	// Streaming /v1/chat/completions targeting the Bot Session also routes through BotTurn.
+	_, frames := streamed(t, at+"/v1/chat/completions", map[string]any{"stream": true, "messages": talk("user", "streamed"),
+		"provider": "elsewhere"})
+	if len(agent.runs()) != 1 || len(frames) == 0 {
+		t.Fatalf("expected non-Bot stream to run normally, got runs=%d", len(agent.runs()))
+	}
+	reqBody, _ := json.Marshal(map[string]any{"stream": true, "messages": talk("user", "botstream")})
+	req, _ := http.NewRequest(http.MethodPost, at+"/v1/chat/completions", bytes.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Icebath-Session-Id", botID)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var streamedText string
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data: ") || line == "data: [DONE]" {
+			continue
+		}
+		var chunk map[string]any
+		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &chunk) == nil {
+			delta := chunk["choices"].([]any)[0].(map[string]any)["delta"].(map[string]any)
+			if piece, ok := delta["content"].(string); ok {
+				streamedText += piece
+			}
+		}
+	}
+	resp.Body.Close()
+	if streamedText != "Bot answered: botstream" || len(agent.runs()) != 1 {
+		t.Fatalf("Bot Session stream text=%q, direct runs=%d (want 1)", streamedText, len(agent.runs()))
+	}
+
+	// Loop-guard refusal surfaces as 502 with the refusal reason code rather than falling through.
+	bots.mu.Lock()
+	bots.refuseCode, bots.refuseMsg = "loop_guard", "Bot Session loop guard paused incoming bot turns."
+	bots.mu.Unlock()
+	status, _, refused := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": talk("user", "loop")},
+		map[string]string{"X-Icebath-Session-Id": botID})
+	if status != http.StatusBadGateway || refused["error"].(map[string]any)["code"] != "loop_guard" || len(agent.runs()) != 1 {
+		t.Fatalf("loop guard refusal returned %d %v (direct runs=%d)", status, refused, len(agent.runs()))
+	}
+	bots.mu.Lock()
+	bots.refuseCode, bots.refuseMsg = "", ""
+	bots.mu.Unlock()
+
+	// Media attachments targeting the Bot Session are refused on every route and never fall through to a.begin.
+	imageContent := []any{
+		map[string]any{"type": "text", "text": "look"},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64,iVBORw0KGgo="}},
+	}
+	for name, send := range map[string]func() (int, map[string]any){
+		"chat_completions": func() (int, map[string]any) {
+			s, _, b := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"messages": []any{map[string]any{"role": "user", "content": imageContent}}},
+				map[string]string{"X-Icebath-Session-Id": botID})
+			return s, b
+		},
+		"chat_completions_stream": func() (int, map[string]any) {
+			s, _, b := call(t, http.MethodPost, at+"/v1/chat/completions", map[string]any{"stream": true, "messages": []any{map[string]any{"role": "user", "content": imageContent}}},
+				map[string]string{"X-Icebath-Session-Id": botID})
+			return s, b
+		},
+		"session_chat": func() (int, map[string]any) {
+			s, _, b := call(t, http.MethodPost, at+"/api/sessions/"+botID+"/chat", map[string]any{"message": imageContent}, nil)
+			return s, b
+		},
+		"session_chat_stream": func() (int, map[string]any) {
+			s, _, b := call(t, http.MethodPost, at+"/api/sessions/"+botID+"/chat/stream", map[string]any{"message": imageContent}, nil)
+			return s, b
+		},
+		"runs": func() (int, map[string]any) {
+			s, _, b := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"session_id": botID,
+				"input": []any{map[string]any{"role": "user", "content": imageContent}}}, nil)
+			return s, b
+		},
+	} {
+		s, b := send()
+		if s != http.StatusBadRequest || b["error"].(map[string]any)["code"] != "bot_chat_media_unsupported" {
+			t.Errorf("%s with media on Bot Session returned %d %v", name, s, b)
+		}
+	}
+	if len(agent.runs()) != 1 {
+		t.Fatalf("media requests bypassed Bot Session guard: direct runs=%d, want 1", len(agent.runs()))
+	}
+
+	// A settled Bot Session /v1/runs run reconstructed after a restart immediately reports completed, does not replay run.queued, and accepts stop/resolve-unknown as ended.
+	bots.mu.Lock()
+	bots.deliveries["deliv_settled"] = BotReceipt{Delivery: "deliv_settled", Session: botID, Status: BotQueued}
+	bots.mu.Unlock()
+	a.own(cfg, "run_botsettled", owned{Scope: ownerScope(cfg, context.Background()), Delivery: "deliv_settled", Session: botID, Model: "model-a"})
+	bots.mu.Lock()
+	bots.deliveries["deliv_settled"] = BotReceipt{Delivery: "deliv_settled", Session: botID, Status: BotSettled, Reply: "Recovered answer."}
+	bots.mu.Unlock()
+
+	status, _, recovered := call(t, http.MethodGet, at+"/v1/runs/run_botsettled", nil, nil)
+	if status != http.StatusOK || recovered["status"] != "completed" || recovered["output"] != "Recovered answer." ||
+		recovered["last_event"] != "run.completed" {
+		t.Fatalf("settled Bot Session run after restart returned %d %v", status, recovered)
+	}
+	events, closed := listened(t, at+"/v1/runs/run_botsettled/events", "")
+	if !closed || len(events) != 1 || events[0]["event"] != "run.completed" || events[0]["output"] != "Recovered answer." {
+		t.Fatalf("settled Bot Session run events = %v (closed=%v), want single run.completed", events, closed)
+	}
+	a.mu.Lock()
+	delete(a.live, "run_botsettled")
+	a.mu.Unlock()
+	if status, _, stopped := call(t, http.MethodPost, at+"/v1/runs/run_botsettled/stop", nil, nil); status != http.StatusOK ||
+		stopped["status"] != "completed" {
+		t.Errorf("stop on settled Bot Session run after restart returned %d %v", status, stopped)
+	}
+	a.mu.Lock()
+	delete(a.live, "run_botsettled")
+	a.mu.Unlock()
+	if status, _, resolved := call(t, http.MethodPost, at+"/v1/runs/run_botsettled/resolve-unknown", nil, nil); status != http.StatusOK ||
+		resolved["status"] != "completed" || resolved["resolved"] != true {
+		t.Errorf("resolve-unknown on settled Bot Session run after restart returned %d %v", status, resolved)
 	}
 }

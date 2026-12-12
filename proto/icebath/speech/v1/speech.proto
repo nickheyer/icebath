@@ -588,6 +588,12 @@ message ServicesReply {
   string recognizer = 4;
   // Currently resolved recognizer for Automatic; empty if none is ready.
   string automatic = 5;
+  // Live voice services, each one voice model that holds a whole spoken exchange.
+  repeated Service talkers = 6;
+  // Configured live voice service; empty for Automatic.
+  string talker = 7;
+  // Currently resolved live voice service for Automatic; empty if none is ready.
+  string talking = 8;
 }
 
 // Voice or recognizer service metadata and status.
@@ -624,6 +630,7 @@ enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_VOICE = 1;
   KIND_RECOGNIZER = 2;
+  KIND_TALKER = 3;
 }
 
 message AddProgramRequest {

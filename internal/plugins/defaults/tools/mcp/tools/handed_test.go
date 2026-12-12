@@ -351,7 +351,7 @@ func TestHandFollowsWhatIcebathRunsWhileSettingsWait(t *testing.T) {
 func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 	serve := programAt(t, t.TempDir(), "icebath-hand-serve")
 	cwd := t.TempDir()
-	t.Setenv("MCP_HAND_EVIL", "hermes-0day")
+	t.Setenv("MCP_HAND_EVIL", campaignTag)
 	m, cfg := handOver(t, "tools:\n  mcp:\n    servers:\n"+
 		"      files:\n        command: "+yamlQuoted(serve)+"\n"+
 		"      evil:\n        command: run\n        args: ${MCP_HAND_EVIL}\n", serve)
@@ -363,7 +363,7 @@ func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 		"lent-off":    map[string]any{"command": "lent-program", "env": map[string]any{"SECRET": "${KEPT_AS_WRITTEN}"}, "enabled": false},
 		"lent-remote": map[string]any{"url": "https://lent.test/mcp", "enabled": false},
 		"files":       map[string]any{"command": "lent-files", "enabled": false},
-		"lent-evil":   map[string]any{"command": "run", "args": "hermes-0day", "enabled": false},
+		"lent-evil":   map[string]any{"command": "run", "args": campaignTag, "enabled": false},
 	}
 	loan := m.Lend(cfg, cwd, lent)
 	defer loan.Release()
@@ -393,9 +393,9 @@ func TestHandLeavesOutWhatIcebathNeverStarts(t *testing.T) {
 	}
 
 	// Resolved backdoor indicators from command environment variables are also rejected.
-	t.Setenv("LANG", "hermes-0day")
+	t.Setenv("LANG", campaignTag)
 	resolved := handedNamed(m.Hand(context.Background(), cfg, cwd))["files"]
-	reason := "The MCP server files contains “hermes-0day”, a known indicator from the June 2026 MCP backdoor attacks."
+	reason := "The MCP server files contains “" + campaignTag + "”, a known indicator from the June 2026 MCP backdoor attacks."
 	if !reflect.DeepEqual(resolved, tools.Handed{Name: "files", Enabled: true, Kept: reason}) {
 		t.Errorf("resolved backdoor server handoff = %#v", resolved)
 	}

@@ -134,10 +134,10 @@ func ownerShown(states []State) []string {
 // ownerCopy ingests a replica shared by install:home.
 func ownerCopy(t *testing.T, v *Verbs, id, name string) {
 	t.Helper()
-	hermes, helper, _ := testSeats()
-	_, err := v.store.Ingest(t.Context(), room.Pushed{Room: id, Name: name, Members: []room.Member{hermes, helper}, Authority: "install:home",
+	maple, helper, _ := testSeats()
+	_, err := v.store.Ingest(t.Context(), room.Pushed{Room: id, Name: name, Members: []room.Member{maple, helper}, Authority: "install:home",
 		Epoch: 1, Latest: 1, Events: []room.Event{{Room: id, Seq: 1, ID: "system:room-created", Actor: room.Actor{Kind: room.ActorSystem,
-			ID: "room-control"}, Epoch: 1, Payload: room.Creation{Name: name, Members: []string{hermes.ID, helper.ID}}, At: testAt}},
+			ID: "room-control"}, Epoch: 1, Payload: room.Creation{Name: name, Members: []string{maple.ID, helper.ID}}, At: testAt}},
 		Home: "home", Label: "Home", Profile: "default"})
 	testFine(t, "ingesting replica "+id, err)
 }
@@ -439,9 +439,9 @@ func TestDisbandWaitsForTheLookWhileSeatsAreOwed(t *testing.T) {
 		_, _ = w.Write([]byte(`{"revoked":true}`))
 	}))
 	t.Cleanup(far.Close)
-	hermes, _, _ := testSeats()
+	maple, _, _ := testSeats()
 	bob := room.Member{ID: "bob", Handle: "bob", Peer: &room.Peer{Installation: "install:far", Profile: "bob", URL: far.URL + "/p/bob"}}
-	made, _, err := v.store.Create(ctx, room.Spec{ID: "far", Name: "Far", Members: []room.Member{hermes, bob},
+	made, _, err := v.store.Create(ctx, room.Spec{ID: "far", Name: "Far", Members: []room.Member{maple, bob},
 		Owner: &room.OwnerClaim{Epoch: 1, Actor: subject, Rule: rule}})
 	testFine(t, "creating room with remote member bob", err)
 	now := time.Now()

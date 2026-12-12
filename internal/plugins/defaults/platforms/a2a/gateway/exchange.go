@@ -43,8 +43,11 @@ const (
 	callerHeader = "X-Icebath-Caller"
 )
 
-// inboxTransport connects directly to another local icebath inbox without using a proxy.
-var inboxTransport = &http.Transport{DialContext: httpx.Dial}
+// forwarding returns the shared transport that connects directly to another local icebath inbox. Its environment holds no variable, so
+// it never uses a proxy.
+func forwarding() *http.Transport {
+	return httpx.Transport(func(string) string { return "" })
+}
 
 // seat describes a locally served agent and its forwarding inbox when another icebath process owns the listener.
 type seat struct {
@@ -507,7 +510,7 @@ func (e *exchange) handOn(w http.ResponseWriter, r *http.Request, raw []byte, sl
 			p.Out.Header.Set(keyHeader, at.Key)
 			p.Out.Header.Set(callerHeader, caller(p.In))
 		},
-		Transport: inboxTransport,
+		Transport: forwarding(),
 		ErrorLog:  quiet(),
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			reply(w, http.StatusBadGateway, failure(nil, errInternal, "the icebath instance serving this agent did not respond"))

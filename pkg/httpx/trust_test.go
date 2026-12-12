@@ -169,3 +169,28 @@ func TestUntrustedHidesTheProxyAndTheAuthorities(t *testing.T) {
 		t.Error("expected Untrusted env to clear proxy and CA roots")
 	}
 }
+
+// TestUnproxiedHidesTheProxyAndKeepsTheAuthorities verifies that Unproxied clears every proxy variable while CA and other variables
+// pass through.
+func TestUnproxiedHidesTheProxyAndKeepsTheAuthorities(t *testing.T) {
+	values := map[string]string{"HOME": "/home/user-a"}
+	for _, name := range unproxied {
+		values[name] = "http://proxy-a.example.test:3128"
+	}
+	values["SSL_CERT_FILE"] = filepath.Join(t.TempDir(), "ca.pem")
+	values["SSL_CERT_DIR"] = t.TempDir()
+	direct := Unproxied(lookup(values))
+	for _, name := range unproxied {
+		if got := direct(name); got != "" {
+			t.Errorf("%s = %q, want empty", name, got)
+		}
+	}
+	if Proxied(direct) {
+		t.Error("expected Unproxied env to configure no proxy")
+	}
+	for _, name := range []string{"HOME", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
+		if got := direct(name); got != values[name] {
+			t.Errorf("%s = %q, want %q", name, got, values[name])
+		}
+	}
+}

@@ -249,6 +249,9 @@ func (g *Gateway) Unmute(profile, app string, chat Chat, at time.Time) (bool, er
 	return ended, nil
 }
 
+// muteMost caps a bounded /mute duration at one leap year so time.Duration cannot overflow int64 nanoseconds.
+const muteMost = 366 * 24 * time.Hour
+
 // muteLasting parses a /mute duration: a bare number counts minutes. It returns false for anything else.
 func muteLasting(text string) (time.Duration, bool) {
 	found := muteLength.FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
@@ -256,7 +259,7 @@ func muteLasting(text string) (time.Duration, bool) {
 		return 0, false
 	}
 	n, err := strconv.Atoi(found[1])
-	if err != nil || n <= 0 || n > 366*24*60 {
+	if err != nil || n <= 0 {
 		return 0, false
 	}
 	unit := time.Minute
@@ -265,6 +268,9 @@ func muteLasting(text string) (time.Duration, bool) {
 		unit = time.Hour
 	case strings.HasPrefix(found[2], "d"):
 		unit = 24 * time.Hour
+	}
+	if n > int(muteMost/unit) {
+		return 0, false
 	}
 	return time.Duration(n) * unit, true
 }

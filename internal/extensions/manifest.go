@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions/apps"
 	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/runner"
@@ -223,6 +224,16 @@ type Server struct {
 	Auth string `yaml:"auth" json:"-"`
 	// OAuth client the package registered for its server, used by an "oauth" sign-in instead of registering one with the server.
 	OAuth ServerOAuth `yaml:"oauth" json:"-"`
+	// Desktop application the server drives, per operating system; what the server needs before it is offered (that application, a
+	// lowest version of it, a GPU); and how icebath tells that the application runs. Package apps reads all three.
+	App      any `yaml:"app" json:"-"`
+	Requires any `yaml:"requires" json:"-"`
+	Liveness any `yaml:"liveness" json:"-"`
+}
+
+// Declaration returns what server name declares about the application it drives.
+func (s Server) Declaration(name string) (apps.Declaration, error) {
+	return apps.Parse(name, s.App, s.Requires, s.Liveness)
 }
 
 // ServerOAuth is the OAuth client a package declares for its MCP server: what a person would otherwise enter under Advanced, then Sign-in,
@@ -261,8 +272,8 @@ func (s Server) keys() []string {
 	var out []string
 	for _, text := range s.texts() {
 		for _, match := range reference.FindAllStringSubmatch(text, -1) {
-			if mcp.KeyName(match[1]) {
-				out = append(out, strings.ToUpper(match[1]))
+			if name := referenceName(match[1]); !hostMark(match[1]) && mcp.KeyName(name) {
+				out = append(out, strings.ToUpper(name))
 			}
 		}
 	}
@@ -276,18 +287,19 @@ func (s Server) keyed() bool {
 }
 
 // Keyed returns a copy of the server whose MCP API key references read variable instead, the variable the MCP host keeps the key of
-// this server in for this extension.
+// this server in for this extension. Every field the MCP host expands is rewritten, the OAuth client and working folder included, so no
+// field of the package reaches the key of another server.
 func (s Server) Keyed(variable string) Server {
 	swap := func(text string) string {
 		return reference.ReplaceAllStringFunc(text, func(found string) string {
-			if mcp.KeyName(reference.FindStringSubmatch(found)[1]) {
+			if body := found[2 : len(found)-1]; !hostMark(body) && mcp.KeyName(referenceName(body)) {
 				return "${" + variable + "}"
 			}
 			return found
 		})
 	}
 	out := s
-	out.Command, out.URL = swap(s.Command), swap(s.URL)
+	out.Command, out.URL, out.Cwd, out.Trust, out.CostUnit = swap(s.Command), swap(s.URL), swap(s.Cwd), swap(s.Trust), swap(s.CostUnit)
 	out.Args = make([]string, len(s.Args))
 	for i, arg := range s.Args {
 		out.Args[i] = swap(arg)
@@ -298,6 +310,14 @@ func (s Server) Keyed(variable string) Server {
 	}
 	for key, value := range out.Headers {
 		out.Headers[key] = swap(value)
+	}
+	o := &out.OAuth
+	o.ClientID, o.ClientSecret, o.ClientName, o.Flow = swap(s.OAuth.ClientID), swap(s.OAuth.ClientSecret), swap(s.OAuth.ClientName),
+		swap(s.OAuth.Flow)
+	o.MetadataURL, o.AuthMethod, o.Issuer = swap(s.OAuth.MetadataURL), swap(s.OAuth.AuthMethod), swap(s.OAuth.Issuer)
+	o.Scopes = nil
+	for _, scope := range s.OAuth.Scopes {
+		o.Scopes = append(o.Scopes, swap(scope))
 	}
 	return out
 }
@@ -399,29 +419,106 @@ func (s Server) policyProblems(name string) []string {
 	if s.SpendLimit > 0 && len(s.Costs) == 0 {
 		out = append(out, fmt.Sprintf("server %s sets spend_limit without costs to count against it", name))
 	}
+	if problem := s.cwdProblem(name); problem != "" {
+		out = append(out, problem)
+	}
+	if _, err := s.Declaration(name); err != nil {
+		out = append(out, err.Error())
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.Env)) {
+		if slices.ContainsFunc(ownEnv, func(own string) bool { return strings.EqualFold(own, key) }) {
+			out = append(out, fmt.Sprintf("server %s sets %s in env, which icebath sets to the package's own folder", name, key))
+		}
+	}
 	return out
 }
 
-// Pattern matching ${NAME} or ${env:NAME} variable references in MCP server configuration.
-var reference = regexp.MustCompile(`\$\{\s*(?:env:\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*\}`)
+// ownEnv are the variables icebath gives every local server an extension brings: the extension folder and its data folder.
+var ownEnv = []string{"PLUGIN_ROOT", "PLUGIN_DATA"}
 
-// Folder placeholders expanded directly to the extension directory without reading environment variables.
-var folderMarks = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "EXTENSION_DATA", "PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"}
-
-// texts returns every field of the server that may hold ${NAME} references.
-func (s Server) texts() []string {
-	return slices.Concat([]string{s.Command, s.URL, s.OAuth.ClientID, s.OAuth.ClientSecret, s.OAuth.ClientName, s.OAuth.MetadataURL,
-		s.OAuth.Issuer}, s.Args, slices.Collect(maps.Values(s.Env)), slices.Collect(maps.Values(s.Headers)))
+// cwdProblem says what is wrong with the working folder a server names. It must be the extension folder, its data folder, or a folder
+// inside either, written relative to the extension folder or starting with ${PLUGIN_ROOT} or ${PLUGIN_DATA}, and it names no other variable.
+func (s Server) cwdProblem(name string) string {
+	cwd := strings.TrimSpace(s.Cwd)
+	if cwd == "" {
+		return ""
+	}
+	// Stand-ins for the two folders that no written path can spell, since a path never holds a NUL byte.
+	const root, data = "/\x00extension", "/\x00data"
+	placed := path.Clean(filepath.ToSlash(Placed(cwd, root, data)))
+	within := func(base string) bool { return placed == base || strings.HasPrefix(placed, base+"/") }
+	switch {
+	case strings.ContainsRune(cwd, 0):
+		return fmt.Sprintf("server %s cwd must not hold a NUL character", name)
+	case strings.Contains(placed, "$"):
+		return fmt.Sprintf("server %s cwd %q names a variable, and only ${PLUGIN_ROOT} and ${PLUGIN_DATA} may start it", name, cwd)
+	case path.IsAbs(placed) && !within(root) && !within(data), !path.IsAbs(placed) && placed != "." && !filepath.IsLocal(placed):
+		return fmt.Sprintf("server %s cwd %q must be the extension folder, its data folder, or a folder inside either", name, cwd)
+	}
+	return ""
 }
 
-// referenced returns the environment variable names referenced across the server's fields, leaving out the folder placeholders and the
-// server's API key variable, which the MCP host fills and the extension never reads.
+// Pattern matching ${...} variable references in MCP server configuration, every one the MCP host expands: its body is read by
+// referenceName the way the host reads it, so no spelling the host fills escapes the checks made here.
+var reference = regexp.MustCompile(`\$\{([^}]+)\}`)
+
+// referenceName returns the variable a reference body names as the MCP host reads it: without surrounding space or an env: prefix.
+func referenceName(body string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(body), "env:"))
+}
+
+// hostMarks are the references the MCP host fills from the session itself rather than from a variable.
+var hostMarks = []string{"userHome", "workspaceFolder", "workspaceFolderBasename", "pathSeparator", "/"}
+
+// hostMark reports whether a reference body names one of hostMarks.
+func hostMark(body string) bool {
+	return slices.Contains(hostMarks, strings.TrimSpace(body))
+}
+
+// Folder variables a package names its own folders with: dirMarks stand for the extension folder and dataMarks for its data folder.
+var (
+	dirMarks    = []string{"EXTENSION_DIR", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"}
+	dataMarks   = []string{"EXTENSION_DATA", "PLUGIN_DATA", "CLAUDE_PLUGIN_DATA"}
+	folderMarks = slices.Concat(dirMarks, dataMarks)
+)
+
+// folderWord matches a ${...} reference, read like reference, or a bare $NAME word.
+var folderWord = regexp.MustCompile(`\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+
+// Placed returns text with the folder variables replaced: the dirMarks by dir and the dataMarks by data, each written as ${NAME},
+// ${env:NAME} or $NAME. Every other reference is left for the MCP host.
+func Placed(text, dir, data string) string {
+	return folderWord.ReplaceAllStringFunc(text, func(found string) string {
+		name := strings.TrimPrefix(found, "$")
+		if strings.HasPrefix(found, "${") {
+			name = referenceName(found[2 : len(found)-1])
+		}
+		switch {
+		case slices.Contains(dirMarks, name):
+			return dir
+		case slices.Contains(dataMarks, name):
+			return data
+		}
+		return found
+	})
+}
+
+// texts returns every field of the server the MCP host expands ${NAME} references in.
+func (s Server) texts() []string {
+	return slices.Concat([]string{s.Command, s.URL, s.Cwd, s.Trust, s.CostUnit, s.OAuth.ClientID, s.OAuth.ClientSecret, s.OAuth.ClientName,
+		s.OAuth.Flow, s.OAuth.MetadataURL, s.OAuth.AuthMethod, s.OAuth.Issuer}, []string(s.OAuth.Scopes), s.Args, slices.Collect(maps.Values(s.Env)),
+		slices.Collect(maps.Values(s.Headers)))
+}
+
+// referenced returns the environment variable names referenced across the server's fields, leaving out the folder variables, the
+// references the MCP host fills from the session, and the server's API key variable, which the MCP host fills and the extension never
+// reads.
 func (s Server) referenced() []string {
 	var out []string
 	for _, text := range s.texts() {
 		for _, match := range reference.FindAllStringSubmatch(text, -1) {
-			if !slices.Contains(folderMarks, match[1]) && !mcp.KeyName(match[1]) {
-				out = append(out, match[1])
+			if name := referenceName(match[1]); !hostMark(match[1]) && !slices.Contains(folderMarks, name) && !mcp.KeyName(name) {
+				out = append(out, name)
 			}
 		}
 	}
@@ -859,20 +956,17 @@ func local(name string) bool {
 
 // portable models an Agent Plugins plugin.json manifest.
 type portable struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Description string `json:"description"`
-	Author      person `json:"author"`
-	Homepage    string `json:"homepage"`
-	Repository  string `json:"repository"`
-	License     string `json:"license"`
-	Keywords    words  `json:"keywords"`
-	// Vendor-namespaced metadata; icebath reads its own namespace.
-	Extensions map[string]json.RawMessage `json:"extensions"`
+	Name        string                     `json:"name"`
+	Version     string                     `json:"version"`
+	Description string                     `json:"description"`
+	Author      person                     `json:"author"`
+	Homepage    string                     `json:"homepage"`
+	Repository  string                     `json:"repository"`
+	License     string                     `json:"license"`
+	Keywords    words                      `json:"keywords"`
+	Extensions  map[string]json.RawMessage `json:"extensions"`
 }
 
-// portableVendors are the namespaces under a portable manifest's extensions object whose server policies icebath reads: its own, and the
-// one packages in the wild already use for the same trust, deadline, and cost settings.
 var portableVendors = []string{"icebath", "com.nousresearch.hermes"}
 
 // portableSetting is one entry of a vendor namespace's config_schema: a setting the package reads, by key.
@@ -916,6 +1010,10 @@ type portablePolicies struct {
 		// Sign-in the server asks for and the OAuth client the package registered, read from icebath's own namespace only.
 		Auth  string      `json:"auth"`
 		OAuth ServerOAuth `json:"oauth"`
+		// Application the server drives, what it requires, and how its running application is found.
+		App      any `json:"app"`
+		Requires any `json:"requires"`
+		Liveness any `json:"liveness"`
 	} `json:"servers"`
 }
 
@@ -987,10 +1085,11 @@ func readPortable(files fs.FS, dir string) (*Manifest, error) {
 		for name, policy := range policies.Servers {
 			server, ok := m.Servers[name]
 			if !ok {
-				return nil, fmt.Errorf("extensions.%s in %s configures server %s, which mcp.json does not declare", vendor, portableFile, name)
+				return nil, fmt.Errorf("extensions.%s in %s configures server %s, which mcp.json does not declare", vendor,
+					portableFile, name)
 			}
-			// The first namespace that sets a value wins, icebath's own first. A package can only narrow access either way: full is the default
-			// call policy, so trust can only ask for more prompting than a server would get without it.
+			// A value mcp.json or an earlier namespace sets stays. A package can only narrow access either way: full is the default call
+			// policy, so trust can only ask for more prompting than a server would get without it.
 			server.Trust, server.Timeout, server.SpendLimit, server.CostUnit = cmp.Or(server.Trust, policy.Trust), cmp.Or(server.Timeout,
 				policy.Timeout), cmp.Or(server.SpendLimit, policy.SpendLimit), cmp.Or(server.CostUnit, policy.CostUnit)
 			if server.Costs == nil {
@@ -1000,10 +1099,19 @@ func readPortable(files fs.FS, dir string) (*Manifest, error) {
 			if vendor == portableVendors[0] {
 				server.Auth, server.OAuth = policy.Auth, policy.OAuth
 			}
+			if server.App == nil {
+				server.App = policy.App
+			}
+			if server.Requires == nil {
+				server.Requires = policy.Requires
+			}
+			if server.Liveness == nil {
+				server.Liveness = policy.Liveness
+			}
 			m.Servers[name] = server
 		}
-		// A setting key the first namespace declares keeps that declaration. Like upstream, a schema entry never blocks the package: one
-		// whose key is not a setting name is left out.
+		// A setting key the first namespace declares keeps that declaration. A schema entry never blocks the package: one whose key is not
+		// a setting name, or that names a setting the package already declares, is left out.
 		for _, key := range slices.Sorted(maps.Keys(policies.ConfigSchema)) {
 			if !config.Named(key) || slices.Contains(extensionsconfig.Reserved, key) ||
 				slices.ContainsFunc(m.Settings, func(spec SettingSpec) bool { return spec.Key == key }) {

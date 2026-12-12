@@ -27,7 +27,7 @@ func voicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, sp *s
 	return pages
 }
 
-// servicePages returns pages for each service and custom program, or nil if services could not be read.
+// servicePages returns pages for each service, live voice service and custom program, or nil if services could not be read.
 func servicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, name string) []tui.Page {
 	pages := []tui.Page{}
 	if services, err := service.Services(kit.Env.Ctx, &speechv1.ServicesRequest{Profile: name}); err == nil {
@@ -35,7 +35,8 @@ func servicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, nam
 			k        kind
 			at       string
 			services []*speechv1.Service
-		}{{recognizers, AtRecognition, services.GetRecognizers()}, {voices, AtSpeech, services.GetVoices()}} {
+		}{{recognizers, AtRecognition, services.GetRecognizers()}, {voices, AtSpeech, services.GetVoices()},
+			{talkers, AtLive, services.GetTalkers()}} {
 			for _, s := range part.services {
 				page := tui.Page{Title: s.GetTitle(), Trail: []string{part.k.title}, About: s.GetAbout(), Words: s.GetName(), Argument: part.at + ":" + s.GetName()}
 				switch {

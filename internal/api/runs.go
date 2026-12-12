@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -36,12 +38,14 @@ const (
 	runCancelled = "cancelled"
 )
 
-// Retention bounds for in-memory run events and completed run records, and how long a run is followed once the server shuts down.
+// Retention bounds for in-memory run events and completed run records, how long a run is followed once the server shuts down, and
+// the lock-release check interval while watching a live run owned by another process.
 const (
 	eventLimit = 5000
 	runKept    = time.Hour
 	runLimit   = 500
 	leftWait   = time.Minute
+	remotePoll = 250 * time.Millisecond
 )
 
 // approvalWords normalizes client approval responses to canonical choices.
@@ -85,10 +89,18 @@ type tracked struct {
 	reply  runner.Reply
 }
 
-// event appends a run event and wakes any active SSE listeners.
+// event appends a run event and wakes any active SSE listeners, skipping non-terminal events after the run has ended.
 func (t *tracked) event(name string, fields map[string]any) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.ended {
+		return
+	}
+	t.appendEvent(name, fields)
+}
+
+// appendEvent appends a run event and wakes active SSE listeners; the caller must hold t.mu.
+func (t *tracked) appendEvent(name string, fields map[string]any) {
 	t.last, t.updated = name, time.Now()
 	if !t.recorded {
 		return
@@ -203,19 +215,28 @@ func (t *tracked) end(reply runner.Reply, output string, used *usage) {
 	status := statusOf(reply)
 	reply.Failure = scrubbed(t.profile, reply.Failure)
 	t.mu.Lock()
+	if t.ended {
+		t.mu.Unlock()
+		return
+	}
 	t.ended, t.status, t.reply, t.output, t.used = true, status, reply, output, used
 	t.approvals, t.questions = nil, nil
 	if reply.Session != "" {
 		t.session = reply.Session
 	}
+	t.appendEvent("run."+status, t.outcomeLocked())
 	t.mu.Unlock()
-	t.event("run."+status, t.outcome())
 }
 
 // outcome builds the terminal summary fields for a finished run.
 func (t *tracked) outcome() map[string]any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.outcomeLocked()
+}
+
+// outcomeLocked builds the terminal summary fields for a finished run; the caller must hold t.mu.
+func (t *tracked) outcomeLocked() map[string]any {
 	out := map[string]any{"completed": t.status == runCompleted, "partial": t.status != runCompleted && strings.TrimSpace(t.output) != "",
 		"interrupted": t.status == runCancelled, "output": t.output, "session_id": t.session}
 	// Runs reconstructed from runner history omit usage, which is stored only on the session.
@@ -264,7 +285,7 @@ func (a *API) track(cfg *config.Config, t *turn, model, session, owner string, r
 	a.live[run.id] = run
 	a.mu.Unlock()
 	a.prune()
-	a.own(cfg, run.id, owned{Scope: owner})
+	a.own(cfg, run.id, owned{Scope: owner, Model: model})
 	run.event("run.queued", nil)
 	return run
 }
@@ -285,8 +306,10 @@ func (a *API) retrack(cfg *config.Config, cut runner.Cut, taking *runner.Taking)
 	if created.IsZero() {
 		created = time.Now()
 	}
-	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: modelName(cfg), owner: a.kept(cfg).Owners[id].Scope, created: created,
-		updated: time.Now(), here: true, session: cut.Request.Session, status: runQueued, recorded: true, waiting: map[chan struct{}]struct{}{}}
+	keptOwner := a.kept(cfg).Owners[id]
+	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: strs.Filled(keptOwner.Model, modelName(cfg)), owner: keptOwner.Scope,
+		created: created, updated: time.Now(), here: true, session: cut.Request.Session, status: runQueued, recorded: true,
+		waiting: map[chan struct{}]struct{}{}}
 	var once sync.Once
 	follow := func() {
 		once.Do(func() {
@@ -315,9 +338,19 @@ func (a *API) runState(cfg *config.Config, id string) string {
 	run := a.live[id]
 	a.mu.Unlock()
 	if run != nil {
+		if !run.here && run.delivery == "" {
+			a.refreshRemote(cfg, run)
+		}
 		run.mu.Lock()
 		defer run.mu.Unlock()
 		return run.status
+	}
+	if found, ok := a.kept(cfg).Owners[id]; ok && found.Delivery != "" {
+		if bot, err := a.botAgain(a.runner.Context(), cfg, id, found); err == nil {
+			bot.mu.Lock()
+			defer bot.mu.Unlock()
+			return bot.status
+		}
 	}
 	for _, record := range a.runner.Recent(cfg.Profile()) {
 		if "run_"+record.ID == id && record.Source == Source {
@@ -375,6 +408,9 @@ func (a *API) run(r *http.Request, cfg *config.Config) (*tracked, error) {
 		if !sameOwner(run.owner, scope) {
 			return nil, missing("run_not_found", "Run %s was not found.", id)
 		}
+		if !run.here && run.delivery == "" {
+			a.refreshRemote(cfg, run)
+		}
 		return run, nil
 	}
 	found, ok := a.kept(cfg).Owners[id]
@@ -384,7 +420,7 @@ func (a *API) run(r *http.Request, cfg *config.Config) (*tracked, error) {
 	if found.Delivery != "" {
 		return a.botAgain(r.Context(), cfg, id, found)
 	}
-	// Marks abandoned runs left by exited processes as cancelled so they appear in Recent, and leaves active remote runs as running.
+	// Marks abandoned runs left by exited processes as cancelled so they appear in Recent, and follows active remote runs to completion.
 	for _, record := range a.runner.Live(cfg.Profile()) {
 		if "run_"+record.ID != id || record.Source != Source {
 			continue
@@ -392,19 +428,127 @@ func (a *API) run(r *http.Request, cfg *config.Config) (*tracked, error) {
 		if record.State == runner.Left && a.runner.Settle(cfg.Profile(), record.ID, cutOff) {
 			break
 		}
-		return &tracked{id: id, profile: cfg.Profile(), model: modelName(cfg), owner: scope, created: record.Started, updated: record.Started,
-			session: record.Session, status: runRunning, last: "run.started", waiting: map[chan struct{}]struct{}{}}, nil
+		return a.remoteFollow(cfg, id, scope, found.Model, record), nil
 	}
 	for _, record := range a.runner.Recent(cfg.Profile()) {
 		if "run_"+record.ID == id && record.Source == Source {
-			kept := &tracked{id: id, profile: cfg.Profile(), model: modelName(cfg), owner: scope, created: record.Started, updated: record.Ended,
-				session: record.Session, waiting: map[chan struct{}]struct{}{}}
+			kept := &tracked{api: a, id: id, profile: cfg.Profile(), model: strs.Filled(found.Model, modelName(cfg)), owner: scope,
+				created: record.Started, updated: record.Ended, session: record.Session, recorded: true,
+				waiting: map[chan struct{}]struct{}{}}
 			kept.end(record.Reply, a.inlined(cfg, record.Reply.Text), nil)
-			kept.updated = record.Ended
+			if !record.Ended.IsZero() {
+				kept.mu.Lock()
+				kept.updated = record.Ended
+				kept.mu.Unlock()
+			}
 			return kept, nil
 		}
 	}
 	return nil, missing("run_not_found", "Run %s was not found.", id)
+}
+
+// remoteFollow registers and watches an active run executing in another icebath process until it completes or loses its lock.
+func (a *API) remoteFollow(cfg *config.Config, id, owner, model string, record runner.Record) *tracked {
+	status, initial := runRunning, "run.started"
+	if record.State == runner.Waiting {
+		status, initial = runQueued, "run.queued"
+	}
+	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: strs.Filled(model, modelName(cfg)), owner: owner, created: record.Started,
+		updated: time.Now(), session: record.Session, status: status, recorded: true, waiting: map[chan struct{}]struct{}{}}
+	fields := map[string]any{}
+	if record.Session != "" {
+		fields["session_id"] = record.Session
+	}
+	run.event(initial, fields)
+	a.mu.Lock()
+	if known := a.live[id]; known != nil {
+		a.mu.Unlock()
+		if !known.here && known.delivery == "" {
+			a.refreshRemote(cfg, known)
+		}
+		return known
+	}
+	a.live[id] = run
+	a.mu.Unlock()
+	a.prune()
+	ctx := a.runner.Context()
+	runsDir := filepath.Join(a.config.ProfileDir(cfg.Profile()), "runs")
+	watch := fsx.NewWatch(filepath.Join(runsDir, record.ID+".json"), filepath.Join(runsDir, "live", record.ID+".json"))
+	go func() {
+		defer watch.Close()
+		tick := time.NewTicker(remotePoll)
+		defer tick.Stop()
+		for {
+			if a.refreshRemote(cfg, run) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-watch.Changed():
+			case <-tick.C:
+			}
+		}
+	}()
+	return run
+}
+
+// refreshRemote updates a tracked remote run from the runner's live and completed records, returning true once the run ends.
+func (a *API) refreshRemote(cfg *config.Config, run *tracked) bool {
+	run.mu.Lock()
+	if run.ended {
+		run.mu.Unlock()
+		return true
+	}
+	run.mu.Unlock()
+	rawID := strings.TrimPrefix(run.id, "run_")
+	live := func() (runner.Record, bool) {
+		for _, record := range a.runner.Live(cfg.Profile()) {
+			if record.ID == rawID && record.Source == Source {
+				return record, true
+			}
+		}
+		return runner.Record{}, false
+	}
+	if record, ok := live(); ok {
+		if record.State != runner.Left || !a.runner.Settle(cfg.Profile(), record.ID, cutOff) {
+			run.mu.Lock()
+			if !run.ended {
+				if run.status == runQueued && record.State != runner.Waiting {
+					run.status = runRunning
+					fields := map[string]any{}
+					if started := cmp.Or(record.Session, run.session); started != "" {
+						fields["session_id"] = started
+					}
+					run.appendEvent("run.started", fields)
+				}
+				if record.Session != "" && record.Session != run.session {
+					was := run.session
+					run.session = record.Session
+					if was != "" {
+						run.appendEvent("run.continued", map[string]any{"session_id": record.Session})
+					}
+				}
+			}
+			ended := run.ended
+			run.mu.Unlock()
+			return ended
+		}
+	}
+	for _, record := range a.runner.Recent(cfg.Profile()) {
+		if record.ID == rawID && record.Source == Source {
+			run.end(record.Reply, a.inlined(cfg, record.Reply.Text), nil)
+			return true
+		}
+	}
+	if _, ok := live(); ok {
+		return false
+	}
+	run.mu.Lock()
+	session := run.session
+	run.mu.Unlock()
+	run.end(runner.Reply{Session: session, Stopped: true, Failure: cutOff}, "", nil)
+	return true
 }
 
 // runs returns routes for submitting, inspecting, streaming, and controlling async runs.
@@ -557,8 +701,8 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
 	ask := asking{session: session, title: sessions.DeriveTitle(asked.first, ""), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
-		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tracked: true, model: model, tuning: tuning,
-		author: author, origin: runsOrigin}
+		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider, true), tracked: true, model: model,
+		tuning: tuning, author: author, origin: runsOrigin}
 	remember := func(id string) {
 		started, _ := json.Marshal(map[string]any{"run_id": id})
 		held.settle(http.StatusAccepted, nil, started)
@@ -573,7 +717,10 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		if ours {
 			run := a.botRun(cfg, chats, receipt, model, owner)
 			remember(run.id)
-			accepted(run.id, runQueued, false)
+			run.mu.Lock()
+			status := run.status
+			run.mu.Unlock()
+			accepted(run.id, status, false)
 			return nil
 		}
 	}

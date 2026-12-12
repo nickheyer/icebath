@@ -23,7 +23,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -254,6 +253,8 @@ func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 		reply(w, http.StatusForbidden, failure(id, errUntrusted, fmt.Sprintf("peer %q not trusted", who)))
 	case which == "":
 		reply(w, http.StatusOK, failure(id, errMethod, "method not found: "+name))
+	case (which == "send" || which == "stream") && !served.callable(pushOf(params)):
+		reply(w, http.StatusOK, failure(id, errParams, refusedPush))
 	case which == "send":
 		reply(w, http.StatusOK, served.send(r.Context(), id, params, who, current))
 	case which == "stream":
@@ -271,6 +272,15 @@ func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 func admission(talk, message string) string {
 	sum := sha256.Sum256([]byte(talk + "\x00" + message))
 	return "a2a-msg:" + hex.EncodeToString(sum[:])
+}
+
+// refusedPush is the error for a push notification URL that safeCallback refuses.
+const refusedPush = "push notification URL refused: it must be an http or https URL without credentials whose host is not private, " +
+	"or a loopback host when no A2A token is configured"
+
+// callable reports whether address is empty or a push callback this agent may notify.
+func (a *agent) callable(address string) bool {
+	return address == "" || safeCallback(a.link.Config, address, a.security.local())
 }
 
 // pushOf returns the callback URL an inbound message's configuration registers inline, across A2A versions.
@@ -297,28 +307,33 @@ func (a *agent) begin(params object, peer string) (object, *waiting, string) {
 		}
 	}
 	id := fresh("task")
+	asked, _ := params["message"].(object)
 	input, again := "", false
-	if message != "" {
+	if message == "" {
+		a.tasks.create(id, talk, peer, asked)
+	} else {
+		// The task is created as it is recorded for the message, before any disk read, so a concurrent resend attaches to it.
 		input = admission(talk, message)
-		prior, seen := a.accept(input, id)
-		if _, known := a.tasks.get(prior); seen && known {
+		prior, seen := a.tasks.admit(input, id, talk, peer, asked)
+		if prior != "" {
 			if address := pushOf(params); address != "" {
 				a.tasks.push(prior, address)
 			}
 			return nil, nil, prior
 		}
-		// The memory of accepted requests misses a resend after a restart or an eviction, and the transcript still knows it.
-		accepted, task, answer := a.records.admitted(talk, input)
-		if accepted && answer != "" {
-			return shown(task, talk, completed, answer, time.Now(), true), nil, ""
+		// The memory of accepted requests misses a resend after a restart or an eviction, and the transcript still knows it. A turn that
+		// settled there settles this task the same way, and one cut off before it settled runs again.
+		accepted, state, answer := a.records.admitted(talk, input)
+		if accepted && settled(state) {
+			a.tasks.complete(id, state, answer)
+			return nil, nil, id
 		}
 		again = seen || accepted
 	}
-	asked, _ := params["message"].(object)
-	created := a.tasks.create(id, talk, peer, asked)
+	created, _ := a.tasks.get(id)
 	end := func(state, why string) (object, *waiting, string) {
 		if !again {
-			a.unaccept(input)
+			a.tasks.unadmit(input)
 		}
 		a.tasks.complete(id, state, "")
 		if state == failed {
@@ -340,7 +355,7 @@ func (a *agent) begin(params object, peer string) (object, *waiting, string) {
 	}
 	a.records.audit("inbound", peer, id, said)
 	if !again {
-		a.records.keep(talk, "user", said, id, input)
+		a.records.keep(talk, "user", said, id, input, "")
 		a.metrics.inbound.Add(1)
 	}
 	if address := pushOf(params); address != "" {
@@ -479,7 +494,7 @@ func (a *agent) finish(w *waiting, state, said string) (string, string) {
 		strings.EqualFold(trimmed[:len(inputMarker)], inputMarker) {
 		state, said = inputRequired, strings.TrimSpace(trimmed[len(inputMarker):])
 	}
-	a.records.keep(w.talk, "agent", said, w.task, "")
+	a.records.keep(w.talk, "agent", said, w.task, "", state)
 	a.records.audit("outbound", w.peer, w.task, said)
 	if state == completed || state == inputRequired {
 		a.metrics.outbound.Add(1)
@@ -502,7 +517,7 @@ func (a *agent) notify(task, talk, state, said string) {
 	if !safeCallback(a.link.Config, address, a.security.local()) {
 		a.metrics.pushFailed.Add(1)
 		a.link.Log().Warn().Str("address", address).
-			Msg("Skipped A2A push notification because target address is private")
+			Msg("Skipped A2A push notification because the callback address is not allowed")
 		return
 	}
 	signature, body := a.security.sign(statusUpdate(task, talk, state, said))
@@ -514,9 +529,14 @@ func (a *agent) notify(task, talk, state, said string) {
 		if signature != "" {
 			request.Header.Set("X-A2A-Signature", signature)
 		}
+		// A loopback callback passed the check only in local mode, and every other one goes through the private-address guard.
+		client := a.pushes
+		if loopback(request.URL.Hostname()) {
+			client = a.nearby
+		}
 		// Only the status matters: the callback's body is never read, so a hostile receiver cannot stream data back at the agent.
 		var response *http.Response
-		if response, err = a.notices(request.URL.Hostname()).Do(request); err == nil {
+		if response, err = client.Do(request); err == nil {
 			response.Body.Close()
 			if response.StatusCode/100 != 2 {
 				err = fmt.Errorf("the callback answered HTTP %d", response.StatusCode)
@@ -531,20 +551,9 @@ func (a *agent) notify(task, talk, state, said string) {
 	a.metrics.pushed.Add(1)
 }
 
-// notices returns an HTTP client for push notifications. Redirects are never followed, because the callback check covered this URL
-// only, and a public callback must not be able to bounce the request onto an internal service. Non-loopback callbacks also go through
-// the private-address guard at connect time.
-func (a *agent) notices(host string) *http.Client {
-	if !loopback(host) {
-		return web.Client(a.link.Config, 0, false)
-	}
-	client := a.link.Client(0)
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client
-}
-
-// answered blocks until waiter completes, times out, or the caller disconnects, streaming interim chunks and keepalives.
-func (a *agent) answered(ctx context.Context, w *waiting, each func(interim string) error, alive func() error) (string, string) {
+// answered blocks until w completes or the reply timeout passes, streaming interim chunks through each and keepalives through alive.
+// It reports false when ctx ends or the caller stops reading first, which leaves the turn running for settle to finish.
+func (a *agent) answered(ctx context.Context, w *waiting, each func(interim string) error, alive func() error) (string, string, bool) {
 	limit := time.NewTimer(time.Until(w.began.Add(a.replyWait)))
 	defer limit.Stop()
 	beat := time.NewTicker(keepAlive)
@@ -564,22 +573,32 @@ func (a *agent) answered(ctx context.Context, w *waiting, each func(interim stri
 					drained = true
 				}
 			}
-			return w.state, w.reply
+			return w.state, w.reply, true
 		case <-limit.C:
-			return failed, "[agent did not reply in time]"
+			return failed, "[agent did not reply in time]", true
 		case <-ctx.Done():
-			return failed, "[client disconnected]"
+			return "", "", false
 		case said := <-w.interim:
 			a.tasks.note(w.task, a.records.redacted(said))
 			if each != nil && each(said) != nil {
-				return failed, "[client disconnected]"
+				return "", "", false
 			}
 		case <-beat.C:
 			if alive != nil && alive() != nil {
-				return failed, "[client disconnected]"
+				return "", "", false
 			}
 		}
 	}
+}
+
+// settle waits for a turn whose caller went away and finishes its task, so the turn keeps running and a resend attaches to it. The
+// reply timeout still applies, and the turn fails when the agent closes first.
+func (a *agent) settle(w *waiting) {
+	state, said, ok := a.answered(a.running, w, nil, nil)
+	if !ok {
+		state, said = failed, "[agent shutting down]"
+	}
+	a.finish(w, state, said)
 }
 
 // send handles synchronous SendMessage requests.
@@ -595,8 +614,14 @@ func (a *agent) send(ctx context.Context, id any, params object, peer string, cu
 		}
 		task = found.view(true, history)
 	case task == nil:
-		state, said := a.answered(ctx, w, nil, nil)
-		state, said = a.finish(w, state, said)
+		state, said, ok := a.answered(ctx, w, nil, nil)
+		if ok {
+			state, said = a.finish(w, state, said)
+		} else {
+			// The caller went away: the turn keeps running, and this answer only reaches a closed connection.
+			go a.settle(w)
+			state = working
+		}
 		task = shown(w.task, w.talk, state, said, time.Now(), true)
 		if kept, ok := a.tasks.get(w.task); ok {
 			task = kept.view(true, history)
@@ -673,12 +698,17 @@ func (a *agent) stream(w http.ResponseWriter, r *http.Request, id any, params ob
 		out.end(text(task["id"]), text(task["contextId"]), text(status["state"]), said(object{"message": message}))
 		return
 	}
-	state, reply := failed, "[client disconnected]"
+	state, reply, ok := "", "", false
 	if out.event(object{"task": shown(waiter.task, waiter.talk, submitted, "", time.Now(), false)}) == nil &&
 		out.event(statusUpdate(waiter.task, waiter.talk, working, "")) == nil {
-		state, reply = a.answered(r.Context(), waiter, func(interim string) error {
+		state, reply, ok = a.answered(r.Context(), waiter, func(interim string) error {
 			return out.event(statusUpdate(waiter.task, waiter.talk, working, a.records.redacted(interim)))
 		}, out.alive)
+	}
+	if !ok {
+		// The caller stopped reading: the turn keeps running so a resend attaches to it.
+		go a.settle(waiter)
+		return
 	}
 	state, reply = a.finish(waiter, state, reply)
 	out.end(waiter.task, waiter.talk, state, reply)
@@ -733,6 +763,9 @@ func (a *agent) manage(which string, id any, params object) object {
 			address := text(held["url"])
 			if address == "" {
 				return failure(id, errParams, "taskId and pushNotificationConfig.url required")
+			}
+			if !a.callable(address) {
+				return failure(id, errParams, refusedPush)
 			}
 			if kept, ok := a.tasks.push(name, address); ok {
 				return result(id, kept.pushView())

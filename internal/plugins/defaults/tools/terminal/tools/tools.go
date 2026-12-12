@@ -135,8 +135,10 @@ func (r *registrant) Tools() []tools.Def {
 			Schema:    closeViewSchema,
 			Sandboxed: true,
 			Handler:   r.closeView,
-			// Offered only while a client follows a background process of the profile, since there is no view to close otherwise.
+			// Offered only while a client follows a background process of the profile, since there is no view to close otherwise, and
+			// from the moment one does.
 			Check:  func(env *tools.Env) bool { return r.host.Jobs.Shown(env.Config) },
+			Joins:  true,
 			Effect: tools.MayChange,
 			Search: tools.Rare,
 			// closeView answers a missing process_id itself.

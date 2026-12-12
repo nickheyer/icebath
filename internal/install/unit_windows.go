@@ -13,6 +13,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -45,14 +46,15 @@ const (
 // logonDelay is how long after sign-in the task starts the server, so the desktop shell and the network are up first.
 const logonDelay = "PT30S"
 
-// launcher returns the script the scheduled task, or the Startup folder entry, runs. Windows opens a console window for a console program
-// started at sign-in, so the script host runs instead and starts the server hidden, waits for it and hands its exit code on, so the
-// task's restart rule sees a failed server. A server that leaves the restart mark behind when it exits is started again at once, which
-// is how a server under a task restarts. A launcher the Startup folder started is out of the task scheduler's reach, so it starts a
-// failed server again itself.
+// launcher returns the VBScript executed by the scheduled task or Startup folder entry. Running under the Windows script host hides the
+// console window at sign-in and propagates the server's exit status to Task Scheduler. Each iteration runs a fresh one-shot child
+// invocation from disk so a rewritten server.vbs takes effect on restart without terminating the scheduled task's outer process, while
+// a Startup folder restart replaces the outer script host too. A stop marker file makes the launcher exit with status 0 even after
+// forced termination so neither the launcher nor Task Scheduler respawns a deliberately stopped server.
 func launcher(dir, exe, task string) string {
 	double := func(value string) string { return strings.ReplaceAll(value, `"`, `""`) }
 	mark := double(filepath.Join(dir, restartMark))
+	stop := double(filepath.Join(dir, stopMark))
 	return "' " + ownedMark + ". Installing the service again rewrites this file.\r\n" +
 		"Option Explicit\r\n" +
 		"Dim shell, env, files, code, mode, failures\r\n" +
@@ -63,15 +65,44 @@ func launcher(dir, exe, task string) string {
 		"Set env = shell.Environment(\"PROCESS\")\r\n" +
 		"env(\"ICEBATH_HOME\") = \"" + double(dir) + "\"\r\n" +
 		"env(\"" + TaskVariable + "\") = \"" + double(task) + "\"\r\n" +
-		"env(\"" + LaunchVariable + "\") = mode\r\n" +
-		"failures = 0\r\n" +
-		"Do\r\n" +
-		"  If files.FileExists(\"" + mark + "\") Then files.DeleteFile \"" + mark + "\", True\r\n" +
+		"If mode = \"once\" Or mode = \"startup-once\" Then\r\n" +
+		"  If mode = \"startup-once\" Then\r\n" +
+		"    env(\"" + LaunchVariable + "\") = \"" + launchStartup + "\"\r\n" +
+		"  Else\r\n" +
+		"    env(\"" + LaunchVariable + "\") = \"\"\r\n" +
+		"  End If\r\n" +
 		"  code = shell.Run(\"\"\"" + double(exe) + "\"\" server\", 0, True)\r\n" +
 		"  If code = " + strconv.Itoa(HeldExit) + " Then code = 0\r\n" +
+		"  WScript.Quit code\r\n" +
+		"End If\r\n" +
+		"If files.FileExists(\"" + stop + "\") Then files.DeleteFile \"" + stop + "\", True\r\n" +
+		"failures = 0\r\n" +
+		"Do\r\n" +
+		"  If files.FileExists(\"" + stop + "\") Then\r\n" +
+		"    files.DeleteFile \"" + stop + "\", True\r\n" +
+		"    If files.FileExists(\"" + mark + "\") Then files.DeleteFile \"" + mark + "\", True\r\n" +
+		"    WScript.Quit 0\r\n" +
+		"  End If\r\n" +
+		"  If files.FileExists(\"" + mark + "\") Then files.DeleteFile \"" + mark + "\", True\r\n" +
+		"  If Not files.FileExists(WScript.ScriptFullName) Then WScript.Quit 0\r\n" +
+		"  If mode = \"" + launchStartup + "\" Then\r\n" +
+		"    code = shell.Run(\"\"\"\" & WScript.FullName & \"\"\" //B //Nologo \"\"\" & WScript.ScriptFullName & \"\"\" startup-once\", 0, True)\r\n" +
+		"  Else\r\n" +
+		"    code = shell.Run(\"\"\"\" & WScript.FullName & \"\"\" //B //Nologo \"\"\" & WScript.ScriptFullName & \"\"\" once\", 0, True)\r\n" +
+		"  End If\r\n" +
+		"  If files.FileExists(\"" + stop + "\") Then\r\n" +
+		"    files.DeleteFile \"" + stop + "\", True\r\n" +
+		"    If files.FileExists(\"" + mark + "\") Then files.DeleteFile \"" + mark + "\", True\r\n" +
+		"    WScript.Quit 0\r\n" +
+		"  End If\r\n" +
 		"  If files.FileExists(\"" + mark + "\") Then\r\n" +
+		"    files.DeleteFile \"" + mark + "\", True\r\n" +
+		"    If mode = \"" + launchStartup + "\" And files.FileExists(WScript.ScriptFullName) Then\r\n" +
+		"      shell.Run \"\"\"\" & WScript.FullName & \"\"\" //B //Nologo \"\"\" & WScript.ScriptFullName & \"\"\" " + launchStartup + "\", 0, False\r\n" +
+		"      WScript.Quit 0\r\n" +
+		"    End If\r\n" +
 		"    failures = 0\r\n" +
-		"  ElseIf code <> 0 And mode <> \"\" And failures < " + strconv.Itoa(failuresMost) + " Then\r\n" +
+		"  ElseIf code <> 0 And mode = \"" + launchStartup + "\" And failures < " + strconv.Itoa(failuresMost) + " Then\r\n" +
 		"    failures = failures + 1\r\n" +
 		"    WScript.Sleep " + strconv.Itoa(int(failureWait/time.Millisecond)) + "\r\n" +
 		"  Else\r\n" +
@@ -161,11 +192,15 @@ func system32(name string) string {
 	return filepath.Join(folder, name)
 }
 
+func serviceCommand(ctx context.Context, argv ...string) *exec.Cmd {
+	return proc.Helper(ctx, nil, argv...)
+}
+
 // manage runs a Windows tool and returns its decoded output.
 func manage(ctx context.Context, argv ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
-	out, err := proc.Helper(ctx, nil, argv...).CombinedOutput()
+	out, err := serviceCommand(ctx, argv...).CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
 			return narrow(out), errManagerWait
@@ -233,6 +268,7 @@ type registered struct {
 }
 
 func units(ctx context.Context, dir string) ([]Unit, error) {
+	dir = fsx.Resolved(filepath.Clean(dir))
 	var out []Unit
 	task, has, err := taskUnit(ctx, dir)
 	if err != nil {
@@ -362,6 +398,7 @@ func approved(file string) bool {
 
 // startupUnit finds the Startup folder entry of dir that icebath wrote when Windows refused the scheduled task.
 func startupUnit(dir string) (Unit, bool) {
+	dir = fsx.Resolved(filepath.Clean(dir))
 	name := taskName(dir)
 	entry, ok := startupEntry(name)
 	if !ok {
@@ -373,7 +410,8 @@ func startupUnit(dir string) (Unit, bool) {
 	}
 	written := narrow(data)
 	target := startupScripted.FindStringSubmatch(written)
-	if !strings.HasPrefix(written, "' "+ownedMark) || target == nil || written != startupScript(dir) {
+	if !strings.HasPrefix(written, "' "+ownedMark) || target == nil || folded(target[1]) != folded(filepath.Join(dir, launcherName)) ||
+		written != startupScript(filepath.Dir(filepath.Dir(target[1]))) {
 		return Unit{}, false
 	}
 	folder, exe, told, ok := launched(dir)

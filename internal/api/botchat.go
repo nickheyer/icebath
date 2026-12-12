@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,14 +91,50 @@ func (a *API) botCreate(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	return true, nil
 }
 
+// isBotSession reports whether session is cfg's profile's Bot Session or one of its continuations.
+func (a *API) isBotSession(ctx context.Context, cfg *config.Config, session string) (bool, error) {
+	if session == "" {
+		return false, nil
+	}
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		return false, err
+	}
+	chat, err := store.Titled(ctx, cfg.Profile(), sessions.BotChat)
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	case chat == nil || chat.GetProfile() != cfg.Profile() || chat.GetTitle() != sessions.BotChat:
+		return false, nil
+	case session == chat.GetId():
+		return true, nil
+	}
+	lineage, err := store.Lineage(ctx, chat.GetId())
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(lineage, session), nil
+}
+
 // botAdmit hands a text-only message aimed at the profile's Bot Session to the bots plugin and waits up to wait for its outcome. It
-// reports false when no bots plugin is registered, the message carries attachments, or the session is not the Bot Session. While the
-// server shuts down or the profile is at its concurrency limit nothing is admitted, as for any other agent request.
+// reports false when no bots plugin is registered or the session is not the Bot Session, and refuses attachments aimed at the Bot Session
+// so they never bypass the bot queue, model lock, or loop guard. New requests are refused while the server shuts down or the profile is at
+// its concurrency limit.
 func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, ask asking, wait time.Duration) (BotReceipt, BotChats, bool,
 	error) {
 	chats, ok := a.botChats()
-	if !ok || len(ask.media) > 0 {
+	if !ok {
 		return BotReceipt{}, nil, false, nil
+	}
+	if len(ask.media) > 0 {
+		ours, err := a.isBotSession(ctx, cfg, session)
+		if err != nil || !ours {
+			return BotReceipt{}, nil, false, err
+		}
+		return BotReceipt{}, nil, false, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "bot_chat_media_unsupported",
+			Message: "Bot Session messages cannot include media attachments. Send plain text instead."}
 	}
 	if err := a.refusing(cfg); err != nil {
 		return BotReceipt{}, nil, false, err
@@ -107,6 +145,125 @@ func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, 
 	}
 	receipt.Session = strs.Filled(receipt.Session, session)
 	return receipt, chats, true, nil
+}
+
+// botChatCompletion answers a non-streaming /v1/chat/completions request through the Bot Session when session is the Bot Session,
+// reporting false when ordinary chat completion handling applies.
+func (a *API) botChatCompletion(ctx context.Context, cfg *config.Config, session, given string, ask asking, id, model string,
+	created int64, headers map[string]string) (int, any, bool, error) {
+	receipt, _, ours, err := a.botAdmit(ctx, cfg, session, ask, botWait)
+	if err != nil || !ours {
+		return 0, nil, false, err
+	}
+	if given == "" {
+		headers[sessionHeader] = strs.Filled(receipt.Session, session)
+	}
+	switch {
+	case receipt.Status == BotSettled:
+		text := ""
+		if !receipt.Silent {
+			text = a.inlined(cfg, receipt.Reply)
+		}
+		return http.StatusOK, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": model,
+			"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}},
+			"usage":   chatUsage(usage{}), "delivery_id": receipt.Delivery}, true, nil
+	case receipt.open():
+		msg := "The Bot Session has not answered yet. The delivery is still " + receipt.Status + ". Read the session later for its reply."
+		headers["X-Icebath-Completed"], headers["X-Icebath-Partial"] = "false", "false"
+		headers["X-Icebath-Error"] = strs.Clip(strs.Line(msg), 200)
+		return http.StatusGatewayTimeout, map[string]any{"error": map[string]any{"message": msg, "type": serverError, "param": nil,
+			"code": "bot_chat_queued", "delivery_id": receipt.Delivery}}, true, nil
+	default:
+		told := receipt.failed()
+		msg := scrubbed(cfg.Profile(), told.Message)
+		reason := "error"
+		reply := runner.Reply{Session: receipt.Session, Failure: msg, Reason: receipt.Reason}
+		if receipt.Status == BotCancelled {
+			reason, reply.Stopped = "cancelled", true
+		}
+		headers["X-Icebath-Completed"], headers["X-Icebath-Partial"] = "false", "false"
+		headers["X-Icebath-Error"] = strs.Clip(strs.Line(msg), 200)
+		return told.Status, map[string]any{"error": map[string]any{"message": msg, "type": told.Kind, "param": nil, "code": told.Code,
+			"delivery_id": receipt.Delivery, "icebath": extras(reply, reason, false)}}, true, nil
+	}
+}
+
+// botChatStream answers a streaming /v1/chat/completions request through the Bot Session when session is the Bot Session,
+// reporting false when ordinary streaming chat completion handling applies.
+func (a *API) botChatStream(w http.ResponseWriter, r *http.Request, cfg *config.Config, session, given string, ask asking, id,
+	model string, created int64, headers map[string]string) (bool, error) {
+	ctx := r.Context()
+	receipt, chats, ours, err := a.botAdmit(ctx, cfg, session, ask, 0)
+	if err != nil || !ours {
+		return false, err
+	}
+	if given == "" {
+		headers[sessionHeader] = strs.Filled(receipt.Session, session)
+	}
+	out := events(w, headers)
+	chunk := func(delta map[string]any, finish any) map[string]any {
+		return map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
+			"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}}
+	}
+	out.send("", chunk(map[string]any{"role": "assistant"}, nil))
+	deadline := time.Now().Add(botWait)
+	for receipt.open() {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		next, err := chats.BotWait(ctx, cfg, receipt.Delivery, min(left, keepalive))
+		if ctx.Err() != nil {
+			return true, nil
+		}
+		if err != nil {
+			msg := scrubbed(cfg.Profile(), plain(err))
+			last := chunk(map[string]any{}, "error")
+			last["usage"] = chatUsage(usage{})
+			last["error"] = map[string]any{"message": msg, "type": "agent_error"}
+			last["icebath"] = extras(runner.Reply{Session: receipt.Session, Failure: msg}, "error", false)
+			out.send("", last)
+			out.send("", "[DONE]")
+			return true, nil
+		}
+		next.Session = strs.Filled(next.Session, receipt.Session)
+		receipt = next
+		if receipt.open() && !out.beat() {
+			return true, nil
+		}
+	}
+	switch {
+	case receipt.Status == BotSettled:
+		if !receipt.Silent {
+			if text := a.inlined(cfg, receipt.Reply); strings.TrimSpace(text) != "" {
+				out.send("", chunk(map[string]any{"content": text}, nil))
+			}
+		}
+		last := chunk(map[string]any{}, "stop")
+		last["usage"] = chatUsage(usage{})
+		out.send("", last)
+	case receipt.open():
+		msg := "The Bot Session has not answered yet. The delivery is still " + receipt.Status + ". Read the session later for its reply."
+		last := chunk(map[string]any{}, "error")
+		last["usage"] = chatUsage(usage{})
+		last["error"] = map[string]any{"message": msg, "type": "agent_error"}
+		last["icebath"] = extras(runner.Reply{Session: receipt.Session, Failure: msg}, "error", false)
+		out.send("", last)
+	default:
+		msg := scrubbed(cfg.Profile(), receipt.failed().Message)
+		reason := "error"
+		reply := runner.Reply{Session: receipt.Session, Failure: msg, Reason: receipt.Reason}
+		if receipt.Status == BotCancelled {
+			reason, reply.Stopped = "cancelled", true
+		}
+		last := chunk(map[string]any{}, reason)
+		last["usage"] = chatUsage(usage{})
+		last["error"] = map[string]any{"message": msg, "type": "agent_error"}
+		last["icebath"] = extras(reply, reason, false)
+		out.send("", last)
+	}
+	out.send("", "[DONE]")
+	return true, nil
 }
 
 // botAnswer runs a session chat message through the Bot Session and writes the synchronous envelope, reporting false when the message
@@ -222,10 +379,29 @@ func (a *API) botAgain(ctx context.Context, cfg *config.Config, id string, found
 // botFollow tracks run id, which a Bot Session delivery carries, and follows the delivery to its end: the receipt decides the run's
 // status, and stopping the run cancels the delivery. It returns the run already tracked under id when there is one.
 func (a *API) botFollow(cfg *config.Config, chats BotChats, id string, receipt BotReceipt, model, owner string, created time.Time) *tracked {
-	ctx, cancel := context.WithCancel(a.runner.Context())
 	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: model, owner: owner, created: created, updated: time.Now(),
 		session: receipt.Session, status: runQueued, recorded: true, waiting: map[chan struct{}]struct{}{}, delivery: receipt.Delivery,
-		bots: chats, cancel: cancel}
+		bots: chats}
+	if !receipt.open() {
+		a.botEnd(cfg, run, receipt)
+		a.mu.Lock()
+		if known := a.live[id]; known != nil {
+			a.mu.Unlock()
+			return known
+		}
+		a.live[id] = run
+		a.mu.Unlock()
+		a.prune()
+		return run
+	}
+	ctx, cancel := context.WithCancel(a.runner.Context())
+	run.cancel = cancel
+	if receipt.Status == BotRunning {
+		run.status = runRunning
+		run.event("run.started", map[string]any{"delivery_id": receipt.Delivery, "session_id": receipt.Session})
+	} else {
+		run.event("run.queued", map[string]any{"delivery_id": receipt.Delivery, "session_id": receipt.Session})
+	}
 	a.mu.Lock()
 	if known := a.live[id]; known != nil {
 		a.mu.Unlock()
@@ -235,10 +411,8 @@ func (a *API) botFollow(cfg *config.Config, chats BotChats, id string, receipt B
 	a.live[id] = run
 	a.mu.Unlock()
 	a.prune()
-	run.event("run.queued", map[string]any{"delivery_id": receipt.Delivery, "session_id": receipt.Session})
 	go func() {
 		defer cancel()
-		run.botStatus(receipt)
 		for receipt.open() {
 			next, err := chats.BotWait(ctx, cfg, receipt.Delivery, botWait)
 			if ctx.Err() != nil {
@@ -265,21 +439,26 @@ func (a *API) botFollow(cfg *config.Config, chats BotChats, id string, receipt B
 			receipt = next
 			run.botStatus(receipt)
 		}
-		reply, output := runner.Reply{Session: receipt.Session, Reason: receipt.Reason}, ""
-		switch receipt.Status {
-		case BotSettled:
-			if !receipt.Silent {
-				output = receipt.Reply
-			}
-			reply.Text = output
-		case BotCancelled:
-			reply.Stopped = true
-		default:
-			reply.Failure = receipt.failed().Message
-		}
-		run.end(reply, a.inlined(cfg, output), nil)
+		a.botEnd(cfg, run, receipt)
 	}()
 	return run
+}
+
+// botEnd settles a tracked Bot Session run from its terminal delivery receipt.
+func (a *API) botEnd(cfg *config.Config, run *tracked, receipt BotReceipt) {
+	reply, output := runner.Reply{Session: receipt.Session, Reason: receipt.Reason}, ""
+	switch receipt.Status {
+	case BotSettled:
+		if !receipt.Silent {
+			output = receipt.Reply
+		}
+		reply.Text = output
+	case BotCancelled:
+		reply.Stopped = true
+	default:
+		reply.Failure = receipt.failed().Message
+	}
+	run.end(reply, a.inlined(cfg, output), nil)
 }
 
 // botStatus moves a Bot Session run from queued to running once its delivery is claimed.

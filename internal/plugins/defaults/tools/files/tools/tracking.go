@@ -207,10 +207,11 @@ type writer struct {
 	seq     uint64
 }
 
-// track stores per-session read, write, and deduplication state.
+// track stores per-session and per-lease read, write, and deduplication state.
 type track struct {
 	cfg     *config.Config
 	session string
+	lease   string
 	// Most recent read or search key and its consecutive repeat count.
 	lastKey     string
 	consecutive int
@@ -229,9 +230,9 @@ type track struct {
 	reads     *ordered[string, stamp]
 }
 
-func newTrack(cfg *config.Config, session string) *track {
+func newTrack(cfg *config.Config, session, lease string) *track {
 	return &track{
-		cfg: cfg, session: session,
+		cfg: cfg, session: session, lease: lease,
 		dedup: newOrdered[dedupKey, fileMeta](), served: newOrdered[dedupKey, struct{}](), hits: newOrdered[dedupKey, int](),
 		stamps: newOrdered[string, string](), coverage: newOrdered[string, *coverage](), baselines: newOrdered[string, fileVersion](),
 		blind: newOrdered[string, string](), missing: newOrdered[missingKey, missingEntry](), failures: newOrdered[string, int](),
@@ -262,10 +263,24 @@ func (t *track) repeat(key string) int {
 	return t.consecutive
 }
 
+// trackKey scopes a file tracker to one profile, session, and leased terminal environment.
+type trackKey struct {
+	profile string
+	session string
+	lease   string
+}
+
+func makeTrackKey(cfg *config.Config, session, lease string) trackKey {
+	if session == "" {
+		session = "default"
+	}
+	return trackKey{profile: cfg.Profile(), session: session, lease: lease}
+}
+
 // memory coordinates per-session file trackers, cross-session writers, and path locks.
 type memory struct {
 	mu       sync.Mutex
-	sessions map[string]*track
+	sessions map[trackKey]*track
 	writers  map[string]*writer
 	seq      uint64
 	lockMu   sync.Mutex
@@ -278,33 +293,48 @@ type pathLock struct {
 }
 
 func newMemory() *memory {
-	return &memory{sessions: map[string]*track{}, writers: map[string]*writer{}, locks: map[string]*pathLock{}}
+	return &memory{sessions: map[trackKey]*track{}, writers: map[string]*writer{}, locks: map[string]*pathLock{}}
 }
 
-func sessionKey(cfg *config.Config, session string) string {
-	if session == "" {
-		session = "default"
-	}
-	return cfg.Profile() + "/" + session
-}
-
-// track returns or creates the tracker for cfg and session. Caller must hold m.mu.
-func (m *memory) track(cfg *config.Config, session string) *track {
-	key := sessionKey(cfg, session)
+// track returns or creates the tracker for cfg, session, and lease. Caller must hold m.mu.
+func (m *memory) track(cfg *config.Config, session, lease string) *track {
+	key := makeTrackKey(cfg, session, lease)
 	t := m.sessions[key]
 	if t == nil {
-		t = newTrack(cfg, session)
+		t = newTrack(cfg, key.session, lease)
 		m.sessions[key] = t
 	}
 	return t
 }
 
-// forget removes a session tracker and its recorded writer entries.
-func (m *memory) forget(key string) {
+// tracksFor returns all active trackers belonging to cfg and session across leased environments.
+func (m *memory) tracksFor(cfg *config.Config, session string) []*track {
+	if session == "" {
+		session = "default"
+	}
+	profile := cfg.Profile()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*track
+	for key, t := range m.sessions {
+		if key.profile == profile && key.session == session {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// forget removes a session tracker and drops its recorded writer entries once no tracker for the session remains.
+func (m *memory) forget(key trackKey) {
 	t := m.sessions[key]
 	delete(m.sessions, key)
 	if t == nil {
 		return
+	}
+	for _, other := range m.sessions {
+		if other.session == t.session {
+			return
+		}
 	}
 	for path, w := range m.writers {
 		if w.session == t.session {
@@ -313,12 +343,12 @@ func (m *memory) forget(key string) {
 	}
 }
 
-// sweep removes trackers for sessions with closed terminal environments.
-func (m *memory) sweep(kept func(cfg *config.Config, session string) bool) {
+// sweep removes trackers whose leased terminal environments have closed.
+func (m *memory) sweep(kept func(t *track) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, t := range m.sessions {
-		if !kept(t.cfg, t.session) {
+		if !kept(t) {
 			m.forget(key)
 		}
 	}
@@ -328,8 +358,8 @@ func (m *memory) sweep(kept func(cfg *config.Config, session string) bool) {
 func (m *memory) drop(profile string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for key, t := range m.sessions {
-		if t.cfg.Profile() == profile {
+	for key := range m.sessions {
+		if key.profile == profile {
 			m.forget(key)
 		}
 	}
@@ -374,8 +404,8 @@ func (m *memory) lockAll(paths []string) func() {
 	}
 }
 
-// cachedMissing returns a cached missing-path error while within TTL and the path remains absent.
-func (m *memory) cachedMissing(t *track, op, path string) (string, bool) {
+// cachedMissing returns a cached missing-path error while within TTL and, on host files, while the path remains absent.
+func (m *memory) cachedMissing(t *track, op, path string, host bool) (string, bool) {
 	m.mu.Lock()
 	entry, ok := t.missing.get(missingKey{op, path})
 	if ok && time.Since(entry.at) > missingTTL {
@@ -386,7 +416,7 @@ func (m *memory) cachedMissing(t *track, op, path string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if fsx.Exists(path) {
+	if host && fsx.Exists(path) {
 		m.mu.Lock()
 		t.missing.del(missingKey{op, path})
 		m.mu.Unlock()
@@ -470,6 +500,13 @@ func (m *memory) outdated(t *track, folder string, paths []string) {
 			t.coverage.del(path)
 		}
 	}
+}
+
+// invalidateEntry clears dedup and missing-path entries for path under m.mu.
+func (m *memory) invalidateEntry(t *track, path string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t.invalidate(path)
 }
 
 // stamp invalidates caches for path and records its current version.
@@ -687,15 +724,25 @@ func (m *memory) noteWrite(t *track, path string) {
 	t.reads.cap(readsCap)
 }
 
-// knownReads returns sorted paths read or written by the session.
+// knownReads returns sorted paths read or written by the session across leased environments.
 func (m *memory) knownReads(cfg *config.Config, session string) []string {
+	if session == "" {
+		session = "default"
+	}
+	profile := cfg.Profile()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t := m.sessions[sessionKey(cfg, session)]
-	if t == nil {
+	var paths []string
+	for key, t := range m.sessions {
+		if key.profile == profile && key.session == session {
+			paths = append(paths, t.reads.keys()...)
+		}
+	}
+	if len(paths) == 0 {
 		return nil
 	}
-	return slices.Sorted(slices.Values(t.reads.keys()))
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
 // writesSince returns paths written since the given time by sessions other than exclude, grouped by session.

@@ -175,23 +175,17 @@ func (c *conn) mine(id string) bool {
 	return !marked || head == c.nonce
 }
 
-// answer turns a press on one of this link's prompts into a gateway button press and reports whether the event was a prompt answer.
-// Every prompt answer is consumed, whoever owns it: the connector fans a Discord press out to every agent of the tenant, so a prompt
-// another agent minted is ignored silently, as is a repeat press on one already settled here. taken is called once the press reached
-// its session, or at once for a press consumed here; it is left alone when the event is not a prompt answer.
-func (c *conn) answer(answer *wire.Answer, message gateway.Message, taken func(error)) bool {
+// pressed turns a press on one of this link's prompts into the gateway button press to deliver, and reports whether the event was a
+// prompt answer. Every prompt answer is consumed, whoever owns it: the connector fans a Discord press out to every agent of the tenant,
+// so a prompt another agent minted is ignored silently, as is a repeat press on one already settled here. A press consumed here
+// without a session to reach gives no message.
+func (c *conn) pressed(answer *wire.Answer, message gateway.Message) (*gateway.Message, bool) {
 	if answer == nil || answer.Prompt == "" || answer.Option == "" {
-		return false
+		return nil, false
 	}
-	delivered := false
-	defer func() {
-		if !delivered {
-			taken(nil)
-		}
-	}()
 	if !c.mine(answer.Prompt) {
 		c.link.Log().Debug().Str("prompt", answer.Prompt).Msg("Ignored a press on a prompt another agent sent")
-		return true
+		return nil, true
 	}
 	c.mu.Lock()
 	settled := c.answered.has(answer.Prompt)
@@ -204,26 +198,35 @@ func (c *conn) answer(answer *wire.Answer, message gateway.Message, taken func(e
 	switch {
 	case settled:
 		c.link.Log().Debug().Str("prompt", answer.Prompt).Msg("Ignored a repeat press on a settled prompt")
-		return true
+		return nil, true
 	case p == nil:
 		c.notice(message.Chat, "This prompt is no longer waiting for an answer.")
-		return true
+		return nil, true
 	}
 	// The connector forwards Discord presses unchecked, so a presser whose messages never reached this agent answers only as an
 	// approver or admin. The prompt stays open for the people who may answer it.
 	if platform, _ := c.split(p.chat.ID); platform == "discord" && !c.apps.admitted(c.state, message.From.ID) && !c.authorized(message.From, p.chat) {
 		c.notice(p.chat, "Only the person who asked, an approver or an admin can answer this prompt.")
-		return true
+		return nil, true
 	}
 	data, ok := p.options[answer.Option]
 	if !ok {
 		c.notice(p.chat, "That choice is no longer offered on this prompt.")
-		return true
+		return nil, true
 	}
-	delivered = true
-	c.link.Receive(gateway.Message{Chat: p.chat, From: message.From, Mentioned: true, Profile: message.Profile, Taken: taken,
-		Press: &gateway.Press{Data: data, Message: cmp.Or(answer.Message, p.message), Token: answer.Prompt}})
-	return true
+	return &gateway.Message{Chat: p.chat, From: message.From, Mentioned: true, Profile: message.Profile,
+		Press: &gateway.Press{Data: data, Message: cmp.Or(answer.Message, p.message), Token: answer.Prompt}}, true
+}
+
+// deliver hands a consumed prompt answer to the gateway, which calls taken once the press reached its session. taken is called at once
+// when the press stopped here.
+func (c *conn) deliver(press *gateway.Message, taken func(error)) {
+	if press == nil {
+		taken(nil)
+		return
+	}
+	press.Taken = taken
+	c.link.Receive(*press)
 }
 
 // pick turns a typed number answering a numbered prompt into a button press.

@@ -53,9 +53,10 @@ func (e *environment) ForeignSudo() bool { return true }
 // prompt asks for one.
 func (e *environment) SudoWithoutPassword(context.Context) bool { return true }
 
-// Unasked reports whether work outside a tool call would run there without asking the user, because a standing grant is held.
-func (e *environment) Unasked() bool {
-	return e.route.Unasked()
+// Unasked reports whether a command run under ctx would start there without asking the user, because its call holds a grant or a
+// standing one is held.
+func (e *environment) Unasked(ctx context.Context) bool {
+	return e.route.Unasked(ctx)
 }
 
 // Unreached reports whether result is the client's refusal or silence rather than the command's own output: a background poll that got

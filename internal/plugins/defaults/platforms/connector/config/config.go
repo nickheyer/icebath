@@ -42,11 +42,14 @@ const (
 	MarkdownBlocks = Key + ".markdown_blocks"
 )
 
-// Fields of a shared bot entry under Bots.
+// Fields of a shared bot entry under Bots. Field names match without regard to case or underscores, so the connector's own spelling
+// of the table (botId, waNumber) reads the same.
 const (
 	BotID    = "bot_id"
 	Username = "username"
 	Phone    = "phone"
+	// Connector's name for the WhatsApp number, read when Phone is not set.
+	WANumber = "wa_number"
 )
 
 // Values of the Slack preview settings.

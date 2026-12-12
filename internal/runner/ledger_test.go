@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
@@ -355,6 +357,71 @@ func TestRunsSurviveARestart(t *testing.T) {
 			t.Fatalf("unexpected live runs: %+v", live)
 		}
 		for _, rn := range []*Runner{b, c, a} {
+			if err := rn.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+	})
+}
+
+func TestListingLiveRunsPreservesUnsettledReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := settingsOf(t)
+		a, _ := runnerOn(t, dir, &worker{hold: true})
+		run, err := a.Dispatch(t.Context(), Request{Profile: "default", Source: "job", Origin: "nightly", Title: "Nightly",
+			Text: "Do the nightly work.", Deliver: "flaky:home"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+		// Simulate process exit right after saving the ended receipt, before ledger settlement, delivery queueing, or live file cleanup.
+		receipt := a.Record(run)
+		receipt.State, receipt.Ended, receipt.PID = Done, time.Now(), 0
+		receipt.Reply = Reply{Session: "session-done", Text: "Finished."}
+		data, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fsx.Write(a.endedPath("default", run.ID), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		die(a)
+		w := &worker{}
+		dest := &place{}
+		b, cfg := runnerOn(t, dir, w, places{flaky: dest, refusing: &place{}})
+		// Read-only live listings before recovery must not remove the live marker that receipted() settles.
+		if live := b.Live("default"); len(live) != 0 {
+			t.Fatalf("unexpected live runs for receipted run: %+v", live)
+		}
+		if !fsx.IsFile(b.livePath("default", run.ID, recordExt)) {
+			t.Fatal("Live listing removed unsettled live record before recovery")
+		}
+		b.Start(t.Context())
+		synctest.Wait()
+		time.Sleep(3 * sweep)
+		synctest.Wait()
+		if fsx.Exists(b.livePath("default", run.ID, recordExt)) {
+			t.Fatal("live record remained after receipted settlement")
+		}
+		attempts, err := b.Attempts(cfg, Query{Run: run.ID, Kind: KindRun})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(attempts) != 1 || attempts[0].Status != AttemptCompleted || attempts[0].Session != "session-done" {
+			t.Fatalf("settled run attempt = %+v", attempts)
+		}
+		if sent := dest.seen(); len(sent) != 1 || sent[0].rest != "home" || sent[0].text != "Finished." {
+			t.Fatalf("settled run deliveries = %+v", sent)
+		}
+		if drives, cuts, ended := w.seen(); len(drives) != 0 || len(cuts) != 0 || len(ended) != 1 || ended[0].ID != run.ID ||
+			ended[0].State != Done {
+			t.Fatalf("settled run callbacks: drives=%+v cuts=%+v ended=%+v", drives, cuts, ended)
+		}
+		for _, rn := range []*Runner{b, a} {
 			if err := rn.Close(); err != nil {
 				t.Fatal(err)
 			}

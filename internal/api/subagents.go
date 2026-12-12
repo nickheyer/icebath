@@ -196,6 +196,7 @@ func (a *API) touched(cfg *config.Config, steps []hooks.Step) (read, written []s
 	}
 	slices.Sort(written)
 	written = slices.Compact(written)
+	slices.Sort(read)
 	read = slices.Compact(read)
 	return read[:min(len(read), subagentFiles)], written[:min(len(written), subagentFiles)]
 }

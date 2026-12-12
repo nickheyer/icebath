@@ -20,15 +20,15 @@ func Register(registry *hooks.Registry, b *bridge.Bridge) {
 func (p points) Hooks(cfg *config.Config) []hooks.Hook {
 	profile := cfg.Profile()
 	return []hooks.Hook{
-		{Point: hooks.SessionFinalize, Name: "device[ended]", Owner: "device", Run: func(_ context.Context, event hooks.Event) (*hooks.Result, error) {
+		{Point: hooks.SessionFinalize, Name: "device[ended]", Owner: "device", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 			if finalized, ok := event.(hooks.Finalized); ok {
-				p.bridge.Release(profile, finalized.Session)
+				p.bridge.Leave(ctx, profile, finalized.Session)
 			}
 			return nil, nil
 		}},
-		{Point: hooks.SessionDelete, Name: "device[deleted]", Owner: "device", Run: func(_ context.Context, event hooks.Event) (*hooks.Result, error) {
+		{Point: hooks.SessionDelete, Name: "device[deleted]", Owner: "device", Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 			if deleted, ok := event.(hooks.Deleted); ok {
-				p.bridge.Release(profile, append([]string{deleted.Session}, deleted.IDs...)...)
+				p.bridge.Leave(ctx, profile, append([]string{deleted.Session}, deleted.IDs...)...)
 			}
 			return nil, nil
 		}},

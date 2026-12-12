@@ -186,10 +186,16 @@ type Store struct {
 	MemoryOn, UserOn       bool
 	// PendingExpiry configures how long unreviewed staged writes remain queued (0 disables expiration).
 	PendingExpiry time.Duration
+	scans         *prompt.Scanner
 }
 
-// StoreOf builds a Store configured for cfg's profile.
+// StoreOf builds a Store configured for cfg's profile using the base threat scanner; callers with a Memory host or Registry call its
+// StoreOf so declared variable names are screened.
 func StoreOf(cfg *config.Config) *Store {
+	return storeOf(cfg)
+}
+
+func storeOf(cfg *config.Config) *Store {
 	return &Store{
 		Dir:           filepath.Join(cfg.ProfileDir(cfg.Profile()), "memories"),
 		MemoryLimit:   positive(cfg.GetInt(memoryconfig.MemoryLimit), memoryconfig.DefaultMemoryLimit),
@@ -370,7 +376,7 @@ func (s *Store) Block(target string) string {
 	name := filepath.Base(s.Path(target))
 	shown := make([]string, len(entries))
 	for i, entry := range entries {
-		shown[i] = sanitize(entry, name)
+		shown[i] = s.sanitize(entry, name)
 	}
 	content := strings.Join(shown, Delimiter)
 	// Report character utilization based on stored entries regardless of any redacted placeholders.
@@ -381,21 +387,30 @@ func (s *Store) Block(target string) string {
 }
 
 // sanitize replaces entries flagged by the strict threat scan with a user-visible warning placeholder.
-func sanitize(entry, file string) string {
-	pattern := Threat(entry)
+func (s *Store) sanitize(entry, file string) string {
+	pattern := s.Threat(entry)
 	if pattern == "" {
 		return entry
 	}
 	return fmt.Sprintf("[Omitted an entry in %s matching %s, a pattern that could steer the agent. You can remove it on the Memory screen.]", file, pattern)
 }
 
-// Threat returns the first strict prompt-injection pattern matched by text, or "".
-func Threat(text string) string {
-	found := prompt.Threats(text, prompt.Strict)
+// Threat returns the first strict prompt-injection pattern matched by text under this store's scanner, or "".
+func (s *Store) Threat(text string) string {
+	var scans *prompt.Scanner
+	if s != nil {
+		scans = s.scans
+	}
+	found := scans.Threats(text, prompt.Strict)
 	if len(found) == 0 {
 		return ""
 	}
 	return found[0]
+}
+
+// Threat returns the first strict prompt-injection pattern matched by text under the base scanner, or "".
+func Threat(text string) string {
+	return (*Store)(nil).Threat(text)
 }
 
 // Apply atomically validates and applies ops to target under the file lock.
@@ -432,7 +447,7 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 	}
 	for i, op := range ops {
 		if op.Action == OpAdd {
-			if pattern := Threat(op.Content); pattern != "" {
+			if pattern := s.Threat(op.Content); pattern != "" {
 				return Result{Problem: Flagged, At: i + 1, Action: op.Action, Detail: pattern}, nil
 			}
 		}
@@ -455,7 +470,7 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 	working := slices.Clone(entries)
 	out := Result{Entries: entries, Limit: limit, Picked: make([]string, len(ops))}
 	for i, op := range ops {
-		refused := apply(&working, op, &out, i)
+		refused := s.apply(&working, op, &out, i)
 		if !refused.OK() {
 			refused.At, refused.Action, refused.Entries, refused.Limit, refused.Used = i+1, op.Action, entries, limit, size(entries)
 			return refused, nil
@@ -495,7 +510,7 @@ func (s *Store) batch(ctx context.Context, target string, ops []Op, commit bool)
 }
 
 // apply executes one operation against working and records the change in out, returning Fine on success.
-func apply(working *[]string, op Op, out *Result, at int) Result {
+func (s *Store) apply(working *[]string, op Op, out *Result, at int) Result {
 	content, old := op.Content, op.Old
 	if op.Action != OpPatch {
 		content, old = strings.TrimSpace(content), strings.TrimSpace(old)
@@ -553,7 +568,7 @@ func apply(working *[]string, op Op, out *Result, at int) Result {
 	if patched == entry {
 		return Result{Problem: Unchanged, Old: old}
 	}
-	if pattern := Threat(patched); pattern != "" {
+	if pattern := s.Threat(patched); pattern != "" {
 		return Result{Problem: Flagged, Detail: pattern}
 	}
 	(*working)[index] = patched

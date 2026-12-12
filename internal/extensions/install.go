@@ -241,6 +241,11 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 	if Older(manifest.Icebath) {
 		return fmt.Errorf("%s requires icebath %s or newer", manifest.Name, manifest.Icebath)
 	}
+	// A portable package is its MCP servers and skills, so one whose declared desktop application cannot run here is refused, in the
+	// same sentence a server of it would fail with.
+	if why := manifest.unavailable(); why != "" {
+		return fmt.Errorf("%s cannot be installed on this computer: %s", manifest.Name, why)
+	}
 	if manifest.Runtime == "" && len(manifest.Adds.Tools)+len(manifest.Adds.Hooks) > 0 {
 		return fmt.Errorf("%s declares tools or hooks without an executable runtime", manifest.Name)
 	}

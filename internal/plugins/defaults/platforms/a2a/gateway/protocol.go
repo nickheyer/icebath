@@ -61,6 +61,12 @@ func ended(state string) bool {
 	return false
 }
 
+// settled reports whether a task in state has nothing left for the agent to do: it ended, or it waits for the peer to answer the
+// agent's question in a new message.
+func settled(state string) bool {
+	return ended(state) || state == inputRequired
+}
+
 // stamp formats at as an RFC3339 millisecond UTC timestamp.
 func stamp(at time.Time) string {
 	return at.UTC().Format("2006-01-02T15:04:05.000") + "Z"
@@ -317,7 +323,7 @@ func (t task) pushView() object {
 	return object{"configId": t.PushID, "taskId": t.ID, "createdAt": stamp(t.Created), "pushNotificationConfig": object{"url": t.Push}}
 }
 
-// tasks stores active and recent completed A2A tasks, evicting old completed entries past endedTasks.
+// tasks stores active and recent settled A2A tasks, evicting old settled entries past endedTasks.
 type tasks struct {
 	mu       sync.Mutex
 	order    []string
@@ -325,16 +331,59 @@ type tasks struct {
 	watching map[string][]chan struct{}
 	// Signals the orphan monitor when a new task is created.
 	made chan struct{}
+	// Recently accepted inbound requests: admission ID to the task that accepted it, with the IDs oldest first for eviction.
+	handed map[string]string
+	inputs []string
 }
 
 func newTasks() *tasks {
-	return &tasks{held: map[string]*task{}, watching: map[string][]chan struct{}{}, made: make(chan struct{}, 1)}
+	return &tasks{held: map[string]*task{}, watching: map[string][]chan struct{}{}, made: make(chan struct{}, 1),
+		handed: map[string]string{}}
 }
 
 // create stores a new submitted task whose history starts with the peer's request message, when there is one.
 func (s *tasks) create(id, context, peer string, asked object) task {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.add(id, context, peer, asked)
+}
+
+// admit creates task id for the inbound request input and records it as the task that accepted input, unless a task that accepted
+// input before is still held, in which case it creates nothing and returns that task's ID. seen reports whether input was accepted
+// before, even by a task no longer held. Both happen under one lock, so a concurrent resend of the same message always finds the task
+// and never dispatches a second turn.
+func (s *tasks) admit(input, id, context, peer string, asked object) (prior string, seen bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if earlier, ok := s.handed[input]; ok {
+		if s.held[earlier] != nil {
+			return earlier, true
+		}
+		seen = true
+	}
+	s.handed[input] = id
+	if !seen {
+		if s.inputs = append(s.inputs, input); len(s.inputs) > mostHanded {
+			delete(s.handed, s.inputs[0])
+			s.inputs = slices.Delete(s.inputs, 0, 1)
+		}
+	}
+	s.add(id, context, peer, asked)
+	return "", seen
+}
+
+// unadmit forgets a request refused before it was accepted, so a resend is judged again rather than taken for a retry.
+func (s *tasks) unadmit(input string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, seen := s.handed[input]; seen {
+		delete(s.handed, input)
+		s.inputs = slices.DeleteFunc(s.inputs, func(other string) bool { return other == input })
+	}
+}
+
+// add stores a new submitted task. The caller holds s.mu.
+func (s *tasks) add(id, context, peer string, asked object) task {
 	made := &task{ID: id, Context: context, Peer: peer, State: submitted, Created: time.Now()}
 	if len(asked) > 0 {
 		made.History = []any{recorded(asked, id, context)}
@@ -423,11 +472,16 @@ func (s *tasks) set(id, state string) {
 	}
 }
 
-// complete transitions a task to a terminal state and notifies all watchers.
+// complete moves a task that has not ended to state, which is terminal or input-required, and notifies all watchers.
 func (s *tasks) complete(id, state, reply string) (task, bool) {
+	return s.move(id, state, reply, ended)
+}
+
+// move sets task id to state unless kept reports true for the state the task is in, and notifies all watchers.
+func (s *tasks) move(id, state, reply string, kept func(state string) bool) (task, bool) {
 	s.mu.Lock()
 	found := s.held[id]
-	if found == nil || ended(found.State) {
+	if found == nil || kept(found.State) {
 		s.mu.Unlock()
 		return task{}, false
 	}
@@ -439,12 +493,12 @@ func (s *tasks) complete(id, state, reply string) (task, bool) {
 	delete(s.watching, id)
 	over := -endedTasks
 	for _, other := range s.order {
-		if ended(s.held[other].State) {
+		if settled(s.held[other].State) {
 			over++
 		}
 	}
 	for at := 0; over > 0 && at < len(s.order); {
-		if other := s.order[at]; ended(s.held[other].State) && other != id {
+		if other := s.order[at]; settled(s.held[other].State) && other != id {
 			delete(s.held, other)
 			s.order = slices.Delete(s.order, at, at+1)
 			over--
@@ -460,7 +514,7 @@ func (s *tasks) complete(id, state, reply string) (task, bool) {
 	return out, true
 }
 
-// watch returns a channel that closes when task id finishes, or nil if unknown.
+// watch returns a channel that closes when task id settles, closed at once when it already has, or nil if unknown.
 func (s *tasks) watch(id string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -469,7 +523,7 @@ func (s *tasks) watch(id string) <-chan struct{} {
 		return nil
 	}
 	told := make(chan struct{})
-	if ended(found.State) {
+	if settled(found.State) {
 		close(told)
 		return told
 	}
@@ -557,7 +611,8 @@ func (s *tasks) takePush(id string) string {
 	return address
 }
 
-// orphans fails unwaited tasks past the limit, and returns when the next one is due.
+// orphans fails unwaited tasks past the limit, and returns when the next one is due. A task waiting for the peer's input is no orphan,
+// since the agent finished with it.
 func (s *tasks) orphans(limit time.Duration, active func(id string) bool) ([]string, time.Time) {
 	s.mu.Lock()
 	var stale []string
@@ -570,7 +625,7 @@ func (s *tasks) orphans(limit time.Duration, active func(id string) bool) ([]str
 	now := time.Now()
 	for _, id := range s.order {
 		one := s.held[id]
-		if ended(one.State) {
+		if settled(one.State) {
 			continue
 		}
 		switch due := one.Created.Add(limit); {
@@ -586,7 +641,7 @@ func (s *tasks) orphans(limit time.Duration, active func(id string) bool) ([]str
 	s.mu.Unlock()
 	var out []string
 	for _, id := range stale {
-		if _, ok := s.complete(id, failed, "[task orphaned, no reply produced]"); ok {
+		if _, ok := s.move(id, failed, "[task orphaned, no reply produced]", settled); ok {
 			out = append(out, id)
 		}
 	}

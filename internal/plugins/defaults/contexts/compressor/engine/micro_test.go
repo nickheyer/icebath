@@ -124,7 +124,7 @@ func TestMergeUsersTakesOverWhatTheMergedMessageStoodFor(t *testing.T) {
 }
 
 // Verify that summaries, media-bearing user messages, and assistant messages are not merged.
-func TestMergeUsersLeavesOtherMessagesApart(t *testing.T) {
+func TestMergeUsersKeepsSummariesMediaAndRepliesSeparate(t *testing.T) {
 	summary := userMessage(2, "u2", "summary")
 	summary.Summary = true
 	picture := userMessage(4, "u4", "look")

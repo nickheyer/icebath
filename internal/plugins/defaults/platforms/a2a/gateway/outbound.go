@@ -67,22 +67,26 @@ func (r records) path(talk string) string {
 	}, talk)+".jsonl")
 }
 
-// keep appends a conversation message to its JSONL transcript. input is the admission ID of an accepted inbound request, recorded so a
-// resend of the same message is recognized after a restart.
-func (r records) keep(talk, role, said, task, input string) {
-	if said == "" {
+// keep appends a conversation message to its JSONL transcript. input is the admission ID of an accepted inbound request, and state is
+// the task state the message leaves, both recorded so a resend of the same message is recognized and answered as the task stood after
+// a restart. A message with no text is kept only when it records a state.
+func (r records) keep(talk, role, said, task, input, state string) {
+	if said == "" && state == "" {
 		return
 	}
 	entry := object{"ts": stamp(time.Now()), "context_id": talk, "role": role, "text": said, "task_id": task}
 	if input != "" {
 		entry["input_id"] = input
 	}
+	if state != "" {
+		entry["state"] = state
+	}
 	line, _ := json.Marshal(entry)
 	r.append(r.path(talk), line)
 }
 
-// admitted looks an inbound request up by its admission ID in talk's transcript. It reports whether the request was accepted, the task
-// that accepted it, and the agent's reply to that task when one was recorded.
+// admitted looks an inbound request up by its admission ID in talk's transcript. It reports whether the request was accepted, and the
+// state and reply its task ended with when the agent's reply was recorded.
 func (r records) admitted(talk, input string) (bool, string, string) {
 	raw, err := os.ReadFile(r.path(talk))
 	if err != nil {
@@ -95,6 +99,7 @@ func (r records) admitted(talk, input string) (bool, string, string) {
 			Text  string `json:"text"`
 			Task  string `json:"task_id"`
 			Input string `json:"input_id"`
+			State string `json:"state"`
 		}
 		if json.Unmarshal(line, &kept) != nil {
 			continue
@@ -103,10 +108,14 @@ func (r records) admitted(talk, input string) (bool, string, string) {
 		case !accepted && kept.Input == input:
 			accepted, task = true, kept.Task
 		case accepted && kept.Role == "agent" && kept.Task == task:
-			return true, task, kept.Text
+			state := kept.State
+			if state == "" && kept.Text != "" {
+				state = completed
+			}
+			return true, state, kept.Text
 		}
 	}
-	return accepted, task, ""
+	return accepted, "", ""
 }
 
 // append creates parent directories if needed and appends line to path.
@@ -171,7 +180,7 @@ func (r records) conversation(talk string, limit int) []Line {
 			Role string `json:"role"`
 			Text string `json:"text"`
 		}
-		if json.Unmarshal([]byte(line), &kept) == nil {
+		if json.Unmarshal([]byte(line), &kept) == nil && kept.Text != "" {
 			out = append(out, Line{Role: strs.Filled(kept.Role, "?"), Text: kept.Text})
 		}
 	}
@@ -470,7 +479,7 @@ func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, t
 	}
 	id := fresh("task")
 	kept.audit("outbound", p.Name, id, safe)
-	kept.keep(talk, "user", safe, id, "")
+	kept.keep(talk, "user", safe, id, "", "")
 	counted.outbound.Add(1)
 	answer, err := p.fetch(ctx, cfg, http.MethodPost, Endpoint(p.URL, card), p.Timeout, object{"jsonrpc": "2.0", "id": id, "method": "SendMessage",
 		"params": params})
@@ -505,7 +514,7 @@ func (s *Agents) Ask(ctx context.Context, cfg *config.Config, p Peer, message, t
 		status, _ := told["status"].(map[string]any)
 		reply.State = text(status["state"])
 	}
-	kept.keep(reply.Context, "agent", reply.Text, id, "")
+	kept.keep(reply.Context, "agent", reply.Text, id, "", reply.State)
 	counted.inbound.Add(1)
 	return reply, nil
 }

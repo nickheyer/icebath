@@ -93,14 +93,35 @@ type snapshot struct {
 	expiry *time.Timer
 	stale  map[string]bool
 	broad  bool
+	// catalog is the digest of every project when the build started, so a project change made anywhere ends the snapshot
+	catalog string
 }
 
-// watched starts a snapshot of src's profile by subscribing to its session changes; the caller builds it and either keeps it
-// or calls close.
+// watched starts a snapshot of src's profile by subscribing to its session changes and reading its projects; the caller builds it and
+// either keeps it or calls close.
 func watched(src Source, window int) *snapshot {
 	changes, stop := src.Store.Subscribe()
 	return &snapshot{window: window, projects: map[string]entry{}, owners: map[string]string{}, changes: changes, stop: stop,
-		stale: map[string]bool{}}
+		stale: map[string]bool{}, catalog: catalogOf(src)}
+}
+
+// catalogOf returns a digest of every project, archived ones included, as src's projects host holds them now, or "" when they cannot be
+// read. A project created, renamed, archived, restored or deleted, or a folder added, removed or made main, here or by another
+// process, changes it.
+func catalogOf(src Source) string {
+	if src.Projects == nil {
+		return ""
+	}
+	kept, err := src.Projects.List(true)
+	if err != nil {
+		return ""
+	}
+	data, err := json.Marshal(kept)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // add records one project entry and the sessions it carries.
@@ -145,10 +166,10 @@ func (s *snapshot) settle() {
 	}
 }
 
-// serves reports whether the snapshot still answers pages of project.
-func (s *snapshot) serves(project string) bool {
+// serves reports whether the snapshot still answers pages of project, given catalog, the digest of the projects as they stand now.
+func (s *snapshot) serves(project, catalog string) bool {
 	s.settle()
-	return !s.broad && !s.stale[project] && time.Since(s.made) <= snapshotFor
+	return !s.broad && !s.stale[project] && time.Since(s.made) <= snapshotFor && s.catalog != "" && s.catalog == catalog
 }
 
 // profileSlot keeps a profile's latest tree snapshot and latest single-project snapshot.
@@ -235,9 +256,20 @@ func (t *Trees) touch(profile string) {
 	t.order = append(t.order, profile)
 }
 
-// lookup finds a live snapshot entry for project matching the cursor's snapshot. A snapshot a session change invalidated is
-// skipped, and so is a truncated snapshot when the request reads a wider window than it did.
-func (t *Trees) lookup(profile, project, id string, window int) (entry, bool) {
+// Forget drops every cached snapshot, so the next page of every profile is cut from a fresh build. Projects are shared by every
+// profile, so a project change reaches them all.
+func (t *Trees) Forget() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for profile := range t.snapshots {
+		t.drop(profile)
+	}
+}
+
+// lookup finds a live snapshot entry for project matching the cursor's snapshot. A snapshot a session change or a project change
+// invalidated is skipped, and so is a truncated snapshot when the request reads a wider window than it did. catalog is the digest of the
+// projects as they stand now.
+func (t *Trees) lookup(profile, project, id string, window int, catalog string) (entry, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.snapshots[profile]
@@ -246,7 +278,7 @@ func (t *Trees) lookup(profile, project, id string, window int) (entry, bool) {
 	}
 	t.touch(profile)
 	for _, snap := range []*snapshot{s.project, s.tree} {
-		if snap == nil || !snap.serves(project) {
+		if snap == nil || !snap.serves(project, catalog) {
 			continue
 		}
 		if snap.truncated && (window == 0 || snap.window > 0 && window > snap.window) {
@@ -384,11 +416,12 @@ func (t *Trees) Page(ctx context.Context, src Source, project string, page int, 
 	var found entry
 	ok := false
 	if after != nil {
-		found, ok = t.lookup(profile, project, after.Snapshot, window)
+		found, ok = t.lookup(profile, project, after.Snapshot, window, catalogOf(src))
 	}
 	if !ok {
 		snap := watched(src, window)
-		built, err := t.Build(ctx, src, Ask{Hydrate: true, Window: window, Pinned: true, Only: project, Collect: true})
+		// Discovered repositories are projects of the tree too, so a drill-in into one finds it.
+		built, err := t.Build(ctx, src, Ask{Hydrate: true, Window: window, Discovered: true, Pinned: true, Only: project, Collect: true})
 		if err != nil || len(built.Nodes) == 0 {
 			snap.close()
 			return nil, err

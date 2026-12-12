@@ -45,7 +45,7 @@ type registrant struct {
 	held map[slot]*held
 	// Sessions already warned about yolo mode escalating driver permissions.
 	warned map[string]bool
-	// Most recent screenshot digest per profile and session to omit duplicate captures.
+	// Most recent screenshot digest per profile, session, and device to omit duplicate captures.
 	shots map[slot]*shot
 }
 
@@ -112,8 +112,10 @@ func (r *registrant) Tools() []tools.Def {
 		Schema:  schema,
 		Handler: r.handle,
 		Check:   r.available,
-		Lacks:   r.lacks,
-		Effect:  tools.MayChange,
+		// A driver that starts answering mid-session, here or on the user's computer, brings the tool with it.
+		Joins:  true,
+		Lacks:  r.lacks,
+		Effect: tools.MayChange,
 		// Desktop control is independent of code editing.
 		Unfocused: true,
 		Search:    tools.Rare,
@@ -230,7 +232,7 @@ func (r *registrant) backend(ctx context.Context, cfg *config.Config, session st
 // open creates an unstarted backend from the selected driver, or for the cua-driver on the user's computer when dev is set.
 func (r *registrant) open(cfg *config.Config, session, mode string, chosen drivers.Driver, dev *device) (drivers.Backend, error) {
 	if dev != nil {
-		return r.driver.Device(cfg, dev.shell, dev.temp, mode)
+		return r.driver.Device(cfg, dev.shell, dev.temp, dev.windows, mode)
 	}
 	return chosen.Open(cfg, session, mode)
 }
@@ -284,17 +286,22 @@ func (r *registrant) Close() error {
 	return nil
 }
 
-// Compacted clears the cached screenshot state for session after context compaction, since the summary may have dropped the frame
-// an unchanged note would point at.
+// Compacted clears the cached screenshot state for session across every device after context compaction, since the summary may have
+// dropped the frame an unchanged note would point at.
 func (r *registrant) Compacted(cfg *config.Config, session string) {
+	profile := cfg.Profile()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.shots, slot{profile: cfg.Profile(), session: session})
+	for at := range r.shots {
+		if at.profile == profile && at.session == session {
+			delete(r.shots, at)
+		}
+	}
 }
 
-// unchanged reports whether digest repeats the previous capture for the same target within the omission streak limit.
-func (r *registrant) unchanged(cfg *config.Config, session, digest string, target [2]string) bool {
-	at := slot{profile: cfg.Profile(), session: session}
+// unchanged reports whether digest repeats the previous capture for the same device and target within the omission streak limit.
+func (r *registrant) unchanged(cfg *config.Config, session, device, digest string, target [2]string) bool {
+	at := slot{profile: cfg.Profile(), session: session, device: device}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s := r.shots[at]; s != nil && s.digest == digest && s.target == target && s.streak < omittedMax {

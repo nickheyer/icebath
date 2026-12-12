@@ -161,6 +161,58 @@ func (m *Manager) bundled(cfg *config.Config, name string) (mcp.Entry, bool) {
 	return mcp.Entry{}, false
 }
 
+// Settings returns the settings the server name connects with in cfg's profile, or nil when no server has that name: the profile's own
+// entry, or for a server an extension brings the package's settings with the person's changes laid over them.
+func (m *Manager) Settings(cfg *config.Config, name string) map[string]any {
+	if stored := m.Stored(cfg, name); stored != nil {
+		return cloneDeep(stored)
+	}
+	entry, ok := m.bundled(cfg, name)
+	if !ok {
+		return nil
+	}
+	return m.pool(cfg).tokened(entry, overlaid(entryConfig(entry, ""), overlay(cfg, entry.Extension, name)))
+}
+
+// tokened sets raw, the settings of the server entry an extension brings, to sign in with OAuth when the package ships a remote server
+// with no sign-in method and the person signed in to it: the tokens saved for it in the extension's own token folder say so.
+func (p *pool) tokened(entry mcp.Entry, raw map[string]any) map[string]any {
+	if link, _ := raw["url"].(string); link != "" && raw["auth"] == nil && len(table(raw["headers"])) == 0 &&
+		p.storeOf(entry.Name, entry.Extension).HasTokens() {
+		raw["auth"] = "oauth"
+	}
+	return raw
+}
+
+// foreignKey returns an MCP API key variable other than the server's own that the package's settings of entry reference, read the way
+// the renderer reads a reference, or "" when they reference none.
+func foreignKey(entry mcp.Entry) string {
+	own := mcp.ExtensionKeyEnv(entry.Name, entry.Extension)
+	found := ""
+	var walk func(value any)
+	walk = func(value any) {
+		switch x := value.(type) {
+		case string:
+			for _, match := range reference.FindAllStringSubmatch(x, -1) {
+				name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(match[1]), "env:"))
+				if found == "" && mcp.KeyName(name) && !strings.EqualFold(name, own) {
+					found = name
+				}
+			}
+		case map[string]any:
+			for _, item := range x {
+				walk(item)
+			}
+		case []any:
+			for _, item := range x {
+				walk(item)
+			}
+		}
+	}
+	walk(entryConfig(entry, ""))
+	return found
+}
+
 // keepOverlay sets fields, by dotted path, in the profile's changes to the server name that extension brings (nil returns a field to
 // the package's value), so the server stays the extension's: it follows the extension's updates and goes when the extension goes.
 func (m *Manager) keepOverlay(cfg *config.Config, extension, name string, fields map[string]any) error {

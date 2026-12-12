@@ -295,6 +295,16 @@ func TestTheFloorsRunAgainInTheRealFolder(t *testing.T) {
 		parent); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") {
 		t.Fatalf("prepared approval on isolated backend bypassed deny rule: %s", refusal)
 	}
+	// A bound backend (device="user") gets its consent on the client, so approve does not re-prompt on the server, while deny rules still apply.
+	call = &tools.Call{Name: Terminal, SessionID: "s", Env: &tools.Env{Config: cfg, Command: check.check}}
+	if refusal, note := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Bound: true}}, request{command: deletion}, deletion,
+		parent); refusal != "" || note != "" || check.asked != 0 {
+		t.Fatalf("bound backend approve gave %q / %q after %d asks", refusal, note, check.asked)
+	}
+	if refusal, _ := r.approve(ctx, call, &terminal.Lease{Backend: terminal.Backend{Bound: true}}, request{command: push}, push,
+		parent); !strings.Contains(refusalOf(t, refusal).Error, "'git push --force*'") || check.asked != 0 {
+		t.Fatalf("bound backend bypassed deny rule: %s after %d asks", refusal, check.asked)
+	}
 }
 
 // TestACommandTooComplexToReadStandsOnAPersonsYesAlone verifies that commands exceeding scanner limits honor user approval but not smart approval.
@@ -358,6 +368,7 @@ func TestPrepareJudgesTheCommandThatWillRun(t *testing.T) {
 		{"background command", map[string]any{"command": "sleep 5", "background": true}, "sleep 5", "", cwd},
 		{"foreground command ending in &", map[string]any{"command": "sleep 5 &"}, "sleep 5", "", cwd},
 		{"positive timeout", map[string]any{"command": "ls", "timeout": 30}, "ls", "", cwd},
+		{"agent device", map[string]any{"command": "ls", "device": "agent"}, "ls", "", cwd},
 	}
 	for _, c := range cases {
 		check := &asking{verdict: tools.Verdict{User: true, Note: "yes"}}
@@ -398,6 +409,9 @@ func TestPrepareJudgesTheCommandThatWillRun(t *testing.T) {
 		{"foreground long-lived server", map[string]any{"command": "npm run dev"}, ""},
 		{"foreground background wrapper", map[string]any{"command": "nohup ./serve"}, ""},
 		{"foreground inline &", map[string]any{"command": "sleep 5 & echo done"}, ""},
+		{"user device", map[string]any{"command": "rm -rf build", "device": "user"}, ""},
+		{"invalid device", map[string]any{"command": "ls", "device": "other"}, ""},
+		{"non-string device", map[string]any{"command": "ls", "device": 7}, ""},
 		{"invalid JSON", nil, "{not json"},
 	}
 	for _, c := range refusedBefore {

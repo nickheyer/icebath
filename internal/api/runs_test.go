@@ -177,7 +177,8 @@ func TestRuns(t *testing.T) {
 	if waits["object"] != "icebath.run" || waits["model"] != "helper" || session == "" || len(waits["approvals"].([]any)) != 2 {
 		t.Fatalf("unexpected waiting run status: %v", waits)
 	}
-	if drove := agent.runs(); len(drove) != 1 || drove[0].Session != session || drove[0].Unattended || drove[0].Instructions != "Be brief." {
+	if drove := agent.runs(); len(drove) != 1 || drove[0].Session != session || drove[0].Unattended || drove[0].Instructions != "Be brief." ||
+		drove[0].Model != "helper" {
 		t.Fatalf("unexpected agent request: %+v", drove)
 	}
 	// Resolve approvals, clarification questions, and steering input.
@@ -267,13 +268,17 @@ func TestRuns(t *testing.T) {
 	if status, _, told := call(t, http.MethodPost, at+"/v1/runs/"+id+"/stop", nil, nil); status != http.StatusOK || told["status"] != "completed" {
 		t.Errorf("stop on finished run returned %d %v", status, told)
 	}
-	// Runs evicted from in-memory tracking fall back to runner recent history (without usage).
+	// Runs evicted from in-memory tracking fall back to runner recent history (without usage) and replay their terminal SSE event.
 	a.mu.Lock()
 	delete(a.live, id)
 	a.mu.Unlock()
 	kept := standing(t, at, id, "completed")
 	if _, measured := kept["usage"]; kept["output"] != "The disk is 42% full." || kept["session_id"] != session || measured {
 		t.Errorf("fallback run status = %v", kept)
+	}
+	replayed, replayedClosed := listened(t, at+"/v1/runs/"+id+"/events", "")
+	if !replayedClosed || len(replayed) != 1 || replayed[0]["event"] != "run.completed" || replayed[0]["output"] != "The disk is 42% full." {
+		t.Errorf("reconstructed run events = %v, closed=%v", replayed, replayedClosed)
 	}
 	if status, _, told := call(t, http.MethodGet, at+"/v1/runs/run_nothing", nil, nil); status != http.StatusNotFound || told["error"].(map[string]any)["code"] != "run_not_found" {
 		t.Errorf("missing run returned %d %v", status, told)
@@ -329,6 +334,12 @@ func TestRuns(t *testing.T) {
 	if going := standing(t, at, "run_elsewhere1", "running"); going["session_id"] != session {
 		t.Errorf("remote live run status = %v", going)
 	}
+	remoteEvents := make(chan []map[string]any, 1)
+	go func() {
+		ev, _ := listened(t, at+"/v1/runs/run_elsewhere1/events", "")
+		remoteEvents <- ev
+	}()
+	time.Sleep(50 * time.Millisecond)
 	if status, _, told := call(t, http.MethodPost, at+"/v1/runs/run_elsewhere1/steer", map[string]any{"text": "Faster"}, nil); status != http.StatusConflict ||
 		told["error"].(map[string]any)["code"] != "run_elsewhere" {
 		t.Errorf("steering remote run returned %d %v", status, told)
@@ -343,11 +354,48 @@ func TestRuns(t *testing.T) {
 	if asked, err := os.ReadFile(filepath.Join(other, "elsewhere1.stop")); err != nil || len(asked) == 0 {
 		t.Errorf("missing stop marker file for remote run: %q, %v", asked, err)
 	}
-	// Once the remote process lock is released, the orphaned run resolves as cancelled with the stop and crash reason.
+	// Once the remote process lock is released, the orphaned run resolves as cancelled and closes any open SSE stream.
 	held()
 	if lost := standing(t, at, "run_elsewhere1", "cancelled"); lost["interrupted"] != true || !strings.HasPrefix(lost["error"].(string), "You stopped the run. ") ||
 		!strings.Contains(lost["error"].(string), "exited before the run finished") {
 		t.Errorf("orphaned run status = %v", lost)
+	}
+	select {
+	case gotRemote := <-remoteEvents:
+		if len(gotRemote) == 0 || gotRemote[0]["event"] != "run.started" || gotRemote[len(gotRemote)-1]["event"] != "run.cancelled" {
+			t.Errorf("remote orphaned run SSE events = %v", gotRemote)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for remote live run SSE stream to close")
+	}
+	// A remote live run that completes normally in its owning process also delivers its terminal SSE event and closes the stream.
+	record2, _ := json.Marshal(runner.Record{ID: "elsewhere2", Source: Source, Profile: "default", State: "running", Session: session, Started: time.Now(), PID: 1})
+	os.WriteFile(filepath.Join(other, "elsewhere2.json"), record2, 0o600)
+	a.own(a.config.In("default"), "run_elsewhere2", owned{Scope: a.kept(a.config.In("default")).Owners[id].Scope})
+	held2, free2, err := fsx.TryLock(filepath.Join(other, "elsewhere2.lock"))
+	if err != nil || !free2 {
+		t.Fatalf("failed to lock second mock remote run: %v", err)
+	}
+	remoteDone := make(chan []map[string]any, 1)
+	go func() {
+		ev, _ := listened(t, at+"/v1/runs/run_elsewhere2/events", "")
+		remoteDone <- ev
+	}()
+	time.Sleep(50 * time.Millisecond)
+	ended2, _ := json.Marshal(runner.Record{ID: "elsewhere2", Source: Source, Profile: "default", State: runner.Done, Session: session,
+		Started: time.Now().Add(-time.Second), Ended: time.Now(), Reply: runner.Reply{Session: session, Text: "Remote finished."}})
+	os.WriteFile(filepath.Join(a.config.ProfileDir("default"), "runs", "elsewhere2.json"), ended2, 0o600)
+	os.Remove(filepath.Join(other, "elsewhere2.json"))
+	os.Remove(filepath.Join(other, "elsewhere2.lock"))
+	held2()
+	select {
+	case gotDone := <-remoteDone:
+		if len(gotDone) != 2 || gotDone[0]["event"] != "run.started" || gotDone[1]["event"] != "run.completed" ||
+			gotDone[1]["output"] != "Remote finished." {
+			t.Errorf("remote completed run SSE events = %v", gotDone)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for completed remote run SSE stream")
 	}
 	if status, _, _ := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Hi", "session_id": "no-such-session"}, nil); status != http.StatusNotFound {
 		t.Errorf("unknown session_id returned %d", status)

@@ -203,8 +203,14 @@ func (v *Verbs) pick(ctx context.Context, word string, disbanded bool) (room.Roo
 	if !errors.Is(err, room.ErrNoRoom) && !errors.Is(err, room.ErrInvalid) {
 		return room.Room{}, err
 	}
-	if copied, read := v.store.Replica(ctx, word, disbanded); read == nil {
+	switch copied, read := v.store.Replica(ctx, word, disbanded); {
+	case read == nil:
+		if err := reachable(ctx, copied); err != nil {
+			return room.Room{}, err
+		}
 		return copied.Room, nil
+	case !errors.Is(read, room.ErrNoRoom):
+		return room.Room{}, read
 	}
 	matches, failed := v.called(ctx, word)
 	if failed != nil {
@@ -564,7 +570,8 @@ func (v *Verbs) answer(c *call, choice string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	asks, err := v.store.Waiting(c.ctx, found.ID)
+	// Read asks through State so a replica answers from the host's last reported approvals.
+	state, err := v.State(c.ctx, c.from, found.ID, false)
 	if err != nil {
 		return "", err
 	}
@@ -576,8 +583,31 @@ func (v *Verbs) answer(c *call, choice string) (string, error) {
 		}
 		member = seat.ID
 	}
-	open := slices.DeleteFunc(asks, func(ask room.Ask) bool { return ask.Choice != "" || member != "" && ask.Member != member })
+	// A replica keeps showing an ask as open until the host reports its answer, so skip asks already answered in the outbox.
+	var sent map[string]bool
+	if state.Replica != nil {
+		if sent, err = v.answering(c.ctx, found.ID); err != nil {
+			return "", err
+		}
+	}
+	queued := 0
+	open := slices.DeleteFunc(slices.Clone(state.Asks), func(ask room.Ask) bool {
+		switch {
+		case ask.Choice != "" || member != "" && ask.Member != member:
+			return true
+		case sent[answerKey(ask.Member, ask.Task, ask.Request)]:
+			queued++
+			return true
+		}
+		return false
+	})
 	switch {
+	case len(open) == 0 && queued > 0 && member != "":
+		return fmt.Sprintf("%s already has an answer queued for host %s, which applies it at the next sync.", memberOf(found, member),
+			state.Replica.Label), nil
+	case len(open) == 0 && queued > 0:
+		return fmt.Sprintf("Every pending approval in %s already has an answer queued for host %s, which applies it at the next sync.",
+			found.Name, state.Replica.Label), nil
 	case len(open) == 0 && member != "":
 		return fmt.Sprintf("%s is not waiting for approval in %s.", memberOf(found, member), found.Name), nil
 	case len(open) == 0:
@@ -590,11 +620,22 @@ func (v *Verbs) answer(c *call, choice string) (string, error) {
 		return "", c.Wrong(fmt.Sprintf("Multiple approvals pending in %s (%s). Specify which member to answer.", found.Name,
 			strs.And(handles)))
 	}
-	ask, err := v.Approve(c.ctx, c.from, found.ID, open[0].Member, open[0].Task, open[0].Generation, open[0].Request, choice)
-	if err != nil {
+	if _, err := v.Approve(c.ctx, c.from, found.ID, open[0].Member, open[0].Task, open[0].Generation, open[0].Request, choice); err != nil {
 		return "", err
 	}
-	who, what := memberOf(found, ask.Member), asked(ask)
+	who, what := memberOf(found, open[0].Member), asked(open[0])
+	if state.Replica != nil {
+		syncs := " Host " + state.Replica.Label + " applies it at the next sync."
+		switch {
+		case choice == approvals.Deny && what == "":
+			return "Queued a denial for " + who + "." + syncs, nil
+		case choice == approvals.Deny:
+			return fmt.Sprintf("Queued a denial for %s not to run %s.%s", who, what, syncs), nil
+		case what == "":
+			return "Queued a one-time approval for " + who + "." + syncs, nil
+		}
+		return fmt.Sprintf("Queued a one-time approval for %s to run %s.%s", who, what, syncs), nil
+	}
 	switch {
 	case choice == approvals.Deny && what == "":
 		return "Denied: " + who + " will continue without permission.", nil

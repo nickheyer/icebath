@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -98,12 +99,12 @@ func Which(name, path string) string {
 		}
 		return ""
 	}
-	for _, dir := range strings.Split(path, string(os.PathListSeparator)) {
+	for _, dir := range filepath.SplitList(path) {
 		if dir == "" {
 			continue
 		}
 		for _, candidate := range names {
-			full := dir + string(os.PathSeparator) + candidate
+			full := filepath.Join(dir, candidate)
 			if fsx.Executable(full) {
 				return full
 			}

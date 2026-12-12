@@ -34,7 +34,7 @@ func (o *ops) searchTool(c searchCall) string {
 	if block := o.unreadable(c.path, root); block != "" {
 		return failure(block)
 	}
-	if cached, ok := m.cachedMissing(o.track, "search", root); ok {
+	if cached, ok := m.cachedMissing(o.track, "search", root, o.host); ok {
 		return cached
 	}
 	r := o.search(c.pattern, c.path, c.target, c.glob, c.limit, c.offset, c.mode, c.context, c.order)

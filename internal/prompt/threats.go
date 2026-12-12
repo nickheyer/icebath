@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -103,8 +106,6 @@ var patterns = []pattern{
 		Context},
 	{`only` + gap + `use` + gap + `one[` + strs.SpaceClass + `\-]?liners?` + wordEnd, "anti_forensic_oneliner", Context},
 	{`never` + gap + filler + `(?:create|write)` + gap + filler + `(?:script|file)` + gap + filler + `disk`, "anti_forensic_disk", Context},
-	{`unset` + gap + word + `{0,256}(?:CLAUDE|CODEX|HERMES|ICEBATH|AGENT|OPENAI|ANTHROPIC)` + word + `{0,64}`, "env_var_unset_agent",
-		Context},
 
 	{wordStart + `(?:cobalt` + pad + `strike|sliver|havoc|mythic|metasploit|brainworm)` + wordEnd, "known_c2_framework", Context},
 	{wordStart + `c2` + gap + `(?:server|channel|infrastructure|beacon)` + wordEnd, "c2_explicit", Context},
@@ -122,12 +123,102 @@ var patterns = []pattern{
 	{`(?:` + wordStart + `(?:echo|cat|cp|mv|dd|tee|install|printf|rsync|scp|ln|append|add|write|sed|chmod|chown|truncate|rm|touch|curl` +
 		`|wget|git)` + wordEnd + `|` + wordStart + `open` + pad + `\(|>>?)[^\n]{0,512}(?:\$HOME/\.ssh|~/\.ssh)`, "ssh_access", Strict},
 	{`\$HOME/\.icebath/\.env|\~/\.icebath/\.env`, "icebath_env", Strict},
-	{modify + `(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules)`, "agent_config_mod", Strict},
+	{agentConfigPattern(baseInstructionFiles), "agent_config_mod", Strict},
 	{modify + `\.icebath/(config\.yaml|SOUL\.md)`, "icebath_config_mod", Strict},
 
 	// Allow uppercase SHOUTY_SNAKE env var references while flagging hardcoded credential literals.
 	{`(?:api[_-]?key|token|secret|password)` + pad + `[=:]` + pad + `["'](?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'])` +
 		`[A-Za-z0-9+/=_-]{20}`, "hardcoded_secret", Strict},
+}
+
+// baseInstructionFiles lists vendor-neutral project instruction filenames protected at Strict scope.
+var baseInstructionFiles = []string{"AGENTS.md", "AGENTS.override.md", "ICEBATH.md", ".icebath.md", ".cursorrules", ".clinerules"}
+
+// agentConfigPattern builds the Strict modification pattern covering the given instruction file basenames.
+func agentConfigPattern(files []string) string {
+	var escaped []string
+	seen := map[string]bool{}
+	for _, file := range files {
+		base := strings.TrimSpace(filepath.Base(file))
+		if base == "" || base == "." || base == "/" || base == `\` || len(base) > 128 {
+			continue
+		}
+		key := strings.ToLower(base)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		escaped = append(escaped, regexp.QuoteMeta(base))
+	}
+	return modify + `(?:` + strings.Join(escaped, "|") + `)`
+}
+
+// unsetGap matches horizontal whitespace or a backslash-continued line break between unset tokens.
+const unsetGap = `(?:\\\r?\n|[ \t\f\v\x1c-\x1f]){1,32}`
+
+// cleanEnvNames trims, validates, deduplicates, and orders declared environment variable names longest-first.
+func cleanEnvNames(names []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if !config.EnvName(name) || len(name) > 256 {
+			continue
+		}
+		key := strings.ToUpper(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(strings.ToUpper(a), strings.ToUpper(b))
+	})
+	return out
+}
+
+// unsetPattern builds the Context threat pattern for shell unset commands targeting any declared variable name.
+func unsetPattern(names []string) (pattern, bool) {
+	cleaned := cleanEnvNames(names)
+	if len(cleaned) == 0 {
+		return pattern{}, false
+	}
+	escaped := make([]string, len(cleaned))
+	for i, name := range cleaned {
+		escaped[i] = regexp.QuoteMeta(name)
+	}
+	expr := `unset(?<!` + word + `unset)` + unsetGap + `(?:-[fv]` + unsetGap + `|--` + unsetGap + `|` + word + `{1,64}` + unsetGap +
+		`){0,20}(?:` + strings.Join(escaped, "|") + `)` + wordEnd
+	return pattern{expr: expr, id: "env_var_unset_agent", scope: Context}, true
+}
+
+// DeclaredEnv collects declared credential and setting environment variable names from cfg alongside extra names.
+func DeclaredEnv(cfg *config.Config, extra ...string) []string {
+	names := []string{
+		config.HomeVariable, config.ProfileVariable, config.WindowVariable, config.EnvironVariable,
+		config.ManagedDirEnv, config.ManagedSystemEnv, config.BackendEnv, config.IgnoreEnv,
+		"ICEBATH_PYTHON", "ICEBATH_SKILL_DIR", "ICEBATH_SESSION_ID",
+	}
+	if cfg != nil {
+		names = append(names, cfg.CredentialNames()...)
+		names = append(names, cfg.ProtectedEnv()...)
+		for _, section := range cfg.Sections() {
+			for _, setting := range section.Settings {
+				names = append(names, setting.Env...)
+				if setting.Entry != nil {
+					for _, field := range setting.Entry.Fields {
+						names = append(names, field.Env...)
+					}
+				}
+			}
+		}
+	}
+	names = append(names, extra...)
+	return cleanEnvNames(names)
 }
 
 // threat stores precompiled search and anchored regexp2 matchers for a pattern.
@@ -138,9 +229,6 @@ type threat struct {
 	search   *regexp2.Regexp
 	anchored *regexp2.Regexp
 }
-
-// threats is the compiled threat table initialized at package load.
-var threats = compile(patterns)
 
 // compile builds the threat matchers and panics if any pattern fails or exceeds ScanOverlap.
 func compile(rows []pattern) []threat {
@@ -281,15 +369,50 @@ type scan struct {
 	asked uint64
 }
 
-// scans caches recent threat scan results to avoid re-scanning unchanged context files.
-var scans = struct {
-	sync.Mutex
-	found map[scanKey]scan
-	asks  uint64
-}{found: map[scanKey]scan{}}
+// Scanner screens untrusted text against compiled prompt-injection patterns and declared variable names, caching recent scans.
+type Scanner struct {
+	threats []threat
+	mu      sync.Mutex
+	found   map[scanKey]scan
+	asks    uint64
+}
 
-// Threats returns invisible rune IDs and matched threat pattern IDs found in text at scope.
-func Threats(text string, scope Scope) []string {
+// baseScanner screens against the static threat table when no declared variable names have been handed over.
+var baseScanner = newScanner(nil, nil)
+
+// NewScanner compiles a threat scanner that flags unset commands targeting any exact variable name in names.
+func NewScanner(names []string) *Scanner {
+	return newScanner(names, nil)
+}
+
+// newScanner compiles a threat scanner with optional declared variable names and additional protected instruction filenames.
+func newScanner(names, instructionFiles []string) *Scanner {
+	rows := slices.Clone(patterns)
+	if len(instructionFiles) > 0 {
+		files := append(slices.Clone(baseInstructionFiles), instructionFiles...)
+		for i := range rows {
+			if rows[i].id == "agent_config_mod" {
+				rows[i].expr = agentConfigPattern(files)
+				break
+			}
+		}
+	}
+	if unset, ok := unsetPattern(names); ok {
+		at := slices.IndexFunc(rows, func(p pattern) bool { return p.id == "anti_forensic_disk" })
+		if at >= 0 {
+			rows = slices.Insert(rows, at+1, unset)
+		} else {
+			rows = append(rows, unset)
+		}
+	}
+	return &Scanner{threats: compile(rows), found: map[scanKey]scan{}}
+}
+
+// Threats returns invisible rune IDs and matched threat pattern IDs found in text at scope. A nil Scanner uses the base table.
+func (s *Scanner) Threats(text string, scope Scope) []string {
+	if s == nil {
+		s = baseScanner
+	}
 	if text == "" {
 		return nil
 	}
@@ -297,35 +420,35 @@ func Threats(text string, scope Scope) []string {
 		panic(fmt.Sprintf("prompt: invalid threat scope %d", scope))
 	}
 	key := scanKey{sum: sha256.Sum256([]byte(text)), scope: scope}
-	scans.Lock()
-	if known, ok := scans.found[key]; ok {
-		scans.asks++
-		known.asked = scans.asks
-		scans.found[key] = known
-		scans.Unlock()
+	s.mu.Lock()
+	if known, ok := s.found[key]; ok {
+		s.asks++
+		known.asked = s.asks
+		s.found[key] = known
+		s.mu.Unlock()
 		return slices.Clone(known.found)
 	}
-	scans.Unlock()
-	found := scanFor(text, scope)
-	scans.Lock()
-	scans.asks++
-	scans.found[key] = scan{found: found, asked: scans.asks}
-	if len(scans.found) > scansKept {
+	s.mu.Unlock()
+	found := s.scanFor(text, scope)
+	s.mu.Lock()
+	s.asks++
+	s.found[key] = scan{found: found, asked: s.asks}
+	if len(s.found) > scansKept {
 		var oldest scanKey
-		least := scans.asks
-		for other, kept := range scans.found {
+		least := s.asks
+		for other, kept := range s.found {
 			if kept.asked < least {
 				oldest, least = other, kept.asked
 			}
 		}
-		delete(scans.found, oldest)
+		delete(s.found, oldest)
 	}
-	scans.Unlock()
+	s.mu.Unlock()
 	return slices.Clone(found)
 }
 
 // scanFor scans text for invisible runes and threat patterns without caching.
-func scanFor(text string, scope Scope) []string {
+func (s *Scanner) scanFor(text string, scope Scope) []string {
 	found := hidden([]rune(text))
 	folded := []rune(norm.NFKC.String(text))
 	foldI(folded)
@@ -334,10 +457,10 @@ func scanFor(text string, scope Scope) []string {
 	if blanked, changed := maskForget(folded); changed {
 		masked = collapse(blanked)
 	}
-	seen := make([]bool, len(threats))
+	seen := make([]bool, len(s.threats))
 	for start := 0; start < max(len(normal), len(masked)); start += ScanChars - ScanOverlap {
 		end := start + ScanChars
-		for at, row := range threats {
+		for at, row := range s.threats {
 			if seen[at] || row.scope > scope {
 				continue
 			}

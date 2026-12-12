@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
@@ -585,18 +584,9 @@ func (b *budget) unreadable(path, reason string) bool {
 	return true
 }
 
-// unreadableReason explains why a referenced script could not be scanned.
-func unreadableReason(path string) string {
-	st, err := os.Stat(path)
-	switch {
-	case err != nil:
-		return fmt.Sprintf("`%s` is unreadable", path)
-	case heldOpen(path):
-		return fmt.Sprintf("`%s` is open in this process as a live database, and reading it could drop that connection's locks", path)
-	case !st.Mode().IsRegular():
-		return fmt.Sprintf("`%s` is not a regular file", path)
-	}
-	return fmt.Sprintf("`%s` exceeds the scan limit (%d bytes) or remaining budget", path, maxScriptBytes)
+// liveDatabaseReason explains why a live SQLite database or sidecar file cannot be scanned.
+func liveDatabaseReason(path string) string {
+	return fmt.Sprintf("`%s` is open in this process as a live database, and reading it could drop that connection's locks", path)
 }
 
 // cloudPath reports whether path is inside a macOS FileProvider directory where reading cloud-only files can hang.
@@ -732,47 +722,58 @@ func binary(data []byte) bool {
 	return slices.ContainsFunc(binaryMagics, func(magic []byte) bool { return bytes.HasPrefix(data, magic) })
 }
 
-// readScript reads a regular script file up to limit bytes. Directories are ignored while devices, oversized files, and cloud paths fail closed.
-func readScript(path string, limit int) (string, bool, bool) {
+// readScript reads a regular script file up to limit bytes, returning its text, whether it was present, and any fail-closed refusal
+// reason. Directories and compiled binaries are ignored while devices, live databases, oversized files, and cloud paths fail closed.
+func readScript(path string, limit int) (string, bool, string) {
 	limit = min(max(limit, 0), maxScriptBytes)
 	if cloudPath(path) {
-		return "", false, true
+		return "", false, fmt.Sprintf("`%s` is in a cloud-synced directory (iCloud Drive / ~/Library/CloudStorage) that cannot be safely opened", path)
 	}
 	if strings.IndexByte(path, 0) >= 0 {
-		return "", false, false
+		return "", false, ""
 	}
 	if heldOpen(path) {
-		return "", false, true
+		return "", false, liveDatabaseReason(path)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// An empty script runs nothing, and an empty file may be a database SQLite is creating, so it is not opened.
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
+		return "", true, ""
+	}
+	f, done, err := openScript(path)
 	if err != nil {
-		return "", false, false
+		return "", false, ""
 	}
-	defer f.Close()
+	// Reads go through ReadAt, since a descriptor kept for a database file is shared by every scan of that file.
+	var head []byte
+	defer func() { done(head) }()
 	st, err := f.Stat()
 	if err != nil {
-		return "", false, false
+		return "", false, ""
 	}
 	if !st.Mode().IsRegular() {
-		return "", false, !st.IsDir()
+		if st.IsDir() {
+			return "", false, ""
+		}
+		return "", false, fmt.Sprintf("`%s` is not a regular file", path)
 	}
 	buf := make([]byte, sniffBytes)
-	n, err := f.Read(buf)
+	n, err := f.ReadAt(buf, 0)
 	if err != nil && n == 0 && !errors.Is(err, io.EOF) {
-		return "", false, false
+		return "", false, ""
 	}
 	data := buf[:n]
+	head = data
 	if binary(data) {
-		return "", false, false
+		return "", false, ""
 	}
 	if st.Size() > int64(limit) {
-		return "", false, true
+		return "", false, fmt.Sprintf("`%s` exceeds the scan limit (%d bytes) or remaining budget", path, maxScriptBytes)
 	}
-	rest, _ := io.ReadAll(io.LimitReader(f, int64(limit+1-len(data))))
+	rest, _ := io.ReadAll(io.NewSectionReader(f, int64(n), int64(limit+1-n)))
 	if data = append(data, rest...); len(data) > limit {
-		return "", false, true
+		return "", false, fmt.Sprintf("`%s` exceeds the scan limit (%d bytes) or remaining budget", path, maxScriptBytes)
 	}
-	return terminal.Decode(bytes.ReplaceAll(data, []byte{0}, nil)), true, false
+	return terminal.Decode(bytes.ReplaceAll(data, []byte{0}, nil)), true, ""
 }
 
 // walk recursively inspects command, inline payloads, and referenced scripts for gateway lifecycle operations. A heredoc body written
@@ -843,13 +844,13 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 		}
 		b.paths--
 		visited[resolved] = true
-		text, present, refuse := "", false, false
+		text, present, reason := "", false, ""
 		if !unanchored {
-			text, present, refuse = readScript(s.path, b.bytes)
+			text, present, reason = readScript(s.path, b.bytes)
 		}
-		if refuse {
+		if reason != "" {
 			if s.runs {
-				return b.unreadable(s.path, unreadableReason(s.path))
+				return b.unreadable(s.path, reason)
 			}
 			continue
 		}
@@ -981,9 +982,9 @@ func Cloud(path string) bool { return cloudPath(path) }
 func ScanJob(prompt, script, profile string) (unsafe bool, refusal string) {
 	combined := prompt
 	if script != "" {
-		text, present, refuse := readScript(script, maxScriptBytes)
-		if refuse {
-			return true, unreadableReason(script)
+		text, present, reason := readScript(script, maxScriptBytes)
+		if reason != "" {
+			return true, reason
 		}
 		if present && text != "" {
 			combined += "\n" + text

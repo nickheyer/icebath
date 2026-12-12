@@ -45,17 +45,22 @@ func posixJoin(base, p string) string {
 	return base + "/" + p
 }
 
-// dirname returns the parent directory in host path style, preserving root slashes.
-func dirname(p string) string {
-	if windows {
-		return filepath.Dir(p)
-	}
+// posixDirname returns the parent directory using POSIX slash rules while preserving root slashes.
+func posixDirname(p string) string {
 	i := strings.LastIndex(p, "/") + 1
 	head := p[:i]
 	if head != "" && strings.Trim(head, "/") != "" {
 		head = strings.TrimRight(head, "/")
 	}
 	return head
+}
+
+// dirname returns the parent directory in host path style, preserving root slashes.
+func dirname(p string) string {
+	if windows {
+		return filepath.Dir(p)
+	}
+	return posixDirname(p)
 }
 
 // basename returns the final path element in host path style, or "" after a trailing separator.
@@ -74,6 +79,22 @@ func basename(p string) string {
 func join(dir, name string) string {
 	if windows {
 		return filepath.Join(dir, name)
+	}
+	return posixJoin(dir, name)
+}
+
+// dir returns the parent directory in host path style on host backends and POSIX style in sandboxes or remote environments.
+func (o *ops) dir(p string) string {
+	if o.host {
+		return dirname(p)
+	}
+	return posixDirname(p)
+}
+
+// joinPath joins a directory and filename in host path style on host backends and POSIX style in sandboxes or remote environments.
+func (o *ops) joinPath(dir, name string) string {
+	if o.host {
+		return join(dir, name)
 	}
 	return posixJoin(dir, name)
 }
@@ -156,9 +177,9 @@ var msysDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(/.*)?$`)
 
 var nativeDrive = regexp.MustCompile(`^([A-Za-z]):[\\/]?(.*)$`)
 
-// msysToWindows returns a Git Bash drive path in native Windows form, and other paths unchanged.
-func msysToWindows(p string) string {
-	if !windows || p == "" {
+// msysToWindowsFor returns a Git Bash drive path in native Windows form when win is true, and other paths unchanged.
+func msysToWindowsFor(p string, win bool) string {
+	if !win || p == "" {
 		return p
 	}
 	m := msysDrive.FindStringSubmatch(p)
@@ -172,15 +193,25 @@ func msysToWindows(p string) string {
 	return strings.ToUpper(m[1]) + ":" + tail
 }
 
-// bashPath returns a native Windows drive path in Git Bash form with forward slashes, and other paths unchanged.
-func bashPath(p string) string {
-	if !windows || p == "" {
+// msysToWindows returns a Git Bash drive path in native Windows form on a Windows host, and other paths unchanged.
+func msysToWindows(p string) string {
+	return msysToWindowsFor(p, windows)
+}
+
+// bashPathFor returns a native Windows drive path in Git Bash form with forward slashes when win is true, and other paths unchanged.
+func bashPathFor(p string, win bool) string {
+	if !win || p == "" {
 		return p
 	}
 	if m := nativeDrive.FindStringSubmatch(p); m != nil {
 		p = "/" + strings.ToLower(m[1]) + "/" + strings.TrimLeft(strings.ReplaceAll(m[2], `\`, "/"), "/")
 	}
 	return strings.ReplaceAll(p, `\`, "/")
+}
+
+// bashPath returns a native Windows drive path in Git Bash form with forward slashes on a Windows host, and other paths unchanged.
+func bashPath(p string) string {
+	return bashPathFor(p, windows)
 }
 
 // hostTilde expands a leading ~ or ~user prefix on the host.
@@ -236,6 +267,11 @@ func (o *ops) resolve(p string) string {
 
 // resolveEntry resolves the parent directory of p while keeping the final path element unfollowed.
 func (o *ops) resolveEntry(p string) string {
+	if !o.host {
+		if pather, ok := o.env.(shellPather); ok {
+			p = pather.ShellPath(p)
+		}
+	}
 	parent, name := splitEntry(p)
 	if name == "" || name == "." || name == ".." || parent == "" && strings.HasPrefix(name, "~") {
 		return o.resolve(p)
@@ -261,6 +297,20 @@ func (o *ops) expand(p string) string {
 // shellPather is an Environment whose shell takes paths in its own form, such as Git Bash on a Windows computer that is not this one.
 type shellPather interface {
 	ShellPath(path string) string
+}
+
+// windowsRemote reports whether the command environment runs on a remote Windows computer whose shell rewrites drive paths.
+func (o *ops) windowsRemote() bool {
+	if o.host {
+		return false
+	}
+	pather, ok := o.env.(shellPather)
+	return ok && pather.ShellPath("C:/") == "/c/"
+}
+
+// windowsTarget reports whether native CLI binaries in the target environment expect Windows drive paths.
+func (o *ops) windowsTarget() bool {
+	return windows && o.host || o.windowsRemote()
 }
 
 // sandboxPath translates host-mounted paths into the sandbox view and expands ~ inside the sandbox. A path for a shell that takes its
@@ -353,6 +403,9 @@ func (o *ops) unresolvable(paths ...string) string {
 func (o *ops) lexical(raw string) string {
 	if o.host {
 		return hostClean(o.hostTilde(raw))
+	}
+	if pather, ok := o.env.(shellPather); ok {
+		raw = pather.ShellPath(raw)
 	}
 	return posixClean(raw)
 }

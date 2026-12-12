@@ -21,6 +21,10 @@ func Register(cfg *config.Config) {
 				{Key: MaxTextLength, Title: "Text limit", About: "Maximum characters per DeepInfra request.",
 					Help: "Longer text is split into several requests. Leave empty to use the model's limit.", Default: 0, Empty: true,
 					Counts: "characters", Least: config.Num(1), Advanced: true},
+				{Key: Language, Title: "Language", About: "Language hint for speech models that take one.", Default: "", Empty: true,
+					Advanced: true},
+				{Key: Consent, Title: "Consent", About: "Consent statement for custom cloned voices.", Default: "", Empty: true,
+					Advanced: true},
 			}},
 		{Key: STT, Parent: speechconfig.STT, Title: "DeepInfra", About: "Transcription through DeepInfra", Order: 70,
 			Settings: []config.Setting{
@@ -28,6 +32,10 @@ func Register(cfg *config.Config) {
 					Help: "Leave empty to use the first transcription model DeepInfra lists.", Default: "", Empty: true},
 				{Key: STTBaseURL, Title: "Address", About: "DeepInfra transcription API URL.", Default: deepinfraconfig.BaseURL,
 					Env: []string{BaseURLEnv}, Advanced: true},
+				{Key: MaxRetries, Title: "Retries", About: "Maximum retries for failed requests.", Default: 1, Counts: "retries",
+					Least: config.Num(0), Advanced: true},
+				{Key: Timeout, Title: "Timeout", About: "Maximum request duration.", Default: 60, Counts: "seconds", Least: config.Num(1),
+					Advanced: true},
 			}},
 	})
 }

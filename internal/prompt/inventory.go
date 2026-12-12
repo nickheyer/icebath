@@ -139,7 +139,7 @@ func (p *Prompt) Inventory(ctx context.Context, ask InventoryAsk) (Inventory, er
 	}
 	stable.Cached = cached
 	env := &Env{Config: ask.Config, SessionID: ask.Session, Cwd: ask.Directory, Platform: ask.Platform, Provider: stable.Provider,
-		Model: stable.Model, ContextLength: int(stable.ContextLength)}
+		Model: stable.Model, ContextLength: int(stable.ContextLength), Scans: p.Scanner()}
 	p.volatile(ctx, env, &stable, ask)
 	return stable, nil
 }
@@ -217,6 +217,7 @@ func (p *Prompt) buildInventory(ctx context.Context, ask InventoryAsk) (Inventor
 		return Inventory{}, err
 	}
 	env.SessionID = ask.Session
+	p.stamp(env)
 	out.Provider, out.Model = cmp.Or(env.Provider, out.Provider), cmp.Or(env.Model, out.Model)
 	out.ContextLength = int64(env.ContextLength)
 	groups := map[string][]string{}

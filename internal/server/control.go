@@ -228,7 +228,10 @@ func (s *Server) answer(raw []byte, peer Peer) (reply []byte, release bool) {
 		case VerbIdentify:
 			return s.identity(), nil
 		case VerbStatus:
-			health := s.Health(context.Background())
+			var health Health
+			if hosted := s.hosted.Load(); hosted == nil || !hosted.drained.Load() {
+				health = s.Health(context.Background())
+			}
 			tickets := s.tickets.Load()
 			return Status{Protocol: ControlProtocol, State: s.control.get(), Well: health.Well(), Address: health.At, Since: health.Since,
 				Problems: health.Problems, Answered: time.Now(), PID: os.Getpid(), Attaching: tickets != nil && tickets.Outstanding()}, nil
@@ -262,7 +265,10 @@ func (s *Server) identity() Identity {
 	at, since := s.Serving()
 	window := false
 	if hosted := s.hosted.Load(); hosted != nil && at == "" {
-		at, since, window = hosted.address, hosted.since, true
+		window = true
+		if !hosted.drained.Load() {
+			at, since = hosted.address, hosted.since
+		}
 	}
 	build := install.Running()
 	return Identity{Protocol: ControlProtocol, Instance: s.control.instance, PID: os.Getpid(), State: s.control.get(), Version: build.Version,

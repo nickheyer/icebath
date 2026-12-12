@@ -40,6 +40,8 @@ type toolPin struct {
 	now, before *pinMark
 	// Tool reload counter for the profile recorded at the latest fold.
 	reloads uint64
+	// Fingerprint of the user's computer the definitions were rendered for, empty for a session with none (prompt.Device.Fingerprint).
+	device string
 }
 
 // pinTool stores one pinned tool name and its exact serialized JSON schema.
@@ -48,10 +50,12 @@ type pinTool struct {
 	raw  json.RawMessage
 }
 
-// pinMark snapshots the tool registry generation and permitted tool selection at one fold.
+// pinMark snapshots the tool registry generation, the permitted tool selection and the user's computer the session can act on at one
+// fold. A computer that connects, goes away or changes is a change like a new selection: the tools it makes usable join the pin.
 type pinMark struct {
 	Generation uint64 `json:"generation"`
 	Selection  string `json:"selection"`
+	Device     string `json:"device,omitempty"`
 }
 
 // pinStored is the serialized tool pin saved in the session store.
@@ -59,6 +63,8 @@ type pinStored struct {
 	Version string            `json:"version"`
 	Tools   []json.RawMessage `json:"tools"`
 	Backend string            `json:"delegation_backend,omitempty"`
+	// Device is the fingerprint of the user's computer the stored definitions carry the device parameter for, empty for none.
+	Device string `json:"device,omitempty"`
 }
 
 // pinRecord is the ModelConfig metadata stored alongside a tool pin.
@@ -128,9 +134,10 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 		_, ok := permitted[name]
 		return ok
 	}
-	mark := &pinMark{Generation: a.tools.Generation(), Selection: pinSelection(permitted)}
+	device := env.Device.Fingerprint()
+	mark := &pinMark{Generation: a.tools.Generation(), Selection: pinSelection(permitted), Device: device}
 	next := &toolPin{session: id, version: pinVersion(), backend: delegation.Configured(env.Config), now: mark,
-		reloads: a.tools.Reloads(env.Config.Profile())}
+		reloads: a.tools.Reloads(env.Config.Profile()), device: device}
 	r.mu.Lock()
 	pin := r.pin
 	r.mu.Unlock()
@@ -138,10 +145,12 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 	var base []pinTool
 	var searchRaw json.RawMessage
 	var searchKept string
+	// Fingerprint of the user's computer the carried definitions were rendered for.
+	var rendered string
 	merged := fresh
 	switch {
 	case pin != nil && pin.session == id && pin.backend == next.backend && pin.reloads == next.reloads:
-		next.before, next.raw, base = pin.now, pin.raw, pin.tools
+		next.before, next.raw, base, rendered = pin.now, pin.raw, pin.tools, pin.device
 		merged = merge(pin.tools, fresh, stays, a.pinHeld(pin.before, mark))
 	case pin != nil:
 		next.before = pin.now
@@ -156,7 +165,7 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 		if saved == nil || saved.Backend != next.backend || here && record.Reloads != next.reloads {
 			break
 		}
-		base = pinnedOf(saved, saved.Version != "" && saved.Version == next.version, built, permitted, env)
+		base, rendered = pinnedOf(saved, saved.Version != "" && saved.Version == next.version, built, permitted, env), saved.Device
 		var before *pinMark
 		if here {
 			before = record.Before
@@ -175,6 +184,10 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 	}
 	if base != nil {
 		merged = refreshedPin(gatedPin(merged, built, defs), base, built, defs, env)
+		// The user's computer connected, went away or changed since the definitions were pinned, so the tools that act on it say so.
+		if rendered != device {
+			merged = devicedPin(merged, built, defs, env)
+		}
 	}
 	next.tools = merged
 	changed := !samePin(merged, fresh)
@@ -292,11 +305,12 @@ func (a *Agent) pinPermitted(ctx context.Context, r *run, store sessions.Store, 
 }
 
 // pinHeld returns tools that should be held back from adding because neither the registry nor settings changed since the prior fold.
+// A tool whose check follows the moment (tools.Def.Joins) is never held: it joins on the fold the check first passes.
 func (a *Agent) pinHeld(before, now *pinMark) map[string]bool {
 	if before == nil || now == nil || *before != *now {
 		return nil
 	}
-	return a.tools.Registered()
+	return a.tools.Held()
 }
 
 // pinSelection hashes the sorted list of permitted tool names for change detection.
@@ -457,9 +471,27 @@ func refreshedPin(merged, base []pinTool, built map[string]pinTool, defs map[str
 	return merged
 }
 
+// devicedPin renders again every carried tool that takes the device parameter, for the user's computer the session can act on at
+// this fold. The parameter comes with a computer that connected, goes with one that went away and describes the one there is, and
+// every other carried definition keeps its bytes.
+func devicedPin(merged []pinTool, built map[string]pinTool, defs map[string]tools.Def, env *tools.Env) []pinTool {
+	for i, tool := range merged {
+		def, ok := defs[tool.name]
+		if !ok || def.Device == nil {
+			continue
+		}
+		if fresh, ok := built[tool.name]; ok {
+			merged[i] = fresh
+		} else if made, ok := pinDefinition(def, env); ok {
+			merged[i].raw = made
+		}
+	}
+	return merged
+}
+
 // storePin persists the updated tool pin and its ModelConfig metadata unless unchanged.
 func (a *Agent) storePin(ctx context.Context, store sessions.Store, r *run, pin *toolPin, search string) {
-	stored := pinStored{Version: pin.version, Tools: make([]json.RawMessage, len(pin.tools)), Backend: pin.backend}
+	stored := pinStored{Version: pin.version, Tools: make([]json.RawMessage, len(pin.tools)), Backend: pin.backend, Device: pin.device}
 	for i, tool := range pin.tools {
 		stored.Tools[i] = tool.raw
 	}

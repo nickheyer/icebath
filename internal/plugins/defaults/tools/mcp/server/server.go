@@ -414,7 +414,7 @@ func (s *service) Probe(ctx context.Context, request *mcpv1.ProbeRequest) (*mcpv
 		return nil, err
 	}
 	if settings == nil {
-		if settings = s.manager.Stored(cfg, request.GetName()); settings == nil {
+		if settings = s.manager.Settings(cfg, request.GetName()); settings == nil {
 			return nil, connect.NewError(connect.CodeNotFound, "MCP server \""+request.GetName()+"\" not found. Manage servers in /mcp.")
 		}
 		if request.GetLive() {

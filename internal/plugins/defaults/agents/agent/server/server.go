@@ -292,8 +292,7 @@ func (a *Agent) commandLine(r *run, text string) bool {
 	if _, _, ok := a.slash.Command(a.ownSettings(r), text); ok {
 		return true
 	}
-	line, _, _ := strings.Cut(text, "\n")
-	word, _, _ := strings.Cut(line, " ")
+	word, _, _ := slash.Split(text)
 	return named.MatchString(word)
 }
 
@@ -511,11 +510,20 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	// Require write access before ending an active session.
-	if s.agent.here(request.GetSessionId()) != nil {
-		if _, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	// A session no run holds here is ended under the checks that keep a second writer out of it, which never end a session another
+	// live process runs.
+	if s.agent.here(request.GetSessionId()) == nil {
+		messages, held, err := s.agent.endUnheld(ctx, request.GetSessionId())
+		if err != nil {
 			return nil, err
 		}
+		if !held {
+			return &agentv1.EndResponse{Messages: messages}, nil
+		}
+	}
+	// Require write access before ending an active session.
+	if _, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+		return nil, err
 	}
 	messages, err := s.agent.End(ctx, request.GetSessionId())
 	if err != nil {

@@ -87,11 +87,8 @@ func extraBody(call *provider.Call) map[string]any {
 
 var Rewrites = []string{
 	"You are Icebath Agent, built by " + provider.IdentityAuthor + "." + antigravityconfig.RewriteArrow + "You are an AI agent.",
-	"You are Hermes Agent, built by Nous Research." + antigravityconfig.RewriteArrow + "You are an AI agent.",
-	"You are Hermes Agent, an intelligent AI assistant created by Nous Research." + antigravityconfig.RewriteArrow + "You are an AI agent.",
 	"# Icebath runtime environment" + antigravityconfig.RewriteArrow + "# Runtime environment",
 	"<!-- End Icebath runtime environment -->" + antigravityconfig.RewriteArrow,
-	"https://hermes-agent.nousresearch.com" + antigravityconfig.RewriteArrow,
 }
 
 // rewrite applies configured text replacements to systemInstruction parts in order.

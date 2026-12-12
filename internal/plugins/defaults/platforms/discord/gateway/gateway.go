@@ -608,9 +608,10 @@ func (b *bot) mine(id string) bool {
 // Matches Discord channel mentions in message text.
 var channelMark = regexp.MustCompile(`<#(\d+)>`)
 
-// continued reports whether an unmentioned message from another bot continues that bot's recent mention of this one, so the chunks of
-// a long handoff stay addressed. An explicit mention opens a window as long as the host's batch delay, and each chunk inside the window
-// re-arms it, since Discord paces a bot's sends at about one per second. With batching off there is no window.
+// continued reports whether a message from another bot arrives inside the window its recent mention of this one opened, so the chunks
+// of a long handoff stay addressed, reply pings among them. A mention that admits the message, named, opens a window as long as the
+// host's batch delay, and each chunk inside the window re-arms it, since Discord paces a bot's sends at about one per second. With
+// batching off there is no window.
 func (b *bot) continued(key string, at time.Time, named bool) bool {
 	window := b.tagWindow()
 	if window <= 0 {
@@ -632,15 +633,12 @@ func (b *bot) continued(key string, at time.Time, named bool) bool {
 			}
 		}
 	}
-	switch until, open := b.tagged[key]; {
-	case named:
+	until, open := b.tagged[key]
+	inside := open && !at.After(until)
+	if named || inside {
 		b.tagged[key] = at.Add(window)
-		return false
-	case open && !at.After(until):
-		b.tagged[key] = at.Add(window)
-		return true
 	}
-	return false
+	return inside
 }
 
 // started reports whether place is a thread created by this bot.
@@ -813,7 +811,9 @@ func (b *bot) message(m *discordgo.Message, edited bool) (gateway.Message, bool)
 	}
 	continuing := false
 	if robot && !edited {
-		named := typed || slices.ContainsFunc(m.Mentions, func(user *discordgo.User) bool { return user.ID == self })
+		// Only a mention that admits the message opens a window: a reply ping alone, which Discord also lists among the mentions, does
+		// not when inline mentions are required.
+		named := typed || pings && slices.ContainsFunc(m.Mentions, func(user *discordgo.User) bool { return user.ID == self })
 		continuing = b.continued(m.ChannelID+":"+m.Author.ID, m.Timestamp, named)
 		out.Mentioned = out.Mentioned || continuing
 	}

@@ -882,7 +882,8 @@ func (b *bot) convert(m *message) gateway.Message {
 		// The bot's own handle may be stale after a rename in @BotFather, so check it again out of band.
 		b.recheck()
 	}
-	b.expect(out, m, text, entities, units, handle)
+	// Whether the message expects a reply is judged on the text as written, once the reply and mention it carries are known.
+	written := text
 	// Inline hyperlink URLs so the agent sees both link text and target URL.
 	text = linked(text, entities)
 	// Strip the bot's own @username from the prompt text, unless the group message also names someone else.
@@ -906,6 +907,7 @@ func (b *bot) convert(m *message) gateway.Message {
 		out.Reply = quote
 		out.Mentioned = out.Mentioned || quote.Own
 	}
+	b.expect(out, m, written, entities, units, handle)
 	out.Others = out.Others && !out.Mentioned
 	out.Files = m.files()
 	// Include attachments from the replied-to message so questions about an earlier image have context, marked as not sent with this one.

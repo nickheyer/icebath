@@ -59,7 +59,7 @@ type Agent interface {
 	Steer(ctx context.Context, session, text string) error
 	// Main returns the profile's default provider and model as configured, preserving ${VAR} references for display.
 	Main(cfg *config.Config) (provider, model string)
-	// Hold locks the session to a specific provider, model, effort, and speed, or clears overrides when provider and model are empty.
+	// Hold locks the session to a specific provider, model, effort, and speed, or clears overrides when to is zero.
 	Hold(ctx context.Context, session string, to Hold) error
 	// Held returns the session's active model override, or the zero value if using the profile default.
 	Held(session *sessionsv1.Session) Hold

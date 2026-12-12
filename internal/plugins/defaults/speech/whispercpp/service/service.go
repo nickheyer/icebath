@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	localconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/fasterwhisper/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
 	whisperpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/packages"
 	"github.com/nickheyer/icebath/v2/internal/speech"
@@ -44,8 +43,7 @@ func Register(registry *speech.Registry, host *packages.Packages) {
 	w := &whisper{packages: host}
 	registry.Register(speech.Services{Recognizing: []speech.Recognizer{{
 		Name: config.Name, Title: "Local command", About: "Custom command or bundled whisper.cpp locally",
-		Local: true, Rank: 2, Fallback: localconfig.Name, Label: "local command", Warning: "STT provider 'local_command' configured but unavailable",
-		Instead: "Local STT command unavailable, using local faster-whisper",
+		Local: true, Rank: 2, Fallback: true, Label: "local command", Warning: "STT provider 'local_command' configured but unavailable",
 		Missing: func(_ context.Context, job *speech.Job) string {
 			if w.command(job).none() {
 				return absent
@@ -53,7 +51,7 @@ func Register(registry *speech.Registry, host *packages.Packages) {
 			return ""
 		},
 		Model:      func(job *speech.Job, model string) string { return strs.Filled(model, job.Text(config.Model, "")) },
-		Language:   func(job *speech.Job) string { return job.Text(localconfig.Language, "") },
+		Language:   func(job *speech.Job) string { return job.Text(config.Language, "") },
 		Transcribe: w.transcribe,
 		Setup:      speech.Setup{Needs: "a whisper program"},
 		Settings:   []string{speechconfig.LocalCommand, config.Model, config.VAD},

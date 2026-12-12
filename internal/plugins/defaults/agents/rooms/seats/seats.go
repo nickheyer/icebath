@@ -47,17 +47,33 @@ type Seats struct {
 	running map[string]*guest
 }
 
+// flushRetry and flushRetryMax bound backoff retries when persisting intermediate guest run state fails transiently.
+const (
+	flushRetry    = 200 * time.Millisecond
+	flushRetryMax = 2 * time.Second
+)
+
 // guest tracks an active local run executing for a remote room.
 type guest struct {
 	run room.GuestRun
-	// settings holds the target profile's configuration.
+	// Target profile configuration
 	settings *config.Config
+	// Wakes the background state writer, while done closes once ended claims final persistence
+	changed chan struct{}
+	done    chan struct{}
+
+	// Serializes intermediate TellGuest writes against Stop and finalization in ended
+	saving sync.Mutex
 
 	mu sync.Mutex
-	// session and prompts track the backing runner session and pending approval prompts.
+	// Backing runner session and pending approval prompts
 	session string
-	prompts []runner.Approval
-	// tally collects the run's tool calls and the tool it is in now.
+	asks    []room.GuestAsk
+	// Tracks Stop cancellation and ended finalization claims
+	stopping, closed bool
+	// Increments on each state transition, while written records the latest seq persisted to SQLite
+	seq, written uint64
+	// Tool calls collected during the run and the active tool
 	tally room.Tally
 }
 
@@ -338,7 +354,8 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 		s.drop(ctx, kept)
 		return room.GuestRun{}, false, err
 	}
-	g := &guest{run: kept, settings: settings, session: session}
+	kept.Status = room.GuestRunning
+	g := &guest{run: kept, settings: settings, session: session, changed: make(chan struct{}, 1), done: make(chan struct{}), seq: 1}
 	request := runner.Request{Profile: claims.Profile, Source: room.Source, Origin: kept.Origin, Title: title, Session: session,
 		Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Hidden: true, Settings: policy.Overrides(settings),
 		Watch: func(step runner.Step) {
@@ -355,10 +372,10 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 		s.drop(ctx, kept)
 		return room.GuestRun{}, false, err
 	}
-	kept.Status = room.GuestRunning
-	if err := s.store.TellGuest(ctx, kept); err != nil {
-		log.Warn().Err(err).Str("room", kept.Room).Str("run", kept.Run).Msg("Failed to mark guest run as running")
+	if !s.flush(ctx, g, "Failed to mark guest run as running") {
+		g.signal()
 	}
+	s.host.Go(claims.Profile, func(ctx context.Context) { s.follow(ctx, g) })
 	log.Info().Str("room", kept.Room).Str("member", kept.Member).Str("profile", kept.Profile).Str("run", kept.Run).
 		Msg("Dispatched local profile run for remote room")
 	return kept, false, nil
@@ -396,30 +413,162 @@ func (s *Seats) sessionOf(ctx context.Context, claims link.Claims, session, titl
 	return session
 }
 
-// watched persists session continuity and pending approval prompts reported by an active guest run.
+// watched records session continuity and pending approval prompts in memory and wakes the background writer without blocking Watch.
 func (s *Seats) watched(g *guest, step runner.Step) {
 	g.tally.Note(step)
 	if !step.Prompted && step.Continued == "" {
 		return
 	}
-	g.mu.Lock()
+	var next []room.GuestAsk
 	if step.Prompted {
-		g.prompts = slices.Clone(step.Approvals)
+		next = asks(step.Approvals)
 	}
-	if step.Continued != "" {
+	g.mu.Lock()
+	changed := false
+	if step.Prompted && !sameAsks(g.asks, next) {
+		g.asks = next
+		changed = true
+	}
+	if step.Continued != "" && step.Continued != g.session {
 		g.session = step.Continued
+		changed = true
 	}
+	if changed {
+		g.seq++
+	}
+	wake := changed && !g.closed
+	g.mu.Unlock()
+	if wake {
+		g.signal()
+	}
+}
+
+// signal wakes the guest's background writer if a notification is not already queued.
+func (g *guest) signal() {
+	select {
+	case g.changed <- struct{}{}:
+	default:
+	}
+}
+
+// snapshotLocked builds the GuestRun state to persist while g.mu is held.
+func (g *guest) snapshotLocked() room.GuestRun {
 	run := g.run
 	run.Session = g.session
-	run.Status = room.GuestRunning
-	run.Approvals = asks(g.prompts)
-	if len(g.prompts) > 0 {
+	switch {
+	case g.stopping:
+		run.Status = room.GuestStopping
+	case len(g.asks) > 0:
 		run.Status = room.GuestWaiting
+		run.Approvals = slices.Clone(g.asks)
+	default:
+		run.Status = room.GuestRunning
+		run.Approvals = nil
+	}
+	return run
+}
+
+// overlay applies in-memory session, approval, stop, and tool progress state onto a GuestRun loaded from SQLite.
+func (g *guest) overlay(run *room.GuestRun) {
+	g.mu.Lock()
+	if g.session != "" {
+		run.Session = g.session
+	}
+	switch {
+	case g.stopping || run.Status == room.GuestStopping:
+		run.Status = room.GuestStopping
+	case len(g.asks) > 0:
+		run.Status = room.GuestWaiting
+		run.Approvals = slices.Clone(g.asks)
+	case g.seq > 0:
+		run.Status = room.GuestRunning
+		run.Approvals = nil
 	}
 	g.mu.Unlock()
-	if err := s.store.TellGuest(context.Background(), run); err != nil {
-		log.Warn().Err(err).Str("run", run.Run).Msg("Failed to persist guest run wait state")
+	run.Tool, run.Progressed = g.tally.Now()
+}
+
+// follow persists queued Watch state changes off the runner callback path until the run concludes or icebath stops.
+func (s *Seats) follow(ctx context.Context, g *guest) {
+	var timer *time.Timer
+	var retry <-chan time.Time
+	stopTimer := func() {
+		if timer != nil {
+			timer.Stop()
+			retry = nil
+		}
 	}
+	defer stopTimer()
+	delay := flushRetry
+	for {
+		select {
+		case <-g.changed:
+		case <-retry:
+		case <-g.done:
+			return
+		case <-ctx.Done():
+			// Persist any final session continuation before a run left for startup recovery exits.
+			s.flush(context.Background(), g, "Failed to persist guest run state during shutdown")
+			return
+		}
+		stopTimer()
+		if s.flush(ctx, g, "Failed to persist guest run wait state") {
+			delay = flushRetry
+			continue
+		}
+		if ctx.Err() != nil {
+			s.flush(context.Background(), g, "Failed to persist guest run state during shutdown")
+			return
+		}
+		if timer == nil {
+			timer = time.NewTimer(delay)
+		} else {
+			timer.Reset(delay)
+		}
+		retry = timer.C
+		delay = min(delay*2, flushRetryMax)
+	}
+}
+
+// flush writes the latest unpersisted intermediate state for g to SQLite, returning true when nothing remains queued.
+func (s *Seats) flush(ctx context.Context, g *guest, failure string) bool {
+	g.saving.Lock()
+	defer g.saving.Unlock()
+	g.mu.Lock()
+	if g.closed || g.written == g.seq {
+		g.mu.Unlock()
+		return true
+	}
+	seq := g.seq
+	run := g.snapshotLocked()
+	g.mu.Unlock()
+	if err := s.store.TellGuest(ctx, run); err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, room.ErrClosed) {
+			log.Warn().Err(err).Str("room", run.Room).Str("run", run.Run).Msg(failure)
+		}
+		g.mu.Lock()
+		closed := g.closed
+		g.mu.Unlock()
+		return closed
+	}
+	g.mu.Lock()
+	if g.written < seq {
+		g.written = seq
+	}
+	caughtUp := g.closed || g.written == g.seq
+	g.mu.Unlock()
+	if !caughtUp {
+		g.signal()
+	}
+	return true
+}
+
+// sameAsks reports whether two GuestAsk slices carry identical prompt state.
+func sameAsks(a, b []room.GuestAsk) bool {
+	return slices.EqualFunc(a, b, func(x, y room.GuestAsk) bool {
+		return x.ID == y.ID && x.Command == y.Command && x.Reason == y.Reason && x.Title == y.Title &&
+			slices.Equal(x.Choices, y.Choices) && x.Deadline.Equal(y.Deadline)
+	})
 }
 
 // asks converts runner approval prompts into the GuestAsk format expected by remote rooms.
@@ -447,12 +596,21 @@ func asks(prompts []runner.Approval) []room.GuestAsk {
 
 // ended finalizes an active guest run when the runner completes.
 func (s *Seats) ended(g *guest, reply runner.Reply, current string) {
+	g.mu.Lock()
+	g.closed = true
+	session := g.session
+	g.mu.Unlock()
+	close(g.done)
+
+	g.saving.Lock()
+	defer g.saving.Unlock()
+
 	s.mu.Lock()
 	delete(s.running, g.run.Run)
 	s.mu.Unlock()
 	run := g.run
 	run.Tools, run.Omitted = g.tally.Uses()
-	s.conclude(context.Background(), run, g.settings, reply, cmp.Or(reply.Session, current, g.session))
+	s.conclude(context.Background(), run, g.settings, reply, cmp.Or(reply.Session, current, session))
 }
 
 // conclude records the terminal status, error, output text, and shared files of a finished guest run, then deletes staged inputs.
@@ -502,7 +660,7 @@ func (s *Seats) Status(ctx context.Context, cfg *config.Config, token, id string
 	g, followed := s.running[run.Run]
 	s.mu.Unlock()
 	if followed {
-		run.Tool, run.Progressed = g.tally.Now()
+		g.overlay(&run)
 		return run, nil
 	}
 	for _, record := range s.host.Live(run.Profile) {
@@ -552,6 +710,21 @@ func (s *Seats) Stop(ctx context.Context, cfg *config.Config, token, id, why str
 		return run, err
 	}
 	s.host.CancelOf(run.Profile, room.Source, run.Origin, strs.Filled(strs.Full(why), "The room cancelled the reply."))
+	s.mu.Lock()
+	g := s.running[run.Run]
+	s.mu.Unlock()
+	if g != nil {
+		g.saving.Lock()
+		defer g.saving.Unlock()
+		g.mu.Lock()
+		if g.closed {
+			g.mu.Unlock()
+			return s.store.GuestRun(ctx, claims.Scope(), id)
+		}
+		g.stopping = true
+		run.Session = cmp.Or(g.session, run.Session)
+		g.mu.Unlock()
+	}
 	run.Status = room.GuestStopping
 	if err := s.store.TellGuest(ctx, run); err != nil {
 		return room.GuestRun{}, err
@@ -572,18 +745,16 @@ func (s *Seats) Approve(ctx context.Context, cfg *config.Config, token, id, requ
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	g := s.running[run.Run]
+	s.mu.Unlock()
+	if g != nil {
+		g.overlay(&run)
+	}
 	if !slices.ContainsFunc(run.Approvals, func(ask room.GuestAsk) bool { return ask.ID == request }) {
 		return room.ErrNoAsk
 	}
-	session := run.Session
-	s.mu.Lock()
-	if g := s.running[run.Run]; g != nil {
-		g.mu.Lock()
-		session = cmp.Or(g.session, session)
-		g.mu.Unlock()
-	}
-	s.mu.Unlock()
-	if session == "" || s.gate.Resolve(session, approvals.Answer{ID: request, Choice: choice}) == 0 {
+	if run.Session == "" || s.gate.Resolve(run.Session, approvals.Answer{ID: request, Choice: choice}) == 0 {
 		return room.ErrNoAsk
 	}
 	return nil

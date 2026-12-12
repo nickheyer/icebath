@@ -1,6 +1,8 @@
 package access
 
 import (
+	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Opening describes a place where an enabled chat app accepts messages without an allowlist, approval, or pairing code.
@@ -27,6 +30,39 @@ type Opening struct {
 	// Key is the config setting key for this opening, and Closed is the value that restricts it again.
 	Key    string
 	Closed any
+	// True when DirectPolicy or GroupPolicy is Open without an explicit allow-all opt-in
+	Unconfirmed bool
+}
+
+// RefusesStart returns an error when an enabled chat app sets DirectPolicy or GroupPolicy to Open without either profile-wide
+// AllowAll or per-app AllowEveryone enabled. Trusted apps enforce their own access control and are never refused.
+func (a *Access) RefusesStart(cfg *config.Config, name, title string, shape Shape) error {
+	if shape.Trusted {
+		return nil
+	}
+	app := normal(name)
+	if app == "" || !config.Named(app) {
+		return nil
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	directOpen := p.choice(accessconfig.DirectPolicy, accessconfig.Auto) == accessconfig.Open
+	groupOpen := shape.Groups && p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Open
+	if !directOpen && !groupOpen {
+		return nil
+	}
+	if on(cfg.Get(accessconfig.AllowAll)) || p.on(accessconfig.AllowEveryone) {
+		return nil
+	}
+	shown := cmp.Or(strings.TrimSpace(title), strs.Capital(app))
+	what := "Direct chats is set to Anyone"
+	switch {
+	case directOpen && groupOpen:
+		what = "Direct chats and Group chats are set to Anyone"
+	case groupOpen:
+		what = "Group chats is set to Anyone"
+	}
+	return fmt.Errorf("Refusing to start %s because %s without Allow everyone turned on. Turn on Allow everyone in %s settings or "+
+		"/access to confirm open access, or restrict access to allowed users.", shown, what, shown)
 }
 
 // Open lists every open entry point on enabled chat apps in the profile, ordered by scope: profile-wide, per-app,
@@ -60,6 +96,7 @@ func (a *Access) Open(cfg *config.Config) []Opening {
 			return Opening{App: app.Name, Title: app.Title, Where: where, Direct: direct, Commands: commands(p, !direct),
 				Key: accessconfig.Of(section, name), Closed: closed}
 		}
+		confirmed := on(cfg.Get(accessconfig.AllowAll)) || p.on(accessconfig.AllowEveryone)
 		if p.on(accessconfig.AllowEveryone) {
 			out = append(out, opening("on "+app.Title, true, accessconfig.AllowEveryone, false))
 		}
@@ -67,13 +104,17 @@ func (a *Access) Open(cfg *config.Config) []Opening {
 			out = append(out, opening("on "+app.Title, true, accessconfig.AllowFrom, without(from, "*")))
 		}
 		if p.choice(accessconfig.DirectPolicy, accessconfig.Auto) == accessconfig.Open {
-			out = append(out, opening("in direct chats on "+app.Title, true, accessconfig.DirectPolicy, accessconfig.Pairing))
+			opened := opening("in direct chats on "+app.Title, true, accessconfig.DirectPolicy, accessconfig.Pairing)
+			opened.Unconfirmed = !confirmed
+			out = append(out, opened)
 		}
 		if !app.Shape.Groups {
 			continue
 		}
 		if p.choice(accessconfig.GroupPolicy, accessconfig.Allowlist) == accessconfig.Open {
-			out = append(out, opening("in every group chat on "+app.Title, false, accessconfig.GroupPolicy, accessconfig.Allowlist))
+			opened := opening("in every group chat on "+app.Title, false, accessconfig.GroupPolicy, accessconfig.Allowlist)
+			opened.Unconfirmed = !confirmed
+			out = append(out, opened)
 		}
 		if from := p.list(accessconfig.GroupAllowFrom); slices.Contains(from, "*") {
 			out = append(out, opening("in every group chat on "+app.Title, false, accessconfig.GroupAllowFrom, without(from, "*")))

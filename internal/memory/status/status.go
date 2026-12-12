@@ -66,7 +66,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		return []status.Section{{Name: status.Extensions, Rows: []status.Row{service}}}
 	}
-	store := memory.StoreOf(own)
+	store := r.memory.StoreOf(own)
 	notes := status.Row{Label: "Notes", Value: "Off", Mark: status.Off}
 	if on := store.On(); len(on) > 0 {
 		notes = status.Row{Label: "Notes", Value: "On"}

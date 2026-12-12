@@ -132,3 +132,34 @@ func TestRereadDrawsItsCardOnlyWhenItChangedSomething(t *testing.T) {
 		t.Errorf("nil check Reread returned %T, want nil", msg)
 	}
 }
+
+// TestApplyBeforeRunQueuesUntilAttached verifies that a setting follower calling Kit.Apply during New neither panics nor drops the work,
+// and replays it once a program sender attaches.
+func TestApplyBeforeRunQueuesUntilAttached(t *testing.T) {
+	ran := 0
+	screens := []Screen{{ID: "early", Follows: map[string]func(*Kit, string) tea.Cmd{
+		"profile.active": func(kit *Kit, _ string) tea.Cmd {
+			kit.Apply(func() tea.Cmd {
+				ran++
+				return nil
+			})
+			return nil
+		},
+	}}}
+	w, err := New(t.Context(), screens, Options{Settings: map[string]string{"profile.active": `"default"`}})
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+	if ran != 0 {
+		t.Fatalf("Apply ran %d times before attach, want 0", ran)
+	}
+	var forwarded []tea.Msg
+	drain(w.model.outbox.attach(func(msg tea.Msg) { forwarded = append(forwarded, msg) }))
+	if ran != 1 {
+		t.Fatalf("queued Apply ran %d times after attach, want 1", ran)
+	}
+	w.model.kit.Apply(func() tea.Cmd { return nil })
+	if len(forwarded) != 1 {
+		t.Fatalf("forwarded %d messages after attach, want 1", len(forwarded))
+	}
+}

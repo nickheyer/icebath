@@ -43,8 +43,14 @@ func (c *conn) Forwarded(forward wire.Forward, taken func(error)) {
 // dropped here for good.
 func (c *conn) forwarded(forward wire.Forward, taken func(error)) {
 	if strings.EqualFold(forward.Platform, "discord") {
-		if message, answer, ok := c.interaction(forward); ok {
-			if c.answer(answer, message, taken) {
+		if message, src, answer, ok := c.interaction(forward); ok {
+			// The connector forwards interactions from anyone in the server unchecked, so the chat's routing is learned, and the chat
+			// attested as a destination, only once the press or the sender is admitted here.
+			if press, consumed := c.pressed(answer, message); consumed {
+				if press != nil {
+					c.learn("discord", src, message.Chat, message.ID, false)
+				}
+				c.deliver(press, taken)
 				return
 			}
 			if !c.vouched(message) {
@@ -54,6 +60,7 @@ func (c *conn) forwarded(forward wire.Forward, taken func(error)) {
 				taken(nil)
 				return
 			}
+			c.learn("discord", src, message.Chat, message.ID, false)
 			message.Taken = taken
 			c.link.Receive(message)
 			return
@@ -100,9 +107,10 @@ type discordOption struct {
 	Options []discordOption `json:"options"`
 }
 
-// interaction decodes a forwarded Discord interaction body into a message, with the prompt answer a component press carries. The
-// chat mirrors the connector's own reading of the interaction, so a later reply names the session the connector bound it to.
-func (c *conn) interaction(forward wire.Forward) (gateway.Message, *wire.Answer, bool) {
+// interaction decodes a forwarded Discord interaction body into a message, the source the chat's routing is learned from once the
+// sender is admitted, and the prompt answer a component press carries. The chat mirrors the connector's own reading of the
+// interaction, so a later reply names the session the connector bound it to.
+func (c *conn) interaction(forward wire.Forward) (gateway.Message, wire.Source, *wire.Answer, bool) {
 	var payload struct {
 		Type    int    `json:"type"`
 		ID      string `json:"id"`
@@ -123,7 +131,7 @@ func (c *conn) interaction(forward wire.Forward) (gateway.Message, *wire.Answer,
 		} `json:"message"`
 	}
 	if json.Unmarshal(forward.Body, &payload) != nil || payload.Channel == "" {
-		return gateway.Message{}, nil, false
+		return gateway.Message{}, wire.Source{}, nil, false
 	}
 	var data struct {
 		Name       string            `json:"name"`
@@ -168,7 +176,6 @@ func (c *conn) interaction(forward wire.Forward) (gateway.Message, *wire.Answer,
 	// The raw interaction has no chat labels, so it borrows what the text lane last carried for the chat.
 	seen := c.state.memory.labeled(payload.Guild + "/" + payload.Channel)
 	chat.Title, src.ChatName, src.ChatTopic = seen.Name, seen.Name, seen.Topic
-	c.learn("discord", src, chat, payload.ID, false)
 	message := gateway.Message{ID: payload.ID, Chat: chat, Text: text, Mentioned: true,
 		From: gateway.Person{ID: user.ID, Name: src.UserName, Aliases: aliases(user.Username)}}
 	if c.routable(forward.Profile) {
@@ -183,7 +190,7 @@ func (c *conn) interaction(forward wire.Forward) (gateway.Message, *wire.Answer,
 			message.Text = "/" + option
 		}
 	}
-	return message, answer, true
+	return message, src, answer, true
 }
 
 // token decodes an "hp1:<prompt>:<option>" prompt callback token.

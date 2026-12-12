@@ -18,7 +18,7 @@ func Register(host *status.Status, sp *speech.Speech) {
 	host.Register(report{speech: sp})
 }
 
-// Sections reports voice, recognizer, and wake word status in the full status output.
+// Sections reports voice, recognizer, live voice, and wake word status in the full status output.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -57,6 +57,22 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				Notes: []string{strs.Full(cmp.Or(heard.Standing.Missing, h.Sentence()))}}
 		}
 	}
+	live := status.Row{Label: "Live voice", Value: "Turned off", Mark: status.Off}
+	if speech.Chosen(cfg, speechconfig.ChatMode) == speechconfig.LiveChat {
+		// Resolve Automatic to the live voice service a session would open with.
+		talk := job.Talking(ctx)
+		switch h := talk.Hindrance; {
+		case h == nil:
+			live = status.Row{Label: "Live voice", Value: talk.Talker.Title, Mark: status.Good}
+		case talk.Talker.Name == "" && talk.Name != "":
+			live = status.Row{Label: "Live voice", Value: talk.Name, Mark: status.Bad, Notes: []string{"Unrecognized live voice service name."}}
+		case talk.Talker.Name == "":
+			live = status.Row{Label: "Live voice", Value: "None ready", Mark: status.Bad, Notes: []string{"Configure a live voice service in /voice."}}
+		default:
+			live = status.Row{Label: "Live voice", Value: talk.Talker.Title, Mark: status.Warn,
+				Notes: []string{strs.Full(cmp.Or(talk.Standing.Missing, h.Sentence()))}}
+		}
+	}
 	wake := status.Row{Label: "Wake word", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.WakeEnabled) {
 		wake = status.Row{Label: "Wake word", Value: "“" + speech.WakePhrase(cfg) + "”",
@@ -67,5 +83,5 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			}
 		}
 	}
-	return []status.Section{{Name: status.Voice, Rows: []status.Row{voice, hearing, wake}}}
+	return []status.Section{{Name: status.Voice, Rows: []status.Row{voice, hearing, live, wake}}}
 }

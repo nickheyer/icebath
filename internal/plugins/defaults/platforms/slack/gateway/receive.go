@@ -268,9 +268,9 @@ func (a *app) message(w workspace, e envelope) {
 		a.firstNamed(place, out.Text)
 	}
 	// A reply in a direct message thread carries the thread messages it missed while the app was offline. A command is left as typed so
-	// command routing still sees it.
-	if place.Kind == gateway.Direct && !edited {
-		if earlier := a.caughtUp(w, place, m.TS); earlier != "" && !command {
+	// command routing still sees it, and leaves the thread unread, so the next reply still carries what was missed.
+	if place.Kind == gateway.Direct && !edited && !command {
+		if earlier := a.caughtUp(w, place, m.TS); earlier != "" {
 			out.Text = earlier + out.Text
 		}
 	}
@@ -950,6 +950,8 @@ func (a *app) commandOf(id string) bool {
 type commandMenu struct {
 	// known holds every lowercase command name and alias on the menu, to tell a subcommand of /icebath or a !command from a prompt.
 	known map[string]bool
+	// steers holds the lowercase names and aliases of the commands that control running work, which skip the slash command lanes.
+	steers map[string]bool
 	// offer is what the app manifest the plugin serves offers for this menu (manifest.go).
 	offer offer
 }
@@ -958,14 +960,16 @@ type commandMenu struct {
 // profile keeps under /icebath, the same inputs ManifestFor reads. A change of that setting reconnects Slack, so the connection holds
 // it from here on.
 func (a *app) Menu(_ context.Context, commands []gateway.Command) error {
-	known := map[string]bool{}
+	known, steers := map[string]bool{}, map[string]bool{}
 	for _, command := range commands {
-		known[strings.ToLower(command.Name)] = true
-		for _, alias := range command.Aliases {
-			known[strings.ToLower(alias)] = true
+		for _, word := range append([]string{command.Name}, command.Aliases...) {
+			known[strings.ToLower(word)] = true
+			if command.Steers {
+				steers[strings.ToLower(word)] = true
+			}
 		}
 	}
-	a.menu.Store(&commandMenu{known: known, offer: slashes(commands, a.link.Config.GetStringSlice(slackconfig.ViaIcebath))})
+	a.menu.Store(&commandMenu{known: known, steers: steers, offer: slashes(commands, a.link.Config.GetStringSlice(slackconfig.ViaIcebath))})
 	return nil
 }
 
@@ -1026,24 +1030,54 @@ func (a *app) running(payload json.RawMessage) *ranNote {
 	return &ranNote{Kind: "ephemeral", Text: "Running `" + shown + "`..."}
 }
 
-// slashed dispatches a Slack slash command to the gateway and retains response_url metadata for private replies.
-func (a *app) slashed(payload json.RawMessage) {
+// anchor returns the thread a slash command was used in. The payload names it at the top, under message or under container depending
+// on where the command was typed, and a thread anchor is preferred over a message anchor wherever each sits.
+func anchor(payload json.RawMessage) string {
+	type stamps struct {
+		Thread  string `json:"thread_ts"`
+		Message string `json:"message_ts"`
+	}
+	var where struct {
+		stamps
+		Nested    stamps `json:"message"`
+		Container stamps `json:"container"`
+	}
+	json.Unmarshal(payload, &where)
+	return strs.Filled(where.Thread, where.Nested.Thread, where.Container.Thread, where.Message, where.Nested.Message, where.Container.Message)
+}
+
+// lane returns the lane key that orders a slash command among the other commands of its session: its workspace, channel and thread.
+// A command that steers running work, such as stopping it, takes no lane, so a slow lookup for an earlier command never holds it back.
+func (a *app) lane(payload json.RawMessage) string {
+	var typed slack.SlashCommand
+	if json.Unmarshal(payload, &typed) != nil || typed.ChannelID == "" || typed.UserID == "" {
+		return ""
+	}
+	w := a.in(typed.TeamID)
+	word, _, _ := strings.Cut(strings.TrimPrefix(a.commanded(typed.Command, typed.Text, w.name), "/"), " ")
+	if menu := a.menu.Load(); menu != nil && menu.steers[strings.ToLower(word)] {
+		return ""
+	}
+	return w.team + "\x00" + typed.ChannelID + "\x00" + anchor(payload)
+}
+
+// slashed dispatches a Slack slash command to the gateway and retains response_url metadata for private replies. held is the command's
+// place in its session's lane: it hands over only after the command ahead of it, and lets the command behind it go once it is done.
+func (a *app) slashed(payload json.RawMessage, held turn) {
+	defer a.turns.release(a.link.Context(), held)
 	var typed slack.SlashCommand
 	if json.Unmarshal(payload, &typed) != nil || typed.ChannelID == "" || typed.UserID == "" {
 		return
 	}
-	var where struct {
-		Thread    string `json:"thread_ts"`
-		Message   string `json:"message_ts"`
-		Container struct {
-			Thread  string `json:"thread_ts"`
-			Message string `json:"message_ts"`
-		} `json:"container"`
-	}
-	json.Unmarshal(payload, &where)
 	w := a.in(typed.TeamID)
 	place := a.place(w, typed.ChannelID, "")
-	place.Thread = strs.Filled(where.Thread, where.Container.Thread, where.Message, where.Container.Message)
+	place.Thread = anchor(payload)
+	// A command in a direct message from someone outside every installed workspace is not answered, like their messages.
+	if (place.Kind == gateway.Direct || strings.HasPrefix(typed.ChannelID, "D")) && a.foreignUser(w, typed.UserID) {
+		a.link.Log().Info().Str("user", a.link.Hashed(typed.UserID)).
+			Msg("Ignored a Slack slash command in a direct message from another organization")
+		return
+	}
 	from := a.person(w, typed.UserID)
 	// A command from someone the access rules turn away runs nothing in a channel. In a direct message the host still sees it, so a
 	// stranger gets a pairing code or the configured refusal privately.
@@ -1065,14 +1099,15 @@ func (a *app) slashed(payload json.RawMessage) {
 		a.mu.Unlock()
 	})
 	a.asked(place, "", typed.UserID)
+	held.wait(a.link.Context())
 	a.link.Receive(gateway.Message{ID: id, Chat: place, From: from, Text: a.commanded(typed.Command, typed.Text, w.name),
 		Mentioned: true, Private: true})
 }
 
 // commanded normalizes an incoming slash command and its arguments for gateway routing. A native slash command runs the command name
-// or alias the manifest made it for, which Slack's naming rules may have changed; /icebath and /<bot name> run their first word.
+// or alias the manifest made it for, which Slack's naming rules may have changed, with its arguments exactly as typed, spacing
+// included; /icebath and /<bot name> run their first word.
 func (a *app) commanded(command, text, name string) string {
-	text = strings.TrimSpace(text)
 	menu := a.menu.Load()
 	if word := strings.ToLower(strings.TrimPrefix(command, "/")); word != parent && word != strings.ToLower(name) {
 		if menu != nil {
@@ -1080,8 +1115,12 @@ func (a *app) commanded(command, text, name string) string {
 				command = "/" + runs
 			}
 		}
-		return strings.TrimSpace(command + " " + text)
+		if strings.TrimSpace(text) == "" {
+			return strings.TrimSpace(command)
+		}
+		return strings.TrimSpace(command) + " " + text
 	}
+	text = strings.TrimSpace(text)
 	if text == "" {
 		return "/help"
 	}

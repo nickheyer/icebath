@@ -446,7 +446,7 @@ func (s *Scope) appsMatch(fm Frontmatter) bool {
 		return false
 	}
 	for _, name := range required {
-		if declared, offerable := apps.App(name); !declared || !offerable {
+		if declared, offerable := apps.App(s.Config, name); !declared || !offerable {
 			return false
 		}
 	}

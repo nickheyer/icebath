@@ -61,6 +61,8 @@ type Spec struct {
 	// by a chat user binds the job to that user's limits there (Job.Author); a save without one keeps the limits the job has.
 	Author *tools.Author
 	Place  string
+	// Asked is the session of the chat that decides whether Author may still start runs, or "" for the session in Origin.
+	Asked string
 }
 
 // maxJobs is the maximum number of scheduled jobs per profile.
@@ -287,7 +289,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	}
 	if spec.Author != nil && spec.Author.ID != "" {
 		author := *spec.Author
-		job.Author, job.Place = &author, spec.Place
+		job.Author, job.Place, job.Asked = &author, spec.Place, spec.Asked
 	}
 	origin := runner.Origin{}
 	if job.Origin != nil {

@@ -53,27 +53,54 @@ func (k *Kit) Emptying(hub *cards.Hub, list wm.Card, ask Ask, current string) {
 	}
 }
 
-// PickAsked is PickFrom configured from a picker Ask, binding ask.Empty when current is non-empty.
+// PickAsked is PickFrom configured from a picker Ask, binding ask.Empty when current is non-empty and ask.Closed when dismissed.
 func (k *Kit) PickAsked(hub *cards.Hub, ask Ask, title string, intro []string, verb string, choices []Choice, current string,
 	pick func(choice Choice) tea.Cmd) tea.Cmd {
 	own := hub == nil
-	var list *cards.List
+	settled := false
+	var view wm.Card
 	leave := func() tea.Cmd {
 		if own {
 			return k.WM.DismissCard(hub)
 		}
-		return hub.Close(list)
+		return hub.Close(view)
 	}
-	list = k.choices(title, intro, verb, choices, current, func(choice Choice) tea.Cmd { return tea.Batch(leave(), pick(choice)) })
+	closeUnpicked := func() tea.Cmd {
+		if settled || ask.Closed == nil {
+			return nil
+		}
+		settled = true
+		return ask.Closed()
+	}
+	list := k.choices(title, intro, verb, choices, current, func(choice Choice) tea.Cmd {
+		if settled {
+			return leave()
+		}
+		settled = true
+		return tea.Batch(leave(), pick(choice))
+	})
+	view = list
+	if !own && ask.Closed != nil {
+		view = &pickView{List: list, left: closeUnpicked}
+	}
 	var cmd tea.Cmd
 	if own {
-		hub = k.Hub(list.Key(), list)
+		hub = k.Hub(list.Key(), view)
+		if ask.Closed != nil {
+			hub.OnClose(closeUnpicked)
+		}
 		cmd = k.WM.ShowOverlay(hub)
 	} else {
-		cmd = hub.Push(list)
+		cmd = hub.Push(view)
 	}
 	if empty := ask.Empty; empty != nil && current != "" {
-		hub.Empties(list, func() tea.Cmd { return tea.Batch(leave(), empty()) })
+		hub.Empties(view, func() tea.Cmd {
+			if settled {
+				return leave()
+			}
+			settled = true
+			return tea.Batch(leave(), empty())
+		})
 	}
 	return cmd
 }
@@ -91,6 +118,28 @@ func (k *Kit) PickField(hub *cards.Hub, form *cards.Form, field cards.Field) tea
 	return k.PickAsked(hub, ask, field.Label, nil, lang.T("choose"), choices, form.Value(field.ID), func(choice Choice) tea.Cmd {
 		return form.Commit(field.ID, choice.ID)
 	})
+}
+
+// pickView wraps a choice list pushed onto a shared hub so ask.Closed runs when the view is popped without a choice.
+type pickView struct {
+	*cards.List
+	left func() tea.Cmd
+}
+
+func (p *pickView) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	_, cmd := p.List.Update(msg)
+	return p, cmd
+}
+
+func (p *pickView) Closed() tea.Cmd {
+	var cmds []tea.Cmd
+	if cmd := p.List.Closed(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if p.left != nil {
+		cmds = append(cmds, p.left())
+	}
+	return tea.Batch(cmds...)
 }
 
 // choices builds a single-select list card for choices with current pre-selected.
@@ -182,6 +231,8 @@ type Ask struct {
 	Done func(values map[string]string) tea.Cmd
 	// Empty stores the setting's empty value. It is nil when the setting can't be left empty.
 	Empty func() tea.Cmd
+	// Closed runs when the choice list is dismissed or replaced without choosing an entry.
+	Closed func() tea.Cmd
 }
 
 // heldTexts caches decoded YAML scalar strings keyed by raw YAML input.

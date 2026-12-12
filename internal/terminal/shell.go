@@ -51,6 +51,13 @@ type FileRunner interface {
 	RunFiles(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string, files []*os.File) (Proc, error)
 }
 
+// Admitter is a Runner whose computer has to allow a command before it starts, such as one that asks its owner. Execute settles that
+// before the command's timer starts, because a person may take longer to answer than the command may run. A non-nil result stands for
+// the command, which never starts.
+type Admitter interface {
+	Admit(ctx context.Context) *Result
+}
+
 // TempDirer provides a custom sandbox-side temporary directory instead of /tmp.
 type TempDirer interface {
 	TempDir() string
@@ -858,6 +865,11 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 	if p, ok := s.runner.(Preparer); ok {
 		if err := p.Prepare(ctx); err != nil {
 			return nil, err
+		}
+	}
+	if a, ok := s.runner.(Admitter); ok {
+		if refused := a.Admit(ctx); refused != nil {
+			return refused, nil
 		}
 	}
 	if !opts.Raw {

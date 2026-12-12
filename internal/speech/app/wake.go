@@ -47,11 +47,13 @@ type listening struct {
 	// chosen and automatic are the configured and automatic listeners; known and automated report whether they exist.
 	chosen, automatic speech.Engine
 	known, automated  bool
+	// here is the profile as this computer holds it, nil when it holds none: listeners run here and read their access keys from it.
+	here *config.Config
 }
 
 // listen checks local wake word listener status using the local profile config.
 func listen(sp *speech.Speech, here *config.Config, w *speechv1.Wake) listening {
-	l := listening{engines: sp.Engines(here), standing: map[string]voice.Standing{}}
+	l := listening{engines: sp.Engines(here), standing: map[string]voice.Standing{}, here: here}
 	l.chosen, l.known = voice.Listener(sp, here, w)
 	l.automatic, l.automated = voice.Listener(sp, here, automatic(w))
 	for _, e := range append(slices.Clone(l.engines), l.chosen, l.automatic) {
@@ -503,7 +505,7 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 			case st.title == "Install":
 				return []string{"Install the " + e.Title + " Python extra on this computer and show progress."}
 			}
-			return []string{"Stored in your keys file."}
+			return []string{"Stored in this computer's keys file, where the listener reads it."}
 		},
 		Facts: func(i int) []render.Fact {
 			switch st := steps[i]; {
@@ -594,16 +596,16 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 	}
 	if e.KeyEnv != "" {
 		value := ""
-		if slices.Contains(w.GetKeys(), e.KeyEnv) {
+		if voice.Keyed(p.listen.here, e) {
 			value = "Set"
 		}
 		steps = append(steps, step{title: "Access key", value: value, verb: "change", fixes: s.State == voice.NeedsAccessKey, run: func() tea.Cmd {
-			help := "Saved in your keys file as " + e.KeyEnv + "."
+			help := "Saved in this computer's keys file as " + e.KeyEnv + ", where the listener reads it."
 			if e.KeyLink != "" {
 				help = "Get an access key at " + e.KeyLink + ". " + help
 			}
 			return p.kit.Ask(p.hub, "Access key", cards.Field{Label: "Access key", Kind: cards.FieldSecret, Help: help}, "Save", func(text string) tea.Cmd {
-				return p.putKey(e.Title, e.KeyEnv, text)
+				return p.keyHere(e.Title, e.KeyEnv, text)
 			})
 		}})
 	}
@@ -682,6 +684,22 @@ func (p *page) installHere(title, extra string) tea.Cmd {
 		return packagesapp.Local(out, terminal, h, func(r packages.Reporter) (bool, error) {
 			return h.Install(ctx, cfg, packages.InstallArgs{Names: []string{extra}}, r)
 		})
+	})
+}
+
+// keyHere saves a listener access key in this computer's keys file for the page profile, where the listener reads it when it starts,
+// and reloads the page.
+func (p *page) keyHere(title, variable, text string) tea.Cmd {
+	name := p.voice.GetProfile()
+	p.hub.Busy("Saving key...")
+	return tui.Call(p.hub, func() (bool, error) {
+		cfg, err := p.sp.Profile(name)
+		if err != nil {
+			return false, err
+		}
+		return true, cfg.SaveEnv(variable, strings.TrimSpace(text))
+	}, func(bool) tea.Cmd {
+		return tea.Batch(p.hub.Done("Saved "+title+" key on this computer."), p.load(nil))
 	})
 }
 

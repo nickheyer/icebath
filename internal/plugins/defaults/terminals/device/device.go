@@ -15,6 +15,6 @@ func Register(registries *plugins.Registries) {
 	terminal.Register(registries.Terminal, b)
 	server.Register(registries.Server, registries.Windows, b)
 	tools.Register(registries.Tools, b)
-	prompt.Register(registries.Prompt, b)
+	prompt.Register(registries.Prompt, b, registries.Tools)
 	hooks.Register(registries.Hooks, b)
 }

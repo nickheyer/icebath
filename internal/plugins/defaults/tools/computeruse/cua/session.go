@@ -309,16 +309,22 @@ func (s *session) record(tools []any) {
 	s.state.Unlock()
 }
 
-// start ensures the MCP session is open.
+// start ensures the MCP or remote device session is open.
 func (s *session) start(ctx context.Context) error {
+	_, err := s.ensureStarted(ctx)
+	return err
+}
+
+// ensureStarted opens the MCP or remote device session if not already started and reports whether this call opened it.
+func (s *session) ensureStarted(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started.Load() {
-		return nil
+		return false, nil
 	}
 	if s.remote != nil {
 		if err := s.remote.start(ctx, s); err != nil {
-			return err
+			return false, err
 		}
 		s.generation++
 		if s.generation > 1 {
@@ -326,13 +332,13 @@ func (s *session) start(ctx context.Context) error {
 			s.transportReset()
 		}
 		s.started.Store(true)
-		return nil
+		return true, nil
 	}
 	if err := s.open(ctx); err != nil {
-		return err
+		return false, err
 	}
 	s.started.Store(true)
-	return nil
+	return true, nil
 }
 
 // stop closes the active MCP client.
@@ -354,7 +360,7 @@ func (s *session) reachable() bool {
 		return true
 	}
 	asker, ok := s.remote.shell.(Asker)
-	return !ok || asker.Unasked()
+	return !ok || asker.Unasked(context.Background())
 }
 
 func (s *session) closeClient() {
@@ -490,7 +496,15 @@ func (s *session) redeclare(ctx context.Context, timeout time.Duration, failure 
 	if s.declared != "" {
 		args["session"] = s.declared
 	}
-	result, err := s.once(ctx, "start_session", args, timeout)
+	var (
+		result *Result
+		err    error
+	)
+	if s.remote != nil {
+		result, err = s.remote.call(ctx, s, "start_session", args, timeout)
+	} else {
+		result, err = s.once(ctx, "start_session", args, timeout)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -751,20 +765,46 @@ func (s *session) viaCLI(ctx context.Context, name string, args map[string]any, 
 	return cliEnvelope(parsed, shot), nil
 }
 
-// remoteCall runs a driver tool on the user's computer, starting its daemon first when needed. Session state lives in that daemon,
-// so the declared session label is remembered exactly as with the local transport.
+// remoteCall runs a driver tool on the user's computer, starting its daemon and redeclaring any active session label first when
+// needed, and reviving an ended session identically to the local transport.
 func (s *session) remoteCall(ctx context.Context, name string, args map[string]any, timeout time.Duration) (*Result, error) {
 	if !s.started.Load() {
-		if err := s.start(ctx); err != nil {
+		if name == "end_session" {
+			return nil, errors.New("cua-driver session not started")
+		}
+		opened, err := s.ensureStarted(ctx)
+		if err != nil {
 			return nil, err
+		}
+		if opened && s.declared != "" && !lifecycleCalls[name] {
+			if _, err := s.redeclare(ctx, timeout, "failed to restore cua-driver session label %s: %s"); err != nil {
+				return nil, err
+			}
 		}
 	}
 	result, err := s.remote.call(ctx, s, name, args, timeout)
 	if err != nil {
 		return nil, err
 	}
-	if declared, ok := args["session"].(string); name == "start_session" && !result.IsError && ok && declared != "" {
+	declared, _ := args["session"].(string)
+	switch {
+	case name == "start_session" && !result.IsError && declared != "":
 		s.declared = declared
+	case result.endedSession():
+		if s.declared != "" && !lifecycleCalls[name] {
+			log.Warn().Msgf("cua-driver session %s ended during %s, restarting session and retrying", s.declared, name)
+			revived, err := s.redeclare(ctx, timeout, "failed to restart cua-driver session %s: %s")
+			if err != nil {
+				return nil, err
+			}
+			if revived {
+				if result, err = s.remote.call(ctx, s, name, args, timeout); err != nil {
+					return nil, err
+				}
+			}
+		}
+	case name == "end_session" && !result.IsError && s.declared != "" && declared == s.declared:
+		s.declared = ""
 	}
 	return result, nil
 }

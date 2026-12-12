@@ -2,7 +2,10 @@ package bridge
 
 import (
 	"cmp"
+	"context"
 	"sync"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
@@ -211,6 +214,19 @@ func (b *Bridge) Release(profile string, sessions ...string) {
 			}
 		}
 	}
+}
+
+// Leave lets the sessions go of their devices once the background commands they left running there were stopped. The commands go
+// first, under the standing grant the route still holds: a route that was let go carries nothing, so a kill after it would leave them
+// running on the user's computer.
+func (b *Bridge) Leave(ctx context.Context, profile string, sessions ...string) {
+	ctx = context.WithoutCancel(ctx)
+	for _, session := range sessions {
+		if killed := b.terminal.Jobs.ReleaseOn(ctx, session, Name); killed > 0 {
+			log.Info().Str("session", session).Int("processes", killed).Msg("Stopped background commands on the user's computer")
+		}
+	}
+	b.Release(profile, sessions...)
 }
 
 // Moved carries a session's device to the session its history continues in after compaction.

@@ -349,18 +349,18 @@ func (r *Runner) elsewhere(profile string) []Record {
 			}
 			continue
 		}
-		// Lock is free: either the run ended and awaits cleanup, or its process exited mid-run and awaits recovery.
-		if fsx.Exists(path) && !fsx.IsFile(r.endedPath(profile, record.ID)) {
+		// Lock is free: either the run saved its ended receipt and exited before cleanup, or it exited mid-run and awaits recovery.
+		if !fsx.Exists(path) {
+			os.Remove(lock)
 			release()
-			r.nudge()
-			record.State = Left
-			out = append(out, record)
 			continue
 		}
-		os.Remove(path)
-		os.Remove(r.livePath(profile, record.ID, stopExt))
-		os.Remove(lock)
 		release()
+		r.nudge()
+		if !fsx.IsFile(r.endedPath(profile, record.ID)) {
+			record.State = Left
+			out = append(out, record)
+		}
 	}
 	r.readings.prune(folder, listed)
 	slices.SortFunc(out, func(a, b Record) int { return a.Started.Compare(b.Started) })

@@ -150,8 +150,7 @@ func TestVerifyFindsBrokenLinksAndLeftMarkers(t *testing.T) {
 }
 
 // Implausible timestamps in every non-stand-in row indicate shifted column order during raw-page reconstruction.
-// Isolated bad timestamps and empty tables do not fail. Upstream: tests/hermes_cli/test_session_recovery_lost_and_found.py
-// (:786, :812, :828, :1140).
+// Isolated bad timestamps and empty tables do not fail.
 func TestImplausibleTimesFindCellsInTheWrongColumns(t *testing.T) {
 	t.Parallel()
 	standIn := fmt.Sprintf(standInTitle, 1)

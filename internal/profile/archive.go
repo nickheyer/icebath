@@ -492,8 +492,9 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 	return tops, nil
 }
 
-// Import extracts a profile archive into a new profile directory (named by name or the archive root folder) and applies storage permissions.
-func (p *Profiles) Import(data []byte, name string) (string, error) {
+// Import extracts a profile archive into a new profile directory (named by name or the archive root folder) and applies storage
+// permissions. allow, when set, refuses the resolved profile name before anything is written, for a caller that may create only some.
+func (p *Profiles) Import(ctx context.Context, data []byte, name string, allow func(target string) error) (string, error) {
 	if err := p.ensure(p.root(), Settled(p.config)); err != nil {
 		return "", err
 	}
@@ -526,6 +527,11 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if allow != nil {
+		if err := allow(canon); err != nil {
+			return "", err
+		}
+	}
 	if canon == Default {
 		return "", &ValueError{fmt.Sprintf("Cannot import an archive as default, the built-in profile in %s. Specify a "+
 			"different name.", p.Dir(Default))}
@@ -553,7 +559,7 @@ func (p *Profiles) Import(data []byte, name string) (string, error) {
 		}
 		return nil
 	}
-	_, err = p.act(context.Background(), actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
+	_, err = p.act(ctx, actCreate, []string{canon}, "", Asking{}, check, func() (bool, error) {
 		return true, os.Rename(extracted, dir)
 	})
 	if err != nil {

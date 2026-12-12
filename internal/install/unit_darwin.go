@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"html"
@@ -164,46 +163,68 @@ func readJob(file string) (job, bool) {
 	}
 }
 
-// wrapped returns the program arguments that start exe as the server through osascript. macOS Local Network Privacy holds the process
-// launchd starts for an agent responsible for its sockets, and denies a program without an application identity every connection to
-// the local network, while the same program started from a terminal inherits the terminal's grant. osascript is an Apple platform
-// program, so the server it starts may reach the local network. The script waits in the kernel through the C library's system call
-// rather than the scripting addition that polls the window server, the shell's exec keeps the server in the job's process group so
-// launchd's stop signal reaches it, the server's output goes to the job's log files, and its exit status comes back as osascript's
-// own, so KeepAlive tells a clean stop from a failure.
+// wrapped returns the program arguments that start exe under a launchd agent via osascript. macOS Local Network Privacy attributes an
+// agent's sockets to the root process launchd spawns and blocks LAN connections from binaries without an application identity. Because
+// osascript is an Apple platform binary, spawning the server through NSTask preserves local network access. osascript ignores stop
+// signals, waits on a kernel event queue without polling WindowServer, forwards SIGTERM to the server until the queue reports the
+// server's exit, which ends the wait whether or not NSTask has noticed it yet, and maps HeldExit to 0 so KeepAlive leaves a held
+// settings folder stopped.
 func wrapped(exe, out, errs string) []string {
-	shell := "exec " + shellQuoted(exe) + " server >> " + shellQuoted(out) + " 2>> " + shellQuoted(errs)
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	encoder.Encode(shell)
-	script := `ObjC.import("stdlib"); const status=$.system(` + strings.TrimSpace(encoded.String()) + `); ` +
-		`const signal=status & 127; $.exit(status === -1 ? 1 : signal === 0 ? (status >> 8) & 255 : 128 + signal);`
-	return []string{osascript, "-l", "JavaScript", "-e", script}
+	held := strconv.Itoa(HeldExit)
+	script := `ObjC.import("Foundation"); ObjC.import("stdlib"); ` +
+		`ObjC.bindFunction("signal", ["unsigned long", ["int", "unsigned long"]]); ` +
+		`ObjC.bindFunction("kill", ["int", ["int", "int"]]); ` +
+		`ObjC.bindFunction("kqueue", ["int", []]); ` +
+		`ObjC.bindFunction("kevent", ["int", ["int", "void *", "int", "void *", "int", "unsigned long"]]); ` +
+		`function ev(id, f, ff) { return [id & 255, (id >>> 8) & 255, (id >>> 16) & 255, (id >>> 24) & 255, 0, 0, 0, 0, ` +
+		`f & 255, (f >>> 8) & 255, 1, 0, ff & 255, (ff >>> 8) & 255, (ff >>> 16) & 255, (ff >>> 24) & 255, ` +
+		`0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; } ` +
+		`function bytes(b) { const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; let s = ""; ` +
+		`for (let i = 0; i < b.length; i += 3) { const n = (b[i] << 16) | ((b[i + 1] || 0) << 8) | (b[i + 2] || 0); ` +
+		`s += a[(n >> 18) & 63] + a[(n >> 12) & 63] + (i + 1 < b.length ? a[(n >> 6) & 63] : "=") + (i + 2 < b.length ? a[n & 63] : "="); } ` +
+		`return $.NSData.alloc.initWithBase64EncodedStringOptions($(s), 0); } ` +
+		`function filter(d) { const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; ` +
+		`const s = ObjC.unwrap(d.base64EncodedStringWithOptions(0)); return ((a.indexOf(s[10]) << 6) | a.indexOf(s[11])) & 255; } ` +
+		`function logHandle(path) { const fm = $.NSFileManager.defaultManager; const p = $(path); ` +
+		`if (!fm.fileExistsAtPath(p)) fm.createFileAtPathContentsAttributes(p, $.NSData.data, null); ` +
+		`const h = $.NSFileHandle.fileHandleForWritingAtPath(p); if (h && !h.isNil()) h.seekToEndOfFile(); return h; } ` +
+		`function run(argv) { const kq = $.kqueue(); const task = $.NSTask.alloc.init; ` +
+		`task.launchPath = $(argv[0]); task.arguments = $(["server"]); ` +
+		`if (argv[1]) { const h = logHandle(argv[1]); if (h && !h.isNil()) task.standardOutput = h; } ` +
+		`if (argv[2]) { const h = logHandle(argv[2]); if (h && !h.isNil()) task.standardError = h; } ` +
+		`try { task.launch(); } catch (e) { $.exit(1); } ` +
+		`const pid = task.processIdentifier; $.signal(15, 1); $.signal(2, 1); $.signal(1, 1); ` +
+		`if (kq >= 0 && pid > 0) { const buf = $.NSMutableData.dataWithLength(32); ` +
+		`const watched = bytes(ev(15, -6, 0).concat(ev(2, -6, 0), ev(1, -6, 0), ev(pid, -5, 0x80000000))); ` +
+		`if ($.kevent(kq, watched.bytes, 4, buf.mutableBytes, 0, 0) === 0) { for (;;) { ` +
+		`const n = $.kevent(kq, buf.mutableBytes, 0, buf.mutableBytes, 1, 0); if (n < 0 || n > 0 && filter(buf) === 251) break; ` +
+		`if (n > 0) $.kill(pid, 15); } } } ` +
+		`task.waitUntilExit(); const status = task.terminationStatus; ` +
+		`const code = task.terminationReason === 2 ? 128 + status : status; $.exit(code === ` + held + ` ? 0 : code); }`
+	return []string{osascript, "-l", "JavaScript", "-e", script, exe, out, errs}
 }
 
-// unwrapped returns the server command line inside program arguments wrapped writes, or false for any other arguments.
+// wrappedDaemon returns the program arguments that start exe under a system launchd daemon: the shell forwards stop signals to the
+// server, waits for it to finish draining, and maps HeldExit to 0 so KeepAlive leaves a held settings folder stopped. A trapped signal
+// ends a wait early with a status above 128, so the shell waits again while the server runs, and the status is taken from the wait that
+// saw the server end, since a shell may not answer a second wait for a child it already reaped.
+func wrappedDaemon(exe string) []string {
+	script := `trap 'kill -TERM "$p" 2>/dev/null' TERM INT HUP; "$1" server & p=$!; ` +
+		`while :; do wait "$p"; c=$?; [ "$c" -gt 128 ] && kill -0 "$p" 2>/dev/null || break; done; ` +
+		`[ "$c" -eq ` + strconv.Itoa(HeldExit) + ` ] && exit 0; exit "$c"`
+	return []string{"/bin/sh", "-c", script, "_", exe}
+}
+
+// unwrapped extracts the inner server command line from program arguments built by wrapped or wrappedDaemon, returning false for other
+// command lines.
 func unwrapped(raw []string) ([]string, bool) {
-	if len(raw) != 5 || raw[0] != osascript || raw[1] != "-l" || raw[2] != "JavaScript" || raw[3] != "-e" {
-		return nil, false
+	switch {
+	case len(raw) == 8 && raw[0] == osascript && raw[1] == "-l" && raw[2] == "JavaScript" && raw[3] == "-e" && raw[5] != "":
+		return []string{raw[5], "server"}, true
+	case len(raw) == 5 && raw[0] == "/bin/sh" && raw[1] == "-c" && raw[3] == "_" && raw[4] != "":
+		return []string{raw[4], "server"}, true
 	}
-	_, call, ok := strings.Cut(raw[4], "$.system(")
-	if !ok {
-		return nil, false
-	}
-	var shell string
-	if json.NewDecoder(strings.NewReader(call)).Decode(&shell) != nil {
-		return nil, false
-	}
-	rest, ok := strings.CutPrefix(shell, "exec ")
-	if !ok {
-		return nil, false
-	}
-	words, ok := shellWords(rest)
-	if !ok || len(words) != 6 || words[1] != "server" || words[2] != ">>" || words[4] != "2>>" {
-		return nil, false
-	}
-	return []string{words[0], "server"}, true
+	return nil, false
 }
 
 // shellQuoted writes value as one single-quoted word of a POSIX shell.
@@ -211,43 +232,8 @@ func shellQuoted(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// shellWords splits a shell command line of bare and single-quoted words, with a backslash taking the next character literally outside
-// quotes. It returns false for an unterminated quote.
-func shellWords(line string) ([]string, bool) {
-	var words []string
-	var word strings.Builder
-	quoted, started, escaped := false, false, false
-	for _, r := range line {
-		switch {
-		case escaped:
-			word.WriteRune(r)
-			escaped = false
-		case quoted && r == '\'':
-			quoted = false
-		case quoted:
-			word.WriteRune(r)
-		case r == '\'':
-			quoted, started = true, true
-		case r == '\\':
-			escaped, started = true, true
-		case r == ' ' || r == '\t':
-			if started {
-				words = append(words, word.String())
-				word.Reset()
-				started = false
-			}
-		default:
-			word.WriteRune(r)
-			started = true
-		}
-	}
-	if quoted || escaped {
-		return nil, false
-	}
-	if started {
-		words = append(words, word.String())
-	}
-	return words, true
+func serviceCommand(ctx context.Context, argv ...string) *exec.Cmd {
+	return proc.Helper(ctx, nil, argv...)
 }
 
 // launchctl runs launchctl and returns its output and exit code.
@@ -255,7 +241,7 @@ func launchctl(ctx context.Context, args ...string) (string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
 	argv := append([]string{"/bin/launchctl"}, args...)
-	out, err := proc.Helper(ctx, nil, argv...).CombinedOutput()
+	out, err := serviceCommand(ctx, argv...).CombinedOutput()
 	if err == nil {
 		return string(out), 0, nil
 	}
@@ -576,68 +562,75 @@ func (u Unit) reloadBudget() time.Duration {
 	return max(30*time.Second, cmp.Or(u.grace, defaultStop)) + 10*time.Second
 }
 
-// reload unloads the job and loads its file again, so launchd runs the definition on disk. launchd refuses the load while the old
-// process still drains, so the load waits for that process to go, then is tried again until launchd runs the job or the budget ends.
-// What happened is appended to the reload log of the settings folder.
+// reload unloads the job and loads its property list file again so launchd applies the updated definition on disk. Because launchd
+// rejects a load while the previous process is still draining, reload waits for old processes to exit, bootstraps the property list once
+// launchd accepts it, and kickstarts the job without unloading a spawning process. Diagnostic lines are appended to the settings
+// folder's reload log.
 func (u Unit) reload(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, u.reloadBudget())
 	defer cancel()
 	target := u.Scope + "/" + u.Name
-	old := u.pid(ctx)
-	launchctl(ctx, "bootout", target)
-	if old > 0 && !awaitExit(ctx, old) {
-		u.note("The old process " + strconv.Itoa(old) + " of " + target + " was still running when the reload stopped waiting for it.")
+	var old []int
+	if pid := u.pid(ctx); pid > 0 {
+		old = append(old, pid)
 	}
+	for _, process := range OfSettings(Processes(), u.Folder) {
+		if process.Purpose == Server && u.runs(process) && process.PID > 0 && !slices.Contains(old, process.PID) {
+			old = append(old, process.PID)
+		}
+	}
+	launchctl(ctx, "bootout", target)
+	for _, pid := range old {
+		if !awaitExit(ctx, pid) {
+			u.note("Old process " + strconv.Itoa(pid) + " for " + target + " was still running when reload stopped waiting.")
+		}
+	}
+	outcome := "launchctl bootstrap accepted " + target + ", but launchd did not start a process for it"
 	for attempt := 1; ; attempt++ {
-		code, err := u.bootstrap(ctx, u.Scope)
-		running := err == nil && u.pid(ctx) > 0
-		if running {
+		_, code, err := launchctl(ctx, "bootstrap", u.Scope, u.File)
+		if err == nil {
+			break
+		}
+		if _, printedCode, _ := launchctl(ctx, "print", target); printedCode == 0 {
+			break
+		}
+		outcome = err.Error() + " (exit code " + strconv.Itoa(code) + ")"
+		u.note("Bootstrap attempt " + strconv.Itoa(attempt) + " for " + target + ": " + strings.TrimSuffix(outcome, "."))
+		if pause(ctx, reloadRetry) != nil {
+			u.note("launchd did not load " + target + " again within " + u.reloadBudget().String() + ".")
+			return refused(ServiceCommandFailed, "launchd did not start the job "+u.Name+" after reloading its definition: "+
+				strings.TrimSuffix(outcome, ".")+". Read "+filepath.Join(u.Folder, reloadLog)+", then start the service again.")
+		}
+	}
+	for attempt := 0; ; attempt++ {
+		if attempt%4 == 0 {
+			launchctl(ctx, "kickstart", target)
+		}
+		if pid := u.pid(ctx); pid > 0 && !slices.Contains(old, pid) {
 			os.Remove(filepath.Join(u.Folder, unsupportedMark))
 			return nil
 		}
-		outcome := "launchctl bootstrap took " + target + ", but launchd runs no process for it"
-		if err != nil {
-			outcome = err.Error() + " (exit code " + strconv.Itoa(code) + ")"
-		}
-		u.note("Load " + strconv.Itoa(attempt) + " of " + target + ": " + strings.TrimSuffix(outcome, "."))
-		if pause(ctx, reloadRetry) != nil {
-			u.note("launchd did not run " + target + " again within " + u.reloadBudget().String() + ".")
-			return refused(ServiceCommandFailed, "launchd did not run the job "+u.Name+" again after its definition was loaded anew: "+
+		if pause(ctx, 500*time.Millisecond) != nil {
+			u.note("launchd did not start " + target + " again within " + u.reloadBudget().String() + ".")
+			return refused(ServiceCommandFailed, "launchd did not start the job "+u.Name+" after reloading its definition: "+
 				strings.TrimSuffix(outcome, ".")+". Read "+filepath.Join(u.Folder, reloadLog)+", then start the service again.")
 		}
 	}
 }
 
-// reloadLater hands the reload of the job that runs this process to a job of its own: unloading the job ends this process, and a helper
-// launchd runs outlives it, which a child this process started would not. The helper only runs launchctl against the job's property list,
-// so launchd starts the server from its definition. It is loaded from a property list kept in the settings folder, which launchd never
-// loads by itself, runs once and is never started again, whatever happens to it: the helper deletes its property list first, waits for
-// the old process to go, loads the job's file until launchd runs the job, writes each failure to the reload log, and unloads itself. A
-// helper an earlier reload left loaded is unloaded first.
+// reloadLater delegates reloading this process's own launchd job to a separate transient launchd job, because unloading the active job
+// terminates this process. The transient job deletes its own property list first, waits for the old process to exit, bootstraps the
+// updated property list, kickstarts and waits for launchd to spawn the new process, logs any failure, and unloads itself.
 func (u Unit) reloadLater(ctx context.Context) error {
 	target, log := u.Scope+"/"+u.Name, filepath.Join(u.Folder, reloadLog)
+	self := os.Getpid()
 	old := u.pid(ctx)
 	if old <= 0 {
-		old = os.Getpid()
+		old = self
 	}
 	helper := u.Name + ".reload"
 	defined := filepath.Join(u.Folder, manualFolder, helper+".plist")
-	budget := strconv.Itoa(int(u.reloadBudget() / time.Second))
-	stamp := `$(date '+%Y-%m-%d %H:%M:%S %z')`
-	runs := "/bin/launchctl print " + shellQuoted(target) + " 2>/dev/null | grep -q '^[[:space:]]*pid = [0-9]'"
-	script := "/bin/rm -f " + shellQuoted(defined) + "; sleep 2; /bin/launchctl bootout " + shellQuoted(target) + " 2>/dev/null; " +
-		"end=$(($(date +%s) + " + budget + ")); " +
-		"while kill -0 " + strconv.Itoa(old) + " 2>/dev/null; do if [ $(date +%s) -ge $end ]; then " +
-		"echo \"[" + stamp + "] the old process " + strconv.Itoa(old) + " is still running; loading " + target + " anyway\" >> " + shellQuoted(log) + "; " +
-		"break; fi; sleep 1; done; " +
-		"sleep 1; end=$(($(date +%s) + " + budget + ")); " +
-		"while :; do /bin/launchctl bootstrap " + shellQuoted(u.Scope) + " " + shellQuoted(u.File) + " 2>/dev/null; " +
-		"if " + runs + "; then break; fi; " +
-		"echo \"[" + stamp + "] launchd does not run " + target + " yet; loading it again\" >> " + shellQuoted(log) + "; " +
-		"if [ $(date +%s) -ge $end ]; then break; fi; sleep 2; done; " +
-		"if ! " + runs + "; then echo \"[" + stamp + "] launchd did not run " + target + " again; start the service again\" >> " +
-		shellQuoted(log) + "; fi; " +
-		"/bin/launchctl bootout " + shellQuoted(u.Scope+"/"+helper) + " 2>/dev/null; exit 0"
+	script := u.reloadLaterScript(target, defined, log, helper, old, self)
 	if err := os.MkdirAll(filepath.Dir(defined), 0o700); err != nil {
 		return refused(ServiceCommandFailed, "The folder "+filepath.Dir(defined)+" could not be created: "+err.Error()+".")
 	}
@@ -668,6 +661,34 @@ func (u Unit) reloadLater(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// reloadLaterScript returns the shell script executed by the transient reload job, with every path and job target single-quoted.
+func (u Unit) reloadLaterScript(target, defined, log, helper string, old, self int) string {
+	budget := strconv.Itoa(int(u.reloadBudget() / time.Second))
+	quotedTarget, quotedLog := shellQuoted(target), shellQuoted(log)
+	runs := "/bin/launchctl print " + quotedTarget + " 2>/dev/null | grep -q '^[[:space:]]*pid = [1-9]'"
+	loaded := "/bin/launchctl print " + quotedTarget + " >/dev/null 2>&1"
+	note := func(format string) string {
+		return "printf '[%s] " + format + "\\n' \"$(date '+%Y-%m-%d %H:%M:%S %z')\" " + quotedTarget + " >> " + quotedLog
+	}
+	return "/bin/rm -f " + shellQuoted(defined) + "; sleep 2; /bin/launchctl bootout " + quotedTarget + " 2>/dev/null; " +
+		"end=$(($(date +%s) + " + budget + ")); " +
+		"while kill -0 " + strconv.Itoa(old) + " 2>/dev/null || kill -0 " + strconv.Itoa(self) + " 2>/dev/null; do " +
+		"if [ $(date +%s) -ge $end ]; then " +
+		note("the old process "+strconv.Itoa(old)+" is still running; loading %s anyway") + "; " +
+		"break; fi; sleep 1; done; " +
+		"sleep 1; end=$(($(date +%s) + " + budget + ")); " +
+		"while ! " + loaded + "; do /bin/launchctl bootstrap " + shellQuoted(u.Scope) + " " + shellQuoted(u.File) + " 2>/dev/null && break; " +
+		"if " + loaded + "; then break; fi; " +
+		note("launchd has not loaded %s yet; trying again") + "; " +
+		"if [ $(date +%s) -ge $end ]; then break; fi; sleep 2; done; " +
+		"if " + loaded + "; then while :; do /bin/launchctl kickstart " + quotedTarget + " 2>/dev/null; " +
+		"for _ in 1 2 3 4; do if " + runs + "; then break 2; fi; sleep 1; done; " +
+		"if [ $(date +%s) -ge $end ]; then break; fi; " +
+		note("launchd does not run %s yet; kickstarting it again") + "; done; fi; " +
+		"if ! " + runs + "; then " + note("launchd did not run %s again; start the service again") + "; fi; " +
+		"/bin/launchctl bootout " + shellQuoted(u.Scope+"/"+helper) + " 2>/dev/null; exit 0"
 }
 
 // note appends a line to the reload log of the settings folder.
@@ -755,9 +776,9 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	if err := os.MkdirAll(logs, 0o755); err != nil {
 		return unit, nil, refused(ServiceCommandFailed, "The folder "+logs+" could not be created: "+err.Error()+".")
 	}
-	// An agent starts the server through osascript, so the server may reach the local network; a daemon of the system is not held to
-	// Local Network Privacy. launchd gives an agent at most agentExitMost to stop, whatever the file says.
-	arguments, exit, sessions := []string{exe, "server"}, s.stop, ""
+	// An agent starts the server through osascript for local network access, while a system daemon uses wrappedDaemon to forward stop
+	// signals and map HeldExit to 0. launchd caps an agent's stop timeout at agentExitMost.
+	arguments, exit, sessions := wrappedDaemon(exe), s.stop, ""
 	if !system {
 		arguments, exit = wrapped(exe, out, errs), min(s.stop, agentExitMost)
 		// An agent loads in the desktop session and in the background domain of a sign-in without one.

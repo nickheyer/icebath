@@ -13,7 +13,7 @@ func Register(registries *plugins.Registries) {
 	host := registries.Projects.Host()
 	verbs := server.Register(registries.Server, registries.Config, host, registries.Sessions)
 	registerSlash(registries.Slash, verbs)
-	tools.Register(registries.Tools, host, registries.Runner)
+	tools.Register(registries.Tools, host, registries.Runner, registries.Prompt)
 	prompt.Register(registries.Prompt, host)
 	extensions.Register(registries.Extensions, host, registries.Sessions)
 }

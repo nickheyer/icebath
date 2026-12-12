@@ -17,7 +17,7 @@ var testLimits = Limits{Rounds: 3, Messages: 6}
 
 // testRoster returns the initial two-member roster before edits.
 func testRoster() []room.Member {
-	return []room.Member{{ID: "default", Profile: "default", Handle: "hermes"},
+	return []room.Member{{ID: "default", Profile: "default", Handle: "maple"},
 		{ID: "helper", Profile: "helper", Handle: "helpy", Name: "Helper"}}
 }
 
@@ -291,7 +291,7 @@ func TestPlanAcrossRosterEdit(t *testing.T) {
 	found, err := again.Room(ctx, "team", false)
 	testOK(t, "reading room after reopen", err)
 	if !reflect.DeepEqual(found.Members, []room.Member{testRoster()[0], testReviewer()}) {
-		t.Errorf("reopened room roster: expected hermes and reviewer, got %+v", found.Members)
+		t.Errorf("reopened room roster: expected maple and reviewer, got %+v", found.Members)
 	}
 	shot, err := again.Snapshot(ctx, "team")
 	testOK(t, "reading snapshot for second discussion", err)
@@ -427,7 +427,7 @@ func TestPlanContinuedAcrossRosterEdit(t *testing.T) {
 	t.Run("reply mentioning departed and newly joined members", func(t *testing.T) {
 		store := testStore(t, testSettings(t))
 		testRoom(t, store)
-		testSay(t, store, "first", "@hermes start the release")
+		testSay(t, store, "first", "@maple start the release")
 		limits := Limits{Rounds: 2, Messages: 3}
 		testSteps(t, "discussion before pause", testDrive(t, store, limits, map[string]string{
 			"default": "@helpy and @reviewer, take a look.", "helper": "Done."}),
@@ -448,7 +448,7 @@ func TestAddressingReadsTheRosterSeatedNow(t *testing.T) {
 	mention := room.Event{Seq: 4, Payload: room.Reply{Coordinates: room.Coordinates{Member: "default"},
 		Text: "@reviewer and @helpy, take a look."}}
 	answered := room.Event{Seq: 6, Payload: room.Reply{Coordinates: room.Coordinates{Member: "reviewer"}, Text: "Looked."}}
-	itself := room.Event{Seq: 7, Payload: room.Reply{Coordinates: room.Coordinates{Member: "default"}, Text: "@hermes follows up."}}
+	itself := room.Event{Seq: 7, Payload: room.Reply{Coordinates: room.Coordinates{Member: "default"}, Text: "@maple follows up."}}
 	ids := func(members []room.Member) []string {
 		out := []string{}
 		for _, member := range members {
@@ -533,8 +533,8 @@ func TestFollowNeedsOneRosterPerEvent(t *testing.T) {
 			"Roster for event 1 has member helper with an invalid handle."},
 		{"reserved handle", changed(func(helper *room.Member) { helper.Handle = "All" }),
 			"Roster for event 1 assigns member helper the reserved handle @All."},
-		{"duplicate handle", changed(func(helper *room.Member) { helper.Handle = "HERMES" }),
-			"Roster for event 1 assigns two members the handle @HERMES."},
+		{"duplicate handle", changed(func(helper *room.Member) { helper.Handle = "MAPLE" }),
+			"Roster for event 1 assigns two members the handle @MAPLE."},
 		{"duplicate ID", changed(func(helper *room.Member) { helper.ID = "DEFAULT" }),
 			"Roster for event 1 assigns two members the ID DEFAULT."},
 		{"duplicate profile", changed(func(helper *room.Member) { helper.Profile = "DEFAULT" }),
@@ -588,7 +588,7 @@ func TestPlanLeadRouting(t *testing.T) {
 	case !strings.Contains(routing.Prompt, "- @helpy (Helper)") || !strings.HasSuffix(routing.Prompt, routingAnswer) ||
 		!strings.Contains(routing.Prompt, "  What should we do next?"):
 		t.Errorf("routing prompt: expected members, message, and answer instructions, got %q", routing.Prompt)
-	case picked.Member != "helper" || !strings.HasSuffix(picked.Prompt, fmt.Sprintf(assignedAsk, "hermes")):
+	case picked.Member != "helper" || !strings.HasSuffix(picked.Prompt, fmt.Sprintf(assignedAsk, "maple")):
 		t.Errorf("assigned reply: expected helper prompted with lead assignment, got %+v", picked)
 	case !strings.HasPrefix(picked.Prompt, "Room purpose, set by the user: Ship the release\nRoom notes, shared with every member and stored "+
 		"by the user in room settings:\n  Keep it short.\n  Ask first.\n\n"+opening):
@@ -675,7 +675,7 @@ func TestPicked(t *testing.T) {
 	}{
 		{`{"members": ["helpy"]}`, []string{"helper"}, true},
 		{"```json\n{\"members\": \"everyone\"}\n```", nil, true},
-		{` {"members": ["@HELPY", "hermes"]} `, []string{"helper", "default"}, true},
+		{` {"members": ["@HELPY", "maple"]} `, []string{"helper", "default"}, true},
 		{`{"members": ["helpy", "@Helpy"]}`, nil, false},
 		{`{"members": ["nobody"]}`, nil, false},
 		{`{"members": []}`, nil, false},
@@ -719,11 +719,11 @@ func TestAssignment(t *testing.T) {
 		want   []string
 	}{
 		{`{"assign": ["helpy"]}`, []string{"helper"}},
-		{`See {notes} and {"assign": ["@HELPY", "hermes"]}.`, []string{"default", "helper"}},
+		{`See {notes} and {"assign": ["@HELPY", "maple"]}.`, []string{"default", "helper"}},
 		{`{"other": 1} {"assign": ["helpy"]}`, []string{"helper"}},
 		{`{"assign": "helpy"} {"assign": ["helpy"]}`, nil},
 		{`{"assign": ["ghost"]}`, nil},
-		{`{"assign": [3, " @hermes "]}`, []string{"default"}},
+		{`{"assign": [3, " @maple "]}`, []string{"default"}},
 		{`No object here.`, nil},
 	} {
 		if got := assignment(check.answer, members); !slices.Equal(got, check.want) {

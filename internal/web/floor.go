@@ -80,9 +80,6 @@ func MetadataLiteral(literalURL string) bool {
 		return true
 	}
 	ip, ok := literal(hostname)
-	if !ok && numericHost.MatchString(hostname) {
-		ip, ok = lenientIPv4(hostname)
-	}
 	return ok && metadata(ip)
 }
 

@@ -124,6 +124,17 @@ func (r *Registry) Talkers(cfg *config.Config) []Talker {
 	return out
 }
 
+// Talker returns the registered live voice service named name.
+func (r *Registry) Talker(cfg *config.Config, name string) (Talker, bool) {
+	name = Normal(name)
+	for _, talker := range r.Talkers(cfg) {
+		if talker.Name == name {
+			return talker, true
+		}
+	}
+	return Talker{}, false
+}
+
 // talkerOptions returns config options for registered live voice services.
 func (s *Speech) talkerOptions(values *config.Config) []config.Option {
 	var options []config.Option
@@ -161,18 +172,18 @@ func (j *Job) Talking(ctx context.Context) Talk {
 			talk.Hindrance = &Hindrance{Cause: "no live voice service is named " + chosen, Lack: LacksService, Service: chosen}
 			return talk
 		}
-		talk.Name, talk.Talker, talk.Standing = chosen, talkers[at], j.talkerStanding(ctx, talkers[at])
+		talk.Name, talk.Talker, talk.Standing = chosen, talkers[at], j.TalkerStanding(ctx, talkers[at])
 		talk.Hindrance = talk.Standing.Hindrance
 		return talk
 	}
 	for _, talker := range talkers {
-		if standing := j.talkerStanding(ctx, talker); standing.Hindrance == nil {
+		if standing := j.TalkerStanding(ctx, talker); standing.Hindrance == nil {
 			talk.Name, talk.Talker, talk.Standing = talker.Name, talker, standing
 			return talk
 		}
 	}
 	if len(talkers) > 0 {
-		talk.Name, talk.Talker, talk.Standing = talkers[0].Name, talkers[0], j.talkerStanding(ctx, talkers[0])
+		talk.Name, talk.Talker, talk.Standing = talkers[0].Name, talkers[0], j.TalkerStanding(ctx, talkers[0])
 		talk.Hindrance = talk.Standing.Hindrance
 		return talk
 	}
@@ -180,8 +191,8 @@ func (j *Job) Talking(ctx context.Context) Talk {
 	return talk
 }
 
-// talkerStanding evaluates whether live voice service t can open a session.
-func (j *Job) talkerStanding(ctx context.Context, t Talker) Standing {
+// TalkerStanding evaluates whether live voice service t can open a session.
+func (j *Job) TalkerStanding(ctx context.Context, t Talker) Standing {
 	return j.standing(offer{name: t.Name, title: t.Title, setup: t.Setup, missing: func() string {
 		if t.Missing == nil {
 			return ""

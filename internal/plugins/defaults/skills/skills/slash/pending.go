@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -40,6 +44,11 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 	if said, handled, err := c.hubVerb(ctx, call, verb, given); handled {
 		return said, err
 	}
+	// A chat app reads pending changes and their diffs, but only the person at this computer or a listed approver settles them.
+	if settles(verb, given) && !trusted(ctx, call) {
+		return "", fmt.Errorf("/skills %s changes what this profile's skills hold, so in a chat app only users listed under Approvers "+
+			"in /settings approvals can run it. Run it in icebath on this computer, or ask an approver.", verb)
+	}
 	switch verb {
 	case "", "pending":
 		return listed(ctx, scope)
@@ -69,6 +78,32 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 		return approval(scope, given)
 	}
 	return "", slash.Wrong("skills", skillsUsage, fmt.Sprintf("Unknown /skills subcommand %s. Run /skills help for every subcommand.", strs.Typed(verb)))
+}
+
+// settles reports whether the /skills verb applies or drops a pending skill change, or switches the approval requirement.
+func settles(verb string, given slash.Given) bool {
+	switch verb {
+	case "approve", "apply", "reject", "deny", "drop":
+		return true
+	case "approval", "mode":
+		return len(given.Words) > 0
+	}
+	return false
+}
+
+// trusted reports whether the caller may settle pending skill changes: the person at this computer, or a chat sender the profile
+// lists by ID as an approver. The approvers wildcard names nobody, so it admits no chat sender here.
+func trusted(ctx context.Context, call *slash.Call) bool {
+	if access.Local(call.Platform) {
+		return true
+	}
+	author := tools.AuthorOf(ctx)
+	if author.ID == "" || author.Bot {
+		return false
+	}
+	return slices.ContainsFunc(call.Config.GetStringSlice(approvalsconfig.Approvers), func(id string) bool {
+		return strings.TrimSpace(id) == author.ID
+	})
 }
 
 // state reports whether skill writes currently require approval.

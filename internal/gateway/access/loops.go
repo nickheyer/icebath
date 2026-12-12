@@ -162,11 +162,15 @@ func (a *Access) Replied(cfg *config.Config, app, chat, recipient string) {
 	if recipient == "" || !guarding(cfg).on {
 		return
 	}
+	key, now := chatKey{cfg.Profile(), normal(app), chat}, a.now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if c := a.chains[chatKey{cfg.Profile(), normal(app), chat}]; c != nil {
-		c.replied = recipient
+	c := a.chains[key]
+	if c == nil {
+		c = &chain{asks: map[ask]bool{}}
+		a.chains[key] = c
 	}
+	c.replied, c.updated = recipient, now
 }
 
 // Failed records that a reply in the chat failed or was stopped. A failure on the account (billing or credentials) that no retry fixes

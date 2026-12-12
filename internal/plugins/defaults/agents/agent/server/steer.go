@@ -97,6 +97,9 @@ func (r *run) push(q queued) {
 	if q.seq == 0 {
 		q.seq = r.next()
 	}
+	if q.ticket != nil {
+		q.ticket.owner.Store(r)
+	}
 	r.queue = append(r.queue, q)
 	r.queuedBehind(q)
 }
@@ -104,6 +107,9 @@ func (r *run) push(q queued) {
 // place inserts q into r.queue ordered by sequence number (r.mu held).
 func (r *run) place(q queued) {
 	defer r.queuedBehind(q)
+	if q.ticket != nil {
+		q.ticket.owner.Store(r)
+	}
 	at := slices.IndexFunc(r.queue, func(other queued) bool { return other.seq > q.seq })
 	if at < 0 {
 		r.queue = append(r.queue, q)

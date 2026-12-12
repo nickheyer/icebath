@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -215,8 +216,8 @@ func read(cfg *config.Config) settings {
 	}
 	for name, raw := range cast.ToStringMap(cfg.Get(connectorconfig.Bots)) {
 		entry := cast.ToStringMap(raw)
-		s.bots[strings.ToLower(strings.TrimSpace(name))] = wire.Bot{ID: strings.TrimSpace(cast.ToString(entry[connectorconfig.BotID])),
-			Username: strings.TrimSpace(cast.ToString(entry[connectorconfig.Username])), Phone: strings.TrimSpace(cast.ToString(entry[connectorconfig.Phone]))}
+		s.bots[strings.ToLower(strings.TrimSpace(name))] = wire.Bot{ID: field(entry, connectorconfig.BotID),
+			Username: field(entry, connectorconfig.Username), Phone: field(entry, connectorconfig.Phone, connectorconfig.WANumber)}
 	}
 	for _, platform := range lowered(cfg.GetStringSlice(connectorconfig.Platforms)) {
 		if !slices.ContainsFunc(s.identities, func(identity wire.Identity) bool { return identity.Platform == platform }) {
@@ -236,6 +237,24 @@ func read(cfg *config.Config) settings {
 	s.provider = wire.Provider{URL: text(connectorconfig.TokenURL), Client: text(connectorconfig.ClientID), Secret: text(connectorconfig.ClientSecret),
 		Scope: text(connectorconfig.Scope)}
 	return s
+}
+
+// field returns the first value set in a bot entry under one of names, matching each name without regard to case or underscores, so
+// bot_id, botId and botid all read the same field. Among keys that spell one name differently, the one sorting first wins.
+func field(entry map[string]any, names ...string) string {
+	folded := func(key string) string { return strings.ToLower(strings.ReplaceAll(key, "_", "")) }
+	keys := slices.Sorted(maps.Keys(entry))
+	for _, name := range names {
+		for _, key := range keys {
+			if folded(key) != folded(name) {
+				continue
+			}
+			if value := strings.TrimSpace(cast.ToString(entry[key])); value != "" {
+				return value
+			}
+		}
+	}
+	return ""
 }
 
 // digest fingerprints the settings that decide which connector and which credentials the link uses.
@@ -459,7 +478,8 @@ func (a *Apps) admitted(p *profile, author string) bool {
 
 // relevance projects the connector chat app's own mention gating, free-response chats and bot admission into the connector's
 // platform-neutral policy for platform. It is nil when nothing is configured to declare, so the connector's default applies. An
-// explicit choice not to require mentions is declared, since the default would gate on mentions.
+// explicit choice not to require mentions is declared, since the default would gate on mentions, and a policy declared for any other
+// reason requires mentions unless that choice was made.
 func relevance(cfg *config.Config, platform string, fronted int) *wire.Relevance {
 	key := func(name string) string { return accessconfig.Of(connectorconfig.Key, name) }
 	var require *bool
@@ -482,7 +502,8 @@ func relevance(cfg *config.Config, platform string, fronted int) *wire.Relevance
 	if require == nil && len(free) == 0 && !bots {
 		return nil
 	}
-	return &wire.Relevance{Platform: platform, RequireAddress: require != nil && *require, FreeScopes: free, AllowBots: bots}
+	// Group chats gate on mentions unless the operator turned that off, so a policy declared for free chats or bots keeps the gate.
+	return &wire.Relevance{Platform: platform, RequireAddress: require == nil || *require, FreeScopes: free, AllowBots: bots}
 }
 
 // fingerprint identifies credentials without keeping the secret itself.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -114,9 +115,10 @@ func (s *Scheduler) Catalog(cfg *config.Config) []runner.Blueprint {
 }
 
 // Instantiate creates a job from the blueprint key filled with values. Empty deliver and name use the blueprint's own; origin lets an
-// origin delivery reach the chat the job was set up from.
+// origin delivery reach the chat the job was set up from; author, when set, is the chat user who created it from the chat app whose tool
+// surface is place, whose limits the job keeps (Job.Author).
 func (s *Scheduler) Instantiate(ctx context.Context, cfg *config.Config, key string, given map[string]string, deliver, name string,
-	origin *runner.Origin) (*Job, error) {
+	origin *runner.Origin, author *tools.Author, place string) (*Job, error) {
 	b, err := blueprint(s.host.Blueprints(cfg), key)
 	if err != nil {
 		return nil, err
@@ -128,7 +130,7 @@ func (s *Scheduler) Instantiate(ctx context.Context, cfg *config.Config, key str
 	name, deliver = strs.Filled(name, b.Title), strs.Filled(deliver, b.Deliver)
 	loaded := slices.Clone(b.Skills)
 	return s.Create(ctx, cfg, Spec{Name: &name, Prompt: &prompt, Schedule: &schedule, Skills: &loaded, Deliver: &deliver, Origin: origin,
-		FromSuggestion: "blueprint:" + b.Key})
+		Author: author, Place: place, FromSuggestion: "blueprint:" + b.Key})
 }
 
 // MatchBlueprint resolves a typed blueprint name forgivingly, because chat users type names rather than pick them: an exact key first,

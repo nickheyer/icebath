@@ -80,6 +80,8 @@ type App struct {
 	named bool
 	// Window layout preserved across a reconnect, guarded by mu.
 	carried *wm.Layout
+	// One-slot turn that consent prompts for this computer take in the order they arrive, made on first use and guarded by mu.
+	consenting chan struct{}
 	// Reports whether switching to profile requires connecting to a different server.
 	connecting func(profile string) bool
 	// Active TUI kit and cancel cause while running, guarded by mu.

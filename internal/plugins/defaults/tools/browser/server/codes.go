@@ -76,13 +76,13 @@ func (s *service) Codes(ctx context.Context, request *browserv1.CodesRequest, ou
 	if err != nil {
 		return err
 	}
+	if err := out.SendHeaders(); err != nil {
+		return err
+	}
 	asker := &streamAsker{out: out, broken: make(chan struct{})}
 	withdraw := s.host.Codes().OfferIn(cfg.Profile(), request.GetSession(), asker)
 	defer withdraw()
 	defer asker.end()
-	if err := out.SendHeaders(); err != nil {
-		return err
-	}
 	select {
 	case <-ctx.Done():
 	case <-asker.broken:

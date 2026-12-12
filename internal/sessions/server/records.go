@@ -360,7 +360,7 @@ func (s *service) Delete(ctx context.Context, request *sessionsv1.DeleteRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.sessions.Guard(ctx, request.GetId()); err != nil {
+	if err := s.sessions.Guard(sessions.WithEnd(ctx), request.GetId()); err != nil {
 		return nil, err
 	}
 	return s.writer().Delete(ctx, store, session, request)

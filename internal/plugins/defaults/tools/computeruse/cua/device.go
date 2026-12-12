@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,15 +27,16 @@ type Shell interface {
 	FetchFile(ctx context.Context, remote, local string, max int) error
 }
 
-// Asker is a Shell that reports whether a command may run there without asking the user. Teardown skips stopping the driver when it
-// would have to ask, since asking at chat close is wrong; the driver's idle watchdog stops it instead.
+// Asker is a Shell that reports whether a command run under ctx may start there without asking the user. Teardown skips stopping the
+// driver when it would have to ask, since asking at chat close is wrong; the driver's idle watchdog stops it instead.
 type Asker interface {
-	Unasked() bool
+	Unasked(ctx context.Context) bool
 }
 
 const (
-	// Program run on the user's computer.
-	deviceProgram = "cua-driver"
+	// Programs run on Unix and Windows user computers.
+	deviceProgram        = "cua-driver"
+	deviceProgramWindows = "cua-driver.exe"
 	// Largest screenshot copied back from the user's computer.
 	deviceShotMax = 32 << 20
 	// Time allowed for the driver to start and answer status there.
@@ -43,6 +45,8 @@ const (
 	deviceSocketDir = 80
 	// Minutes without a call after which the driver on the user's computer stops itself.
 	deviceIdle = 10
+	// Prefix marking the resolved native Windows temporary folder line in startup output.
+	deviceWinTempMark = "__ICEBATH_CUA_TEMP__="
 )
 
 // Tools whose screenshot is written to a file on the user's computer and copied back, instead of riding the shell's output limit.
@@ -64,22 +68,91 @@ var deviceList = func() string {
 	return b.String()
 }()
 
-// device speaks to the cua-driver on the user's computer through its shell: a private cua-driver serve daemon on a socket in that
-// computer's temporary folder, reused while it answers status, with one cua-driver call per tool call.
-type device struct {
-	shell  Shell
-	config *config.Config
-	temp   string
-	socket string
+var (
+	deviceMSYSDrive = regexp.MustCompile(`^/(?:(?:cygdrive|mnt)/)?([a-zA-Z])(?:/(.*))?$`)
+	deviceWinDrive  = regexp.MustCompile(`^([A-Za-z]):(?:[\\/](.*))?$`)
+)
+
+// isWindowsShell reports whether shell rewrites Windows drive paths into Git Bash form.
+func isWindowsShell(shell any) bool {
+	pather, ok := shell.(interface{ ShellPath(string) string })
+	return ok && pather.ShellPath("C:/") == "/c/"
 }
 
-func newDevice(shell Shell, cfg *config.Config, temp string) *device {
-	temp = cmp.Or(strings.TrimRight(temp, "/"), "/tmp")
-	dir := temp
+// deviceShellPath formats p for the remote computer's POSIX shell, converting Windows drive paths into Git Bash /c/... form.
+func deviceShellPath(p string, win bool) string {
+	if !win || p == "" {
+		return p
+	}
+	if m := deviceWinDrive.FindStringSubmatch(p); m != nil {
+		tail := strings.TrimLeft(strings.ReplaceAll(m[2], `\`, "/"), "/")
+		if tail == "" {
+			return "/" + strings.ToLower(m[1]) + "/"
+		}
+		return "/" + strings.ToLower(m[1]) + "/" + tail
+	}
+	return strings.ReplaceAll(p, `\`, "/")
+}
+
+// deviceNativePath formats p for a native binary on the remote computer, converting Git Bash /c/... paths to C:\... on Windows.
+func deviceNativePath(p string, win bool) string {
+	if !win || p == "" {
+		return p
+	}
+	if m := deviceWinDrive.FindStringSubmatch(p); m != nil {
+		tail := strings.TrimLeft(strings.ReplaceAll(m[2], "/", `\`), `\`)
+		if tail == "" {
+			return strings.ToUpper(m[1]) + `:\`
+		}
+		return strings.ToUpper(m[1]) + `:\` + tail
+	}
+	if m := deviceMSYSDrive.FindStringSubmatch(p); m != nil {
+		tail := strings.TrimLeft(strings.ReplaceAll(m[2], "/", `\`), `\`)
+		if tail == "" {
+			return strings.ToUpper(m[1]) + `:\`
+		}
+		return strings.ToUpper(m[1]) + `:\` + tail
+	}
+	return strings.ReplaceAll(p, "/", `\`)
+}
+
+// device speaks to cua-driver on the user's computer through its shell: a private cua-driver serve daemon on a Unix socket or Windows
+// named pipe, reused while it answers status, with one cua-driver call per tool call.
+type device struct {
+	shell      Shell
+	config     *config.Config
+	windows    bool
+	temp       string
+	nativeTemp string
+	socket     string
+	state      string
+}
+
+func newDevice(shell Shell, cfg *config.Config, temp string, win bool) *device {
+	win = win || isWindowsShell(shell) || deviceWinDrive.MatchString(temp)
+	shellTemp := cmp.Or(strings.TrimRight(deviceShellPath(temp, win), "/"), "/tmp")
+	token := strs.Random(6)
+	if win {
+		nativeTemp := ""
+		if deviceWinDrive.MatchString(temp) || deviceMSYSDrive.MatchString(shellTemp) {
+			nativeTemp = strings.TrimRight(deviceNativePath(shellTemp, true), `\/`)
+		}
+		return &device{
+			shell:      shell,
+			config:     cfg,
+			windows:    true,
+			temp:       shellTemp,
+			nativeTemp: nativeTemp,
+			socket:     `\\.\pipe\icebath-cua-` + token,
+			state:      shellTemp + "/icua-" + token,
+		}
+	}
+	dir := shellTemp
 	if len(dir) > deviceSocketDir {
 		dir = "/tmp"
 	}
-	return &device{shell: shell, config: cfg, temp: temp, socket: dir + "/icua-" + strs.Random(5) + ".sock"}
+	state := dir + "/icua-" + token
+	return &device{shell: shell, config: cfg, temp: shellTemp, socket: state + ".sock", state: state}
 }
 
 // run executes script in the temporary folder on the user's computer.
@@ -87,12 +160,23 @@ func (d *device) run(ctx context.Context, script string, timeout time.Duration, 
 	return d.shell.Execute(ctx, script, terminal.Exec{Cwd: d.temp, Timeout: max(time.Second, timeout), Stdin: stdin, Raw: true})
 }
 
-// heartbeat is the file every call touches so the idle watchdog knows the driver is in use.
-func (d *device) heartbeat() string { return strs.Quote(d.socket + ".alive") }
+// heartbeat returns the quoted shell path touched on every call so the idle watchdog knows the driver is in use.
+func (d *device) heartbeat() string { return strs.Quote(d.state + ".alive") }
 
-// driver formats a cua-driver command bound to this device's socket.
+// logFile returns the quoted shell path where the background daemon writes startup and runtime output.
+func (d *device) logFile() string { return strs.Quote(d.state + ".log") }
+
+// program returns the cua-driver executable name for the user's computer.
+func (d *device) program() string {
+	if d.windows {
+		return deviceProgramWindows
+	}
+	return deviceProgram
+}
+
+// driver formats a cua-driver command bound to this device's socket or named pipe.
 func (d *device) driver(args ...string) string {
-	return strs.Quote(append(append([]string{deviceProgram}, args...), "--socket", d.socket)...)
+	return strs.Quote(append(append([]string{d.program()}, args...), "--socket", d.socket)...)
 }
 
 // watched returns the daemon command under a watchdog that stops it once no call touched the heartbeat for deviceIdle minutes. Nothing
@@ -106,8 +190,13 @@ func (d *device) watched() string {
 
 // start launches or reuses the daemon on the user's computer and reads its tool list into s.
 func (d *device) start(ctx context.Context, s *session) error {
-	logFile := strs.Quote(d.socket + ".log")
-	script := fmt.Sprintf("touch %s; %s >/dev/null 2>&1 || { nohup sh -c %s >%s 2>&1 </dev/null & }\n"+
+	logFile := d.logFile()
+	resolveTemp := ""
+	if d.windows && d.nativeTemp == "" {
+		resolveTemp = fmt.Sprintf("w=$(pwd -W 2>/dev/null || cygpath -w \"$PWD\" 2>/dev/null || true); [ -n \"$w\" ] && printf '%s%%s\\n' \"$w\"\n",
+			deviceWinTempMark)
+	}
+	script := resolveTemp + fmt.Sprintf("touch %s; %s >/dev/null 2>&1 || { nohup sh -c %s >%s 2>&1 </dev/null & }\n"+
 		"for _ in $(seq 1 60); do %s >/dev/null 2>&1 && exit 0; sleep 0.5; done\n"+
 		"echo 'cua-driver did not start on this computer'; tail -5 %s; exit 1",
 		d.heartbeat(), d.driver("status"), strs.Quote(d.watched()), logFile, d.driver("status"), logFile)
@@ -117,6 +206,14 @@ func (d *device) start(ctx context.Context, s *session) error {
 	}
 	if started.Code != 0 {
 		return fmt.Errorf("cua-driver could not start on the user's computer: %s", lastRunes(started.Output, 400))
+	}
+	if d.windows && d.nativeTemp == "" {
+		for line := range strings.SplitSeq(started.Output, "\n") {
+			if raw, ok := strings.CutPrefix(strings.TrimSpace(line), deviceWinTempMark); ok && raw != "" {
+				d.nativeTemp = strings.TrimRight(deviceNativePath(raw, true), `\/`)
+				break
+			}
+		}
 	}
 	stdin := deviceList
 	listed, err := d.run(ctx, d.driver("mcp"), deviceStartLimit, &stdin)
@@ -129,15 +226,32 @@ func (d *device) start(ctx context.Context, s *session) error {
 
 // stop stops the daemon and removes its files, unless doing so would mean asking the user.
 func (d *device) stop() {
-	if asker, ok := d.shell.(Asker); ok && !asker.Unasked() {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	script := fmt.Sprintf("%s >/dev/null 2>&1; rm -f %s %s", d.driver("stop"), d.heartbeat(), strs.Quote(d.socket+".log"))
+	if asker, ok := d.shell.(Asker); ok && !asker.Unasked(ctx) {
+		return
+	}
+	cleanup := d.heartbeat() + " " + d.logFile()
+	if !d.windows {
+		cleanup += " " + strs.Quote(d.socket)
+	}
+	script := fmt.Sprintf("%s >/dev/null 2>&1; rm -f %s", d.driver("stop"), cleanup)
 	if _, err := d.run(ctx, script, 15*time.Second, nil); err != nil {
 		log.Debug().Err(err).Msg("cua-driver stop on the user's computer failed")
 	}
+}
+
+// shotPath returns a screenshot output path in the native path style expected by cua-driver on the user's computer.
+func (d *device) shotPath(given string) string {
+	if given != "" {
+		return deviceNativePath(given, d.windows)
+	}
+	name := "icebath-cua-shot-" + strs.Random(6) + ".png"
+	if d.windows {
+		base := cmp.Or(d.nativeTemp, strings.TrimRight(deviceNativePath(d.temp, true), `\/`))
+		return base + `\` + name
+	}
+	return d.temp + "/" + name
 }
 
 // call runs one driver tool on the user's computer, copying any screenshot it wrote back to this computer.
@@ -148,12 +262,9 @@ func (d *device) call(ctx context.Context, s *session, name string, args map[str
 	}
 	remoteShot := ""
 	if deviceShots[name] && (name == "get_window_state" || s.takes(name, "screenshot_out_file")) {
-		if given, ok := payload["screenshot_out_file"].(string); ok && given != "" {
-			remoteShot = given
-		} else {
-			remoteShot = d.temp + "/icebath-cua-shot-" + strs.Random(6) + ".png"
-			payload["screenshot_out_file"] = remoteShot
-		}
+		given, _ := payload["screenshot_out_file"].(string)
+		remoteShot = d.shotPath(given)
+		payload["screenshot_out_file"] = remoteShot
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -176,7 +287,8 @@ func (d *device) call(ctx context.Context, s *session, name string, args map[str
 	obj, _ := parsed.(map[string]any)
 	written, _ := obj["screenshot_file_path"].(string)
 	shot := cmp.Or(written, remoteShot)
-	if inline, _ := obj["screenshot_png_b64"].(string); obj == nil || shot == "" || inline != "" {
+	isErr := obj != nil && (obj["isError"] == true || obj["is_error"] == true)
+	if inline, _ := obj["screenshot_png_b64"].(string); obj == nil || shot == "" || inline != "" || (isErr && written == "") {
 		return cliEnvelope(parsed, ""), nil
 	}
 	local, err := os.CreateTemp(terminal.Scratch(d.config.ProfileDir(d.config.Profile())), "cua_device_shot_*.png")
@@ -192,7 +304,7 @@ func (d *device) call(ctx context.Context, s *session, name string, args map[str
 		}
 		return cliEnvelope(parsed, ""), nil
 	}
-	if _, err := d.run(ctx, "rm -f "+strs.Quote(shot), 10*time.Second, nil); err != nil {
+	if _, err := d.run(ctx, "rm -f "+strs.Quote(deviceShellPath(shot, d.windows)), 10*time.Second, nil); err != nil {
 		log.Debug().Err(err).Msg("removing the screenshot on the user's computer failed")
 	}
 	obj["screenshot_file_path"] = local.Name()
@@ -224,7 +336,7 @@ func lastRunes(text string, n int) string {
 // Device creates a backend for the cua-driver on the user's own computer, reached through shell with temp as that computer's
 // temporary folder. The daemon there always runs in the driver's standard mode: an approval bypass on this side must not lift the
 // driver's own limits on someone's personal computer, and a capability file on this computer cannot bound it.
-func (d *Driver) Device(cfg *config.Config, shell Shell, temp, mode string) (*Backend, error) {
+func (d *Driver) Device(cfg *config.Config, shell Shell, temp string, win bool, mode string) (*Backend, error) {
 	if mode == cuconfig.Bounded {
 		return nil, errors.New("computer use on the user's computer cannot use Bounded access, because its capability file lives on " +
 			"the agent's computer. Set Access to Standard in computer use settings to use the user's computer")
@@ -234,7 +346,7 @@ func (d *Driver) Device(cfg *config.Config, shell Shell, temp, mode string) (*Ba
 	}
 	b := &Backend{driver: d, config: cfg, Mode: mode, label: "icebath-" + strs.Random(6)}
 	b.session = newSession(d, cfg, nil)
-	b.session.remote = newDevice(shell, cfg, temp)
+	b.session.remote = newDevice(shell, cfg, temp, win)
 	b.session.reset = b.clear
 	b.clear()
 	return b, nil

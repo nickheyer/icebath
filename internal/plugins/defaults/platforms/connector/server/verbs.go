@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -131,10 +132,15 @@ func (v *Verbs) link(ctx context.Context, cfg *config.Config, given slash.Given)
 	platform := strings.ToLower(word(given, 0))
 	if platform == "" {
 		fronted := connectorgateway.Fronted(cfg)
-		if len(fronted) != 1 {
+		switch len(fronted) {
+		case 0:
+			return "", errors.New("This agent fronts no chat apps through the connector, so there is no account to link. Add one under " +
+				"Fronted apps in /settings connector.")
+		case 1:
+			platform = fronted[0]
+		default:
 			return "", given.Wrong("Name the chat app to link an account on: " + strs.Or(fronted) + ".")
 		}
-		platform = fronted[0]
 	}
 	code, err := v.apps.RequestLink(ctx, cfg, platform)
 	if err != nil {

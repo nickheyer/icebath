@@ -79,7 +79,8 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 	if held := answers.Held(kept()); held != (api.Hold{Provider: "acme", Model: "a2", Effort: "high", Speed: "fast"}) {
 		t.Errorf("Held() after invalid holds = %+v, want unchanged", held)
 	}
-	// Omitting effort or speed clears them, and omitting provider and model clears all overrides.
+	// Omitting effort or speed clears them; omitting provider and model clears the model pin while keeping effort/speed, and a zero
+	// Hold clears all overrides.
 	if err := answers.Hold(ctx, id, api.Hold{Provider: "acme", Model: "a3"}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +88,15 @@ func TestTheAgentAnswersForTheAPI(t *testing.T) {
 		t.Errorf("updated Held() = %+v, want a3 only", held)
 	}
 	if err := answers.Hold(ctx, id, api.Hold{Effort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if held := answers.Held(kept()); held != (api.Hold{Effort: "high"}) {
+		t.Errorf("effort-only Held() = %+v, want effort high without model pin", held)
+	}
+	if from := answered(); from != "a1" {
+		t.Errorf("effort-only reply used model %q, want a1", from)
+	}
+	if err := answers.Hold(ctx, id, api.Hold{}); err != nil {
 		t.Fatal(err)
 	}
 	if held := answers.Held(kept()); held != (api.Hold{}) {

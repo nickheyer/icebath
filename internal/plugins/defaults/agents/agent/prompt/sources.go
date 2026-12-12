@@ -77,7 +77,7 @@ func soulSource(ctx context.Context, env *prompt.Env) (prompt.Source, bool) {
 		status = prompt.SourceUnreadable
 	case text == "":
 		status = prompt.SourceEmpty
-	case len(prompt.Threats(text, prompt.Context)) > 0:
+	case len(env.Threats(text, prompt.Context)) > 0:
 		status = prompt.SourceFlagged
 		if !ownSoul(filepath.Dir(soul)) {
 			status = prompt.SourceBlocked

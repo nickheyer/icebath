@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -111,6 +112,14 @@ func (r *Registry) Host() *Memory {
 	return r.host
 }
 
+// StoreOf builds a Store for cfg's profile backed by the parent Memory host's threat scanner.
+func (r *Registry) StoreOf(cfg *config.Config) *Store {
+	if r == nil {
+		return storeOf(cfg)
+	}
+	return r.host.StoreOf(cfg)
+}
+
 // Kinds returns all statically registered memory service kinds in registration order.
 func (r *Registry) Kinds() []Kind {
 	var kinds []Kind
@@ -181,6 +190,8 @@ type Memory struct {
 	closed bool
 	// reviewer evaluates end-of-turn self-learning review triggers once installed.
 	reviewer atomic.Pointer[Reviewer]
+	// prompts supplies the declared-variable threat scanner once Screening wires it at startup.
+	prompts atomic.Pointer[prompt.Prompt]
 	// packages installs a chosen service's program, and tools reports whether the memory tool is offered; both are handed over at startup.
 	packages *packages.Packages
 	tools    *tools.Registry
@@ -378,6 +389,29 @@ type Reviewer interface {
 // Reviewing installs the review cadence evaluator.
 func (m *Memory) Reviewing(r Reviewer) {
 	m.reviewer.Store(&r)
+}
+
+// Screening connects the prompt host so built-in note stores screen entries with its declared-variable threat scanner.
+func (m *Memory) Screening(pm *prompt.Prompt) {
+	m.prompts.Store(pm)
+}
+
+// scanner returns the prompt host's threat scanner when Screening was wired, or nil for the base scanner.
+func (m *Memory) scanner() *prompt.Scanner {
+	if m == nil {
+		return nil
+	}
+	if pm := m.prompts.Load(); pm != nil {
+		return pm.Scanner()
+	}
+	return nil
+}
+
+// StoreOf builds a Store configured for cfg's profile and backed by this host's threat scanner.
+func (m *Memory) StoreOf(cfg *config.Config) *Store {
+	s := storeOf(cfg)
+	s.scans = m.scanner()
+	return s
 }
 
 // Review returns the review signals for a completed turn, or false if no Reviewer is registered.

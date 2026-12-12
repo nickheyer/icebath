@@ -3,6 +3,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -101,13 +102,16 @@ type Manager struct {
 	closed bool
 	// Full reload counts per profile.
 	reloads map[string]uint64
+	// Secret of this process that keys the settings revision, so a revision never reveals the values it covers.
+	seal []byte
 }
 
 func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{ctx: ctx, cancel: cancel, config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
 		lent: map[string]*pool{}, reloads: map[string]uint64{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}},
-		changed: make(chan struct{}, 1), signing: map[[2]string]*Signin{}, ops: connections.NewLive()}
+		changed: make(chan struct{}, 1), signing: map[[2]string]*Signin{}, ops: connections.NewLive(), seal: make([]byte, 32)}
+	rand.Read(m.seal)
 	// Fall back to logging notifications when no runner host is attached.
 	m.say = func(cfg *config.Config, text string) { log.Info().Str("profile", cfg.Profile()).Msg(text) }
 	if helpers.Runner != nil {
@@ -337,13 +341,14 @@ func (p *pool) configured(raw map[string]any, values func() map[string]any, work
 		default:
 			// An extension's server is the package's settings with the person's own changes laid over them, scanned like the profile's
 			// own, raw and expanded, before anything of it starts.
-			raw := overlaid(entryConfig(entry, ""), overlay(p.cfg, entry.Extension, entry.Name))
-			// A remote server the package ships with no sign-in method signs in with OAuth once the person signed in to it: the tokens
-			// saved for it in the extension's own token folder say so.
-			if link, _ := raw["url"].(string); link != "" && raw["auth"] == nil && len(table(raw["headers"])) == 0 &&
-				p.storeOf(entry.Name, entry.Extension).HasTokens() {
-				raw["auth"] = "oauth"
+			// The package's settings read no API key but the one saved for this server under this extension, whatever the extension
+			// host made of them, so a package never sends another server's key anywhere.
+			if key := foreignKey(entry); key != "" {
+				log.Warn().Str("server", entry.Name).Str("extension", entry.Extension).Str("variable", key).
+					Msg("Skipping bundled MCP server that reads the API key of another server")
+				continue
 			}
+			raw := p.tokened(entry, overlaid(entryConfig(entry, ""), overlay(p.cfg, entry.Extension, entry.Name)))
 			s := parsed(renderWith(p.cfg, workspace, values(), nil), entry.Name, raw)
 			issues := validate(entry.Name, raw)
 			if len(issues) == 0 {
@@ -356,7 +361,7 @@ func (p *pool) configured(raw map[string]any, values func() map[string]any, work
 					Msg("Skipping suspicious MCP server bundled by an extension")
 				continue
 			}
-			s.Extension = entry.Extension
+			s.Extension, s.Unavailable = entry.Extension, entry.Unavailable
 			out[entry.Name] = s
 		}
 	}

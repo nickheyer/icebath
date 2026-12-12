@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
@@ -517,6 +518,47 @@ func (c Chats) Drop(_ context.Context, session string) error {
 // End terminates a session for a new-session reset and returns user-facing hook messages.
 func (a *Agent) End(ctx context.Context, id string) ([]string, error) {
 	return a.end(ctx, id, "", sessions.EndNewSession, hooks.StopNewSession)
+}
+
+// endUnheld ends, for a client that asked to, a session no run of this process holds. A kanban worker's transcript is the board's
+// alone and is refused. The session is claimed for this process before anything else happens to it, so one another live process
+// runs is refused with where it runs, and none of its end hooks fire here. held reports that a run took the session meanwhile,
+// which ends it by the rules of a held session instead.
+func (a *Agent) endUnheld(ctx context.Context, id string) (messages []string, held bool, err error) {
+	store, err := a.store()
+	if err != nil {
+		return nil, false, err
+	}
+	// A lineage read that fails must never lock an ordinary session out, so the end goes on unclassified and the failure is logged.
+	if owned, err := sessions.KanbanOwned(ctx, store, id); err != nil {
+		log.Warn().Str("session", id).Err(err).Msg("Could not tell whether the session is a kanban worker's transcript; " +
+			"continuing unclassified")
+	} else if owned {
+		return nil, false, connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(id).Error())
+	}
+	// Serialize with take and release, so the claim below is never dropped under a run that opens the session meanwhile.
+	unlock := a.life.owning.lock(id)
+	defer unlock()
+	if a.here(id) != nil {
+		return nil, true, nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	if err := store.Own(ctx, id); err != nil {
+		if errors.Is(err, sessions.ErrNoProcess) {
+			return nil, false, connect.NewError(connect.CodeFailedPrecondition, "This icebath could not register itself as a running "+
+				"process, so it can't end sessions. Check that the settings folder is writable.")
+		}
+		return nil, false, err
+	}
+	messages = a.endSession(ctx, id, sessions.EndNewSession, "")
+	err = store.End(ctx, id, sessions.EndNewSession)
+	if released := store.Disown(ctx, id); released != nil && !errors.Is(released, sessions.ErrNotFound) {
+		log.Warn().Str("session", id).Err(released).Msg("Failed to release session ownership")
+	}
+	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
+		return messages, false, err
+	}
+	return messages, false, nil
 }
 
 // end terminates a session for reason, stopping any local run or marking it ended in the store. Already-ended sessions are left unchanged.

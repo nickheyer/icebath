@@ -785,7 +785,7 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	var injections []*sessionsv1.Injection
 	if p.def.Untrusted {
 		var threats []string
-		if text, threats = untrusted(p.def, text); len(threats) > 0 {
+		if text, threats = untrusted(x.a.prompts.Scanner(), p.def, text); len(threats) > 0 {
 			// Record findings on the message and notify listeners (heard.go).
 			found := prompt.Found{Profile: env.Config.Profile(), Session: x.r.sessionID(), Source: prompt.SourceTool,
 				From: "output from " + p.def.Label(), Threats: threats, Did: prompt.DidFence, See: "Open the call's result in the session to read it."}

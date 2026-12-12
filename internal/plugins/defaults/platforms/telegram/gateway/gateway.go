@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/packages"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -112,6 +113,8 @@ type Hosts struct {
 	Sessions    *sessions.Registry
 	Slash       *slash.Registry
 	Terminal    *terminal.Terminal
+	// Packages finds the bash that runs gmail triage scripts on Windows.
+	Packages *packages.Packages
 }
 
 // tokenShape is the form of a Telegram bot token: the bot's numeric ID, a colon, and a secret of at least 30 characters.
@@ -606,14 +609,25 @@ func (b *bot) offsetPath() string {
 	return filepath.Join(b.link.Folder(), "offset-"+strconv.FormatInt(b.id, 10))
 }
 
-// polling starts a long poll of getUpdates under the connection's context, one that a restart cutover can stop on its own.
+// polling starts a long poll of getUpdates under the connection's context, one that a restart cutover can stop on its own. A poll
+// started before is stopped, and the new one starts only once it returned, so two polls never ask Telegram at once, which it refuses
+// with a conflict. done then closes once both returned.
 func (b *bot) polling() {
 	polled, stop := context.WithCancel(b.running)
 	done := make(chan struct{})
 	b.mu.Lock()
+	previous, ending := b.done, b.pollStop
 	b.pollStop, b.done = stop, done
 	b.mu.Unlock()
-	go b.poll(polled, done)
+	if ending == nil {
+		go b.poll(polled, done)
+		return
+	}
+	ending()
+	go func() {
+		<-previous
+		b.poll(polled, done)
+	}()
 }
 
 // poll long-polls Telegram getUpdates until ctx is canceled or the token is revoked or conflicted, and closes done when it returns.
@@ -708,6 +722,7 @@ func (b *bot) SettleInput(ctx context.Context) error {
 	select {
 	case <-done:
 	case <-ctx.Done():
+		// The stopped poll may still be returning: the resumed one waits for it.
 		b.ResumeInput(context.WithoutCancel(ctx))
 		return ctx.Err()
 	}

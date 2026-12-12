@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/extensions/apps"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
@@ -25,12 +27,17 @@ const (
 	presenceSize = 256 << 10
 )
 
-// Presence states of a catalog extension's program on this computer.
+// Presence states of a catalog extension's program on this computer: present, missing (not installed, too old, or on an operating
+// system or GPU it does not support), installed but not running, or unknown.
 const (
-	PresencePresent = "present"
-	PresenceMissing = "missing_app"
-	PresenceUnknown = "unknown"
+	PresencePresent    = apps.PresencePresent
+	PresenceMissing    = apps.PresenceMissing
+	PresenceNotRunning = apps.PresenceNotRunning
+	PresenceUnknown    = apps.PresenceUnknown
 )
+
+// presenceRank orders presence states from worst to best, so the worst server of an extension speaks for it.
+var presenceRank = map[string]int{PresenceMissing: 0, PresenceNotRunning: 1, PresencePresent: 2, PresenceUnknown: 3}
 
 // githubRepo matches a GitHub repository URL whose pinned files can be read raw.
 var githubRepo = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
@@ -42,7 +49,7 @@ var pinnedFiles = []string{ManifestFile, portableFile, ".claude-plugin/" + porta
 type PresenceState struct {
 	Name, Title, Description, Tier string
 	Platforms                      []string
-	// State is PresencePresent, PresenceMissing, or PresenceUnknown; Sentence says what is missing.
+	// State is PresencePresent, PresenceMissing, PresenceNotRunning, or PresenceUnknown; Sentence says what is missing.
 	State, Sentence string
 	Disclosure      string
 }
@@ -104,26 +111,39 @@ func (h *Extensions) pinManifest(ctx context.Context, cfg *config.Config, entry 
 	return m, true
 }
 
-// presenceOf judges whether the programs entry's MCP servers launch are on this computer. A server started from a file inside the
-// extension, and a remote server, need nothing installed; a launch command that resolves on PATH is present. The worst server wins.
+// presenceOf judges whether the programs entry's MCP servers drive are on this computer. A server that declares the desktop application
+// it drives is judged by that declaration: installed, new enough, on a supported system and GPU, and running. Otherwise a server started
+// from a file inside the extension, and a remote server, need nothing installed, and a launch command that resolves on PATH is present.
+// The worst server wins.
 func (h *Extensions) presenceOf(ctx context.Context, cfg *config.Config, entry Entry) (string, string) {
 	m, ok := h.pinManifest(ctx, cfg, entry)
 	if !ok || m == nil || len(m.Servers) == 0 {
 		return PresenceUnknown, ""
 	}
-	state := PresenceUnknown
+	title := cmp.Or(entry.Title, m.Title, entry.Name)
+	state, sentence := PresenceUnknown, ""
+	worse := func(next, said string) {
+		if presenceRank[next] < presenceRank[state] {
+			state, sentence = next, said
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(m.Servers)) {
 		server := m.Servers[name]
+		if declared, err := server.Declaration(name); err == nil && declared.Declared() {
+			worse(declared.Presence(title))
+			continue
+		}
 		command := strings.TrimSpace(server.Command)
 		if server.URL != "" || command == "" || strings.Contains(command, "$") || strings.ContainsAny(command, `/\`) {
 			continue
 		}
 		if _, err := exec.LookPath(command); err != nil {
-			return PresenceMissing, "needs " + command + ", which is not installed on this computer"
+			worse(PresenceMissing, "needs "+command+", which is not installed on this computer")
+			continue
 		}
-		state = PresencePresent
+		worse(PresencePresent, "")
 	}
-	return state, ""
+	return state, sentence
 }
 
 // presences judges entries in parallel, so the answer waits one read timeout rather than one per entry.

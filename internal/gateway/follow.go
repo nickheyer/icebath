@@ -216,6 +216,7 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		f.unruled = false
 		if f.route.ruleNext() {
 			g.ruleSaved(ctx, f)
+			g.rebindCoded(f)
 		}
 	}
 	// Track reply progress and save any reasoning text, which a quiet turn never shows.
@@ -327,10 +328,12 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		// A message the running reply took in has its reply in it, so that reply's end counts as the person's activity (active.go).
 		// It also holds that reply to what the message asked for (replyrule.go).
 		if event.Taken == TakenSteered || event.Taken == TakenRedirected {
-			f.route.replyJoined()
-			if f.route.ruleJoined() {
+			ruled, human := f.route.ruleJoined()
+			joined := human && f.route.replyJoined(time.Now())
+			if joined || ruled {
 				g.ruleSaved(ctx, f)
 			}
+			g.rebindCoded(f)
 		}
 		// A message now waits behind the running reply, so the chat is told if that reply stops making progress (watch.go).
 		g.stallArm(ctx, f, true)
@@ -341,14 +344,17 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		// A reply that begins right behind another one, such as the reply to a message that waited in the queue, ends that one in
 		// the chat first: its reactions, its progress and its part in the activity clock are its own.
 		moved := event.Next && g.replyOver(ctx, f)
-		// The reply is held to what the message it answers asked for, as the agent names that message (replyrule.go).
-		ruled := f.route.ruleTurn(event.Answers, event.Unasked)
-		// A reply right behind another one begins under the rule of its own message, and so does its part in the activity clock.
-		if event.Next {
+		// A reply right behind another one claims its pending human message count before ruleTurn reconciles the turn's waiter.
+		if event.Next && !event.Unasked {
 			f.route.replyBegan()
 		}
-		// A reply nobody's message started is not a person's, whose message goes on waiting for its own (active.go).
-		unasked := event.Unasked && f.route.replyUnasked()
+		// The reply is held to what the message it answers asked for, as the agent names that message (replyrule.go).
+		ruled := f.route.ruleTurn(event.Answers, event.Unasked)
+		f.route.mu.Lock()
+		nonHuman := f.route.nonHumanTurn
+		f.route.mu.Unlock()
+		// Releases any claimed human message count when the turn is unasked or non-human (active.go).
+		unasked := (event.Unasked || nonHuman) && f.route.replyUnasked()
 		// The route is saved when that rule or the activity clock moved, so a restart finds both as they are.
 		if ruled || moved || unasked {
 			g.ruleSaved(ctx, f)
@@ -359,6 +365,14 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		case f.replying && !f.quiet && f.route.answersBot():
 			// The first reply of the stretch turned out to answer a bot's message, which is shown the final reply only.
 			g.replyStarts(ctx, f, true)
+		case f.replying && f.quiet && !event.Quiet && !f.route.answersBot():
+			// Restores normal display when a displaced bot starter had quieted the turn at Busy.
+			g.replyStarts(ctx, f, false)
+		}
+		if event.Unasked || nonHuman {
+			g.uncoded(f)
+		} else if !event.Next {
+			g.rebindCoded(f)
 		}
 	case event.Busy:
 		// Which message the reply answers is told with its turn (Event.Turn), so the rule in force stays until then. Whether it
@@ -388,9 +402,10 @@ func (g *Gateway) heard(ctx context.Context, f *follow, event Event) {
 		// The next reply answers the messages that waited behind this one and got no reply of their own (replyrule.go). The route
 		// is saved when that rule or the activity clock moved, so a restart neither counts the time the reply took as time away
 		// nor delivers the next reply by the rule of this one (active.go).
-		if ruled := f.route.ruleRest(); ruled || moved {
+		if ruled := f.route.ruleRest(f.marred); ruled || moved {
 			g.ruleSaved(ctx, f)
 		}
+		f.marred = false
 	case event.Continued != "":
 		// What the messages behind the running reply ask goes with them into the session that continues this one (replyrule.go).
 		f.route.mu.Lock()
@@ -879,12 +894,24 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 				return false
 			}
 			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Reply permanently rejected by chat app")
+			r.mu.Lock()
+			if r.Replaced != nil && r.Replaced.Message == id {
+				r.Replaced.refused = true
+			}
+			r.mu.Unlock()
 		} else {
 			// Mirror delivered text into shared group chat context.
 			shown, _ := g.media(link.Config, terminal.RedactChat(link.Config, text))
 			g.posted(ctx, link, r, chat, sent.IDs, shown)
 			r.replied(sent.IDs, id)
+			g.clearReplaced(ctx, link, r, id)
 		}
+	} else {
+		r.mu.Lock()
+		if r.Replaced != nil && r.Replaced.Message == id {
+			r.Replaced.refused = true
+		}
+		r.mu.Unlock()
 	}
 	// Mark thread as engaged so follow-up messages do not require an @mention.
 	if chat.Thread != "" && chat.Kind != Direct {

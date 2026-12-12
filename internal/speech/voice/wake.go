@@ -9,7 +9,6 @@ import (
 	"math"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -179,6 +178,25 @@ type detector struct {
 	last    time.Time
 	firing  bool
 	skipped bool
+
+	// life serializes starting, stopping, feeding and closing, so the engine is never closed under a start, a feed or the loop, and a
+	// closed detector never starts again.
+	life   sync.Mutex
+	closed bool
+	// frame is the engine's frame length, read once so nothing asks an engine for it that may be closing.
+	frame int
+}
+
+// errStopped is what start returns for a detector that was closed.
+var errStopped = errors.New("The wake word listener was stopped.")
+
+// newDetector returns a stopped detector for engine, reading the microphone input names, or the frames a client feeds when external.
+func newDetector(engine speech.Hotword, input any, failed func(*detector), external bool) *detector {
+	d := &detector{engine: engine, input: input, failed: failed, frame: engine.FrameLength()}
+	if external {
+		d.fed = make(chan []int16, fedQueue)
+	}
+	return d
 }
 
 func (d *detector) running() bool {
@@ -195,8 +213,13 @@ func (d *detector) running() bool {
 	}
 }
 
-// start opens the microphone and starts the hotword detection loop.
+// start opens the microphone and starts the hotword detection loop. A detector that was closed stays stopped and returns errStopped.
 func (d *detector) start() error {
+	d.life.Lock()
+	defer d.life.Unlock()
+	if d.closed {
+		return errStopped
+	}
 	if d.running() {
 		return nil
 	}
@@ -206,24 +229,58 @@ func (d *detector) start() error {
 	stop, done := d.stop, d.done
 	d.mu.Unlock()
 	go func() {
-		defer close(done)
-		d.run(stop, ready)
+		failed := d.run(stop, ready)
+		close(done)
+		// The loop is over when the failure is reported, so whoever tears the listener down never waits for this goroutine.
+		if failed && d.failed != nil {
+			d.failed(d)
+		}
 	}()
 	select {
 	case err := <-ready:
 		if err != nil {
-			d.halt()
+			d.end()
 			return fmt.Errorf("Could not open the wake word microphone: %s.", strings.TrimSuffix(err.Error(), "."))
 		}
 		return nil
 	case <-time.After(startTimeout):
-		d.halt()
+		d.end()
 		return errors.New("Timed out opening the wake word microphone after " + strs.Span(startTimeout) + ".")
 	}
 }
 
-// halt stops the reader loop and aborts the stream if it hangs.
+// halt stops the reader loop and aborts the stream if it hangs. The engine stays loaded for the next start.
 func (d *detector) halt() {
+	d.life.Lock()
+	defer d.life.Unlock()
+	d.end()
+}
+
+// close stops the reader loop for good and closes the engine. The engine closes only once the loop has let go of it: a loop still
+// inside the audio library after its stream was aborted keeps the engine until it returns.
+func (d *detector) close() {
+	d.life.Lock()
+	defer d.life.Unlock()
+	if d.closed {
+		return
+	}
+	d.closed = true
+	if d.end() {
+		d.engine.Close()
+		return
+	}
+	d.mu.Lock()
+	done := d.done
+	d.mu.Unlock()
+	go func() {
+		<-done
+		d.engine.Close()
+	}()
+}
+
+// end stops the reader loop, aborts the stream if the loop hangs in a read, and reports whether the loop is over. The caller holds
+// d.life.
+func (d *detector) end() bool {
 	d.mu.Lock()
 	stop, done := d.stop, d.done
 	if stop != nil {
@@ -235,18 +292,25 @@ func (d *detector) halt() {
 	}
 	d.mu.Unlock()
 	if done == nil {
-		return
+		return true
 	}
 	select {
 	case <-done:
+		return true
 	case <-time.After(haltJoin):
-		d.mu.Lock()
-		stream := d.stream
-		d.mu.Unlock()
-		if stream != nil {
-			stream.Abort()
-			stream.Close()
-		}
+	}
+	d.mu.Lock()
+	stream := d.stream
+	d.mu.Unlock()
+	if stream != nil {
+		stream.Abort()
+	}
+	// An aborted read returns at once. The loop closes its stream and ends on its next look at stop.
+	select {
+	case <-done:
+		return true
+	case <-time.After(haltJoin):
+		return false
 	}
 }
 
@@ -379,8 +443,10 @@ func (d *detector) fire() {
 // feed queues client-captured 16-bit little-endian PCM in engine-sized frames, padding a short tail with silence and dropping the oldest
 // frame when the queue is full so detection stays real time.
 func (d *detector) feed(pcm []byte) {
-	length := d.engine.FrameLength()
-	if d.fed == nil || length <= 0 {
+	d.life.Lock()
+	defer d.life.Unlock()
+	length := d.frame
+	if d.closed || d.fed == nil || length <= 0 {
 		return
 	}
 	samples := make([]int16, len(pcm)/2)
@@ -409,7 +475,7 @@ func (d *detector) feed(pcm []byte) {
 // listen feeds client-captured frames to the hotword engine until stopped. A gap without frames counts as silence for status but is never
 // reported as a dead microphone.
 func (d *detector) listen(stop chan struct{}, ready chan error) {
-	frame := d.engine.FrameLength()
+	frame := d.frame
 	d.mu.Lock()
 	d.device = Device{Selector: speechconfig.CaptureClient, Name: "client capture", HostAPI: "remote"}
 	d.mu.Unlock()
@@ -448,16 +514,16 @@ func (d *detector) listen(stop chan struct{}, ready chan error) {
 }
 
 // run reads audio frames, feeds the hotword engine, and recovers from transient stream errors.
-func (d *detector) run(stop chan struct{}, ready chan error) {
+func (d *detector) run(stop chan struct{}, ready chan error) (failed bool) {
 	if d.fed != nil {
 		d.listen(stop, ready)
-		return
+		return false
 	}
-	frame := d.engine.FrameLength()
+	frame := d.frame
 	stream, rate, length, err := d.open(frame)
 	if err != nil {
 		ready <- err
-		return
+		return false
 	}
 	d.mu.Lock()
 	d.stream = stream
@@ -465,7 +531,6 @@ func (d *detector) run(stop chan struct{}, ready chan error) {
 	d.engine.Reset()
 	log.Info().Msgf("wake word: listening (frame=%d, rate=%d)", frame, speech.WakeRate)
 	ready <- nil
-	failed := false
 	retries := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
 	alert := max(1, int(silenceAlert.Seconds()*speech.WakeRate/float64(max(1, frame))))
 	defer func() {
@@ -477,9 +542,6 @@ func (d *detector) run(stop chan struct{}, ready chan error) {
 		}
 		d.mu.Unlock()
 		log.Info().Msg("wake word: stream closed")
-		if failed && d.failed != nil {
-			d.failed(d)
-		}
 	}()
 	stopped := func() bool {
 		select {
@@ -515,9 +577,9 @@ func (d *detector) run(stop chan struct{}, ready chan error) {
 			if stream == nil {
 				if !stopped() {
 					log.Warn().Msg("wake word: microphone recovery exhausted, toggle wake word to retry")
-					failed = true
+					return true
 				}
-				return
+				return false
 			}
 			d.mu.Lock()
 			d.stream, d.silent = stream, false
@@ -543,6 +605,7 @@ func (d *detector) run(stop chan struct{}, ready chan error) {
 			d.fire()
 		}
 	}
+	return false
 }
 
 // listener wraps an active wake-word detector and its machine-wide file lock.
@@ -659,7 +722,9 @@ type Standing struct {
 	State, Cause, Fix, First string
 }
 
-// EngineStanding evaluates a wake-word engine's readiness without installing anything.
+// EngineStanding evaluates a wake-word engine's readiness on this computer without installing anything. cfg is the profile as this
+// computer holds it, nil when it holds none: the engine runs here and reads its access key from those keys, never from the keys of the
+// server that sent w.
 func EngineStanding(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake, e speech.Engine) Standing {
 	switch {
 	case !installed(sp, e, w) && !supported(sp, e):
@@ -677,16 +742,23 @@ func EngineStanding(sp *speech.Speech, cfg *config.Config, w *speechv1.Wake, e s
 	case e.Model != "" && strings.TrimSpace(w.GetSettings()[e.Model]) == "":
 		return Standing{State: NeedsModelFile, Cause: fmt.Sprintf("%s is missing a model file for \"%s\"", e.Title, w.GetPhrase()),
 			Fix: "Add a model file in Listener, or select Automatic.", First: "Give " + e.Title + " a model file"}
-	case e.KeyEnv != "" && !slices.Contains(w.GetKeys(), e.KeyEnv):
-		fix := "Add an access key in Listener."
+	case !Keyed(cfg, e):
+		fix := "Add an access key for this computer in Listener."
 		if e.KeyLink != "" {
-			fix = "Add an access key from " + e.KeyLink + " in Listener."
+			fix = "Add an access key from " + e.KeyLink + " for this computer in Listener."
 		}
-		return Standing{State: NeedsAccessKey, Cause: e.Title + " needs an access key", Fix: fix, First: "Give " + e.Title + " its access key"}
+		return Standing{State: NeedsAccessKey, Cause: e.Title + " needs an access key on this computer", Fix: fix,
+			First: "Give " + e.Title + " its access key"}
 	case !installed(sp, e, w):
 		return Standing{State: speech.NotInstalled, Cause: e.Title + " is not installed", Fix: "Install it from Listener.", First: "Install " + e.Title}
 	}
 	return Standing{State: speech.Ready}
+}
+
+// Keyed reports whether the engine has the access key it needs on this computer, where cfg is the profile as this computer holds it: the
+// same keys the engine reads when it starts here. An engine that needs no key is always keyed.
+func Keyed(cfg *config.Config, e speech.Engine) bool {
+	return e.KeyEnv == "" || cfg != nil && strings.TrimSpace(cfg.Getenv(e.KeyEnv)) != ""
 }
 
 // CheckWake checks wake-word readiness on this computer's microphone (engine, audio, microphone, speech to text, and text to speech)
@@ -813,7 +885,7 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 		return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
 	}
 	routed := w.GetRouting()
-	d := &detector{engine: hotword, input: inputSelector(w.GetInputDevice()), failed: m.wakeFailed}
+	d := newDetector(hotword, inputSelector(w.GetInputDevice()), m.wakeFailed, false)
 	l := &listener{detector: d, release: release, phrase: w.GetPhrase(), engine: e.Title, surface: surface, gone: make(chan struct{})}
 	d.onWake = func() {
 		if !m.pauseWake() {
@@ -854,7 +926,7 @@ func (m *Mode) wakeFailed(d *detector) {
 	m.wake = nil
 	m.mu.Unlock()
 	close(l.gone)
-	d.engine.Close()
+	d.close()
 	l.release()
 }
 
@@ -868,8 +940,7 @@ func (m *Mode) StopWake() (string, string, bool) {
 		return "", "", false
 	}
 	close(l.gone)
-	l.detector.halt()
-	l.detector.engine.Close()
+	l.detector.close()
 	l.release()
 	return l.phrase, l.engine, true
 }
@@ -930,8 +1001,11 @@ func reopen(d *detector, gone <-chan struct{}, current func() bool) {
 			if !current() || d.running() {
 				return
 			}
-			if d.start() == nil {
+			switch err := d.start(); {
+			case err == nil:
 				log.Info().Msg("wake: detector resumed after retry")
+				return
+			case errors.Is(err, errStopped):
 				return
 			}
 		}

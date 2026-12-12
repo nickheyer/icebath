@@ -112,30 +112,21 @@ func (r *registrant) Dispatched(call *tools.Call) {
 	if call.Name == ReadFile || call.Name == SearchFiles {
 		return
 	}
-	r.memory.mu.Lock()
-	t := r.memory.sessions[sessionKey(call.Env.Config, call.SessionID)]
-	r.memory.mu.Unlock()
-	if t != nil {
+	for _, t := range r.memory.tracksFor(call.Env.Config, call.SessionID) {
 		r.memory.other(t)
 	}
 }
 
 // Compacted invalidates read-deduplication state after context compaction so future reads return full content.
 func (r *registrant) Compacted(cfg *config.Config, session string) {
-	r.memory.mu.Lock()
-	t := r.memory.sessions[sessionKey(cfg, session)]
-	r.memory.mu.Unlock()
-	if t != nil {
+	for _, t := range r.memory.tracksFor(cfg, session) {
 		r.memory.compacted(t)
 	}
 }
 
 // Outdated invalidates cached read state for externally modified paths or directories.
 func (r *registrant) Outdated(cfg *config.Config, session, folder string, paths []string) {
-	r.memory.mu.Lock()
-	t := r.memory.sessions[sessionKey(cfg, session)]
-	r.memory.mu.Unlock()
-	if t != nil {
+	for _, t := range r.memory.tracksFor(cfg, session) {
 		r.memory.outdated(t, folder, paths)
 	}
 }
@@ -439,10 +430,27 @@ func (r *registrant) cacheFor(lease *terminal.Lease) *commands {
 	return c
 }
 
+// sweepCaches drops trackers and cached command probes for leased terminal environments that have closed.
+func (r *registrant) sweepCaches() {
+	r.memory.sweep(func(t *track) bool {
+		if t.lease != "" {
+			return len(r.terminal.Sessions(t.lease)) > 0
+		}
+		return r.terminal.Kept(t.cfg, t.session)
+	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key := range r.commands {
+		if len(r.terminal.Sessions(key)) == 0 {
+			delete(r.commands, key)
+		}
+	}
+}
+
 // with acquires a terminal lease for call, sweeps stale session trackers, and runs work.
 func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *ops) string) string {
 	cfg := call.Env.Config
-	r.memory.sweep(r.terminal.Kept)
+	r.sweepCaches()
 	lease, err := r.terminal.Acquire(ctx, cfg, call.SessionID, call.Env.Cwd)
 	if err != nil {
 		return failure(err.Error())
@@ -462,7 +470,7 @@ func (r *registrant) with(ctx context.Context, call *tools.Call, work func(o *op
 		o.base = o.sandboxPath(o.base)
 	}
 	r.memory.mu.Lock()
-	o.track = r.memory.track(cfg, call.SessionID)
+	o.track = r.memory.track(cfg, call.SessionID, lease.Key)
 	r.memory.mu.Unlock()
 	out := work(o)
 	if o.err != nil {

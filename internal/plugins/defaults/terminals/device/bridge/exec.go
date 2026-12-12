@@ -126,10 +126,16 @@ func (r *Route) Cancel(id string) {
 	}
 }
 
-// Unasked reports whether work outside a tool call would run on the user's computer without asking the user, because a standing grant is
-// held and the device is connected.
-func (r *Route) Unasked() bool {
-	return r.grants.standing() != "" && r.Connected()
+// Unasked reports whether a command run under ctx would start on the user's computer without asking the user: the device is connected,
+// and ctx belongs to a device="user" call that still holds its grant or the route holds a standing one.
+func (r *Route) Unasked(ctx context.Context) bool {
+	if !r.Connected() {
+		return false
+	}
+	if b := bindingOf(ctx); b != nil && b.route == r && b.call.current() != "" {
+		return true
+	}
+	return r.grants.standing() != ""
 }
 
 // Unreached reports whether a command's output and exit code are the client's refusal or silence, not the command's own output: a

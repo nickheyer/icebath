@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
+	crontools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/tools"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
 	"github.com/nickheyer/icebath/v2/internal/runner"
@@ -22,21 +24,48 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// echo is a test runner that records received prompts.
+// echo is a test runner that records received prompts and run requests.
 type echo struct {
 	mu    sync.Mutex
 	asked []string
+	runs  []*runner.Run
+	onRun func(ctx context.Context, run *runner.Run)
+	// refused holds, by session, why the chat of that session no longer accepts anyone.
+	refused map[string]string
 }
 
 func (e *echo) Sources() []runner.Source { return nil }
 
-func (e *echo) Drive(_ context.Context, run *runner.Run) (runner.Reply, error) {
+func (e *echo) Drive(ctx context.Context, run *runner.Run) (runner.Reply, error) {
 	e.mu.Lock()
 	e.asked = append(e.asked, run.Text)
+	e.runs = append(e.runs, run)
+	onRun := e.onRun
 	e.mu.Unlock()
+	if onRun != nil {
+		onRun(ctx, run)
+	}
 	return runner.Reply{Session: run.Session, Text: "Nothing new today."}, nil
+}
+
+// Refuses answers as the chat app a session is linked to would (runner.Sender).
+func (e *echo) Refuses(_ context.Context, _ *config.Config, session string, _ tools.Author) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.refused[session]
+}
+
+// refuse makes the chat of session refuse everyone with why, or accept them again when why is "".
+func (e *echo) refuse(session, why string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.refused == nil {
+		e.refused = map[string]string{}
+	}
+	e.refused[session] = why
 }
 
 func (e *echo) Note(context.Context, string, string) error { return nil }
@@ -48,8 +77,20 @@ func (e *echo) heard() []string {
 	return append([]string(nil), e.asked...)
 }
 
+func (e *echo) seenRuns() []*runner.Run {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]*runner.Run(nil), e.runs...)
+}
+
 // keeping creates an isolated test scheduler, profile config, and echo runner.
 func keeping(t *testing.T) (jobs, *config.Config, *echo) {
+	t.Helper()
+	keeper, cfg, agent, _, _ := keepingHarness(t)
+	return keeper, cfg, agent
+}
+
+func keepingHarness(t *testing.T) (jobs, *config.Config, *echo, *sessions.Registry, *tools.Registry) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -65,6 +106,7 @@ func keeping(t *testing.T) (jobs, *config.Config, *echo) {
 	rn := runner.New(cfg, &toolset.Registry, &stores.Registry, shells)
 	cronconfig.Register(cfg, rn)
 	scheduler := server.New(cfg, rn, &skills.New(cfg, &toolset.Registry, nil, hk).Registry, &toolset.Registry)
+	crontools.Register(&toolset.Registry, scheduler)
 	rn.Register(scheduler)
 	agent := &echo{}
 	rn.Register(agent)
@@ -83,7 +125,7 @@ func keeping(t *testing.T) (jobs, *config.Config, *echo) {
 		stores.Close()
 		cfg.Close()
 	})
-	return jobs{scheduler: scheduler}, cfg, agent
+	return jobs{scheduler: scheduler}, cfg, agent, &stores.Registry, &toolset.Registry
 }
 
 func TestTheSchedulerKeepsTheJobsOfTheAPI(t *testing.T) {
@@ -181,3 +223,253 @@ func TestTheSchedulerKeepsTheJobsOfTheAPI(t *testing.T) {
 }
 
 func second(_ any, err error) error { return err }
+
+type surfaceTools struct{}
+
+func (surfaceTools) Tools() []tools.Def {
+	return []tools.Def{
+		{Name: "local_only", Toolset: "local_only", Handler: func(context.Context, *tools.Call) string { return "ok" }},
+		{Name: "chat_safe", Toolset: "chat_safe", Handler: func(context.Context, *tools.Call) string { return "ok" }},
+	}
+}
+
+func (surfaceTools) Bundles() []tools.Bundle {
+	return []tools.Bundle{
+		{Surface: server.Source, Toolset: tools.Every, Open: true},
+		{Surface: "telegram", Toolset: "chat_safe", Adds: []string{"cronjob"}},
+	}
+}
+
+func TestInboxFilingMarksNewAndRefiledSessionsUnread(t *testing.T) {
+	keeper, cfg, _, stores, _ := keepingHarness(t)
+	ctx := t.Context()
+	store, err := stores.Of(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := store.Create(ctx, &sessionsv1.Session{Profile: cfg.Profile(), Source: server.Source, Title: "Cron run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.scheduler.File(ctx, cfg, runner.Delivery{
+		Session: sess.Id, Source: server.Source, Origin: "job-1", Title: "Morning", Text: "First result",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := keeper.scheduler.Inbox(ctx, cfg, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Unread != 1 || len(page.Items) != 1 || !page.Items[0].Unread() {
+		t.Fatalf("after first File: page=%+v, want Unread=1 and item unread", page)
+	}
+	if _, err := keeper.scheduler.MarkInbox(ctx, cfg, sess.Id, true); err != nil {
+		t.Fatal(err)
+	}
+	page, err = keeper.scheduler.Inbox(ctx, cfg, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Unread != 0 || len(page.Items) != 1 || page.Items[0].Unread() {
+		t.Fatalf("after MarkInbox read: page=%+v, want Unread=0 and item read", page)
+	}
+	if err := keeper.scheduler.File(ctx, cfg, runner.Delivery{
+		Session: sess.Id, Source: server.Source, Origin: "job-1", Title: "Morning", Text: "Second result",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = keeper.scheduler.Inbox(ctx, cfg, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Unread != 1 || len(page.Items) != 1 || !page.Items[0].Unread() || page.Items[0].Preview != "Second result" {
+		t.Fatalf("after re-File: page=%+v, want Unread=1, item unread, and updated preview", page)
+	}
+}
+
+func TestScheduledCronjobRunInheritsCreatorLimits(t *testing.T) {
+	keeper, cfg, agent, stores, toolset := keepingHarness(t)
+	toolset.Register(surfaceTools{})
+	if err := cfg.Set(cronconfig.AgentScheduling, true); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	store, err := stores.Of(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schedule := "every 2h"
+	localPrompt := "Run local check."
+	chatPrompt := "Trigger local job."
+	deliver := runner.Local
+	localJob, err := keeper.scheduler.Create(ctx, cfg, server.Spec{
+		Name: new("Local job"), Schedule: &schedule, Prompt: &localPrompt, Deliver: &deliver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatJob, err := keeper.scheduler.Create(ctx, cfg, server.Spec{
+		Name: new("Chat job"), Schedule: &schedule, Prompt: &chatPrompt, Deliver: &deliver,
+		Author: &tools.Author{ID: "chat-user-1", Name: "Alice"}, Place: "telegram",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toolOut string
+	var toolMu sync.Mutex
+	agent.mu.Lock()
+	agent.onRun = func(runCtx context.Context, run *runner.Run) {
+		if run.Origin != chatJob.ID {
+			return
+		}
+		// The run works in a session of its own, as an agent's does, which is how the tool call finds the job behind it.
+		made, err := store.Create(runCtx, &sessionsv1.Session{Profile: cfg.Profile(), Source: server.Source, Title: "Chat job run"})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		run.In(made.GetId())
+		res := toolset.Invoke(runCtx, &tools.Call{
+			Name:      crontools.Name,
+			SessionID: made.GetId(),
+			Args:      map[string]any{"action": "run", "job_id": localJob.ID, "prompt": "injected instruction"},
+			Env:       &tools.Env{Config: cfg, Platform: "cron", Author: run.Author},
+		})
+		toolMu.Lock()
+		toolOut = res
+		toolMu.Unlock()
+	}
+	agent.mu.Unlock()
+
+	if err := keeper.scheduler.Fire(ctx, cfg, chatJob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got, err := keeper.Get(ctx, cfg, localJob.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.LastStatus != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			toolMu.Lock()
+			out := toolOut
+			toolMu.Unlock()
+			t.Fatalf("localJob did not finish before timeout (toolOut=%q)", out)
+		}
+	}
+	var localRun *runner.Run
+	for _, r := range agent.seenRuns() {
+		if r.Origin == localJob.ID {
+			localRun = r
+			break
+		}
+	}
+	if localRun == nil {
+		t.Fatal("expected localJob run to execute")
+	}
+	if localRun.Author.ID != "chat-user-1" {
+		t.Errorf("localRun.Author = %+v, want ID chat-user-1", localRun.Author)
+	}
+	if !localRun.Restricted {
+		t.Errorf("localRun.Restricted = false, want true")
+	}
+	if !slices.Contains(localRun.Toolsets, "chat_safe") || slices.Contains(localRun.Toolsets, "local_only") {
+		t.Errorf("localRun.Toolsets = %v, want chat_safe without local_only", localRun.Toolsets)
+	}
+}
+
+// TestARunForAChatUserNeverStartsOnceTheirChatRefusesThem verifies that a run acting for a chat user is refused once the chat they
+// asked from no longer accepts them, whoever the job belongs to: a run they started with context of their own, and a run that a
+// scheduled run of their own job started for them after the chat turned them away.
+func TestARunForAChatUserNeverStartsOnceTheirChatRefusesThem(t *testing.T) {
+	keeper, cfg, agent, stores, toolset := keepingHarness(t)
+	toolset.Register(surfaceTools{})
+	if err := cfg.Set(cronconfig.AgentScheduling, true); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	store, err := stores.Of(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schedule, deliver := "every 2h", runner.Local
+	localPrompt, chatPrompt := "Run local check.", "Trigger local job."
+	alice := &tools.Author{ID: "chat-user-1", Name: "Alice"}
+	const chat, refusal = "chat-1", "Alice may no longer write in that chat."
+	created := func(spec server.Spec) *server.Job {
+		t.Helper()
+		spec.Schedule, spec.Deliver = &schedule, &deliver
+		job, err := keeper.scheduler.Create(ctx, cfg, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job
+	}
+	first := created(server.Spec{Name: new("First local job"), Prompt: &localPrompt})
+	second := created(server.Spec{Name: new("Second local job"), Prompt: &localPrompt})
+	chatJob := created(server.Spec{Name: new("Chat job"), Prompt: &chatPrompt, Author: alice, Place: "telegram", Asked: chat})
+	// refusedRun waits for the job's run to be booked and checks that it was refused with the chat's reason before the agent saw it.
+	refusedRun := func(what string, job *server.Job) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			got, err := keeper.Get(ctx, cfg, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LastStatus != "" {
+				if got.LastStatus != "error" || !strings.Contains(got.LastError, refusal) {
+					t.Fatalf("%s: last status %q, error %q, want an error saying %q", what, got.LastStatus, got.LastError, refusal)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the run was never booked", what)
+			}
+		}
+		for _, run := range agent.seenRuns() {
+			if run.Origin == job.ID {
+				t.Fatalf("%s: the agent was given the run", what)
+			}
+		}
+	}
+
+	agent.refuse(chat, refusal)
+	if err := keeper.scheduler.FireReporting(ctx, cfg, first.ID, "Look at the inbox too.", "", alice, "telegram", chat); err != nil {
+		t.Fatal(err)
+	}
+	refusedRun("a run the refused chat user started", first)
+
+	// The chat accepts Alice while her job's run starts and turns her away before that run starts another job for her.
+	agent.refuse(chat, "")
+	agent.mu.Lock()
+	agent.onRun = func(runCtx context.Context, run *runner.Run) {
+		if run.Origin != chatJob.ID {
+			return
+		}
+		made, err := store.Create(runCtx, &sessionsv1.Session{Profile: cfg.Profile(), Source: server.Source, Title: "Chat job run"})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		run.In(made.GetId())
+		agent.refuse(chat, refusal)
+		toolset.Invoke(runCtx, &tools.Call{Name: crontools.Name, SessionID: made.GetId(),
+			Args: map[string]any{"action": "run", "job_id": second.ID, "prompt": "Look at the inbox too."},
+			Env:  &tools.Env{Config: cfg, Platform: "cron", Author: run.Author}})
+	}
+	agent.mu.Unlock()
+	if err := keeper.scheduler.Fire(ctx, cfg, chatJob.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	refusedRun("a run a scheduled run started for the refused chat user", second)
+
+	// Another chat user with access cannot bypass the refusal on a job created by a chat user who lost access.
+	bob := &tools.Author{ID: "chat-user-2", Name: "Bob"}
+	thirdChatJob := created(server.Spec{Name: new("Refused creator job"), Prompt: &chatPrompt, Author: alice, Place: "telegram", Asked: chat})
+	if err := keeper.scheduler.FireReporting(ctx, cfg, thirdChatJob.ID, "Run with extra context.", "", bob, "telegram", "chat-2"); err != nil {
+		t.Fatal(err)
+	}
+	refusedRun("a run started by another user for a job whose creator lost access", thirdChatJob)
+}

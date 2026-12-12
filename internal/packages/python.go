@@ -374,7 +374,12 @@ func uvStep(stage string) string {
 // run executes a uv subcommand isolated from user uv config and saves full output to a log on failure.
 func (e *pyenv) run(ctx context.Context, args []string, dir string, timeout time.Duration) (uvResult, error) {
 	env := maps.Clone(e.env)
-	env["UV_PYTHON"], env["UV_PROJECT_ENVIRONMENT"], env["UV_CACHE_DIR"], env["UV_PYTHON_DOWNLOADS"] = e.python, e.dest, e.cache, "never"
+	if e.python != "" {
+		env["UV_PYTHON"] = e.python
+	} else {
+		delete(env, "UV_PYTHON")
+	}
+	env["UV_PROJECT_ENVIRONMENT"], env["UV_CACHE_DIR"], env["UV_PYTHON_DOWNLOADS"] = e.dest, e.cache, "never"
 	if _, set := env["CMAKE_POLICY_VERSION_MINIMUM"]; !set {
 		env["CMAKE_POLICY_VERSION_MINIMUM"] = "3.5"
 	}

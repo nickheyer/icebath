@@ -47,7 +47,7 @@ func (g *Gateway) routeOf(profile, session string) *route {
 	g.mu.Unlock()
 	for _, r := range routes {
 		r.mu.Lock()
-		found := r.Profile == profile && r.Session == session
+		found := r.Profile == profile && r.Session == session && r.moved == ""
 		r.mu.Unlock()
 		if found {
 			return r

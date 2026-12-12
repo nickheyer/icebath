@@ -265,6 +265,10 @@ func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 		}
 	}
 	if err != nil {
+		if last {
+			// A closing frame that failed leaves the stream with nothing to close it later, so it is dropped with its idle timer.
+			b.forget(id)
+		}
 		return settled(err)
 	}
 	b.mu.Lock()
@@ -289,11 +293,34 @@ func (b *bot) grow(ctx context.Context, id, text string, last bool) error {
 // forget stops the idle timer and removes stream id from active tracking.
 func (b *bot) forget(id string) {
 	b.mu.Lock()
+	b.drop(id)
+	b.mu.Unlock()
+}
+
+// drop stops the idle timer of stream id and removes it from active tracking. Callers hold b.mu.
+func (b *bot) drop(id string) {
 	if one := b.streams[id]; one != nil && one.timer != nil {
 		one.timer.Stop()
 	}
 	delete(b.streams, id)
-	b.mu.Unlock()
+}
+
+// unseed drops the stream Typing opened for request, if it is still unused. Callers hold b.mu.
+func (b *bot) unseed(request string) {
+	if id := b.seeded[request]; id != "" {
+		delete(b.seeded, request)
+		b.drop(id)
+	}
+}
+
+// unseedAll drops every stream Typing opened that no reply used yet. A stream opened on a socket that closed cannot be finished on
+// the next one, so a reply after a reconnect starts its own.
+func (b *bot) unseedAll() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for request := range b.seeded {
+		b.unseed(request)
+	}
 }
 
 // Edit updates an active streaming reply with new text.

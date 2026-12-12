@@ -441,7 +441,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	if err != nil {
 		return err
 	}
-	if options, ok := body["model_options"]; ok && held != (modelRoute{}) {
+	if options, ok := body["model_options"]; ok {
 		wrapped, _ := json.Marshal(map[string]json.RawMessage{"model_options": options})
 		tuning, err := tuned(wrapped)
 		if err != nil {
@@ -1035,16 +1035,23 @@ func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Con
 			Message: "Message content cannot be empty."}
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), session.GetModel(), modelName(cfg))
+	route := a.route(cfg, body.Model, body.Provider, true)
+	held := a.held(session)
+	tuning.effort = strs.Filled(tuning.effort, route.Effort, held.Effort)
+	tuning.speed = strs.Filled(tuning.speed, route.Speed, held.Speed)
 	ask := asking{session: session.GetId(), text: strs.Filled(strings.TrimSpace(read.text), lookAt), media: read.media,
 		system: strings.TrimSpace(strs.Filled(body.System, body.Instructions, sessionPrompt(session))),
-		route:  a.route(cfg, body.Model, body.Provider), model: model, tuning: tuning, author: author, pinned: a.locked(session)}
+		route:  route, model: model, tuning: tuning, author: author, pinned: held.Provider != "" || held.Model != ""}
 	return session, ask, strings.TrimSpace(read.text), nil
 }
 
-// locked reports whether the session carries a model lock.
-func (a *API) locked(session *sessionsv1.Session) bool {
+// held returns the session's active model and option overrides, if an Agent is registered.
+func (a *API) held(session *sessionsv1.Session) Hold {
 	agent, ok := capability[Agent](&a.Registry)
-	return ok && agent.Held(session) != (Hold{})
+	if !ok {
+		return Hold{}
+	}
+	return agent.Held(session)
 }
 
 // runtime returns the session's current provider and model for chat response metadata.
@@ -1214,11 +1221,10 @@ func (a *API) hold(cfg *config.Config, model, provider string) (modelRoute, stri
 	if model == "" && provider == "" || agentNamed(cfg, model) && provider == "" {
 		return modelRoute{}, "global", nil
 	}
-	route := a.route(cfg, model, provider)
+	route := a.route(cfg, model, provider, true)
 	if route == (modelRoute{}) {
 		return modelRoute{}, "", &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "model_lock_unavailable",
-			Message: "Cannot lock session to " + strs.Filled(model, provider) + ": not a configured model alias, and direct model requests " +
-				"are disabled. Add an alias or enable Any model in /settings api."}
+			Message: "Cannot lock session to " + strs.Filled(model, provider) + ": no matching model route or mixture preset is configured."}
 	}
 	source := "request"
 	if _, routes := modelRoutes(cfg); routes[model] != (modelRoute{}) {

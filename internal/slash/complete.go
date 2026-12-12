@@ -110,7 +110,7 @@ func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string
 		return Completion{}
 	}
 	commands := r.visible(cfg, where)
-	name, argument, spaced := strings.Cut(typed, " ")
+	name, argument, spaced := Split(typed)
 	if !spaced {
 		return Completion{Offers: names(commands, name)}
 	}

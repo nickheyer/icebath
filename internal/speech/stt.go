@@ -70,11 +70,9 @@ func (j *Job) recognition(ctx context.Context) Recognition {
 		if standing.Hindrance == nil {
 			return Recognition{Name: chosen, Chosen: chosen, Recognizer: recognizer, Standing: standing}
 		}
-		if fallback, ok := j.Speech.Recognizer(j.Config, recognizer.Fallback); ok {
-			if instead := j.RecognizerStanding(ctx, fallback); instead.Hindrance == nil {
-				if recognizer.Instead != "" {
-					log.Info().Msg(recognizer.Instead)
-				}
+		if recognizer.Fallback {
+			if fallback, instead, ok := j.standIn(ctx, recognizer.Name); ok {
+				log.Info().Msg(recognizer.label() + " is unavailable, so " + fallback.label() + " transcribes instead")
 				return Recognition{Name: fallback.Name, Chosen: chosen, Recognizer: fallback, Standing: instead}
 			}
 		}
@@ -89,6 +87,19 @@ func (j *Job) recognition(ctx context.Context) Recognition {
 		return Recognition{Name: recognizer.Name, Recognizer: recognizer, Standing: standing}
 	}
 	return Recognition{Name: None, Hindrance: &Hindrance{Cause: "no speech to text service is ready", Lack: LacksService}}
+}
+
+// standIn returns the highest-ranked ready recognizer on this computer other than the one named name, which transcribes when that one is
+// selected but unavailable.
+func (j *Job) standIn(ctx context.Context, name string) (Recognizer, Standing, bool) {
+	ranked := slices.DeleteFunc(j.Speech.Recognizers(j.Config), func(r Recognizer) bool { return r.Rank == 0 || !r.Local || r.Name == name })
+	slices.SortStableFunc(ranked, func(a, b Recognizer) int { return a.Rank - b.Rank })
+	for _, recognizer := range ranked {
+		if standing := j.RecognizerStanding(ctx, recognizer); standing.Hindrance == nil {
+			return recognizer, standing, true
+		}
+	}
+	return Recognizer{}, Standing{}, false
 }
 
 // Automatic selects the highest-ranked ready recognizer (local engines before cloud services).

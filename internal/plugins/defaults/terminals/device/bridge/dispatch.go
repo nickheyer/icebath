@@ -196,19 +196,35 @@ func (r *Route) release(grant string) {
 }
 
 // renewStanding asks the client for a fresh grant for work outside any tool call, a background command's polls and its kill, once the
-// client forgot the last one. The grant is kept on the route.
+// client forgot the last one. The grant is kept on the route. One ask is out at a time: a caller that waited behind another one takes
+// the grant that one got. A person who declined, or let the card lapse, is not asked again until a call brings a grant or the device
+// is declared again, so a background command's polls raise the card once and not on every tick.
 func (r *Route) renewStanding(ctx context.Context) string {
 	if r.Withdrawn() || !r.Connected() {
+		return ""
+	}
+	r.grants.renewing.Lock()
+	defer r.grants.renewing.Unlock()
+	if standing := r.grants.standing(); standing != "" {
+		return standing
+	}
+	if r.grants.declined() || ctx.Err() != nil {
 		return ""
 	}
 	ask := &devicev1.AuthorizeRequest{Tool: "process_manage", Summary: "Keep checking on a background command already running on your computer"}
 	answer, err := r.ask(ctx, &devicev1.Ask{Request: &devicev1.Ask_Authorize{Authorize: ask}}, authorizeWait)
 	if err != nil {
+		// A card the person left unanswered for its whole wait counts as declined. An ask that was withdrawn with its command, or
+		// that the app never took or dropped with its connection, says nothing about what the person wants.
+		if err.Code != 0 || ctx.Err() == nil && r.Connected() {
+			r.grants.refuse()
+		}
 		return ""
 	}
 	result := answer.GetAuthorize()
 	grant := result.GetGrant()
 	if result == nil || result.GetDenied() || grant == "" || utf8.RuneCountInString(grant) > grantMost {
+		r.grants.refuse()
 		return ""
 	}
 	if result.GetScope() == devicev1.Scope_SCOPE_SESSION {

@@ -124,6 +124,13 @@ func (s *Scheduler) File(ctx context.Context, cfg *config.Config, delivery runne
 	if delivery.Source == Source {
 		item.Job = delivery.Origin
 	}
+	// Mark the session unread (last_read_at = 0) so newly filed and re-filed inbox items appear unread until read.
+	if _, err := store.Mark(ctx, &sessionsv1.MarkRequest{Id: delivery.Session, Unread: true}); err != nil {
+		if errors.Is(err, sessions.ErrNotFound) {
+			return runner.Permanent(fmt.Errorf("Session %s no longer exists, so its result could not be filed into the inbox.", delivery.Session))
+		}
+		return err
+	}
 	_, err = storeOf(cfg).inboxed(ctx, func(items []InboxItem) ([]InboxItem, bool, error) {
 		items = slices.DeleteFunc(items, func(old InboxItem) bool { return old.Session == item.Session })
 		return append(items, item), true, nil

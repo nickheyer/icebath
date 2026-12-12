@@ -10,8 +10,8 @@ func Register(cfg *config.Config) {
 		Order: 10, Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "faster-whisper model.",
 				Help: "A model from faster-whisper or a Hugging Face repository. Leave empty to pick one matching the language.", Default: "", Empty: true},
-			{Key: Language, Title: "Language", About: "Spoken language for transcription.", Help: "Also used by Local command.",
-				Default: "", Empty: true, Follows: speechconfig.Language},
+			{Key: Language, Title: "Language", About: "Spoken language for transcription.", Default: "", Empty: true,
+				Follows: speechconfig.Language},
 			{Key: InitialPrompt, Title: "Hint", About: "Names and terminology to improve transcription accuracy.", Default: "",
 				Empty: true, Follows: speechconfig.Prompt},
 			{Key: VAD, Title: "Skip silence", About: "Detect and skip silence before transcription.", Default: true, Advanced: true},

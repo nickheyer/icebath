@@ -135,11 +135,13 @@ type Hosted struct {
 	// yielded is closed when a server starting for the folder asked this window to hand the folder over, dropped when Drop closed the
 	// control channel, and closed when Close starts.
 	yielded, dropped, closed chan struct{}
-	// left is set once Leave told the attached terminals the window stops hosting.
+	// left is set once Leave notified attached terminals that the window stops hosting, and drained once Drain stopped the listener.
 	left     atomic.Bool
+	drained  atomic.Bool
 	yielding sync.Once
 	leaving  sync.Once
 	dropping sync.Once
+	draining sync.Once
 	closing  sync.Once
 }
 
@@ -269,6 +271,8 @@ func (h *Hosted) Publishing() bool {
 		return false
 	case <-h.dropped:
 		return false
+	case <-h.closed:
+		return false
 	default:
 		return !h.left.Load()
 	}
@@ -322,16 +326,25 @@ func (h *Hosted) Leave() {
 	})
 }
 
-// Close stops hosting. It closes the control channel, so the next terminal finds the folder free, tells the attached terminals when
-// Leave did not, waits up to hostGrace for them to leave, ends the requests still open, stops the listener and forgets every unredeemed
-// ticket.
-func (h *Hosted) Close() {
-	h.closing.Do(func() {
+// Drain notifies attached terminals that hosting is ending, waits up to hostGrace for followers to disconnect, cancels active listener
+// requests, shuts down the HTTP listener and revokes unredeemed tickets while keeping the control channel open in draining state until
+// Close runs.
+func (h *Hosted) Drain() {
+	h.draining.Do(func() {
 		close(h.closed)
-		h.Drop()
+		h.s.tickets.CompareAndSwap(h.tickets, nil)
+		h.tickets.Revoke()
+		select {
+		case <-h.yielded:
+			h.tenure.end(true)
+		default:
+			h.Leave()
+		}
 		waited, stop := context.WithTimeout(context.Background(), hostGrace)
 		h.tenure.settle(waited)
 		stop()
+		// Clear the advertised address before shutting down the listener so later dials do not pass vouched.
+		h.drained.Store(true)
 		h.cancel()
 		shut, done := context.WithTimeout(context.Background(), hostGrace)
 		if err := h.http.Shutdown(shut); err != nil {
@@ -339,12 +352,19 @@ func (h *Hosted) Close() {
 		}
 		done()
 		<-h.served
-		h.s.tickets.CompareAndSwap(h.tickets, nil)
-		h.tickets.Revoke()
 		h.s.tenure.CompareAndSwap(h.tenure, nil)
-		h.s.hosted.CompareAndSwap(h, nil)
 		h.s.sharing.CompareAndSwap(h, nil)
 		log.Info().Str("address", h.address).Msg("This window stopped hosting the sessions of its settings folder")
+	})
+}
+
+// Close stops hosting by closing the control channel so the next terminal finds the folder free and draining attached clients and the
+// HTTP listener if Drain has not run yet.
+func (h *Hosted) Close() {
+	h.closing.Do(func() {
+		h.Drop()
+		h.Drain()
+		h.s.hosted.CompareAndSwap(h, nil)
 	})
 }
 

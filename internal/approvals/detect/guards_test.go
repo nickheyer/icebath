@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
@@ -950,5 +952,115 @@ func TestTheSourceCheckoutIsTheFolderThisPackageSitsIn(t *testing.T) {
 	want := fsx.Resolved(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file)))))
 	if fsx.Exists(filepath.Join(want, ".git")) && root != want {
 		t.Fatalf("sourceRoot() = %q, want %q", root, want)
+	}
+}
+
+func TestGatewaySelfPIDKillGuardBlocksMultiSignalAndLocalTaskkill(t *testing.T) {
+	const pid = 424242
+	const other = 989898
+	blocked := []string{
+		"kill -0 -9 424242",
+		"kill -s 0 -s 9 424242",
+		"kill -0 -s 9 424242",
+		"kill -0 --signal=9 424242",
+		"kill --signal=0 -9 424242",
+		"kill -s0 -9 424242",
+		"kill -n 0 -s 9 424242",
+		"kill -9 -0 424242",
+		"kill -9 -s 0 424242",
+		"kill 989898 -s 0 424242",
+		"taskkill /S localhost /PID 424242",
+		"taskkill /S LOCALHOST /PID 424242",
+		"taskkill /S 127.0.0.1 /PID 424242",
+		"taskkill /S 127.0.0.2 /PID 424242",
+		"taskkill /S ::1 /PID 424242",
+		"taskkill /S [::1] /PID 424242",
+		"taskkill /S . /PID 424242",
+		"taskkill /S localhost /S remotehost /PID 424242",
+		"taskkill /S remotehost /S localhost /PID 424242",
+	}
+	if host, err := os.Hostname(); err == nil && host != "" {
+		blocked = append(blocked, "taskkill /S "+host+" /PID "+strconv.Itoa(pid))
+	}
+	for _, cmd := range blocked {
+		if unsafe, reason := ScanLifecycle(cmd, "", "default", pid, nil); !unsafe || reason != "" {
+			t.Errorf("ScanLifecycle(%q) = (%v, %q), want (true, \"\")", cmd, unsafe, reason)
+		}
+	}
+
+	allowed := []string{
+		"kill -0 424242",
+		"kill -s 0 424242",
+		"kill -0 -s 0 424242",
+		"kill -0 -9 989898",
+		"kill -s 0 -s 9 989898",
+		"taskkill /S remotehost /PID 424242",
+		"taskkill /S localhost /PID " + strconv.Itoa(other),
+	}
+	for _, cmd := range allowed {
+		if unsafe, reason := ScanLifecycle(cmd, "", "default", pid, nil); unsafe || reason != "" {
+			t.Errorf("ScanLifecycle(%q) = (%v, %q), want (false, \"\")", cmd, unsafe, reason)
+		}
+	}
+}
+
+func TestConcurrentScriptScansDoNotFailClosedWhileLiveSQLiteIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "job.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\necho ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the script open concurrently in this process as another non-SQLite reader would.
+	heldScript, err := os.Open(scriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer heldScript.Close()
+
+	var wg sync.WaitGroup
+	errs := make(chan string, 160)
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				if unsafe, reason := ScanLifecycle("sh "+scriptPath, dir, "default", 0, nil); unsafe || reason != "" {
+					errs <- reason
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for reason := range errs {
+		t.Fatalf("concurrent ScanLifecycle on %s failed closed: %s", scriptPath, reason)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dbPath := filepath.Join(dir, "state.db")
+	dbBytes := append([]byte("SQLite format 3\x00"), make([]byte, 4080)...)
+	if err := os.WriteFile(dbPath, dbBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shmPath := dbPath + "-shm"
+	if err := os.WriteFile(shmPath, make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dbFile, err := os.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbFile.Close()
+	shmFile, err := os.Open(shmPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shmFile.Close()
+
+	for _, target := range []string{dbPath, shmPath} {
+		unsafe, reason := ScanLifecycle("sh "+target, dir, "default", 0, nil)
+		if !unsafe || !strings.Contains(reason, "live database") {
+			t.Errorf("ScanLifecycle(%q) = (%v, %q), want fail-closed live database refusal", target, unsafe, reason)
+		}
 	}
 }

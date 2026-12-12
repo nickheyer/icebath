@@ -122,6 +122,9 @@ type Issuer struct {
 	// Offline is set when the server grants a refresh token only when asked with access_type=offline, and on a browser sign-in also with
 	// prompt=consent.
 	Offline bool
+	// Sites are the registrable domains other than the issuer's own that the server's endpoints and device sign-in pages sit on, which
+	// a sign-in bound to the issuer's site accepts as its own.
+	Sites []string
 }
 
 // tenantSegment is the placeholder a templated issuer holds where each tenant's own issuer names the tenant.
@@ -587,6 +590,9 @@ type Provider struct {
 	preloaded bool
 	// True once saved tokens that came without authorization server metadata had it discovered, so discovery runs once.
 	prefetched bool
+	// True once discovery ran in this process, so the advertised authorization server and resource metadata are known: metadata saved
+	// by an earlier process holds neither.
+	discovered bool
 }
 
 // NewProvider creates an OAuth Provider for server using the configured HTTP client settings without following redirects.
@@ -1052,7 +1058,9 @@ func (p *Provider) authorize(ctx context.Context, status int, header http.Header
 		granted = p.tokens.Scope
 	}
 	var failures []string
-	if status == http.StatusUnauthorized || p.asm == nil {
+	// A step-up answer after a restart still discovers: the saved metadata does not say which server was advertised, which the
+	// redirect's issuer is judged against.
+	if status == http.StatusUnauthorized || p.asm == nil || !p.discovered {
 		if err := p.discover(ctx, header, false, &failures); err != nil {
 			return err
 		}
@@ -1191,6 +1199,7 @@ func (p *Provider) discover(ctx context.Context, header http.Header, device bool
 	if asm != nil {
 		p.asm = asm
 	}
+	p.discovered = true
 	return nil
 }
 
@@ -1203,14 +1212,89 @@ func (p *Provider) pinned(advertised string, asm *ServerMetadata) error {
 		got = asm.Issuer
 	}
 	switch want := p.config.Issuer; {
-	case want != "" && !sameIssuer(got, want):
+	case want != "" && !p.pinnedTo(want, advertised, asm):
 		return &OAuthFlowError{fmt.Sprintf("MCP server %s sent the sign-in to %s, but its OAuth client belongs to %s, so icebath did not "+
 			"sign in there.", p.server, Redact(got), Redact(want))}
+	case want != "" && asm == nil:
+		// Without metadata the endpoints would be guessed on the MCP server's own address, which is not the sign-in server the client
+		// belongs to.
+		return &OAuthFlowError{fmt.Sprintf("The sign-in server %s of MCP server %s publishes no authorization server metadata, so icebath "+
+			"cannot tell where to send the sign-in and did not sign in.", Redact(want), p.server)}
 	case want == "" && p.config.Sited && !sameSite(got, p.url):
 		return &OAuthFlowError{fmt.Sprintf("MCP server %s sent the sign-in to %s, which is not part of the site the server runs on, so "+
 			"icebath did not sign in there. A server an extension brings signs in only on its own site or at the sign-in server its "+
 			"extension declares. If you trust %s, enter it as Issuer under Advanced, then Sign-in, on the server's page in /mcp.",
 			p.server, Redact(root(got)), Redact(got))}
+	}
+	if asm == nil {
+		return nil
+	}
+	if bad := p.offSite(asm.Issuer, advertised, asm.AuthorizationEndpoint, asm.TokenEndpoint, asm.RegistrationEndpoint,
+		asm.DeviceEndpoint); bad != "" {
+		return &OAuthFlowError{fmt.Sprintf("The sign-in server of MCP server %s publishes the endpoint %s, which is not on the site of %s, "+
+			"so icebath did not sign in there: the codes, tokens and client secret of the sign-in would go to another site.", p.server,
+			Redact(bad), Redact(p.anchor()))}
+	}
+	return nil
+}
+
+// pinnedTo reports whether the authorization server discovery settled on, advertised as advertised with metadata asm (nil when it
+// published none), is the issuer want the OAuth client belongs to: its metadata names want, want is the advertised server whose metadata
+// names its origin or its {tenantid} template (serverMetadata accepted that relation), or want is one tenant of the declared template
+// that metadata publishes.
+func (p *Provider) pinnedTo(want, advertised string, asm *ServerMetadata) bool {
+	if sameIssuer(advertised, want) || asm != nil && sameIssuer(asm.Issuer, want) {
+		return true
+	}
+	if asm == nil {
+		return false
+	}
+	known, ok := templated(p.config.Issuers, asm.Issuer, advertised)
+	return ok && tenant(known.URL, want)
+}
+
+// anchor returns the address whose site a sign-in is bound to: the issuer the OAuth client declares, or the MCP server's own address
+// for a server an extension brings. It returns "" when the sign-in is bound to no site.
+func (p *Provider) anchor() string {
+	switch {
+	case p.config.Issuer != "":
+		return p.config.Issuer
+	case p.config.Sited:
+		return p.url
+	}
+	return ""
+}
+
+// offSite returns the first of addresses that is not on the site a sign-in is bound to (see anchor), or on a site the declaration of the
+// issuer, advertised as advertised, lists as its own. It returns "" when every address is on site or the sign-in is bound to no site.
+func (p *Provider) offSite(issuer, advertised string, addresses ...string) string {
+	anchor := p.anchor()
+	if anchor == "" {
+		return ""
+	}
+	sites := p.sites(issuer, advertised)
+	for _, address := range addresses {
+		if address == "" || sameSite(address, anchor) {
+			continue
+		}
+		if !slices.ContainsFunc(sites, func(site string) bool { return sameSite(address, "https://"+site) }) {
+			return address
+		}
+	}
+	return ""
+}
+
+// sites returns the registrable domains the declaration of issuer, as the authorization server advertised publishes it, lists besides
+// the issuer's own, or nil when no declaration names it.
+func (p *Provider) sites(issuer, advertised string) []string {
+	trimmed := strings.TrimRight(issuer, "/")
+	for _, known := range p.config.Issuers {
+		if !strings.Contains(known.URL, tenantSegment) && strings.TrimRight(known.URL, "/") == trimmed {
+			return known.Sites
+		}
+	}
+	if known, ok := templated(p.config.Issuers, issuer, advertised); ok {
+		return known.Sites
 	}
 	return nil
 }
@@ -1300,22 +1384,28 @@ func (p *Provider) serverMetadata(ctx context.Context, authURL string, device bo
 // authorization rules require TLS wherever codes, tokens and client secrets travel. A loopback host is exempt, and so is any host when
 // the user set the server itself up on plain http, since that sign-in never had TLS to lose.
 func (p *Provider) insecure(asm *ServerMetadata) string {
+	return p.cleartext(asm.AuthorizationEndpoint, asm.TokenEndpoint, asm.RegistrationEndpoint, asm.DeviceEndpoint)
+}
+
+// cleartext returns the first of addresses that is not an absolute https URL without user information, or "" when every one is. A
+// loopback host is exempt, and so is any host when the user set the server itself up on plain http.
+func (p *Provider) cleartext(addresses ...string) string {
 	plain := false
 	if u, err := url.Parse(p.url); err == nil {
 		plain = strings.EqualFold(u.Scheme, "http")
 	}
-	for _, endpoint := range []string{asm.AuthorizationEndpoint, asm.TokenEndpoint, asm.RegistrationEndpoint, asm.DeviceEndpoint} {
-		if endpoint == "" {
+	for _, address := range addresses {
+		if address == "" {
 			continue
 		}
-		u, err := url.Parse(endpoint)
+		u, err := url.Parse(address)
 		switch {
 		case err != nil || u.Host == "" || u.User != nil:
-			return endpoint
+			return address
 		case strings.EqualFold(u.Scheme, "https"):
 		case strings.EqualFold(u.Scheme, "http") && (plain || httpx.Loopback(u.Hostname())):
 		default:
-			return endpoint
+			return address
 		}
 	}
 	return ""
@@ -1533,7 +1623,9 @@ func (p *Provider) redirectIssuer(iss string) string {
 	}
 	issuer := p.asm.Issuer
 	if known, ok := templated(p.config.Issuers, issuer, p.authURL); ok {
-		if tenant(known.URL, iss) {
+		// A client bound to one tenant accepts the redirect of that tenant only.
+		pin := p.config.Issuer
+		if tenant(known.URL, iss) && (pin == "" || !tenant(known.URL, pin) || strings.TrimRight(iss, "/") == strings.TrimRight(pin, "/")) {
 			return issuer
 		}
 		return ""
@@ -1665,9 +1757,11 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 		return err
 	}
 	var started struct {
-		DeviceCode      string      `json:"device_code"`
-		UserCode        string      `json:"user_code"`
-		VerificationURI string      `json:"verification_uri"`
+		DeviceCode      string `json:"device_code"`
+		UserCode        string `json:"user_code"`
+		VerificationURI string `json:"verification_uri"`
+		// The name some servers published before RFC 8628 settled on verification_uri.
+		VerificationURL string      `json:"verification_url"`
 		Complete        string      `json:"verification_uri_complete"`
 		Interval        json.Number `json:"interval"`
 		ExpiresIn       json.Number `json:"expires_in"`
@@ -1677,6 +1771,23 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	}
 	if err := json.Unmarshal(resp.body, &started); err != nil {
 		return errors.New("The device authorization response from the server is not a valid JSON object.")
+	}
+	started.VerificationURI = cmp.Or(started.VerificationURI, started.VerificationURL)
+	// The person opens these pages and types the code there, so a page off the sign-in server's site or without TLS would hand the code
+	// to whoever serves it. Only web links are judged: any other is never shown, and a missing page is refused below.
+	var pages []string
+	for _, page := range []string{started.VerificationURI, started.Complete} {
+		if _, ok := webLink(page); ok {
+			pages = append(pages, strings.TrimSpace(page))
+		}
+	}
+	if bad := p.cleartext(pages...); bad != "" {
+		return &OAuthFlowError{fmt.Sprintf("The sign-in server of MCP server %s asks you to approve the sign-in at %s, which does not use "+
+			"https, so icebath did not show it.", p.server, Redact(bad))}
+	}
+	if bad := p.offSite(p.asm.Issuer, p.authURL, pages...); bad != "" {
+		return &OAuthFlowError{fmt.Sprintf("The sign-in server of MCP server %s asks you to approve the sign-in at %s, which is not on the "+
+			"site of %s, so icebath did not show it.", p.server, Redact(bad), Redact(p.anchor()))}
 	}
 	for field, value := range map[string]string{"device_code": started.DeviceCode, "user_code": started.UserCode, "verification_uri": started.VerificationURI} {
 		if value == "" {

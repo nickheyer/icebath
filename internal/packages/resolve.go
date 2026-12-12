@@ -82,13 +82,15 @@ func LocateCommand(name, path string, knownDirs []string) Resolution {
 	var r Resolution
 	if strings.ContainsAny(name, `/\`) {
 		expanded := expandDir(name)
-		present := filepath.IsAbs(expanded) && Which(expanded, "") != ""
-		r.Candidates = []Candidate{{Value: expanded, Source: "explicit", Present: present}}
+		var found string
+		if filepath.IsAbs(expanded) {
+			found = Which(expanded, "")
+		}
+		r.Candidates = windowsApp(Candidate{Value: cmp.Or(found, expanded), Source: "explicit", Present: found != ""}, os.Getenv)
 		r.settle()
 		return r
 	}
-	hit := Which(name, path)
-	r.Candidates = append(r.Candidates, windowsApp(Candidate{Value: cmp.Or(hit, name), Source: "PATH", Present: hit != ""}, os.Getenv)...)
+	r.Candidates = append(r.Candidates, locateOnPath(name, path, os.Getenv)...)
 	for _, dir := range knownDirs {
 		expanded := expandDir(dir)
 		found := Which(filepath.Join(expanded, name), "")
@@ -371,22 +373,64 @@ func aliasFolder(path string, getenv func(string) string) bool {
 	return len(parts) > len(root) && slices.Equal(parts[:len(root)], root)
 }
 
+// locateOnPath checks PATH directories in order, continuing past any Windows candidate excluded without a usable app execution alias.
+func locateOnPath(name, path string, getenv func(string) string) []Candidate {
+	var out []Candidate
+	seen := map[string]bool{}
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" {
+			continue
+		}
+		hit := Which(filepath.Join(dir, name), "")
+		if hit == "" {
+			continue
+		}
+		key := hit
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(hit)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		checked := windowsApp(Candidate{Value: hit, Source: "PATH", Present: true}, getenv)
+		out = append(out, checked...)
+		if slices.ContainsFunc(checked, Candidate.usable) {
+			return out
+		}
+	}
+	if len(out) == 0 {
+		return []Candidate{{Value: name, Source: "PATH"}}
+	}
+	return out
+}
+
 // windowsApp marks a present Windows candidate that Windows will not run as found: a file inside an installed app package's folder,
 // which only the package's app execution alias starts with the package identity, or an ordinary file in the alias folder, which
 // would run without it. The package's own alias follows as a further candidate. Other candidates pass through.
 func windowsApp(c Candidate, getenv func(string) string) []Candidate {
-	if runtime.GOOS != "windows" || !c.Present {
+	if runtime.GOOS != "windows" {
 		return []Candidate{c}
 	}
 	if full := PackageFullName(c.Value, getenv); full != "" {
-		c.Excluded = "it is inside the Windows app package " + full + ", which starts only through its app execution alias"
 		name := filepath.Base(c.Value)
 		alias := AppExecutionAlias(strings.TrimSuffix(name, filepath.Ext(name)), full, getenv)
+		if !c.Present {
+			if alias != "" && AliasPresent(alias) {
+				return []Candidate{c, {Value: alias, Source: "known_dir:%LOCALAPPDATA%/Microsoft/WindowsApps/" + PackageFamilyName(full),
+					Present: true}}
+			}
+			return []Candidate{c}
+		}
+		c.Excluded = "it is inside the Windows app package " + full + ", which starts only through its app execution alias"
 		if alias == "" {
 			return []Candidate{c}
 		}
 		return []Candidate{c, {Value: alias, Source: "known_dir:%LOCALAPPDATA%/Microsoft/WindowsApps/" + PackageFamilyName(full),
 			Present: AliasPresent(alias)}}
+	}
+	if !c.Present {
+		return []Candidate{c}
 	}
 	if aliasFolder(c.Value, getenv) && !AliasPresent(c.Value) {
 		c.Excluded = "it is an ordinary file in the app execution alias folder and would run without its package's identity"

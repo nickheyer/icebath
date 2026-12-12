@@ -11,7 +11,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Timeouts for service manager restart and query operations.
@@ -29,7 +28,7 @@ func system(ctx context.Context, argv ...string) error {
 func systemWith(ctx context.Context, stdin string, argv ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
-	cmd := proc.Helper(ctx, nil, argv...)
+	cmd := install.ServiceCommand(ctx, argv...)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -46,7 +45,7 @@ func systemWith(ctx context.Context, stdin string, argv ...string) error {
 func systemOutput(ctx context.Context, argv ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, managerWait)
 	defer cancel()
-	out, err := proc.Helper(ctx, nil, argv...).Output()
+	out, err := install.ServiceCommand(ctx, argv...).Output()
 	return string(out), err
 }
 

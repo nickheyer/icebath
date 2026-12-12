@@ -26,12 +26,20 @@ func (v *Verbs) copyOf(ctx context.Context, id string, disbanded bool) (room.Rep
 		return room.Replica{}, false, nil
 	case err != nil:
 		return room.Replica{}, false, err
-	case !server.Reaches(ctx, copied.Profile):
-		// A ticket for one profile reaches only the replicas shared with that profile.
-		return room.Replica{}, false, refuse(room.ErrOwner, "%s is shared with profile %s, which this connection cannot act for.",
-			copied.Room.Name, copied.Profile)
+	}
+	if err := reachable(ctx, copied); err != nil {
+		return room.Replica{}, false, err
 	}
 	return copied, true, nil
+}
+
+// reachable returns room.ErrOwner when the request's connection cannot act for the profile a replica is shared with. A ticket for one
+// profile reaches only the replicas shared with that profile.
+func reachable(ctx context.Context, copied room.Replica) error {
+	if server.Reaches(ctx, copied.Profile) {
+		return nil
+	}
+	return refuse(room.ErrOwner, "%s is shared with profile %s, which this connection cannot act for.", copied.Room.Name, copied.Profile)
 }
 
 // own returns the locally owned room for id, returning room.ErrOwner if unowned or room.ErrAuthority if hosted elsewhere.
@@ -148,6 +156,27 @@ type queuedChange struct {
 	// Revision and Members carry a roster change against the room revision the replica showed.
 	Revision int64         `json:"revision,omitempty"`
 	Members  []room.Member `json:"members,omitempty"`
+}
+
+// answering returns the approval prompts the replica outbox already answers and the host has not refused, keyed by answerKey.
+func (v *Verbs) answering(ctx context.Context, id string) (map[string]bool, error) {
+	ops, err := v.store.Outbox(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	sent := map[string]bool{}
+	for _, op := range ops {
+		var change queuedChange
+		if op.Op == room.OpApprove && op.Error == "" && json.Unmarshal(op.Params, &change) == nil {
+			sent[answerKey(change.Member, change.Task, change.Request)] = true
+		}
+	}
+	return sent, nil
+}
+
+// answerKey identifies one approval prompt by member, task, and request.
+func answerKey(member, task, request string) string {
+	return member + "\x00" + task + "\x00" + request
 }
 
 // downloadCopy returns a cached replica file if present, or queues a fetch request and asks the caller to retry.

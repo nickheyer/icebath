@@ -81,8 +81,19 @@ type runner struct {
 	temp    string
 }
 
-// Run sends script under the grant of the call that runs it, or the route's standing grant for work outside a call, asked for here
-// before the command's timer starts.
+// Admit settles the grant a command starts under before the shell starts the command's timer: the grant of the call that runs it, or
+// the route's standing grant for work outside a call, which is asked for here when none is held. A poll allows seconds while a
+// consent card waits for the person, so asking under the timer would time the poll out and raise the card again on the next one. A
+// command the computer has not allowed never starts, and its result says so the way a refused exec does.
+func (r *runner) Admit(ctx context.Context) *terminal.Result {
+	if grant, _ := r.route.Grant(ctx); grant != "" {
+		return nil
+	}
+	return &terminal.Result{Output: bridge.NotRunPrefix + ": it has not allowed this action]", Code: bridge.NotRunCode}
+}
+
+// Run sends script under the grant of the call that runs it, or the route's standing grant for work outside a call, which Admit
+// settled before the command's timer started.
 func (r *runner) Run(ctx context.Context, script string, login bool, timeout time.Duration, stdin *string) (terminal.Proc, error) {
 	grant, renew := r.route.Grant(ctx)
 	id := strs.Random(32)

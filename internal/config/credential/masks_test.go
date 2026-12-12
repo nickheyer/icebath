@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dlclark/regexp2/v2"
+
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
@@ -13,10 +15,10 @@ var live = "sk-proj-" + strings.Repeat("a1B2c3D4", 6)
 
 // Sample credentials keyed by environment variable name.
 var samples = map[string]string{
-	"OPENAI_API_KEY":     live,
-	"TELEGRAM_BOT_TOKEN": "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
-	"REGISTRY_TOKEN":     "npm_" + strings.Repeat("abcdefghij", 3) + "abcdef",
-	"GITHUB_TOKEN":       "ghp_" + strings.Repeat("abcdefghij", 3) + "abcdef",
+	"OPENAI_API_KEY": live,
+	"CHAT_BOT_TOKEN": "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
+	"REGISTRY_TOKEN": "npm_" + strings.Repeat("abcdefghij", 3) + "abcdef",
+	"GITHUB_TOKEN":   "ghp_" + strings.Repeat("abcdefghij", 3) + "abcdef",
 }
 
 // Unicode characters written as byte escapes so invisible characters stay explicit in source.
@@ -27,9 +29,28 @@ const (
 	zeroWidth = "\xe2\x80\x8b"
 )
 
-// shownMasks collects representative masks produced by the redactor and display helpers across .env, YAML, and headers.
+// declaredKey matches the made-up key that stands in for what a plugin declares for the service it speaks to. It belongs to no real
+// service and has the structure of a key no fixed prefix marks: an account number, a colon and a secret.
+var declaredKey = regexp2.MustCompile(`(?<![A-Za-z_\d])(\d{8,}):([-A-Za-z0-9_]{30,})`, regexp2.None)
+
+// maskDeclared masks the secret of every made-up declared key in text and keeps its number, the way a plugin's own mask does.
+func maskDeclared(text string, _ func(string) string) string {
+	if !strings.Contains(text, ":") {
+		return text
+	}
+	return redact.Replace(declaredKey, text, func(m *regexp2.Match) string { return m.GroupByNumber(1).String() + ":***" })
+}
+
+// shownMasks collects representative masks produced by the redactor and display helpers across .env, YAML, and headers. The masker
+// takes the made-up declared key the way the kernel hands it a plugin's, and goes back to the built-in shapes when the test ends.
 func shownMasks(t *testing.T) []string {
 	t.Helper()
+	masks := redact.New()
+	masks.Declaring(func() []redact.Shape {
+		return []redact.Shape{{Title: "Made-up declared key", Loose: true, Mask: maskDeclared}}
+	})
+	masks.Refresh()
+	t.Cleanup(func() { redact.New().Refresh() })
 	shown := []string{"***", "sk-...", "****redacted****", "[REDACTED]", "zoxb-***", "Bearer sk-pro...WXYZ", "********", "sk-****WXYZ",
 		"Bearer ***", "123456789:***", "*** ***", "*** sk-pro...WXYZ", Hidden, "[REDACTED PRIVATE KEY]", "«redacted-secret»",
 		"«redacted-vault-secret»", "«redacted:secret-source»", "[redacted: nesting limit]", "[redaction-unverified]", `"***"`, " sk-p...7890 ",
@@ -91,7 +112,7 @@ func TestAKeyThatOnlyLooksLikeAMaskIsKept(t *testing.T) {
 	type word string
 	text := "***"
 	for _, value := range []any{"Hello...World1", "a.b.c...defgh", "correct horse battery", "Bearer-token-2024!",
-		samples["TELEGRAM_BOT_TOKEN"], "${OPENAI_API_KEY}", "${env:OPENAI_API_KEY}", ` "${OPENAI_API_KEY}" `, live,
+		samples["CHAT_BOT_TOKEN"], "${OPENAI_API_KEY}", "${env:OPENAI_API_KEY}", ` "${OPENAI_API_KEY}" `, live,
 		"MyRedactedPassword123!", "Unredacted2024", "redacted-pass-99", "*redacted*", "**redacted", "**redacted*x", "Bearer", "", "   ",
 		`"   "`, "sk-...ab", 42, 4.5, true, nil, []any{"***"}, map[string]any{"api_key": "***"}} {
 		if Masked(value, true) {

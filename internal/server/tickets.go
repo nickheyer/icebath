@@ -149,8 +149,8 @@ func (t *Tickets) Mint(profile, subject, purpose, scope string, refuseDrain bool
 }
 
 // Spend redeems text for whatever purpose it was minted, so the grant itself decides what the connection may do. An empty profile
-// accepts a ticket minted for any hosted profile, and the grant's profile then selects it; a named profile must match exactly. A ticket
-// is spent only when its binding matches.
+// accepts a ticket minted for any hosted profile, and the grant's profile then selects it. A named profile must match a profile-scoped
+// grant or be hosted for a host-scoped grant. A ticket is spent only when its binding matches.
 func (t *Tickets) Spend(text, profile string) (Grant, error) {
 	if text == "" || len(text) > ticketLongest {
 		return Grant{}, ErrTicketInvalid
@@ -168,7 +168,11 @@ func (t *Tickets) Spend(text, profile string) (Grant, error) {
 	}
 	served := t.hosted(kept.grant.Profile)
 	if profile != "" {
-		served = kept.grant.Profile == profile
+		if kept.grant.Scope == ScopeHost {
+			served = t.hosted(profile)
+		} else {
+			served = served && kept.grant.Profile == profile
+		}
 	}
 	if !served {
 		return Grant{}, ErrTicketBinding

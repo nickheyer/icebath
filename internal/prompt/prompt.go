@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -142,6 +144,8 @@ type Env struct {
 	Flagged func(found Found)
 	// Keep memoizes generated section text by name across prompt rebuilds.
 	Keep func(name string, make func() string) string
+	// Scans screens prompt files and project context against declared variable names.
+	Scans *Scanner
 }
 
 // Conduct summarizes how many model replies exist in the session and how many announced actions without calling tools.
@@ -185,6 +189,14 @@ func (e *Env) Kept(name string, make func() string) string {
 	return e.Keep(name, make)
 }
 
+// Threats scans text at scope with Env's scanner, falling back to the base scanner when Scans is nil.
+func (e *Env) Threats(text string, scope Scope) []string {
+	if e == nil {
+		return baseScanner.Threats(text, scope)
+	}
+	return e.Scans.Threats(text, scope)
+}
+
 // Offers reports whether tool is in Env.Tools.
 func (e *Env) Offers(tool string) bool {
 	return slices.Contains(e.Tools, tool)
@@ -207,6 +219,11 @@ func (e *Env) Takes(tool, argument string) bool {
 
 type Registrant interface {
 	Sections(ctx context.Context, env *Env) ([]Section, error)
+}
+
+// Instructions is implemented by registrants that load project instruction files, adding their filenames to Strict modification checks.
+type Instructions interface {
+	InstructionFiles() []string
 }
 
 // Keyed is implemented by registrants whose sections depend on session state that the rest of Env does not carry, such as the user's
@@ -255,10 +272,37 @@ type Registry struct {
 }
 
 func (r *Registry) Register(registrant Registrant) {
+	if nested, ok := registrant.(*Registry); ok && r.host != nil {
+		nested.host = r.host
+	}
 	r.registrants = append(r.registrants, registrant)
+	if r.host != nil {
+		r.host.refreshScanner()
+	}
+}
+
+// Scanner returns the owning Prompt's threat scanner, or the base scanner when unattached.
+func (r *Registry) Scanner() *Scanner {
+	if r != nil && r.host != nil {
+		return r.host.Scanner()
+	}
+	return baseScanner
+}
+
+// Threats scans text at scope using the owning Prompt's threat scanner.
+func (r *Registry) Threats(text string, scope Scope) []string {
+	return r.Scanner().Threats(text, scope)
+}
+
+// stamp fills env.Scans from the owning Prompt when unset.
+func (r *Registry) stamp(env *Env) {
+	if env != nil && env.Scans == nil {
+		env.Scans = r.Scanner()
+	}
 }
 
 func (r *Registry) Sections(ctx context.Context, env *Env) ([]Section, error) {
+	r.stamp(env)
 	var sections []Section
 	for _, registrant := range r.registrants {
 		more, err := registrant.Sections(ctx, env)
@@ -272,6 +316,7 @@ func (r *Registry) Sections(ctx context.Context, env *Env) ([]Section, error) {
 
 // Build assembles the full system prompt ordered by tier and registration order.
 func (r *Registry) Build(ctx context.Context, env *Env) (string, error) {
+	r.stamp(env)
 	sections, err := r.Sections(ctx, env)
 	if err != nil {
 		return "", err
@@ -333,6 +378,11 @@ type Prompt struct {
 	Registry
 	// inventories caches session inventories and joins concurrent builds of the same one.
 	inventories inventories
+	// mu guards names and named while Naming or late Register calls rebuild scanner.
+	mu      sync.Mutex
+	names   []string
+	named   bool
+	scanner atomic.Pointer[Scanner]
 }
 
 func New() *Prompt {
@@ -343,8 +393,48 @@ func New() *Prompt {
 
 // Register attaches a prompt section registrant.
 func (p *Prompt) Register(registrant Registrant) {
-	if nested, ok := registrant.(*Registry); ok {
-		nested.host = p
-	}
 	p.Registry.Register(registrant)
+}
+
+// Naming compiles the threat scanner over the declared credential and setting environment variable names.
+func (p *Prompt) Naming(names []string) {
+	p.mu.Lock()
+	p.names = slices.Clone(names)
+	p.named = true
+	files := p.instructionFiles()
+	p.mu.Unlock()
+	p.scanner.Store(newScanner(names, files))
+}
+
+// refreshScanner rebuilds the threat scanner when a registrant providing instruction filenames arrives after Naming.
+func (p *Prompt) refreshScanner() {
+	p.mu.Lock()
+	named := p.named
+	names := slices.Clone(p.names)
+	files := p.instructionFiles()
+	p.mu.Unlock()
+	if named || len(files) > 0 {
+		p.scanner.Store(newScanner(names, files))
+	}
+}
+
+// instructionFiles collects project instruction filenames declared across all registrants.
+func (p *Prompt) instructionFiles() []string {
+	var files []string
+	for _, registrant := range p.all() {
+		if provider, ok := registrant.(Instructions); ok {
+			files = append(files, provider.InstructionFiles()...)
+		}
+	}
+	return files
+}
+
+// Scanner returns the configured threat scanner, or the base scanner before Naming is called.
+func (p *Prompt) Scanner() *Scanner {
+	if p != nil {
+		if s := p.scanner.Load(); s != nil {
+			return s
+		}
+	}
+	return baseScanner
 }

@@ -424,8 +424,17 @@ func dialControl(ctx context.Context, dir string, line []byte, released bool) ([
 		return nil, err
 	}
 	defer windows.CloseHandle(stopEvent)
-	stop := context.AfterFunc(ctx, func() { windows.SetEvent(stopEvent) })
-	defer stop()
+	signaled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		windows.SetEvent(stopEvent)
+		close(signaled)
+	})
+	// Close the event only after the context callback can no longer signal it.
+	defer func() {
+		if !stop() {
+			<-signaled
+		}
+	}()
 	p := &pipe{handle: handle, stop: stopEvent}
 	if deadline, ok := ctx.Deadline(); ok {
 		p.deadline = deadline

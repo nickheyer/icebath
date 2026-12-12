@@ -28,6 +28,11 @@ const refusalShown = 12
 // floor lists the commands every allowed sender can run when commands are restricted, in addition to profile-configured commands.
 var floor = []string{"help", whoami}
 
+// Always reports whether every admitted sender can run the command whatever the command restrictions of the chat name.
+func Always(command string) bool {
+	return slices.Contains(floor, strings.ToLower(command))
+}
+
 // Answered returns slash commands handled directly by the access engine without forwarding.
 func Answered() []slash.Command {
 	return []slash.Command{{Name: whoami, Help: "Show your chat app identity and the commands you can run here"}}

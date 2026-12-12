@@ -710,3 +710,67 @@ func TestVoiceMessagesAreTheKindAnAppPlays(t *testing.T) {
 		t.Errorf("temporary voice download remained: %q", left)
 	}
 }
+
+type namedLounge struct {
+	lounge
+}
+
+func (n *namedLounge) Identity() Person { return Person{ID: "bot", Name: "Ice", Bot: true} }
+
+func TestSpokenAndClaimedVoiceCommandsCheckPermissions(t *testing.T) {
+	conn := &namedLounge{}
+	g, link, agent, speech, cfg := speaking(t, conn)
+	section := gatewayconfig.Platform("testapp")
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.AllowFrom), []string{"u1", "admin1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(accessconfig.Of(section, accessconfig.GroupCommandAdmins), []string{"admin1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(speechconfig.EchoTranscripts, false); err != nil {
+		t.Fatal(err)
+	}
+	group := Chat{ID: "g1", Kind: Group, Scope: "s1"}
+
+	// Spoken room audio that transcribes to a restricted command is refused instead of muting the chat or reaching the agent.
+	spokenMute := speech.note(t, group, "u1", "mute.wav", "/mute 5m")
+	spokenMute.ID, spokenMute.Spoken, spokenMute.Mentioned = "", true, true
+	g.receive(link, spokenMute)
+	if g.Muted("default", "testapp", group).On || !strings.Contains(conn.last(), "Only command admins can run /mute") {
+		t.Fatalf("spoken /mute: muted=%v last=%q", g.Muted("default", "testapp", group).On, conn.last())
+	}
+	spokenNew := speech.note(t, group, "u1", "new.wav", "[2026-11-29T12:00:00Z] /new")
+	spokenNew.ID, spokenNew.Spoken, spokenNew.Mentioned = "", true, true
+	g.receive(link, spokenNew)
+	if len(agent.sent) != 0 || !strings.Contains(conn.last(), "Only command admins can run /new") {
+		t.Fatalf("spoken /new: sent=%q last=%q", agent.sent, conn.last())
+	}
+	spokenWho := speech.note(t, group, "u1", "who.wav", "/whoami")
+	spokenWho.ID, spokenWho.Spoken, spokenWho.Mentioned = "", true, true
+	g.receive(link, spokenWho)
+	if len(agent.sent) != 0 || !strings.Contains(conn.last(), "u1") {
+		t.Fatalf("spoken /whoami: sent=%q last=%q", agent.sent, conn.last())
+	}
+
+	// An unmentioned group voice message parked with a command caption is re-authorized when claimed via @Ice.
+	parked := speech.note(t, group, "u1", "parked.ogg", "hello")
+	parked.Text = "[2026-11-29T12:00:00Z] /mute 5m"
+	g.receive(link, parked)
+	claim := wrote(group, "u1", "@Ice")
+	claim.Mentioned = true
+	g.receive(link, claim)
+	if g.Muted("default", "testapp", group).On || len(agent.sent) != 0 || !strings.Contains(conn.last(), "Only command admins can run /mute") {
+		t.Fatalf("claimed non-admin /mute: muted=%v sent=%q last=%q", g.Muted("default", "testapp", group).On, agent.sent, conn.last())
+	}
+
+	// An admin's parked command caption passes re-authorization and runs as a gateway command when claimed.
+	adminParked := speech.note(t, group, "admin1", "admin.ogg", "hello")
+	adminParked.Text = "/mute 5m"
+	g.receive(link, adminParked)
+	adminClaim := wrote(group, "admin1", "@Ice")
+	adminClaim.Mentioned = true
+	g.receive(link, adminClaim)
+	if !g.Muted("default", "testapp", group).On || len(agent.sent) != 0 {
+		t.Fatalf("claimed admin /mute: muted=%v sent=%q last=%q", g.Muted("default", "testapp", group).On, agent.sent, conn.last())
+	}
+}

@@ -37,6 +37,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
+	"github.com/nickheyer/icebath/v2/internal/proxy"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
@@ -179,6 +180,8 @@ type Registries struct {
 	Redaction *redact.Registry
 	// First-run onboarding steps and reset targets.
 	Setup *setup.Registry
+	// Provider sign-ins the local sign-in proxy forwards requests with.
+	Proxy *proxy.Registry
 	// Shared values produced by headless facets for downstream plugin facets.
 	Made *Made
 }
@@ -260,6 +263,7 @@ func New(
 	gr *msgraph.Graph,
 	rd *redact.Redaction,
 	st *setup.Setup,
+	px *proxy.Proxy,
 ) *Registries {
 	return &Registries{
 		Config:         cfg,
@@ -320,6 +324,7 @@ func New(
 		Graph:          &gr.Registry,
 		Redaction:      &rd.Registry,
 		Setup:          &st.Registry,
+		Proxy:          &px.Registry,
 		Made:           &Made{},
 	}
 }

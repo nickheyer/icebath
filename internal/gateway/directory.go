@@ -95,11 +95,6 @@ func (g *Gateway) reachable(ctx context.Context, cfg *config.Config, link *Link)
 		}
 		out = append(out, Place{App: platform.Name, AppTitle: platform.Title, Chat: chat, Home: home, Target: named})
 	}
-	if home := strings.TrimSpace(cfg.GetString(gatewayconfig.Home(platform.Name))); home != "" {
-		if chat, err := g.address(cfg, platform, home); err == nil {
-			add(chat, true)
-		}
-	}
 	g.mu.Lock()
 	routes := make([]*route, 0, len(g.routes))
 	for _, r := range g.routes {
@@ -109,7 +104,7 @@ func (g *Gateway) reachable(ctx context.Context, cfg *config.Config, link *Link)
 	var talked []Chat
 	for _, r := range routes {
 		r.mu.Lock()
-		if r.Profile == cfg.Profile() && r.Platform == platform.Name {
+		if r.Profile == cfg.Profile() && r.Platform == platform.Name && r.moved == "" {
 			talked = append(talked, r.Chat)
 		}
 		r.mu.Unlock()
@@ -118,10 +113,25 @@ func (g *Gateway) reachable(ctx context.Context, cfg *config.Config, link *Link)
 		return cmp.Or(cmp.Compare(strings.ToLower(cmp.Or(a.Title, a.ID)), strings.ToLower(cmp.Or(b.Title, b.ID))), cmp.Compare(a.ID, b.ID),
 			cmp.Compare(a.Thread, b.Thread))
 	})
+	listed := link.chats(ctx)
+	if home := strings.TrimSpace(cfg.GetString(gatewayconfig.Home(platform.Name))); home != "" {
+		if chat, err := g.address(cfg, platform, home); err == nil {
+			for _, known := range slices.Concat(talked, listed) {
+				if known.ID == chat.ID && known.Thread == chat.Thread {
+					chat = merged(known, chat)
+				} else if known.ID == chat.ID {
+					chat.Title = cmp.Or(chat.Title, known.Title)
+					chat.Scope = cmp.Or(chat.Scope, known.Scope)
+					chat.Kind = cmp.Or(chat.Kind, known.Kind)
+				}
+			}
+			add(chat, true)
+		}
+	}
 	for _, chat := range talked {
 		add(chat, false)
 	}
-	for _, chat := range link.chats(ctx) {
+	for _, chat := range listed {
 		add(chat, false)
 	}
 	return out
@@ -229,12 +239,30 @@ func (g *Gateway) aiming(ctx context.Context, cfg *config.Config, aim string) (*
 		}
 		return nil, Chat{}, false, fmt.Errorf("%s is not connected in this icebath instance, so messages cannot be sent there.", platform.Title)
 	}
+	// Uses known chat metadata (title, kind, scope) when resolving a target, including the home chat.
+	places := g.reachable(ctx, cfg, link)
+	enrich := func(chat Chat) Chat {
+		for _, place := range places {
+			if place.Chat.ID == chat.ID && place.Chat.Thread == chat.Thread {
+				return merged(place.Chat, chat)
+			}
+		}
+		for _, place := range places {
+			if place.Chat.ID == chat.ID {
+				chat.Title = cmp.Or(chat.Title, place.Chat.Title)
+				chat.Scope = cmp.Or(chat.Scope, place.Chat.Scope)
+				chat.Kind = cmp.Or(chat.Kind, place.Chat.Kind)
+			}
+		}
+		return chat
+	}
 	if rest == "" {
 		chat, err := g.address(cfg, platform, "")
-		return link, chat, true, err
+		if err != nil {
+			return nil, Chat{}, true, err
+		}
+		return link, enrich(chat), true, nil
 	}
-	// Prefer known chat metadata (title, kind) when resolving a target.
-	places := g.reachable(ctx, cfg, link)
 	find := func(wanted string) (Chat, bool, error) {
 		for _, place := range places {
 			if strings.TrimPrefix(place.Target, platform.Name+":") == wanted || place.Chat.ID == wanted && place.Chat.Thread == "" {
@@ -282,7 +310,10 @@ func (g *Gateway) aiming(ctx context.Context, cfg *config.Config, aim string) (*
 			rest)
 	}
 	chat, err = g.address(cfg, platform, rest)
-	return link, chat, false, err
+	if err != nil {
+		return nil, Chat{}, false, err
+	}
+	return link, enrich(chat), false, nil
 }
 
 // Posted summarizes the result of Gateway.Post.

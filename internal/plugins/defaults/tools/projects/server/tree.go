@@ -96,7 +96,9 @@ func (s *service) Sessions(ctx context.Context, request *projectsv1.SessionsRequ
 		}
 	} else {
 		var built tree.Built
-		built, err = s.trees.Build(ctx, src, tree.Ask{Hydrate: true, Window: optional(request.Window, drillWindow), Only: project})
+		// Discovered repositories are projects of the tree too, so a drill-in into one finds it.
+		built, err = s.trees.Build(ctx, src, tree.Ask{Hydrate: true, Window: optional(request.Window, drillWindow), Discovered: true,
+			Only: project})
 		if len(built.Nodes) > 0 {
 			node = built.Nodes[0]
 		}

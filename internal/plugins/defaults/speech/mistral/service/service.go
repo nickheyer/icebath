@@ -20,8 +20,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/mistral/config"
-	openaiservice "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/service"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -179,8 +179,8 @@ func voices(job *speech.Job) speech.List {
 }
 
 // catalog returns the refusal catalog for Mistral TTS at the current base URL.
-func catalog(job *speech.Job) openaiservice.Catalog {
-	return openaiservice.Catalog{Service: config.Name, Base: ttsBase(job)}
+func catalog(job *speech.Job) compatible.Catalog {
+	return compatible.Catalog{Service: config.Name, Base: ttsBase(job)}
 }
 
 // limit returns the learned character limit per request for the current speech model, or 0 if none is recorded.

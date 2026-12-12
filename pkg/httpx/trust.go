@@ -49,14 +49,28 @@ func (t Trust) Config(env Env) (*tls.Config, error) {
 		strings.TrimRight(why, ".") + "."}
 }
 
-// trusted lists environment variables controlling proxy and CA certificate selection.
-var trusted = slices.Concat(proxyNames, []string{"NO_PROXY", "no_proxy"}, authorityFiles, []string{authorityDirs})
+// unproxied lists environment variables controlling proxy selection, and trusted adds those controlling CA certificate selection.
+var (
+	unproxied = slices.Concat(proxyNames, []string{"NO_PROXY", "no_proxy"})
+	trusted   = slices.Concat(unproxied, authorityFiles, []string{authorityDirs})
+)
 
 // Untrusted returns an Env wrapper that clears proxy and CA variables so connections bypass inherited proxies and use system CAs.
 // Variable names match case-insensitively on Windows.
 func Untrusted(env Env) Env {
+	return cleared(env, trusted)
+}
+
+// Unproxied returns an Env wrapper that clears proxy variables so connections bypass inherited proxies while keeping the CA settings
+// of env. Variable names match case-insensitively on Windows.
+func Unproxied(env Env) Env {
+	return cleared(env, unproxied)
+}
+
+// cleared returns an Env wrapper that answers "" for each variable in names.
+func cleared(env Env, names []string) Env {
 	return func(name string) string {
-		if slices.ContainsFunc(trusted, func(held string) bool {
+		if slices.ContainsFunc(names, func(held string) bool {
 			return held == name || runtime.GOOS == "windows" && strings.EqualFold(held, name)
 		}) {
 			return ""

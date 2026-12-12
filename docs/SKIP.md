@@ -1,6 +1,6 @@
 # Icebath Excluded / Skipped Surfaces `SKIP.md`
 
-> **In-Scope Modules Intentionally Skipped:** **918** (out of `3,759` audited modules)  
+> **In-Scope Modules Intentionally Skipped:** **906** (out of `3,759` audited modules)  
 > **Top-Level Repo Files Also Excluded Pre-Audit:** **23,645** (`tests/`, `apps/`, `contributors/`, `website/`, `web/`, `evals/`, `scripts/`, static assets).
 
 ### Summary by Skip Category
@@ -9,8 +9,8 @@
 | :--- | ---: | :--- |
 | Category A — Upstream Node/TypeScript React-Ink TUI (`ui-tui/**`) | **381** | Upstream Node/React-Ink TUI frontend (superseded by headless Go harness + custom Go TUI) |
 | Category B — Python Runtime / Venv / Pip / Ctypes Shims (`PYTHON_RUNTIME_ONLY`) | **262** | Python runtime / venv / pip / ctypes plumbing obviated by single static Go binary |
-| Category C — Nous Research Proprietary Cloud, Portal, Billing, Free-Tier & Telemetry | **136** | Nous Research proprietary Portal / Cloud / Billing / Free-Tier / Shared-Metrics telemetry |
-| Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims | **89** | Electron Desktop / Python Webapp Dashboard / legacy Python daemon migration surface |
+| Category C — Nous Research Proprietary Cloud, Portal, Billing, Free-Tier & Telemetry | **128** | Nous Research proprietary Portal / Cloud / Billing / Free-Tier / Shared-Metrics telemetry |
+| Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims | **85** | Electron Desktop / Python Webapp Dashboard / legacy Python daemon migration surface |
 | Category E — CLI Flag & Subcommand Wrappers (Excluded per `.claude/CLAUDE.md`) | **50** | CLI flags & subcommands excluded per .claude/CLAUDE.md (headless RPC & core harness take priority) |
 
 ## Category A — Upstream Node/TypeScript React-Ink TUI (`ui-tui/**`) (381 modules)
@@ -666,7 +666,7 @@
 | `hermes_cli/update_cmd_pause_gate.py` | `MISSING` (UNPORTED_FEATURE) | Binds each checkout-writing git step to the pause record so paused Python gateways never resume against a half-written tree they import from. icebath processes run a compiled binary that never reads the checkout; the binary swap is journaled (`internal/update/swap.go`) and a failed checkout move is undone (`internal/update/checkout.go` `undo`). |
 | `hermes_cli/update_cmd_zip.py` | `MISSING` (UNPORTED_FEATURE) | Source-archive overlay for a Hermes install that runs from its source tree when git file I/O is broken on Windows. icebath installs that are not developer checkouts update by verified binary download with no git at all (`internal/update/release.go`), and a developer checkout updates through git (`internal/update/checkout.go`), where the broken-git case upstream falls back from, a Git for Windows launcher shim that cannot find the real git, is mended by running the real git directly (`internal/git/shim_windows.go`). |
 
-## Category C — Nous Research Proprietary Cloud, Portal, Billing, Free-Tier & Telemetry (136 modules)
+## Category C — Nous Research Proprietary Cloud, Portal, Billing, Free-Tier & Telemetry (128 modules)
 
 | Hermes Module | Audit Status | Skip Reason & Details |
 | :--- | :---: | :--- |
@@ -682,7 +682,6 @@
 | `agent/subscription_view.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Nous billing/subscription management (/billing upgrade TUI flow and NAS /api/billing/subscription endpoints) is absent from Icebath. |
 | `agent/usage_gauges.py` | `MISSING` (NEW_UPSTREAM_MAIN) | No Nous Portal `usage_window.gauges`, `WindowGauge`, `used_bp`, or `top_tier` header parsing exists anywhere in Icebath. |
 | `gateway/cron_fire.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Missing recent upstream Chronos NAS webhook admission: internal/plugins/defaults/automation/cron/api/api.go only serves /api/jobs* REST endpoints and has no /api/cron/fire JWT webhook receiver or startup adapter wait gate. |
-| `gateway/cron_store_notices.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Missing recent upstream Chronos store-outage notice bridge: Icebath logs job failures/incidents via internal/plugins/defaults/automation/cron/incidents/incidents.go and runner notices rather than an external cron store health bridge. |
 | `gateway/nous_grant_notice.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Recent upstream Nous Portal integration absent from Icebath (no portal.nousresearch.com grant notice logic). |
 | `hermes_cli/anon_auth.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Nous free-tier guest identity, welcome trial gating, and anonymous token minting/exchange do not exist anywhere in Icebath's provider or credentials packages. |
 | `hermes_cli/anon_challenge.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Browser challenge verification flow for Nous free-tier anonymous auth is a recent upstream addition tied to anon_auth and absent from Icebath. |
@@ -746,14 +745,7 @@
 | `hermes_cli/observability/shared_metrics_subscriber.py` | `MISSING` (UNPORTED_FEATURE) | Upstream Nous SharedMetricsSubscriber absent in Icebath. |
 | `hermes_cli/observability/shared_metrics_update.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Upstream Nous self-update telemetry receipts absent in Icebath. |
 | `hermes_cli/portal_cli.py` | `MISSING` (UNPORTED_FEATURE) | Icebath has neither a `portal` Cobra subcommand nor Nous Portal account/tool integration under internal/plugins/defaults/modelproviders/ or cmd/. |
-| `hermes_cli/proxy/__init__.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Icebath has no local inbound OAuth proxy HTTP server (port 8645); providers authenticate directly via OAuth plugins in internal/plugins/defaults/modelproviders/. |
-| `hermes_cli/proxy/adapters/__init__.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Part of the absent inbound OAuth proxy server feature; no equivalent HTTP proxy adapter registry exists in Icebath. |
-| `hermes_cli/proxy/adapters/base.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Part of the absent inbound OAuth proxy server (`hermes proxy`) feature. |
 | `hermes_cli/proxy/adapters/nous_portal.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Nous Portal inbound OAuth proxy adapter has no equivalent in Icebath. |
-| `hermes_cli/proxy/adapters/xai.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Icebath supports xAI directly via modelprovider plugins rather than exposing a local HTTP OAuth proxy adapter. |
-| `hermes_cli/proxy/cli.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Confirmed via rg across cmd/ and internal/: no `proxy` CLI subcommand exists. |
-| `hermes_cli/proxy/server.py` | `MISSING` (NEW_UPSTREAM_MAIN) | No inbound OpenAI-compat local proxy HTTP server exists in Icebath. |
-| `hermes_cli/proxy/sse_done.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Only used by the absent `hermes proxy` inbound reverse proxy server. |
 | `hermes_cli/subcommands/cloud.py` | `MISSING` (NEW_UPSTREAM_MAIN) | MISSING (NEW_UPSTREAM_MAIN): No Hermes Cloud agent list/transfer/undo CLI or service exists in Icebath. |
 | `hermes_cli/telegram_managed_bot.py` | `MISSING` (UNPORTED_FEATURE) | Icebath's Telegram platform (`internal/plugins/defaults/platforms/telegram/`) uses direct bot token configuration and does not integrate with Nous Research's managed bot pairing service. |
 | `hermes_cli/welcome_trial.py` | `MISSING` (UNPORTED_FEATURE) | Icebath has no Nous Portal `nous/welcome` guest free-tier claim onboarding flow. |
@@ -807,7 +799,7 @@
 | `hermes_cli/guest_handoff.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Moves a Nous free-tier guest identity's connected apps into a Nous Portal account (`POST /api/anonymous/claim` with the `hermes-cli` Bearer token) after sign-in; it exists only for Nous's hosted account service. A generic hand-off of a session to another person or device is `GatewayService.Handoff` (internal/gateway). |
 | `tui_gateway/methods_shared_metrics.py` | `MISSING` (PARTIAL) | Shared-metrics consent (`telemetry.shared_metrics.enabled`/`send`) and event recorders (slash commands, startup latency, update runs, Desktop feature use, friction, onboarding, frames) for the daily upload to Nous; Nous telemetry, like every `observability/shared_metrics_*` row in SKIP. Operational telemetry the operator controls is `MonitoringService` (internal/monitoring: OTLP and Prometheus). |
 
-## Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims (89 modules)
+## Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims (85 modules)
 
 | Hermes Module | Audit Status | Skip Reason & Details |
 | :--- | :---: | :--- |
@@ -849,11 +841,7 @@
 | `hermes_cli/update_serve_obligations.py` | `MISSING` (UNPORTED_FEATURE) | Icebath tracks unrestarted servers inside `Receipt.Actions` (`internal/update/handover.go`) and does not have `hermes serve`/`hermes dashboard` backend processes. |
 | `hermes_cli/windows_appinstaller_update.py` | `MISSING` (UNPORTED_FEATURE) | Windows MSIX App Installer update helper for the packaged Desktop app; not present in Icebath (`internal/update/`). |
 | `hermes_cli/windows_ssh_runtime.py` | `MISSING` (UNPORTED_FEATURE) | Windows Desktop SSH backend security-descriptor/token helper; Icebath has no Electron Desktop SSH runtime under `desktop-ssh`. |
-| `hermes_platform/declaration.py` | `MISSING` (NEW_UPSTREAM_MAIN) | New upstream desktop-app gating declaration schema not ported to Icebath: internal/skills/scope.go only checks chat apps registered with internal/gateway, and internal/plugins/defaults/tools/mcp/tools/spec.go lacks `app:`/`requires.gpu`/`requires.min_version` desktop bundle fields. |
 | `hermes_platform/host/summary.py` | `MISSING` (NEW_UPSTREAM_MAIN) | New upstream desktop-onboarding helper not present in Icebath; neither pkg/firstrun/firstrun.go nor pkg/proc gathers GECOS/Win32 display name, macOS/Windows locale IDs, or Spark/Mac/PC machine summary payloads. |
-| `hermes_platform/resolver/app.py` | `MISSING` (NEW_UPSTREAM_MAIN) | New upstream desktop-app locator/version-inspector/MCP-endpoint prober absent from Icebath; internal/plugins/defaults/tools/mcp/tools/spec.go configures explicit stdio/HTTP MCP servers without probing local desktop app bundles. |
-| `hermes_platform/resolver/availability.py` | `MISSING` (NEW_UPSTREAM_MAIN) | New upstream desktop availability evaluator absent from Icebath; internal/skills/scope.go only filters chat apps via `skills.Apps`. |
-| `hermes_platform/resolver/base.py` | `MISSING` (NEW_UPSTREAM_MAIN) | New upstream resolver protocol classes absent from Icebath. |
 | `optional-skills/software-development/inspecting-hermes-desktop-dom/SKILL.md` | `MISSING` (NEW_UPSTREAM_MAIN) | Absent from internal/plugins/defaults/skills/optional/skills/optional.tar.zst and elsewhere in Icebath. Hermes ships this skill for inspecting the live Electron renderer DOM/CSS of Hermes Desktop (`apps/desktop`) over CDP (`scripts/eval.mjs`, `scripts/perf/lib/cdp.mjs`), which is specific to Hermes's desktop app. |
 | `persistence/sqlite/_dashboard_procs.py` | `MISSING` (UNPORTED_FEATURE) | Ephemeral desktop dashboard port-0 argv heuristic used when reaping orphaned database holders is not present in Icebath. |
 | `session_rules/legacy_local.py` | `MISSING` (NEW_UPSTREAM_MAIN) | New upstream desktop/HTTP `auth:v1:` legacy row ownership model is absent from Icebath; Icebath authenticates profiles via Bearer API keys in `internal/server/server.go`. |

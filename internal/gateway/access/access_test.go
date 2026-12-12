@@ -942,3 +942,58 @@ func TestListsAreShownAsWritten(t *testing.T) {
 		t.Fatalf("Shared returned %q", got)
 	}
 }
+
+func TestOpenPolicyRequiresExplicitConfirmation(t *testing.T) {
+	a, cfg, _, _ := setup(t)
+	if err := a.RefusesStart(cfg, "telegram", "Telegram", full); err != nil {
+		t.Fatalf("default policy refused start: %v", err)
+	}
+	unconfirmed := func() bool {
+		for _, o := range a.Open(cfg) {
+			if o.App == "telegram" && o.Unconfirmed {
+				return true
+			}
+		}
+		return false
+	}
+	for _, policyKey := range []string{accessconfig.DirectPolicy, accessconfig.GroupPolicy} {
+		set(t, cfg, accessconfig.Of(telegram, policyKey), accessconfig.Open)
+		err := a.RefusesStart(cfg, "telegram", "Telegram", full)
+		if err == nil || !strings.Contains(err.Error(), "Allow everyone") {
+			t.Fatalf("%s open without confirmation gave %v", policyKey, err)
+		}
+		if !unconfirmed() {
+			t.Fatalf("%s open without confirmation was not marked Unconfirmed in Open", policyKey)
+		}
+		// Trusted platforms enforce access control externally and never refuse start.
+		if err := a.RefusesStart(cfg, "relay", "Relay", relayed); err != nil {
+			t.Fatalf("trusted platform refused start: %v", err)
+		}
+		// Per-platform allow_everyone confirms open policy.
+		set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowEveryone), true)
+		if err := a.RefusesStart(cfg, "telegram", "Telegram", full); err != nil || unconfirmed() {
+			t.Fatalf("%s with allow_everyone refused start: err=%v unconfirmed=%v", policyKey, err, unconfirmed())
+		}
+		set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowEveryone), false)
+		// Shared allow_all_users also confirms open policy.
+		set(t, cfg, accessconfig.AllowAll, true)
+		if err := a.RefusesStart(cfg, "telegram", "Telegram", full); err != nil || unconfirmed() {
+			t.Fatalf("%s with allow_all_users refused start: err=%v unconfirmed=%v", policyKey, err, unconfirmed())
+		}
+		set(t, cfg, accessconfig.AllowAll, false)
+		set(t, cfg, accessconfig.Of(telegram, policyKey), nil)
+	}
+}
+
+func TestBotReplyCountsSurviveQueuedHumanMessage(t *testing.T) {
+	a, cfg, _, _ := setup(t)
+	if ok, why := a.Chain(cfg, "telegram", "-100200", "bot900", "hello", true); !ok {
+		t.Fatalf("initial bot message was dropped: %s", why)
+	}
+	// A human message queued while the bot turn is still running resets the chain, yet the bot's reply at turn completion still records replied.
+	a.Chain(cfg, "telegram", "-100200", "u1", "hold on", false)
+	a.Replied(cfg, "telegram", "-100200", "bot900")
+	if ok, _ := a.Chain(cfg, "telegram", "-100200", "bot900", "thanks", true); ok {
+		t.Fatal("follow-up bot reply to delivered bot answer bypassed BotReplies=false")
+	}
+}

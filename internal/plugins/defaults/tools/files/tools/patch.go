@@ -68,9 +68,12 @@ func (o *ops) patch(c patchCall) string {
 	for _, p := range entries {
 		entry[p] = o.resolveEntry(p)
 	}
-	locked := append([]string{}, values...)
+	locked := make([]string, 0, len(values)+len(entry))
+	for _, v := range values {
+		locked = append(locked, o.lockKey(v))
+	}
 	for _, e := range entry {
-		locked = append(locked, e)
+		locked = append(locked, o.lockKey(e))
 	}
 	unlock := o.r.memory.lockAll(locked)
 	out, rawReply, early := o.patchLocked(c, paths, resolved, entry, values)

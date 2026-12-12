@@ -46,10 +46,13 @@ type chatInput struct {
 
 // chatSource is where a chat message was written and by whom, recorded as native_text_v1.source.
 type chatSource struct {
-	Platform string         `json:"platform"`
-	ChatID   string         `json:"chat_id"`
-	Chat     gateway.Chat   `json:"chat"`
-	From     gateway.Person `json:"from"`
+	Platform string `json:"platform"`
+	// Intake is the profile whose chat app took the message in and whose access settings admitted its sender, which is not the
+	// session's profile for a chat a profile route hands over.
+	Intake string         `json:"intake,omitempty"`
+	ChatID string         `json:"chat_id"`
+	Chat   gateway.Chat   `json:"chat"`
+	From   gateway.Person `json:"from"`
 	// Message is the chat app's ID of the message, which the reply to it answers and a retraction names. It is kept so a message
 	// that waits across a restart is still that message afterwards.
 	Message string `json:"message_id,omitempty"`
@@ -84,8 +87,8 @@ func chatInputOf(said gateway.Said) *chatInput {
 	if len(said.Media) == 0 && said.Platform == "" {
 		return nil
 	}
-	in := &chatInput{retained: said.Media, source: chatSource{Platform: said.Platform, ChatID: said.Chat.ID, Chat: said.Chat, From: said.From,
-		Message: said.ID, Injected: said.Waits}}
+	in := &chatInput{retained: said.Media, source: chatSource{Platform: said.Platform, Intake: said.Intake, ChatID: said.Chat.ID,
+		Chat: said.Chat, From: said.From, Message: said.ID, Injected: said.Waits}}
 	for _, file := range said.Files {
 		if file.Kind == gateway.Image || file.Kind == gateway.Sticker {
 			in.images = append(in.images, file.Path)
@@ -166,7 +169,9 @@ func (a *Agent) restoredInput(ctx context.Context, r *run, in *chatInput) ([]*se
 		return nil, ""
 	}
 	if in.source.Platform != "" && a.chats != nil {
-		if host := a.chats.Host(); host != nil && !host.Admits(ctx, a.settings(r), in.source.Platform, in.source.Chat, in.source.From) {
+		// The sender is checked against the profile that admitted the message, as that profile's settings stand today.
+		intake := cmp.Or(in.source.Intake, r.profileName())
+		if host := a.chats.Host(); host != nil && !host.Readmits(ctx, intake, in.source.Platform, in.source.Chat, in.source.From) {
 			return nil, senderRevoked
 		}
 	}

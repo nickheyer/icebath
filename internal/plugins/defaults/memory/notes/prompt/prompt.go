@@ -47,7 +47,7 @@ func (s sections) Sections(_ context.Context, env *prompt.Env) ([]prompt.Section
 		return nil, nil
 	}
 	cfg := env.Config
-	store := memory.StoreOf(cfg)
+	store := s.memory.StoreOf(cfg)
 	var out []prompt.Section
 	if env.Offers(notestools.Name) {
 		if text := guidance(store.Enabled(memory.Notes), store.Enabled(memory.User), env.Offers(skills.ManageTool)); text != "" {

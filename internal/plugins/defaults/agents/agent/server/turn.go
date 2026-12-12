@@ -262,7 +262,9 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	muted := q.diagnostic && a.quiet(settings, session)
 	r.mu.Lock()
 	r.turnID, r.turnRow = th.ID, 0
-	r.turnAnswers, r.turnUnasked = cmp.Or(q.platform, q.answers), q.started != "" || q.notice || q.goal || q.quiet
+	// A message an integration sent is nobody's chat message either: its turn takes no person's waiting message for its own, so it
+	// neither moves the chat's activity clock nor answers to whoever wrote last.
+	r.turnAnswers, r.turnUnasked = cmp.Or(q.platform, q.answers), q.started != "" || q.notice || q.goal || q.quiet || q.waiting
 	// Mute diagnostic turns on quiet interfaces until background verification completes (muted.go).
 	r.muted = muted
 	// Watchers learn the turn's ID, which a Stop may name, whether it is a quiet wakeup, and what it answers: the chat message it

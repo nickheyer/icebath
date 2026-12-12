@@ -224,15 +224,17 @@ func (g *Gateway) branchInto(ctx context.Context, link *Link, store sessions.Sto
 		g.access.Engage(ctx, link.Config, link.Platform.Name, chat.ID, chat.Thread)
 	}
 	key := g.key(link, chat, from)
+	personalChat := personal(link.Config, chat) && from.ID != ""
 	g.mu.Lock()
 	r := g.routes[key]
 	if r == nil {
-		r = &route{Key: key, Profile: link.Profile(), Platform: link.Platform.Name, Chat: chat, User: from, Updated: time.Now(),
-			mu: memlock.New("route")}
+		r = &route{Key: key, Profile: link.Profile(), Platform: link.Platform.Name, Chat: chat, User: from, Personal: personalChat,
+			Updated: time.Now(), mu: memlock.New("route")}
 		g.routes[key] = r
 	}
 	g.mu.Unlock()
 	r.mu.Lock()
+	r.Chat, r.User, r.Personal, r.Updated = merged(r.Chat, chat), from, personalChat, time.Now()
 	r.Threaded, r.Titled = true, chat.Topic
 	r.mu.Unlock()
 	// A thread may answer more people than the session it was branched from, so a protection that was off there does not come along

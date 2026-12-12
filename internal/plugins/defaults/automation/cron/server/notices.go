@@ -150,23 +150,31 @@ func (s *Scheduler) CreatorDeliver(ctx context.Context, cfg *config.Config, sess
 	return &resolved
 }
 
-// CreatorLimits returns the chat user and tool surface that bind the job whose scheduled run is session (Job.Author), so a job that run
-// saves keeps them, or nil when session is no job's run or its job carries none.
-func (s *Scheduler) CreatorLimits(ctx context.Context, cfg *config.Config, session string) (*tools.Author, string) {
+// CreatorLimits returns the chat user and tool surface that bind the scheduled run session (from the running snapshot if fired in this
+// process, else Job.Author on disk), so a job or manual run that run starts keeps them, or nil when session is no job's run or carries
+// none. asked is the session of the chat that decides whether that user may still start runs, which such a job or run keeps too.
+func (s *Scheduler) CreatorLimits(ctx context.Context, cfg *config.Config, session string) (creator *tools.Author, place, asked string) {
 	attempt, ok, err := s.host.RunOf(ctx, cfg, session)
 	if err != nil || !ok || attempt.Source != Source {
-		return nil, ""
+		return nil, "", ""
+	}
+	if snapshot, ok := s.recall(attempt.Run); ok {
+		if snapshot.author == nil {
+			return nil, "", ""
+		}
+		author := *snapshot.author
+		return &author, snapshot.place, snapshot.asked
 	}
 	jobs, err := storeOf(cfg).Load()
 	if err != nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	job, err := Find(jobs, attempt.Origin)
 	if err != nil || job.Author == nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	author := *job.Author
-	return &author, job.Place
+	return &author, job.Place, job.asked()
 }
 
 // Named is a job an extension ensures by name.
@@ -290,10 +298,14 @@ func (s *Scheduler) Apps(ctx context.Context, cfg *config.Config, job, session s
 	return s.apps(ctx, cfg, addresses, origin), true, nil
 }
 
-// launched is a job's delivery settings as they were when this process fired it.
+// launched is a job's delivery settings and caller limits as they were when this process fired it.
 type launched struct {
 	deliver string
 	origin  *runner.Origin
+	author  *tools.Author
+	place   string
+	// asked is the session of the chat that decides whether author may still start runs.
+	asked string
 }
 
 // remember records snapshot for run, and returns runs with run added so the caller forgets it once the job's run ends.

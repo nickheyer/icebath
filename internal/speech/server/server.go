@@ -433,6 +433,15 @@ func (s *service) Lease(ctx context.Context, request *speechv1.LeaseRequest) (*s
 		defer close(done)
 		recognizer := request.GetKind() == speechv1.Kind_KIND_RECOGNIZER
 		switch {
+		case request.GetKind() == speechv1.Kind_KIND_TALKER:
+			// A live voice model runs at its service, so nothing loads here: taking the lease reports whether a session can open.
+			if request.GetActive() {
+				talk := job.Talking(bound)
+				reply.Provider, reply.Warmed = talk.Name, talk.Hindrance == nil
+				if h := talk.Hindrance; h != nil {
+					reply.Error = clean(cfg.Profile(), h.Sentence())
+				}
+			}
 		case recognizer && request.GetActive():
 			warmed(reply, cfg.Profile(), job.WarmRecognizer(bound))
 		case recognizer:
@@ -526,13 +535,16 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 	recognizers := s.speech.Recognizers(cfg)
 	slices.SortStableFunc(recognizers, func(a, b speech.Recognizer) int { return rank(a.Rank) - rank(b.Rank) })
 	recognizers = distinct(recognizers, func(r speech.Recognizer) string { return r.Name })
+	talkers := distinct(s.speech.Talkers(cfg), func(t speech.Talker) string { return t.Name })
 	// Evaluate all services and active selections concurrently.
 	voiceRows, voiceStandings := make([]*speechv1.Service, len(voices)), make([]speech.Standing, len(voices))
 	recognizerRows, recognizerStandings := make([]*speechv1.Service, len(recognizers)), make([]speech.Standing, len(recognizers))
+	talkerRows, talkerStandings := make([]*speechv1.Service, len(talkers)), make([]speech.Standing, len(talkers))
 	var speaking speech.Speaking
 	var recognizing speech.Recognition
 	var automatic speech.Recognizer
 	var automated bool
+	var talk speech.Talk
 	var wg sync.WaitGroup
 	for i, voice := range voices {
 		wg.Go(func() {
@@ -548,13 +560,31 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 			s.detail(job, recognizerRows[i], recognizer.Setup, recognizer.Choices, speechconfig.STT, recognizer.Program)
 		})
 	}
+	for i, talker := range talkers {
+		wg.Go(func() {
+			talkerStandings[i] = job.TalkerStanding(ctx, talker)
+			talkerRows[i] = &speechv1.Service{Name: talker.Name}
+			s.detail(job, talkerRows[i], talker.Setup, talker.Choices, speechconfig.Live, false)
+		})
+	}
 	wg.Go(func() { speaking = job.Speaking() })
 	wg.Go(func() { recognizing = job.Recognition(ctx) })
 	wg.Go(func() { automatic, _, automated = job.Automatic(ctx) })
+	wg.Go(func() { talk = job.Talking(ctx) })
 	wg.Wait()
 	reply := &speechv1.ServicesReply{Voice: speaking.Name, Recognizer: recognizing.Chosen}
 	if automated {
 		reply.Automatic = automatic.Name
+	}
+	if chosen := speech.Chosen(cfg, speechconfig.LiveService); chosen != speechconfig.AutoLive {
+		reply.Talker = chosen
+	}
+	// Automatic picks the first live voice service that is ready, in registration order.
+	for i, talker := range talkers {
+		if talkerStandings[i].Hindrance == nil {
+			reply.Talking = talker.Name
+			break
+		}
 	}
 	for i, voice := range voices {
 		offered(voiceRows[i], cfg.Profile(), voice.Title, voice.About, voice.Local, voiceStandings[i], voice.Name == speaking.Name)
@@ -564,6 +594,11 @@ func (s *service) Services(ctx context.Context, request *speechv1.ServicesReques
 		offered(recognizerRows[i], cfg.Profile(), recognizer.Title, recognizer.About, recognizer.Local || recognizer.Program, recognizerStandings[i],
 			recognizer.Name == recognizing.Name && recognizing.Hindrance == nil)
 		reply.Recognizers = append(reply.Recognizers, recognizerRows[i])
+	}
+	for i, talker := range talkers {
+		offered(talkerRows[i], cfg.Profile(), talker.Title, talker.About, false, talkerStandings[i],
+			talker.Name == talk.Name && talk.Hindrance == nil && talk.Mode == speechconfig.LiveChat)
+		reply.Talkers = append(reply.Talkers, talkerRows[i])
 	}
 	slices.SortStableFunc(reply.Voices, func(a, b *speechv1.Service) int { return boolOrder(a.Local, b.Local) })
 	slices.SortStableFunc(reply.Recognizers, func(a, b *speechv1.Service) int { return boolOrder(a.Local, b.Local) })
@@ -638,6 +673,9 @@ func (s *service) kind(kind speechv1.Kind) (speech.Programs, error) {
 		return s.speech.SpeechPrograms(), nil
 	case speechv1.Kind_KIND_RECOGNIZER:
 		return s.speech.RecognitionPrograms(), nil
+	case speechv1.Kind_KIND_TALKER:
+		return speech.Programs{}, connect.NewError(connect.CodeInvalidArgument, "Live voice takes no custom programs: a live voice model "+
+			"holds the whole spoken exchange. Add a program for text to speech or speech to text instead.")
 	}
 	return speech.Programs{}, connect.NewError(connect.CodeInvalidArgument, "Specify whether the program is for text-to-speech or speech-to-text.")
 }
@@ -748,6 +786,10 @@ func (s *service) Values(ctx context.Context, request *speechv1.ValuesRequest) (
 	case speechv1.Kind_KIND_RECOGNIZER:
 		if recognizer, ok := s.speech.Recognizer(job.Config, request.GetService()); ok {
 			given = recognizer.Choices
+		}
+	case speechv1.Kind_KIND_TALKER:
+		if talker, ok := s.speech.Talker(job.Config, request.GetService()); ok {
+			given = talker.Choices
 		}
 	}
 	for _, c := range given {

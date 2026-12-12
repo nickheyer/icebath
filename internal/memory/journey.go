@@ -103,7 +103,7 @@ func (m *Memory) Journey(cfg *config.Config) Journey {
 		}
 	}
 	shared := make([]int, len(skillNodes))
-	store := StoreOf(cfg)
+	store := m.StoreOf(cfg)
 	// Prefer per-entry creation timestamps, falling back to the file modification time.
 	stamps := store.Written()
 	for _, target := range Targets() {
@@ -177,12 +177,12 @@ func fingerprint(entry string) string {
 var ErrNoNode = errors.New("That item no longer exists. Reopen the journey to refresh.")
 
 // entryOf resolves a memory node ID to its target and entry text.
-func entryOf(cfg *config.Config, id string) (string, string, error) {
+func (m *Memory) entryOf(cfg *config.Config, id string) (string, string, error) {
 	target, print, ok := strings.Cut(id, ":")
 	if !ok || target != Notes && target != User {
 		return "", "", ErrNoNode
 	}
-	for _, entry := range StoreOf(cfg).file(target).entries {
+	for _, entry := range m.StoreOf(cfg).file(target).entries {
 		if fingerprint(entry) == print {
 			return target, entry, nil
 		}
@@ -229,7 +229,7 @@ func (m *Memory) NodeText(cfg *config.Config, id string) (string, bool, error) {
 		}
 		return string(data), true, nil
 	}
-	_, entry, err := entryOf(cfg, id)
+	_, entry, err := m.entryOf(cfg, id)
 	return entry, false, err
 }
 
@@ -256,11 +256,11 @@ func (m *Memory) EditNode(ctx context.Context, cfg *config.Config, id, text stri
 	if strings.TrimSpace(text) == "" {
 		return Result{}, errors.New("An entry can't be empty. Remove it instead.")
 	}
-	target, entry, err := entryOf(cfg, id)
+	target, entry, err := m.entryOf(cfg, id)
 	if err != nil {
 		return Result{}, err
 	}
-	return StoreOf(cfg).Set(ctx, target, entry, text)
+	return m.StoreOf(cfg).Set(ctx, target, entry, text)
 }
 
 // DeleteNode removes a memory entry or archives a non-pinned skill.
@@ -279,10 +279,10 @@ func (m *Memory) DeleteNode(ctx context.Context, cfg *config.Config, id string) 
 		}
 		return name + " is archived. Restore it on the Curator screen any time.", Result{}, nil
 	}
-	target, entry, err := entryOf(cfg, id)
+	target, entry, err := m.entryOf(cfg, id)
 	if err != nil {
 		return "", Result{}, err
 	}
-	result, err := StoreOf(cfg).Remove(ctx, target, entry)
+	result, err := m.StoreOf(cfg).Remove(ctx, target, entry)
 	return "Removed.", result, err
 }

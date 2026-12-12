@@ -1054,7 +1054,7 @@ func Run(ctx context.Context, screens []Screen, options Options) error {
 func (w *Window) Run() error {
 	m, options, ctx := w.model, w.options, w.model.kit.Env.Ctx
 	program := tty.NewProgram(context.WithoutCancel(ctx), m)
-	m.kit.Env.Send = program.Send
+	m.queued = m.outbox.attach(program.Send)
 	// Write pending image sequences ahead of frames and notify when decoded.
 	m.kit.Env.Graphics.Writing(program, program.Send)
 	// Attach placed images per frame and delete terminal images on exit.
@@ -1090,8 +1090,46 @@ func (w *Window) Run() error {
 	return err
 }
 
+// outbox buffers messages sent before the Bubble Tea program starts, then forwards directly once attached.
+type outbox struct {
+	mu      sync.Mutex
+	send    func(tea.Msg)
+	pending []tea.Msg
+}
+
+// put delivers msg through the attached sender, or queues it until the program attaches.
+func (o *outbox) put(msg tea.Msg) {
+	o.mu.Lock()
+	send := o.send
+	if send == nil {
+		o.pending = append(o.pending, msg)
+		o.mu.Unlock()
+		return
+	}
+	o.mu.Unlock()
+	send(msg)
+}
+
+// attach wires send for future messages and returns a command that replays any messages queued before startup.
+func (o *outbox) attach(send func(tea.Msg)) tea.Cmd {
+	o.mu.Lock()
+	o.send = send
+	queued := o.pending
+	o.pending = nil
+	o.mu.Unlock()
+	if len(queued) == 0 {
+		return nil
+	}
+	cmds := make([]tea.Cmd, len(queued))
+	for i, msg := range queued {
+		cmds[i] = func() tea.Msg { return msg }
+	}
+	return tea.Batch(cmds...)
+}
+
 type model struct {
 	kit         *Kit
+	outbox      outbox
 	spaces      int
 	interrupted time.Time
 	ended       bool
@@ -1103,8 +1141,9 @@ type model struct {
 	// present reports whether presence reports or the resume record follow the shown sessions, so window changes are watched even
 	// without layout persistence.
 	present bool
-	// followed batches startup setting-follower commands.
+	// followed batches startup setting-follower commands; queued replays messages sent before Window.Run attached program.Send.
 	followed tea.Cmd
+	queued   tea.Cmd
 	// frames drives the optional FPS readout and frame log.
 	frames *meter
 	// pictures tracks placed terminal images per frame.
@@ -1161,6 +1200,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 		WM: wm.New(wm.WithTheme(look), wm.WithKeys(bindings), wm.WithWindowTitle("icebath"), wm.WithMouse(options.Mouse)),
 	}}
 	m.kit.WM.SetDirect(true)
+	m.kit.Env.Send = m.outbox.put
 	m.kit.Env.Settings = func() map[string]string { return maps.Clone(m.kit.settings) }
 	m.kit.Env.Screen = m.kit.WM.Size
 	// Seed initial background brightness from the cached value until the terminal replies.
@@ -1213,7 +1253,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 
 // Init starts screens, initial settings, and the terminal color/graphics probes.
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.kit.WM.Init(), m.followed, m.space(), m.startup(), m.kit.askLook(), m.kit.Env.Graphics.Probe(),
+	return tea.Batch(m.kit.WM.Init(), m.followed, m.queued, m.space(), m.startup(), m.kit.askLook(), m.kit.Env.Graphics.Probe(),
 		m.kit.reportPresence(true), m.kit.syncResume(false))
 }
 

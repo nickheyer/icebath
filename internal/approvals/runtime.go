@@ -2777,31 +2777,65 @@ func (rd *reading) kills(name string, args []string, depth int) bool {
 	case "kill":
 		var operands []string
 		options := true
+		given, harmlessSig, lethalSig := false, false, false
+		harmlessArg := func(text string) bool {
+			if harmless(text) {
+				return true
+			}
+			if sig, ok := strings.CutPrefix(text, "--signal="); ok {
+				return harmless(sig)
+			}
+			return (strings.HasPrefix(text, "-s") || strings.HasPrefix(text, "-n")) && harmless(text[2:])
+		}
+		signalNum := func(text string) bool {
+			if !strings.HasPrefix(text, "-") {
+				return false
+			}
+			n, err := strconv.Atoi(text[1:])
+			return err == nil && n >= 0 && n <= 64
+		}
 		for i := 0; i < len(args); i++ {
 			text := spelled[i]
 			switch {
 			case options && text == "--":
 				options = false
-			case options && (text == "-l" || text == "-L" || text == "--list" || text == "--table"):
+			case options && !lethalSig && (text == "-l" || text == "-L" || text == "--list" || text == "--table"):
 				return false
 			case options && (text == "-s" || text == "-n" || text == "--signal"):
 				if i+1 < len(args) {
-					if harmless(spelled[i+1]) {
-						return false
+					if !lethalSig && harmless(spelled[i+1]) {
+						harmlessSig = true
+					} else {
+						harmlessSig = false
+						lethalSig = true
 					}
 					i++
+				} else {
+					harmlessSig = false
+					lethalSig = true
 				}
-			case options && strings.HasPrefix(text, "-") && len(operands) == 0 && i == 0:
-				if harmless(text) {
-					return false
+				given = true
+			case options && strings.HasPrefix(text, "-") && len(operands) == 0:
+				switch {
+				case !lethalSig && harmlessArg(text):
+					harmlessSig = true
+				case lethalSig || given && !signalNum(text):
+					for _, s := range rd.spell(args[i], depth) {
+						operands = append(operands, s.text)
+					}
+				default:
+					harmlessSig = false
+					lethalSig = true
 				}
+				given = true
 			default:
+				options = false
 				for _, s := range rd.spell(args[i], depth) {
 					operands = append(operands, s.text)
 				}
 			}
 		}
-		return ids(operands)
+		return ids(operands) && (lethalSig || !harmlessSig)
 	case "pkill", "pgrep", "skill":
 		if name == "pgrep" {
 			return false

@@ -87,7 +87,7 @@ func (s *Scheduler) Stop(cfg *config.Config, ref, why string) (Stopped, error) {
 			}
 			told, stopped.Dequeued = stored.QueuedReport, true
 			stored.Queued, stored.ManualRunPrompt, stored.QueuedReport = time.Time{}, "", nil
-			stored.QueuedAuthor, stored.QueuedPlace = nil, ""
+			stored.QueuedAuthor, stored.QueuedPlace, stored.QueuedAsked = nil, "", ""
 			return nil
 		}); err != nil {
 			log.Warn().Str("profile", cfg.Profile()).Str("job", job.ID).Err(err).Msg("Failed to drop the run-now queued on a stopped job")

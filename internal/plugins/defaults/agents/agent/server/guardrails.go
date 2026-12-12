@@ -700,8 +700,9 @@ var elisions = []*regexp.Regexp{
 const elisionNotice = "\n[icebath note: this result contains provider-side elision markers (e.g. \"...N more items\" / has_more:true). The data " +
 	"shown is INCOMPLETE, so page/fetch the remainder before treating any enumeration as complete.]"
 
-// untrusted annotates elided output, scans for prompt injections, and fences untrusted tool output above wrapMinChars.
-func untrusted(def tools.Def, result string) (string, []string) {
+// untrusted annotates elided output, scans for prompt injections with scans, the scanner that knows the declared variable names, and
+// fences untrusted tool output above wrapMinChars.
+func untrusted(scans *prompt.Scanner, def tools.Def, result string) (string, []string) {
 	if len(result) >= elisionMin {
 		window := result[:min(len(result), elisionMax)]
 		for _, marker := range elisions {
@@ -711,7 +712,7 @@ func untrusted(def tools.Def, result string) (string, []string) {
 			}
 		}
 	}
-	found := prompt.Threats(result, prompt.Context)
+	found := scans.Threats(result, prompt.Context)
 	if len(result) < wrapMinChars {
 		return result, found
 	}

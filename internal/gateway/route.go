@@ -50,8 +50,9 @@ type route struct {
 	// Replied maps outbound reply message IDs to transcript row IDs for reaction tracking (events.go).
 	Replied []replyPost `json:"replied,omitempty"`
 	Updated time.Time   `json:"updated_at"`
-	// Partly tracks partial delivery progress for retry without duplicate sends (send.go).
-	Partly *progress `json:"partly,omitempty"`
+	// Partial delivery progress for retry (send.go) and streamed message IDs awaiting replacement deletion (stream.go)
+	Partly   *progress       `json:"partly,omitempty"`
+	Replaced *replacedStream `json:"replaced,omitempty"`
 	// Files lists recent local files exchanged in the chat to avoid re-sending unchanged bare mentions (files.go).
 	Files []sentFile `json:"files,omitempty"`
 	// Opened is when a user last opened the chat without writing, and Started stores a pending reset notice for the next message.
@@ -64,10 +65,9 @@ type route struct {
 	// Active is when a person last wrote in the chat or a reply to a person last ended: the clock the idle and daily resets count
 	// from, which nothing icebath writes into the session by itself moves (active.go).
 	Active time.Time `json:"active_at,omitzero"`
-	// Awaited is set while a person's message is on its way to a reply that has not begun, and Theirs while the running reply
-	// answers a person (active.go). Both are saved, so a reply that ends after a restart still moves the clock.
-	Awaited bool `json:"awaited,omitempty"`
-	Theirs  bool `json:"theirs,omitempty"`
+	// Pending human message count and active human-turn flag persisted across restarts (active.go)
+	Awaiting int  `json:"awaiting,omitempty"`
+	Theirs   bool `json:"theirs,omitempty"`
 	// Next is what the messages that arrived behind the running reply ask of the reply that will answer them (replyrule.go).
 	Next *replyRule `json:"next,omitempty"`
 	// Waiters lists, oldest first, the messages whose reply has not begun, with what each asks of its reply, and Marked the messages
@@ -122,9 +122,9 @@ type route struct {
 	// automatic reset the agent is told about with the next message (firsts.go).
 	fresh     bool
 	restarted reset
-	// took is set while the running reply took a person's waiting message for its start, which a reply that turns out to answer
-	// nobody's message gives back (active.go).
-	took bool
+	// True when the active turn reserved a pending human count at startup, and true when the matched waiter was non-human
+	took         bool
+	nonHumanTurn bool
 }
 
 // replyPost maps a platform message ID to the session transcript row it delivered.
@@ -133,10 +133,17 @@ type replyPost struct {
 	Message int64  `json:"message"`
 }
 
+// replacedStream tracks streamed message IDs waiting to be deleted once the replacement message for Message is posted.
+type replacedStream struct {
+	Message int64    `json:"message"`
+	IDs     []string `json:"ids,omitempty"`
+	refused bool
+}
+
 // route returns the route for message's chat, resuming the latest open session by key or peer
 // unless fenced by a reset, or creating a new session.
 func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*route, error) {
-	key := g.key(link, message.Chat, message.From)
+	key := cmp.Or(message.routeKey, g.key(link, message.Chat, message.From))
 	g.mu.Lock()
 	r, moves := g.routes[key], g.moves
 	g.mu.Unlock()

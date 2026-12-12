@@ -957,12 +957,18 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 		return nil
 	}
 	var cmds []tea.Cmd
+	if m.overlay != nil && m.overlay.card == c {
+		m.covered = slices.DeleteFunc(m.covered, func(h *entry) bool { return h.card == c })
+		m.placeOverlay()
+		return tea.Batch(m.send(m.overlay, FocusMsg{Focused: true}), m.wake())
+	}
 	m.covered = slices.DeleteFunc(m.covered, func(h *entry) bool { return h.card == c })
 	if m.overlay != nil {
 		if sticky(m.overlay) {
+			cmds = append(cmds, m.send(m.overlay, FocusMsg{}))
 			m.covered = append(m.covered, m.overlay)
 		} else {
-			cmds = append(cmds, m.send(m.overlay, FocusMsg{}))
+			cmds = append(cmds, m.send(m.overlay, FocusMsg{}), m.send(m.overlay, ClosedMsg{}))
 			m.part(m.overlay)
 		}
 	}
@@ -991,13 +997,13 @@ func (m *Model) Dismiss() tea.Cmd {
 	m.overlay = nil
 	m.unpoint(e)
 	m.part(e)
-	cmds := []tea.Cmd{m.send(e, FocusMsg{}), m.wake()}
+	cmds := []tea.Cmd{m.send(e, FocusMsg{}), m.send(e, ClosedMsg{}), m.wake()}
 	for n := len(m.covered); n > 0; n = len(m.covered) {
 		back := m.covered[n-1]
 		m.covered = m.covered[:n-1]
 		// Discard covered overlays that ceased to be sticky while hidden.
 		if !sticky(back) {
-			cmds = append(cmds, m.send(back, FocusMsg{}))
+			cmds = append(cmds, m.send(back, FocusMsg{}), m.send(back, ClosedMsg{}))
 			continue
 		}
 		m.overlay = back
@@ -1025,7 +1031,7 @@ func (m *Model) DismissCard(c Card) tea.Cmd {
 	for i, h := range m.covered {
 		if h.card == c {
 			m.covered = slices.Delete(m.covered, i, i+1)
-			return m.send(h, FocusMsg{})
+			return tea.Batch(m.send(h, FocusMsg{}), m.send(h, ClosedMsg{}))
 		}
 	}
 	return nil

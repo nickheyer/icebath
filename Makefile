@@ -23,7 +23,9 @@ build:
 	$(call go,build $(GOBUILD) -tags "$(GOTAGS)" -o dist/icebath ./cmd/icebath)
 
 dev:
-	$(call go,run -tags "$(GOTAGS)" ./cmd/icebath)
+	@echo 'GOMEMLIMIT=$(GOMEMLIMIT) go build -tags "$(GOTAGS)" ./cmd/icebath'; $(scratch) \
+	GOMEMLIMIT=$(GOMEMLIMIT) GOTMPDIR="$$d" go build -tags "$(GOTAGS)" -o "$$d/icebath" ./cmd/icebath && \
+	{ trap - INT TERM HUP; GOMEMLIMIT=$(GOMEMLIMIT) "$$d/icebath"; }
 
 release:
 	bash scripts/release/pushReleaseTag.sh $(RELEASE_FLAGS)

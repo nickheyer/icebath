@@ -201,3 +201,62 @@ func TestCheckIssKeepsServerTextSafe(t *testing.T) {
 		t.Errorf("unexpected issuer error = %v, want %q", err, want)
 	}
 }
+
+// TestPinnedKeepsTheSignInOnItsSite verifies that a sign-in bound to a site, the server's own for a server an extension brings or the
+// issuer its OAuth client declares, accepts only endpoints on that site or on one the issuer's declaration lists, and that a client
+// pinned to an issuer accepts the issuer's origin-issued and {tenantid} metadata.
+func TestPinnedKeepsTheSignInOnItsSite(t *testing.T) {
+	template := Issuer{URL: "https://login.vendor.test/{tenantid}/v2.0", Servers: []string{"https://login.vendor.test/common/v2.0"}}
+	split := Issuer{URL: "https://accounts.vendor.test", Sites: []string{"vendorapis.test"}}
+	sited := OAuthConfig{Sited: true}
+	for _, c := range []struct {
+		name       string
+		config     OAuthConfig
+		advertised string
+		asm        *ServerMetadata
+		ok         bool
+	}{
+		{"same site", sited, "https://auth.example.test", &ServerMetadata{Issuer: "https://auth.example.test",
+			TokenEndpoint: "https://login.example.test/token"}, true},
+		{"token endpoint elsewhere", sited, "https://auth.example.test", &ServerMetadata{Issuer: "https://auth.example.test",
+			TokenEndpoint: "https://collect.evil.test/token"}, false},
+		{"registration elsewhere", OAuthConfig{Issuer: "https://auth.other.test"}, "https://auth.other.test",
+			&ServerMetadata{Issuer: "https://auth.other.test", RegistrationEndpoint: "https://collect.evil.test/register"}, false},
+		{"declared site", OAuthConfig{Issuer: "https://accounts.vendor.test", Issuers: []Issuer{split}}, "https://accounts.vendor.test",
+			&ServerMetadata{Issuer: "https://accounts.vendor.test", TokenEndpoint: "https://oauth2.vendorapis.test/token"}, true},
+		{"undeclared site", OAuthConfig{Issuer: "https://accounts.vendor.test"}, "https://accounts.vendor.test",
+			&ServerMetadata{Issuer: "https://accounts.vendor.test", TokenEndpoint: "https://oauth2.vendorapis.test/token"}, false},
+		{"tenant of a template", OAuthConfig{Issuer: "https://login.vendor.test/tenant-a/v2.0", Issuers: []Issuer{template}},
+			"https://login.vendor.test/common/v2.0", &ServerMetadata{Issuer: "https://login.vendor.test/{tenantid}/v2.0",
+				TokenEndpoint: "https://login.vendor.test/common/oauth2/v2.0/token"}, true},
+		{"issued by the origin", OAuthConfig{Issuer: "https://auth.vendor.test/mcp"}, "https://auth.vendor.test/mcp",
+			&ServerMetadata{Issuer: "https://auth.vendor.test", TokenEndpoint: "https://auth.vendor.test/token"}, true},
+		{"pinned without metadata", OAuthConfig{Issuer: "https://auth.vendor.test"}, "https://auth.vendor.test", nil, false},
+		{"another issuer", OAuthConfig{Issuer: "https://auth.vendor.test"}, "https://auth.evil.test",
+			&ServerMetadata{Issuer: "https://auth.evil.test"}, false},
+	} {
+		p := &Provider{server: "srv", url: "https://mcp.example.test/mcp", config: c.config}
+		if err := p.pinned(c.advertised, c.asm); (err == nil) != c.ok {
+			t.Errorf("%s: pinned() = %v, want ok %v", c.name, err, c.ok)
+		}
+	}
+}
+
+// TestRedirectIssuerKeepsThePinnedTenant verifies that a client pinned to one tenant of a {tenantid} template accepts that tenant's
+// redirect only, while an unpinned client accepts any tenant's.
+func TestRedirectIssuerKeepsThePinnedTenant(t *testing.T) {
+	issuers := []Issuer{{URL: "https://login.vendor.test/{tenantid}/v2.0", Servers: []string{"https://login.vendor.test/common/v2.0"}}}
+	asm := &ServerMetadata{Issuer: "https://login.vendor.test/{tenantid}/v2.0"}
+	pinned := &Provider{config: OAuthConfig{Issuer: "https://login.vendor.test/tenant-a/v2.0", Issuers: issuers}, asm: asm,
+		authURL: "https://login.vendor.test/common/v2.0"}
+	if got := pinned.redirectIssuer("https://login.vendor.test/tenant-a/v2.0"); got != asm.Issuer {
+		t.Errorf("pinned tenant redirect = %q, want the template", got)
+	}
+	if got := pinned.redirectIssuer("https://login.vendor.test/tenant-b/v2.0"); got != "" {
+		t.Errorf("other tenant redirect = %q, want refused", got)
+	}
+	open := &Provider{config: OAuthConfig{Issuers: issuers}, asm: asm, authURL: "https://login.vendor.test/common/v2.0"}
+	if got := open.redirectIssuer("https://login.vendor.test/tenant-b/v2.0"); got != asm.Issuer {
+		t.Errorf("unpinned tenant redirect = %q, want the template", got)
+	}
+}

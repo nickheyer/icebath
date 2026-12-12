@@ -49,6 +49,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
+	"github.com/nickheyer/icebath/v2/internal/proxy"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/running"
@@ -206,6 +207,7 @@ type Program struct {
 	gr  *msgraph.Graph
 	rd  *redact.Redaction
 	fr  *setup.Setup
+	px  *proxy.Proxy
 }
 
 // Stop releases every constructed host in shutdown order.

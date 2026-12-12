@@ -170,9 +170,10 @@ type Message struct {
 	heard map[string]hearing
 	// IDs of the messages batched into this one after it (Link.burst), so whether a reply is expected answers for all of them.
 	merged []string
-	// True for a message icebath injected itself (Gateway.Inject), which a chat mute never drops (mute.go), and by names who sent it.
+	// True for synthetic messages injected via Gateway.Inject, with sender attribution and optional target route key
 	injected bool
 	by       string
+	routeKey string
 	// The burst the lane held when this stop or reset arrived behind it: an accepted stop or reset drops it, anything else hands it
 	// back to the lane ahead of what follows (burst.go). Nil for other messages.
 	held *heldBurst

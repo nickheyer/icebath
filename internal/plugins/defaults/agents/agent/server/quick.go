@@ -52,7 +52,11 @@ func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command
 		if call.Argument != "" {
 			target += " " + call.Argument
 		}
-		return "", a.Message(ctx, call.SessionID, target, false, false)
+		// The target runs as the sender of the quick command: under their command permissions, under their name and standing, and
+		// for their chat app, so it reaches nothing the sender could not have typed.
+		by, _ := ctx.Value(sentByKey{}).(sentBy)
+		return "", a.wrote(ctx, call.SessionID, writing{text: target, derived: true, commands: call.Commands, answered: call.Answered,
+			picks: call.Picks, platform: by.platform, asker: by.asker, stand: by.stand, byline: byline{author: by.author}})
 	case agentconfig.QuickExec:
 		line := strings.TrimSpace(word + " " + call.Argument)
 		started := a.aside(func() {

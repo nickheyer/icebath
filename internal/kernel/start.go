@@ -27,6 +27,7 @@ import (
 	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
@@ -60,6 +61,8 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	ctx := p.ctx
 	args, dir, serving, boot, picked, by := opts.Args, opts.Dir, opts.Serving, opts.Boot, opts.Picked, opts.PickedBy
 	p.front = front
+	// A frontend attached facets of its own since the program was composed, and the threat scanner knows the variables they declare too.
+	p.pm.Naming(prompt.DeclaredEnv(p.Config))
 
 	kill := func() {
 		p.tm.KillForeground(true)
@@ -90,10 +93,11 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 			recheck()
 		}
 		p.ln.Cleaning(kill)
+		// Drain attached terminals and stop the shared-session listener while stores, config and logs are open, then close the control
+		// channel after sessions and the process record close, and close the presence entry last.
+		release := p.unhost()
 		stopped, unrecorded := p.Stop(), p.self.Close()
-		// The next host of the settings folder takes it over only now that this process holds none of its sessions. The presence entry
-		// goes after the publication, so a terminal waiting for this process to let go of the folder hears it from the process's exit.
-		p.unhost()
+		release()
 		if left := errors.Join(stopped, here.Close(), unrecorded); left != nil {
 			err = errors.Join(err, left)
 		}

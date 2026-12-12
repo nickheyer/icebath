@@ -3,6 +3,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -181,19 +182,20 @@ type Reload struct {
 // Most reconnect passes one reload runs while the settings keep changing under it.
 const reloadPasses = 3
 
-// Revision returns a short digest of the profile's MCP settings: its servers, the names of its ${NAME} values and the servers its
-// extensions bring. It changes whenever a reload would load something different.
+// Revision returns a short digest of the profile's MCP settings: its servers, its ${NAME} values, the servers its extensions bring as
+// their packages declare them, and the person's changes to those. It changes whenever a reload would load something different. The digest
+// is keyed with a secret of this process, so a revision a client holds says nothing about the values, which hold API keys.
 func (m *Manager) Revision(cfg *config.Config) string {
 	p := m.pool(cfg)
-	var bundled []string
+	bundled := map[string]any{}
 	for _, entry := range p.m.catalog.Bundled(p.cfg) {
-		bundled = append(bundled, entry.Extension+"/"+entry.Name)
+		bundled[entry.Extension+"/"+entry.Name] = map[string]any{"config": entryConfig(entry, ""), "unavailable": entry.Unavailable}
 	}
-	slices.Sort(bundled)
-	data, _ := json.Marshal(map[string]any{"servers": p.cfg.Written(mcpconfig.Servers),
-		"values": slices.Sorted(maps.Keys(table(p.cfg.Get(mcpconfig.Values)))), "bundled": bundled})
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:8])
+	data, _ := json.Marshal(map[string]any{"servers": p.cfg.Written(mcpconfig.Servers), "values": table(p.cfg.Get(mcpconfig.Values)),
+		"bundled": bundled, "changes": table(p.cfg.Get(mcpconfig.Bundled))})
+	mac := hmac.New(sha256.New, m.seal)
+	mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
 // Reload stops all servers in the profile, reconnects enabled servers, and notifies active sessions. Reloads of one profile run one at a
@@ -350,6 +352,10 @@ func (m *Manager) probe(ctx context.Context, cfg *config.Config, name, extension
 	p := m.pool(cfg)
 	s := parseSpecWith(p.cfg, name, raw, p.workspaceDir(), values)
 	s.Extension = extension
+	// A bundled server whose desktop application is missing or not running fails the probe with the sentence that says so.
+	if entry, ok := m.bundled(cfg, name); ok && extension != "" && entry.Extension == extension {
+		s.Unavailable = entry.Unavailable
+	}
 	if connectTimeout > 0 {
 		s.ConnectTimeout = connectTimeout
 	} else if raw["connect_timeout"] == nil {
@@ -430,6 +436,8 @@ func failureClass(err error) string {
 		return "auth_required"
 	case missing(err) != "", errors.As(err, new(*abiError)):
 		return "server_start_failed"
+	case errors.As(err, new(*unavailable)):
+		return "app_unavailable"
 	case errors.As(err, new(*unsetError)):
 		return "missing_credentials"
 	}
@@ -450,6 +458,8 @@ func NextStep(name string, err error) string {
 		return "The server rejected authentication. Sign in to " + name + " again."
 	case errors.As(err, new(*abiError)):
 		return "Once it is rebuilt, test " + name + " again."
+	case errors.As(err, new(*unavailable)):
+		return "Once that is done, test " + name + " again."
 	case missing(err) != "" || strings.Contains(err.Error(), notFound):
 		return "Install the missing program, or set its full path as the command for " + name + "."
 	}
@@ -591,7 +601,8 @@ func (m *Manager) adopted(cfg *config.Config, s *spec) (map[string]any, func() e
 	}, nil
 }
 
-// LoginWith starts a sign-in flow using the provided raw settings instead of stored configuration.
+// LoginWith starts a sign-in flow using the provided raw settings instead of stored configuration. A server an extension brings stays
+// that extension's: its sign-in keeps to the server's own site and lands in the extension's token folder.
 func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any, flow, redirect string) (*Signin, error) {
 	if redirect != "" {
 		valid, err := mcp.ClientRedirect(redirect)
@@ -600,7 +611,7 @@ func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any,
 		}
 		redirect = valid
 	}
-	return m.loginWith(cfg, name, raw, signing{flow: flow, redirect: redirect})
+	return m.loginWith(cfg, name, raw, signing{flow: flow, redirect: redirect, owner: m.pool(cfg).bundler(name)})
 }
 
 // loginWith runs a sign-in flow and invokes the commit once tokens are obtained, restoring the previous tokens on failure. A newer
@@ -612,8 +623,11 @@ func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any,
 		return nil, errors.New(refused)
 	}
 	p := m.pool(cfg)
+	// The client receives the browser callback only when its redirect replaced the server's: an OAuth client that pins its redirect port
+	// keeps that redirect, and the listener here receives it.
+	byClient := false
 	if opts.redirect != "" {
-		raw = redirected(raw, opts.redirect)
+		raw, byClient = redirected(raw, opts.redirect)
 	}
 	s := parseSpec(p.cfg, name, raw, p.workspaceDir())
 	s.Extension = opts.owner
@@ -628,7 +642,7 @@ func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any,
 		return nil, errors.New("Approval under Advanced, then Sign-in, must be Browser or Code.")
 	}
 	signin := &Signin{ID: strs.Random(8), Server: name, Profile: p.cfg.Profile(), Login: mcp.NewLogin(), Done: make(chan struct{}), spec: s}
-	if opts.redirect != "" && flow == "browser" {
+	if byClient && flow == "browser" {
 		signin.Login.ByClient()
 	}
 	key := [2]string{signin.Profile, name}
@@ -674,11 +688,12 @@ func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any,
 	return signin, nil
 }
 
-// redirected returns a copy of raw whose OAuth redirect is the client's, unless the server's OAuth client pins a redirect port.
-func redirected(raw map[string]any, redirect string) map[string]any {
+// redirected returns a copy of raw whose OAuth redirect is the client's and true, or raw unchanged and false when the server's OAuth
+// client pins a redirect port.
+func redirected(raw map[string]any, redirect string) (map[string]any, bool) {
 	oauth, _ := raw["oauth"].(map[string]any)
 	if oauth["client_id"] != nil && oauth["redirect_port"] != nil {
-		return raw
+		return raw, false
 	}
 	out := maps.Clone(raw)
 	settings := maps.Clone(oauth)
@@ -687,7 +702,7 @@ func redirected(raw map[string]any, redirect string) map[string]any {
 	}
 	settings["redirect_uri"] = redirect
 	out["oauth"] = settings
-	return out
+	return out, true
 }
 
 // active reports whether signin is still the newest sign-in for its server, which alone may write the token files.

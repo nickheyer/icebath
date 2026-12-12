@@ -163,6 +163,7 @@ func (g *Gateway) receive(link *Link, message Message) {
 	if g.acted(ctx, link, message) {
 		return
 	}
+	intake := link
 	// Transcribe room audio into message text; drop empty or duplicate speech.
 	if message.Spoken {
 		heard, ok := g.overheard(ctx, link, message)
@@ -170,6 +171,16 @@ func (g *Gateway) receive(link *Link, message Message) {
 			return
 		}
 		if message, ok = g.dispatched(ctx, link, heard); !ok {
+			return
+		}
+		message = unstamped(link, message)
+		decision = g.access.Authorize(intake.Config, admission(intake, message), decision)
+		if decision.Verdict != access.Allow {
+			if reply := strings.TrimSpace(decision.Reply); reply != "" && decision.Verdict != access.Ignore {
+				if err := g.reply(ctx, intake, message, reply, false); err != nil {
+					intake.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Failed to send denial or command reply")
+				}
+			}
 			return
 		}
 	}
@@ -191,7 +202,23 @@ func (g *Gateway) receive(link *Link, message Message) {
 	g.surround(ctx, link, message)
 	// Attach a recently parked voice message if the user only mentioned the bot.
 	if voice, ok := g.claimed(link, message); ok {
-		message = voice
+		claimID := message.ID
+		message = unstamped(link, voice)
+		decision = g.access.Authorize(intake.Config, admission(intake, message), decision)
+		if decision.Verdict != access.Allow {
+			if reply := strings.TrimSpace(decision.Reply); reply != "" && decision.Verdict != access.Ignore {
+				if err := g.reply(ctx, intake, message, reply, false); err != nil {
+					intake.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Failed to send denial or command reply")
+				}
+			}
+			return
+		}
+		if g.commanded(ctx, intake, message) {
+			g.reached(intake, nil, message.Chat, claimID)
+			g.reached(intake, nil, message.Chat, message.ID)
+			return
+		}
+		g.reached(intake, nil, message.Chat, claimID)
 	}
 	if err := g.converse(ctx, link, message, decision.Named, decision.Commands); err != nil {
 		// A repeat of a message the session already took was delivered by its first copy: acknowledge it and say nothing.
@@ -241,6 +268,13 @@ func (g *Gateway) Admits(ctx context.Context, cfg *config.Config, platform strin
 		Trusted: app.Access.Trusted})
 }
 
+// Readmits reports whether a message saved before a restart would still be admitted when it runs. The settings that decide are the
+// ones that admitted it: those of the intake profile, whose chat app took the message in, and not those of the profile a route
+// handed it to. The roles the chat app reported with the message are left out, since nobody can say the sender still holds them.
+func (g *Gateway) Readmits(ctx context.Context, intake, platform string, chat Chat, from Person) bool {
+	return g.Admits(ctx, g.settings(intake), platform, chat, unroled(from))
+}
+
 // Preempter is implemented by an Agent that lets a chat message take its effect on the session's running reply before the message's
 // text is ready, such as a voice note still being transcribed. Preempt interrupts the running reply now when the session's busy rules
 // would let said interrupt it, and does nothing otherwise; it never admits said, which follows through Send once its text is ready and
@@ -269,7 +303,7 @@ func (g *Gateway) preempt(ctx context.Context, link *Link, r *route, agent Agent
 	said := Said{Text: cmp.Or(strings.TrimSpace(message.Text), preemptNote), ID: message.ID, Commands: commands,
 		Grace: link.Config.GetDuration(gatewayconfig.FollowupGrace), Spoken: true, Cut: message.Cut, Waits: message.Waits,
 		Platform: link.Platform.Name, From: message.From, ChatType: cmp.Or(message.Chat.Kind, Direct), Chat: message.Chat,
-		Guarded: g.guarded(link, r.chat(), message.From), Admin: g.admin(link, r.chat(), message.From)}
+		Intake: link.intake().Profile(), Guarded: g.guarded(link, r.chat(), message.From), Admin: g.admin(link, r.chat(), message.From)}
 	if err := preempter.Preempt(ctx, session, said); err != nil {
 		link.Log().Debug().Str("chat", link.Hashed(message.Chat.ID)).Err(err).Msg("Could not let a voice note interrupt the running reply")
 	}
@@ -449,17 +483,20 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 		return g.pressed(ctx, link, r, agent, message)
 	}
 	if message.Stop {
-		message.drops()
 		r.mu.Lock()
 		session := r.Session
 		r.mu.Unlock()
-		return agent.Stop(ctx, session)
+		if err := agent.Stop(ctx, session); err != nil {
+			return err
+		}
+		message.drops()
+		return nil
 	}
 	if resets(link.Config, message.Text) {
-		message.drops()
 		if _, err := g.renew(ctx, link, r, "", sessions.EndReset); err != nil {
 			return err
 		}
+		message.drops()
 		g.followed(link, r, true)
 		// The notice ends with one feature tip, in the new session's language (firsts.go).
 		ctx = g.inLanguage(ctx, link, r, message.From)
@@ -471,9 +508,10 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	if err != nil {
 		return err
 	}
-	// What a person writes moves the clock the idle and daily resets count from; a message icebath injected does not (active.go).
-	if !message.injected {
-		r.personWrote(time.Now())
+	// Only human messages advance the idle and daily reset clock (active.go).
+	human := !message.injected && !message.From.Bot
+	if human {
+		r.personSeen(time.Now())
 	}
 	// Refresh language if settling rotated to a new session.
 	ctx = g.inLanguage(ctx, link, r, message.From)
@@ -492,13 +530,13 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	}
 	word, rest := spelled(message.Text)
 	if strings.EqualFold(word, commandStop) {
-		message.drops()
 		r.mu.Lock()
 		session := r.Session
 		r.mu.Unlock()
 		if err := agent.Stop(ctx, session); err != nil {
 			return err
 		}
+		message.drops()
 	}
 	// A command that lowers a protection for the whole session runs only where the session is its sender's alone (principal.go).
 	if word != "" {
@@ -552,7 +590,8 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	said := Said{Text: wording(message, files, problems, heard, g.shown(link.Config), true), ID: message.ID, Files: files, Known: answers(link.Config),
 		Commands: commands, Grace: link.Config.GetDuration(gatewayconfig.FollowupGrace), Spoken: spoke, Cut: message.Cut, Waits: message.Waits,
 		Platform: link.Platform.Name, From: message.From, ChatType: cmp.Or(message.Chat.Kind, Direct), Request: requested(link, message),
-		Chat: message.Chat, Media: media, Guarded: g.guarded(link, r.chat(), message.From), Admin: g.admin(link, r.chat(), message.From)}
+		Chat: message.Chat, Intake: link.intake().Profile(), Media: media, Guarded: g.guarded(link, r.chat(), message.From),
+		Admin: g.admin(link, r.chat(), message.From)}
 	// A message icebath injected is no person's, so nothing it leads to lowers a protection, and it is no admin's.
 	if message.injected {
 		said.Admin, said.By = false, message.by
@@ -621,7 +660,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	r.mu.Unlock()
 	// Record attached files so bare mentions in replies do not re-upload them.
 	g.answering(ctx, link, r, files)
-	session := g.asked(ctx, link, r, agent, message.ID, need, spoke, reacts)
+	session, fresh := g.asked(ctx, link, r, agent, message.ID, need, spoke, reacts, human)
 	// A chat that writes to the bot is not gone, so scheduled deliveries to it resume.
 	if g.runner != nil {
 		g.runner.Reached(link.Config, link.Platform.Name, message.Chat.ID)
@@ -648,11 +687,11 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 		}
 		r.mu.Unlock()
 		// The message counts as the person's activity on the route it ends up on (active.go).
-		if !message.injected {
-			r.personWrote(time.Now())
+		if human {
+			r.personSeen(time.Now())
 		}
 		g.answering(ctx, link, r, files)
-		session = g.asked(ctx, link, r, agent, message.ID, need, spoke, reacts)
+		session, fresh = g.asked(ctx, link, r, agent, message.ID, need, spoke, reacts, human)
 		g.followed(link, r, true)
 		ctx = g.inLanguage(ctx, link, r, message.From)
 	}
@@ -663,10 +702,10 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 			return err
 		}
 		// The session that replaces it starts with this message, which is owed its reply there (active.go).
-		if !message.injected {
-			r.personWrote(time.Now())
+		if human {
+			r.personSeen(time.Now())
 		}
-		session = g.asked(ctx, link, r, agent, message.ID, need, spoke, reacts)
+		session, fresh = g.asked(ctx, link, r, agent, message.ID, need, spoke, reacts, human)
 		g.followed(link, r, true)
 		ctx = g.inLanguage(ctx, link, r, message.From)
 		err = agent.Send(ctx, session, said)
@@ -674,9 +713,8 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	switch {
 	case err == nil && reacts:
 		g.working(ctx, link, r, message.ID)
-	case err != nil && !errors.Is(err, ErrTaken):
-		// The message never reached its session, so no reply is held to it. A message delivered again keeps what its first
-		// delivery recorded.
+	case err != nil && (fresh || !errors.Is(err, ErrTaken)):
+		// Releases the waiter and working reaction when sending fails or the message already completed earlier.
 		r.mu.Lock()
 		r.forgot(message.ID)
 		r.mu.Unlock()

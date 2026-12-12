@@ -158,7 +158,8 @@ func (r *Registry) Engine(cfg *config.Config, name string) (Engine, bool) {
 	return Engine{}, false
 }
 
-// CredentialEnv returns deduplicated environment variable names required by registered voices, recognizers, and keyed wake engines.
+// CredentialEnv returns deduplicated environment variable names required by registered voices, recognizers, live voice services, and
+// keyed wake engines.
 func (r *Registry) CredentialEnv(cfg *config.Config) []string {
 	var names []string
 	add := func(variables ...string) {
@@ -173,6 +174,9 @@ func (r *Registry) CredentialEnv(cfg *config.Config) []string {
 	}
 	for _, recognizer := range r.Recognizers(cfg) {
 		add(recognizer.Setup.Keys...)
+	}
+	for _, talker := range r.Talkers(cfg) {
+		add(talker.Setup.Keys...)
 	}
 	for _, engine := range r.Engines(cfg) {
 		add(engine.KeyEnv)

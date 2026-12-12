@@ -277,9 +277,12 @@ type Said struct {
 	// Request keys a message the chat app may deliver again after an acknowledgement was lost, such as across a restart: the session
 	// takes it once and answers a repeat with ErrTaken. Empty for input without a stable platform message ID.
 	Request string
-	// Chat is where the message was written, which with From and Platform lets the session check the sender's access again before a
-	// message saved across a restart runs (Gateway.Admits).
+	// Chat is where the message was written, which with From, Platform and Intake lets the session check the sender's access again
+	// before a message saved across a restart runs (Gateway.Readmits).
 	Chat Chat
+	// Intake names the profile whose chat app took the message in and whose access settings admitted its sender. A profile route hands
+	// the message to another profile's session, so it differs from the session's profile there.
+	Intake string
 	// Media lists the retained copies of the attachments, which Files name by the same paths. The session records them with the
 	// message, so they outlive the media cache until it has run and a restart restores them byte for byte (retain.go).
 	Media []Retained

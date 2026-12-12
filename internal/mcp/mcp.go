@@ -40,6 +40,11 @@ type Entry struct {
 	Costs      map[string]float64
 	SpendLimit float64
 	CostUnit   string
+	// Strict drops the configured headers of a remote server on a redirect to another origin, as the server's package requires.
+	Strict bool
+	// Unavailable says why the server cannot run on this computer now, such as a desktop application it drives that is missing, too old
+	// or not running, and what to do. The server stays set up, and each connection fails with this sentence until it clears.
+	Unavailable string
 	// Reason installation is unavailable, and whether a newer icebath version is required.
 	Problem string
 	Future  bool

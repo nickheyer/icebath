@@ -53,7 +53,7 @@ func restart(ctx context.Context, sup install.Supervisor, self bool, sudo func(c
 		if self {
 			return system(ctx, install.S6Program("s6-svc"), "-t", filepath.Join(sup.Scope, sup.Name))
 		}
-		return system(ctx, install.S6Program("s6-svc"), "-r", filepath.Join(sup.Scope, sup.Name))
+		return system(ctx, install.S6Program("s6-svc"), "-r", "-u", filepath.Join(sup.Scope, sup.Name))
 	}
 	return errors.New("No supported service manager found for this server.")
 }

@@ -53,7 +53,7 @@ func (m *Memory) Reset(ctx context.Context, cfg *config.Config, targets []string
 	if Hosted(own) {
 		return nil, errors.New(HostedRefusal + " Its memory lives on its hosted sandbox.")
 	}
-	store := StoreOf(own)
+	store := m.StoreOf(own)
 	var out []Erased
 	var errs []error
 	for _, target := range targets {

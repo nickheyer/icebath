@@ -34,6 +34,8 @@ type waiter struct {
 	Current bool `json:"current,omitempty"`
 	// Marked is set once the message carries the working reaction and its reply has not begun.
 	Marked bool `json:"marked,omitempty"`
+	// True when a human user sent the message rather than another bot or an integration
+	Human bool `json:"human,omitempty"`
 }
 
 // waitersKept bounds the waiters and the marked messages a route keeps, so messages that never get a reply cannot grow them.
@@ -47,19 +49,25 @@ func (r *route) waiterOf(message, session string) int {
 // await records rule among the waiters and reports whether the message is new there. A message that already waits, such as one the
 // chat app delivered a second time, keeps its place, its reaction and whether its rule is in force, and takes the rule it is given
 // now. The caller holds r.mu.
-func (r *route) await(rule replyRule, current bool) bool {
+func (r *route) await(rule replyRule, current, human bool) bool {
 	if rule.Message != "" {
 		if at := r.waiterOf(rule.Message, rule.Session); at >= 0 {
 			r.Waiters[at].replyRule = rule
 			return false
 		}
 	}
-	r.Waiters = append(r.Waiters, waiter{replyRule: rule, From: r.User, Current: current})
+	r.Waiters = append(r.Waiters, waiter{replyRule: rule, From: r.User, Current: current, Human: human})
+	if human {
+		r.Awaiting++
+	}
 	if over := len(r.Waiters) - waitersKept; over > 0 {
 		// A waiter dropped for room keeps its reaction's end: it goes with the running reply.
 		for _, w := range r.Waiters[:over] {
 			if w.Marked {
 				r.marks(w.Message)
+			}
+			if w.Human && r.Awaiting > 0 {
+				r.Awaiting--
 			}
 		}
 		r.Waiters = slices.Delete(r.Waiters, 0, over)
@@ -121,6 +129,9 @@ func (r *route) unmarked(message string) {
 // caller holds r.mu.
 func (r *route) forgot(message string) {
 	if at := r.waiterOf(message, r.Session); at >= 0 {
+		if r.Waiters[at].Human && r.Awaiting > 0 {
+			r.Awaiting--
+		}
 		r.Waiters = slices.Delete(r.Waiters, at, at+1)
 	}
 	r.unmarked(message)
@@ -150,8 +161,9 @@ func (r *route) strayed() []string {
 			messages = append(messages, w.Message)
 		}
 	}
-	r.Marked, r.Waiters, r.Next = nil, nil, nil
-	r.Theirs, r.Awaited, r.took = false, false, false
+	r.Marked, r.Waiters, r.Next, r.Asked, r.Replaced = nil, nil, nil, "", nil
+	r.starter, r.replyOf = Person{}, Person{}
+	r.Theirs, r.Awaiting, r.took, r.nonHumanTurn = false, 0, false, false
 	return messages
 }
 
@@ -196,36 +208,101 @@ func (r *route) ruleTurn(answers string, unasked bool) bool {
 		next := r.merged()
 		changed := r.Asked != "" || !r.Quiet || r.Spoke || r.differs(next) || len(r.Waiters) != before
 		r.Asked, r.Quiet, r.Spoke, r.read, r.Next = "", true, false, false, next
-		r.replyOf = Person{}
+		r.starter, r.replyOf = Person{}, Person{}
+		r.nonHumanTurn = true
 		return changed
 	}
-	at := r.waiterOf(answers, r.Session)
+	at := -1
+	if answers != "" {
+		at = r.waiterOf(answers, r.Session)
+	}
 	if at < 0 {
 		r.read = false
-		// The rule in force may be that of a message which arrived while nothing ran and still waits for its own reply.
+		r.nonHumanTurn = false
+		// The rule in force may belong to a message that arrived while nothing ran and still waits for its own reply.
 		if answers != "" && slices.ContainsFunc(r.Waiters, func(w waiter) bool { return w.Current && w.Session == r.Session }) {
 			r.Waiters = r.rewaited(r.Waiters, answers)
 			r.Asked, r.Quiet, r.Spoke, r.Next = answers, false, false, r.merged()
+			r.starter, r.replyOf = Person{}, Person{}
+			r.nonHumanTurn = true
 			return true
 		}
-		if len(r.Waiters) > 0 || r.Next == nil {
+		// An unnamed turn (such as a turn-submitting command) consumes the active Current waiters for this session.
+		if answers == "" && slices.ContainsFunc(r.Waiters, func(w waiter) bool { return w.Current && w.Session == r.Session }) {
+			if r.took {
+				r.Awaiting++
+				r.took = false
+			}
+			var kept []waiter
+			var sender Person
+			multiple, anyHuman := false, false
+			for _, w := range r.Waiters {
+				if w.Current && w.Session == r.Session {
+					if w.Marked {
+						r.marks(w.Message)
+					}
+					if w.Human {
+						anyHuman = true
+						if r.Awaiting > 0 {
+							r.Awaiting--
+						}
+					}
+					if sender.ID == "" {
+						sender = w.From
+					} else if sender.ID != w.From.ID {
+						sender, multiple = Person{}, true
+					}
+					continue
+				}
+				kept = append(kept, w)
+			}
+			r.Waiters = kept
+			r.Next = r.merged()
+			if !multiple && sender.ID != "" {
+				r.starter, r.replyOf = sender, sender
+			} else {
+				r.starter, r.replyOf = Person{}, Person{}
+			}
+			r.Theirs = anyHuman
+			r.nonHumanTurn = !anyHuman
+			return true
+		}
+		if len(r.Waiters) > 0 {
+			r.starter, r.replyOf = Person{}, Person{}
+			r.nonHumanTurn = true
+			return false
+		}
+		if r.Next == nil {
+			if answers == "" {
+				r.starter, r.replyOf = Person{}, Person{}
+			}
 			return false
 		}
 		if r.Next.Session == r.Session {
 			r.Asked, r.Quiet, r.Spoke = r.Next.Message, r.Next.Quiet, r.Next.Spoke
 		}
+		r.starter, r.replyOf = Person{}, Person{}
 		r.Next = nil
 		return true
 	}
 	found := r.Waiters[at]
+	if r.took {
+		r.Awaiting++
+		r.took = false
+	}
 	for _, w := range r.Waiters[:at+1] {
 		if w.Marked {
 			r.marks(w.Message)
+		}
+		if w.Human && r.Awaiting > 0 {
+			r.Awaiting--
 		}
 	}
 	r.Waiters = r.rewaited(r.Waiters[at+1:], found.Message)
 	r.Asked, r.Quiet, r.Spoke, r.read, r.Next = found.Message, found.Quiet, found.Spoke, false, r.merged()
 	r.starter, r.replyOf = found.From, found.From
+	r.Theirs = found.Human
+	r.nonHumanTurn = !found.Human
 	// A waiter left the saved list, so the route is saved whatever else changed.
 	return true
 }
@@ -252,21 +329,21 @@ func (r *route) rewaited(waiters []waiter, answered string) []waiter {
 // Next; one reply answers every message that waited, so it may stay silent only if each of them may. A message that already waits,
 // such as one delivered again after a restart, changes neither the order of the waiting messages nor a rule in force that is not its
 // own. The caller holds r.mu.
-func (r *route) ruled(message string, quiet, spoke bool) bool {
+func (r *route) ruled(message string, quiet, spoke, human bool) (changed, fresh bool) {
 	rule := replyRule{Message: message, Quiet: quiet, Spoke: spoke, Session: r.Session}
-	fresh := r.await(rule, !r.busy)
+	fresh = r.await(rule, !r.busy, human)
 	if !fresh {
 		at := r.waiterOf(message, r.Session)
 		if r.Waiters[at].Current {
 			r.Asked, r.Quiet, r.Spoke = message, quiet, spoke
-			return true
+			return true, false
 		}
 		r.Next = r.merged()
-		return true
+		return true, false
 	}
 	if r.busy {
 		r.Next = r.merged()
-		return true
+		return true, true
 	}
 	// Messages that still waited when nothing ran are answered by the reply this message starts.
 	for i := range r.Waiters[:len(r.Waiters)-1] {
@@ -280,23 +357,46 @@ func (r *route) ruled(message string, quiet, spoke bool) bool {
 	}
 	r.Asked, r.Quiet, r.Spoke, r.read, r.Next = message, quiet, spoke, false, nil
 	r.replyOf = r.User
-	return true
+	return true, true
 }
 
-// ruleJoined holds the running reply to the waiting rule as well, for a message that joined it: its posts answer that message, and it
-// may stay silent only if both may. It reports whether a rule waited, which is then gone.
-func (r *route) ruleJoined() bool {
+// Folds the first waiting message into the running reply while keeping later queued messages waiting for their own turns.
+func (r *route) ruleJoined() (changed, human bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	at := slices.IndexFunc(r.Waiters, func(w waiter) bool { return w.Session == r.Session && !w.Current })
+	if at >= 0 {
+		joined := r.Waiters[at]
+		if joined.Marked {
+			r.marks(joined.Message)
+		}
+		r.Waiters = slices.Delete(r.Waiters, at, at+1)
+		r.Asked, r.Quiet, r.Spoke, r.read = joined.Message, r.Quiet && joined.Quiet, joined.Spoke, false
+		if !r.starter.Bot && r.starter.ID != joined.From.ID {
+			r.starter = Person{}
+		}
+		r.Next = r.merged()
+		return true, joined.Human
+	}
 	if r.Next == nil {
-		return false
+		return false, r.Awaiting > 0
+	}
+	humans := 0
+	for _, w := range r.Waiters {
+		if w.Human {
+			humans++
+		}
+	}
+	for humans > 1 && r.Awaiting > 0 {
+		r.Awaiting--
+		humans--
 	}
 	if r.Next.Session == r.Session {
 		r.Asked, r.Quiet, r.Spoke, r.read = r.Next.Message, r.Quiet && r.Next.Quiet, r.Next.Spoke, false
 	}
 	r.Next = nil
 	r.settled()
-	return true
+	return true, r.Awaiting > 0
 }
 
 // ruleNext makes the waiting rule the one in force for a reply that began without the agent naming the message it answers, which
@@ -307,26 +407,71 @@ func (r *route) ruleNext() bool {
 	if r.Next == nil {
 		return false
 	}
+	if r.took {
+		r.Awaiting++
+		r.took = false
+	}
+	var sender Person
+	multiple, anyHuman := false, false
+	if len(r.Waiters) > 0 {
+		for _, w := range r.Waiters {
+			if w.Human && r.Awaiting > 0 {
+				r.Awaiting--
+			}
+			if w.Session != r.Session || w.Current {
+				continue
+			}
+			if w.Human {
+				anyHuman = true
+			}
+			if sender.ID == "" {
+				sender = w.From
+			} else if sender.ID != w.From.ID {
+				sender, multiple = Person{}, true
+			}
+		}
+		r.Theirs = anyHuman
+	} else if r.Awaiting > 0 {
+		r.Awaiting--
+		r.Theirs = true
+	}
 	if r.Next.Session == r.Session {
 		r.Asked, r.Quiet, r.Spoke, r.read = r.Next.Message, r.Next.Quiet, r.Next.Spoke, false
+		if !multiple && sender.ID != "" {
+			r.starter, r.replyOf = sender, sender
+		} else {
+			r.starter, r.replyOf = Person{}, Person{}
+		}
 	}
 	r.Next = nil
 	r.settled()
 	return true
 }
 
-// ruleRest makes the waiting rule the one in force once the session went idle, so the next reply answers the messages that waited
-// and got no reply of their own, and ends every wait. It reports whether the saved route changed.
-func (r *route) ruleRest() bool {
+// Settles reply rules when the session goes idle, clearing the finished turn's message anchor and starter.
+func (r *route) ruleRest(marred bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	changed := len(r.Waiters) > 0 || r.Next != nil
+	changed := len(r.Waiters) > 0 || r.Next != nil || r.Asked != ""
+	keep := !marred && r.Next != nil && r.Next.Session == r.Session &&
+		(slices.ContainsFunc(r.Waiters, func(w waiter) bool { return w.Session == r.Session && !w.Current && w.Human }) ||
+			len(r.Waiters) == 0 && r.Awaiting > 0)
+	wantAwaiting := 0
+	if keep {
+		wantAwaiting = 1
+	}
+	if r.Awaiting != wantAwaiting || r.took {
+		r.Awaiting, r.took = wantAwaiting, false
+		changed = true
+	}
 	r.settled()
-	r.replyOf = Person{}
+	r.Asked = ""
+	r.starter, r.replyOf = Person{}, Person{}
+	r.nonHumanTurn = false
 	if r.Next == nil {
 		return changed
 	}
-	if r.Next.Session == r.Session {
+	if r.Next.Session == r.Session && !marred {
 		r.Asked, r.Quiet, r.Spoke, r.read = r.Next.Message, r.Next.Quiet, r.Next.Spoke, false
 	}
 	r.Next = nil

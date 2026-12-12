@@ -208,8 +208,9 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	}
 	// A session ended because its last editor left is live again with an editor in it (left.go).
 	a.reopenEditor(ctx, store, r.sessionID())
-	w := &window{agent: a, run: r, editor: editor, events: make(chan *agentv1.WatchResponse), behind: newBacklog(), told: make(chan acp.Event),
-		marks: map[*agentv1.WatchResponse]acp.End{}, turns: map[string]*ticket{}}
+	first := place{run: r, events: make(chan *agentv1.WatchResponse), behind: newBacklog()}
+	w := &window{agent: a, editor: editor, trail: []place{first}, told: make(chan acp.Event), marks: map[*agentv1.WatchResponse]acp.End{},
+		turns: map[string]*ticket{}, poke: make(chan struct{}, 1)}
 	w.ctx, w.cancel = context.WithCancel(ctx)
 	state := a.state(r)
 	// Capture snapshot and register watcher atomically to avoid missed or duplicate events.
@@ -217,7 +218,7 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	var questions *agentv1.Questions
 	err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
 		shown = acp.Shown{Messages: messages, Writing: r.text.String(), Thinking: r.reasoning.String(), Busy: r.busy}
-		r.watchers[w.events] = w.behind
+		r.watchers[first.events] = first.behind
 		questions = r.questions
 	})
 	if err != nil {
@@ -227,7 +228,7 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 	// A turn lost when icebath stopped blocks the session: the editor is told at once why its next prompt will be refused.
 	if block := a.blocked(ctx, r); block != nil {
 		r.mu.Lock()
-		w.behind.add(noticeEvent(refused(ctx, block)))
+		first.behind.add(noticeEvent(refused(ctx, block)))
 		r.mu.Unlock()
 	}
 	prompts := a.approvals.Pending(r.sessionID())
@@ -249,25 +250,54 @@ type window struct {
 	left sync.Once
 
 	mu sync.Mutex
-	// Run the window watches, with the channel and backlog its events and turn-end marks arrive on. A session ended for a new one
-	// hands the window to the run of the new session (move).
-	run    *run
-	events chan *agentv1.WatchResponse
-	behind *backlog
+	// Runs the window watches, in the order it came to them. The first is the run whose events go to the editor, and the last the
+	// run the window is on, which takes what the editor sends. A session ended for a new one puts the run of the new session at the
+	// end (move), and the first goes once it closed and everything it said went out (advance).
+	trail []place
 	// Pending turn-end marks and active tickets keyed by editor message ID.
 	marks map[*agentv1.WatchResponse]acp.End
 	turns map[string]*ticket
+	// Turn ends of a run whose events the window forwards no more, which go to the editor on their own once poke wakes tell.
+	late []acp.End
+	poke chan struct{}
+}
+
+// place is one run a window watches, with the channel and backlog its events and turn-end marks arrive on.
+type place struct {
+	run    *run
+	events chan *agentv1.WatchResponse
+	behind *backlog
 }
 
 func (w *window) Events() <-chan acp.Event {
 	return w.told
 }
 
-// watching returns the run the window watches with the channel and backlog its events arrive on.
+// watching returns the run the window is on with the channel and backlog its events arrive on.
 func (w *window) watching() (*run, chan *agentv1.WatchResponse, *backlog) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.run, w.events, w.behind
+	at := w.trail[len(w.trail)-1]
+	return at.run, at.events, at.behind
+}
+
+// forwarding returns the place whose events go to the editor.
+func (w *window) forwarding() place {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.trail[0]
+}
+
+// advance leaves the place whose events went to the editor for the one the window came to after it, and reports false when there
+// is none.
+func (w *window) advance() (place, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.trail) < 2 {
+		return place{}, false
+	}
+	w.trail = w.trail[1:]
+	return w.trail[0], true
 }
 
 // watched returns the run the window watches.
@@ -296,7 +326,7 @@ func (w *window) move(next *run) error {
 	behind.add(state)
 	next.mu.Unlock()
 	w.mu.Lock()
-	w.run, w.events, w.behind = next, events, behind
+	w.trail = append(w.trail, place{run: next, events: events, behind: behind})
 	w.mu.Unlock()
 	return nil
 }
@@ -305,10 +335,16 @@ func (w *window) move(next *run) error {
 func (w *window) leave() {
 	w.left.Do(func() {
 		w.cancel()
-		r, events, _ := w.watching()
-		r.mu.Lock()
-		delete(r.watchers, events)
-		r.mu.Unlock()
+		w.mu.Lock()
+		trail := slices.Clone(w.trail)
+		w.mu.Unlock()
+		// The window stops watching every run it still had a place on: the one it is on, and each it left that has not closed yet.
+		for _, at := range trail {
+			at.run.mu.Lock()
+			delete(at.run.watchers, at.events)
+			at.run.mu.Unlock()
+		}
+		r := trail[len(trail)-1].run
 		w.agent.detach(r, w.editor)
 		// The session an editor created ends when its last editor leaves it with nothing running or waiting (left.go).
 		w.agent.editorLeft(r.sessionID())
@@ -345,21 +381,21 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 	}
 	held := time.NewTicker(heldEvery)
 	defer held.Stop()
-	r, events, behind := w.watching()
-	// gone handles a released run: what it still holds goes out, then the window follows the run it was moved to, or tells the
+	at := w.forwarding()
+	// gone handles a released run: what it still holds goes out, then the window follows the run it was moved to next, or tells the
 	// editor that the session closed. It reports whether the window goes on.
 	gone := func() bool {
-		if !w.pass(r, behind, say) {
+		if !w.pass(at.run, at.behind, say) {
 			return false
 		}
-		next, nextEvents, nextBehind := w.watching()
-		if nextEvents == events {
+		next, moved := w.advance()
+		if !moved {
 			say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
 			return false
 		}
-		r, events, behind = next, nextEvents, nextBehind
+		at = next
 		// What the new run said before the window followed it is waiting already.
-		return w.pass(r, behind, say)
+		return w.pass(at.run, at.behind, say)
 	}
 	for {
 		select {
@@ -369,16 +405,26 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 			return
 		case <-held.C:
 			// Stop streaming once the agent releases the session.
-			if !a.holds(r) && !gone() {
+			if !a.holds(at.run) && !gone() {
 				return
 			}
-		case <-behind.wake:
-			if !w.pass(r, behind, say) {
+		case <-at.behind.wake:
+			if !w.pass(at.run, at.behind, say) {
 				return
 			}
-		case <-events:
+		case <-at.events:
 			if !gone() {
 				return
+			}
+		case <-w.poke:
+			w.mu.Lock()
+			late := w.late
+			w.late = nil
+			w.mu.Unlock()
+			for _, end := range late {
+				if !say(acp.Event{Ended: &end}) {
+					return
+				}
 			}
 		}
 	}
@@ -413,7 +459,7 @@ func (w *window) pass(r *run, behind *backlog, say func(acp.Event) bool) bool {
 			continue
 		}
 		if told.Failure != "" {
-			told.Sent = w.sent(told.Failure)
+			told.Sent = w.sent(r, told.Failure)
 		}
 		if !say(told) {
 			return false
@@ -422,9 +468,8 @@ func (w *window) pass(r *run, behind *backlog, say func(acp.Event) bool) bool {
 	return true
 }
 
-// sent reports whether a failure message matches a turn-end mark queued in the current batch.
-func (w *window) sent(failure string) bool {
-	r := w.watched()
+// sent reports whether a failure message matches a turn-end mark queued in the current batch of r's events.
+func (w *window) sent(r *run, failure string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	w.mu.Lock()
@@ -437,27 +482,48 @@ func (w *window) sent(failure string) bool {
 	return false
 }
 
-// mark enqueues a turn-end event for end on the session's event stream (requires r.mu).
-func (w *window) mark(end acp.End) {
+// mark queues the turn-end event for end among the events of r, the run the turn belongs to, so it reaches the editor behind
+// everything that turn said. The caller holds r.mu. A turn of a run whose events the window forwards no more (r is nil for a turn
+// that never reached a run) has nothing left to come out behind, so its end goes to the editor on its own.
+func (w *window) mark(r *run, end acp.End) {
 	sign := &agentv1.WatchResponse{}
 	w.mu.Lock()
 	delete(w.turns, end.ID)
-	w.marks[sign] = end
-	r, events := w.run, w.events
+	var events chan *agentv1.WatchResponse
+	for _, at := range w.trail {
+		if at.run == r {
+			events = at.events
+			break
+		}
+	}
+	if r != nil && events != nil {
+		if _, watching := r.watchers[events]; watching {
+			w.marks[sign] = end
+			w.mu.Unlock()
+			mark(r, events, sign)
+			return
+		}
+	}
+	w.late = append(w.late, end)
 	w.mu.Unlock()
-	mark(r, events, sign)
+	select {
+	case w.poke <- struct{}{}:
+	default:
+	}
 }
 
 // Send routes an editor message into the session and emits an acp.End event when its turn completes.
 func (w *window) Send(ctx context.Context, said acp.Said) error {
 	a, r := w.agent, w.watched()
 	turn := newTicket()
+	// The end is told under the lock of the run that holds the turn then, which is another run than r once the message moved along
+	// with its session, and its mark goes among that run's events.
 	turn.told = func(end turnEnd) {
 		told := acp.End{ID: said.ID, Stopped: end.stopped}
 		if end.err != nil && !end.stopped {
 			told.Failure = strings.TrimPrefix(end.err.Error(), agentlaunch.Failed)
 		}
-		w.mark(told)
+		w.mark(turn.owner.Load(), told)
 	}
 	w.mu.Lock()
 	w.turns[said.ID] = turn
@@ -472,30 +538,44 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		a.notify(r, echo(line)+"\n\n"+answer)
-		w.mark(acp.End{ID: said.ID})
+		w.mark(r, acp.End{ID: said.ID})
 		return nil
 	}
 	// A command that replaces the session takes this window along (renew.go).
 	err := a.wrote(context.WithValue(ctx, movesKey{}, w), r.sessionID(), writing{text: text, media: said.Media, platform: said.ID, turn: turn,
 		surface: acp.Source})
-	// The mark goes to the run the window watches after the command, which is the new session's when the command replaced it.
-	r = w.watched()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	// Messages queued, started, or already ended report their end via turn.told.
-	waits := len(turn.ended) > 0 || slices.ContainsFunc(r.queue, func(q queued) bool { return q.ticket == turn })
+	// Messages queued, started, or already ended report their end via turn.told. A message that waits for a turn was queued on a
+	// run, which holds its ticket since: the run it was sent to, or the session's next one. That run's lock guards the ticket, and
+	// the lock is taken again when the message moved on meanwhile.
+	held := r
+	for {
+		held.mu.Lock()
+		owner := turn.owner.Load()
+		if owner == nil || owner == held {
+			break
+		}
+		held.mu.Unlock()
+		held = owner
+	}
+	waits := len(turn.ended) > 0 || slices.ContainsFunc(held.queue, func(q queued) bool { return q.ticket == turn })
 	select {
 	case <-turn.started:
 		waits = true
 	default:
 	}
+	held.mu.Unlock()
 	switch {
 	case err != nil:
 		w.mu.Lock()
 		delete(w.turns, said.ID)
 		w.mu.Unlock()
 	case !waits:
-		w.mark(acp.End{ID: said.ID})
+		// A command ran instead of a turn. Its mark goes to the run the window is on after the command, which is the new session's
+		// when the command replaced it.
+		now := w.watched()
+		now.mu.Lock()
+		w.mark(now, acp.End{ID: said.ID})
+		now.mu.Unlock()
 	}
 	return err
 }

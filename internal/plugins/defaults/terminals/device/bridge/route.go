@@ -126,6 +126,12 @@ type grants struct {
 	session string
 	until   time.Time
 	kept    []string
+	// refused is set once the person declined a standing grant or let its card lapse. Work outside a call asks for none while it is
+	// set, so the polls of a background command never raise the card again. A grant that comes with a call clears it, and so does
+	// the device declared again.
+	refused bool
+	// renewing serializes the asks for a standing grant, so every poll that needs one waits on the same card.
+	renewing sync.Mutex
 }
 
 // sessionGrant returns the live session grant, or "".
@@ -151,19 +157,34 @@ func (g *grants) keepSession(grant string, seconds int64) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.session, g.until = grant, time.Now().Add(life)
+	g.session, g.until, g.refused = grant, time.Now().Add(life), false
 }
 
 // keepForBackground holds grant for work a background process left behind its call.
 func (g *grants) keepForBackground(grant string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.refused = false
 	for _, kept := range g.kept {
 		if kept == grant {
 			return
 		}
 	}
 	g.kept = append(g.kept, grant)
+}
+
+// refuse records that the person declined a standing grant or let its card lapse.
+func (g *grants) refuse() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.refused = true
+}
+
+// declined reports whether the person declined a standing grant since the last grant the route was given.
+func (g *grants) declined() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refused
 }
 
 // standing returns a grant for work outside any tool call, such as a background process's output poll, or "".
@@ -187,7 +208,7 @@ func (g *grants) drop(grant string) {
 		g.session = ""
 	}
 	if grant == "" {
-		g.kept = nil
+		g.kept, g.refused = nil, false
 		return
 	}
 	kept := g.kept[:0]

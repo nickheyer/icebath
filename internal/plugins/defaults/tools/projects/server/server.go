@@ -163,9 +163,11 @@ func (s *service) listed(ctx context.Context, cfg *config.Config, archived bool,
 	return response, nil
 }
 
-// Returns an updated ChangeResponse, retrying without session if the session was deleted
+// Returns an updated ChangeResponse, retrying without session if the session was deleted. Every project change ends here, so the cached
+// tree snapshots are dropped first and no later page is cut from the projects as they stood before the change.
 func (s *service) changed(ctx context.Context, cfg *config.Config, archived bool, session, id, message,
 	folder string) (*projectsv1.ChangeResponse, error) {
+	s.trees.Forget()
 	list, err := s.listed(ctx, cfg, archived, session, fsx.IsDir)
 	if connect.CodeOf(err) == connect.CodeNotFound && session != "" {
 		list, err = s.listed(ctx, cfg, archived, "", fsx.IsDir)

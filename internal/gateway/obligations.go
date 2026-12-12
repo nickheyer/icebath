@@ -416,12 +416,18 @@ func (g *Gateway) redeliver(ctx context.Context, link *Link, claim authority.Cla
 		if row != 0 && r.Partly != nil && r.Partly.Message == row {
 			r.Partly = nil
 		}
+		if row != 0 && r.Replaced != nil && r.Replaced.Message == row {
+			r.Replaced = nil
+		}
 	case row != 0:
 		// Save partial progress for the next retry.
 		r.Partly = &made
 	}
 	r.mu.Unlock()
 	if err == nil {
+		if row != 0 {
+			g.clearReplaced(ctx, link, r, row)
+		}
 		link.Log().Info().Str("chat", link.Hashed(chat.ID)).Str("obligation", claim.ID).Int("attempt", claim.Attempts).
 			Msg("Redelivered pending chat reply")
 		// Mirror delivered reply into shared group chat context.

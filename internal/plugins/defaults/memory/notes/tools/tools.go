@@ -37,13 +37,13 @@ func (n *notes) Tools() []tools.Def {
 		Name: Name, Toolset: memory.Toolset, Title: "Memory", About: "Save facts to remember across sessions", Group: memory.Group,
 		Icon: tools.IconRecord, Subject: "target", Schema: schema([]string{memory.Notes, memory.User}),
 		Dynamic: func(env *tools.Env) map[string]any {
-			if on := memory.StoreOf(env.Config).On(); len(on) > 0 {
+			if on := n.memory.StoreOf(env.Config).On(); len(on) > 0 {
 				return schema(on)
 			}
 			return nil
 		},
 		Check: func(env *tools.Env) bool {
-			return !memory.Hosted(env.Config) && len(memory.StoreOf(env.Config).On()) > 0
+			return !memory.Hosted(env.Config) && len(n.memory.StoreOf(env.Config).On()) > 0
 		},
 		Lacks: func(env *tools.Env) string {
 			if memory.Hosted(env.Config) {
@@ -111,7 +111,7 @@ func (n *notes) handle(ctx context.Context, call *tools.Call) string {
 
 func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	cfg := call.Env.Config
-	store := memory.StoreOf(cfg)
+	store := n.memory.StoreOf(cfg)
 	// Reviews write to the reviewed session rather than the review runner session.
 	session := call.SessionID
 	if under, reviewing := n.reviews.Of(call.SessionID); reviewing {

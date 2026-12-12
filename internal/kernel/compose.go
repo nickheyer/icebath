@@ -261,6 +261,10 @@ import (
 	providersecurity "github.com/nickheyer/icebath/v2/internal/provider/security"
 	providerserver "github.com/nickheyer/icebath/v2/internal/provider/server"
 	providerstatus "github.com/nickheyer/icebath/v2/internal/provider/status"
+	"github.com/nickheyer/icebath/v2/internal/proxy"
+	proxydoctor "github.com/nickheyer/icebath/v2/internal/proxy/doctor"
+	proxyslash "github.com/nickheyer/icebath/v2/internal/proxy/slash"
+	proxystatus "github.com/nickheyer/icebath/v2/internal/proxy/status"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	referencesdoctor "github.com/nickheyer/icebath/v2/internal/references/doctor"
 	referencesmonitoring "github.com/nickheyer/icebath/v2/internal/references/monitoring"
@@ -449,6 +453,11 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 	prog.rd.Refresh()
 
 	prog.wireFacets()
+	// Naming hands the prompt host the variable names every credential and setting declares, read once every plugin and facet
+	// registered, so the threat scanner knows which variables a command that unsets them would take from the agent.
+	prog.pm.Naming(prompt.DeclaredEnv(cfg))
+	// Screening hands memory the prompt host, so the built-in note stores screen entries with that same scanner.
+	prog.mh.Screening(prog.pm)
 	prog.stopFn = func() error {
 		// Closing the server ends the open sessions, whose close hooks queue memory commits and may keep running in the background.
 		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.Server.Close())
@@ -687,6 +696,10 @@ func (p *Program) wireRuntimeAndExtensions() {
 	// Forward subagent starts and ends into the event streams of the API runs that delegated them.
 	p.hk.Register(p.ah)
 	p.eh = acp.New(cfg, &p.s.Registry, &p.tl.Registry, &p.sl.Registry, p.tm)
+	// The sign-in proxy forwards local apps' requests with a profile's provider sign-in, as a service the runner supervises.
+	p.px = proxy.New(cfg, &p.p.Registry, &p.cr.Registry, p.rn)
+	p.rn.Register(p.px)
+	p.pr.Register(p.px)
 
 	p.ex = extensions.New(cfg, &p.tl.Registry, &p.sk.Registry, p.tm, p.pk, &p.s.Registry)
 	p.pr.Register(p.ex)
@@ -815,7 +828,7 @@ func (p *Program) buildRegistries() *plugins.Registries {
 		p.Config, p.Server, p.c, p.pr, p.p, p.si, p.t, p.cr, p.m, p.tl, p.s, p.sl, p.pm, p.w,
 		p.ax, p.tm, p.sk, p.mc, p.ap, p.pk, p.cx, p.ln, p.wt, p.pj, p.sc, p.scc, p.va, p.br,
 		p.bd, p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh, p.gw, p.ah, p.eh, p.pe, p.dr, p.su,
-		p.au, p.bk, p.un, p.dg, p.lh, p.mo, p.mg, p.tj, p.tk, p.rf, p.ps, p.gr, p.rd, p.fr,
+		p.au, p.bk, p.un, p.dg, p.lh, p.mo, p.mg, p.tj, p.tk, p.rf, p.ps, p.gr, p.rd, p.fr, p.px,
 	)
 }
 
@@ -1120,6 +1133,10 @@ func (p *Program) wireFacets() {
 	mh.Tooling(&tl.Registry)
 	runnerserver.Register(srv, cfg, rn)
 	runnerslash.Register(sl, cfg, rn, srv, ga, &s.Registry)
+	// /signin-proxy turns the sign-in proxy on and off, and starts its service again when /services stopped it.
+	proxyslash.Register(sl, p.px, rn)
+	proxystatus.Register(su, p.px)
+	proxydoctor.Register(dr, p.px)
 	serverserver.Register(srv)
 	servermachine.Register(srv)
 	accessserver.Register(srv, cfg, ga)

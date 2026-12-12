@@ -23,7 +23,7 @@ type checks struct {
 	speech *speech.Speech
 }
 
-// Register adds voice, recognizer, wake word, and live round-trip checks.
+// Register adds voice, recognizer, live voice, wake word, and live round-trip checks.
 func Register(host *doctor.Doctor, sp *speech.Speech) {
 	host.Register(checks{speech: sp})
 }
@@ -32,6 +32,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	out := []doctor.Check{
 		{Name: "speech.voice", Title: "Voice", Area: doctor.AreaVoice, Order: 10, Run: c.voice},
 		{Name: "speech.recognizer", Title: "Recognizer", Area: doctor.AreaVoice, Order: 20, Run: c.recognizer},
+		{Name: "speech.live", Title: "Live voice", Area: doctor.AreaVoice, Order: 25, Run: c.live},
 		{Name: "speech.wake", Title: "Wake word", Area: doctor.AreaVoice, Order: 30, Run: c.wake},
 	}
 	if cfg.GetBool(speechconfig.STTEnabled) {
@@ -81,6 +82,30 @@ func (c checks) recognizer(ctx context.Context, cfg *config.Config) ([]doctor.Fi
 	}
 	missing := cmp.Or(heard.Standing.Missing, h.Sentence())
 	return []doctor.Finding{{Status: doctor.Fail, Text: heard.Recognizer.Title + " is not ready", Detail: strings.TrimSuffix(missing, "."),
+		Fix: strs.Full(missing) + " Set it up in /voice.", Key: "missing"}}, nil
+}
+
+// live checks whether the live voice service resolves and can open a session while spoken chats use live voice.
+func (c checks) live(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	if speech.Chosen(cfg, speechconfig.ChatMode) != speechconfig.LiveChat {
+		return nil, nil
+	}
+	talk := c.speech.Job(cfg).Talking(ctx)
+	h := talk.Hindrance
+	switch {
+	case h == nil:
+		return []doctor.Finding{{Status: doctor.Good, Text: talk.Talker.Title + " is ready for live voice"}}, nil
+	case talk.Talker.Name == "" && talk.Name != "":
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown live voice service " + talk.Name, Key: "unknown",
+			Fix: "Pick a live voice service in /voice.", Repair: func(context.Context) (string, error) {
+				return "Live voice now uses the first ready service", cfg.Set(speechconfig.LiveService, speechconfig.AutoLive)
+			}}}, nil
+	case talk.Talker.Name == "":
+		return []doctor.Finding{{Status: doctor.Fail, Text: "No live voice service is available", Key: "none",
+			Fix: "Set up a live voice service in /voice, or switch Chat style to Step by step."}}, nil
+	}
+	missing := cmp.Or(talk.Standing.Missing, h.Sentence())
+	return []doctor.Finding{{Status: doctor.Fail, Text: talk.Talker.Title + " is not ready for live voice", Detail: strings.TrimSuffix(missing, "."),
 		Fix: strs.Full(missing) + " Set it up in /voice.", Key: "missing"}}, nil
 }
 

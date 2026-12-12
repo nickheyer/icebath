@@ -798,6 +798,27 @@ func (r *Runner) Tell(cfg *config.Config, text string) {
 	r.sessions.TellIn(cfg.Profile(), text)
 }
 
+// HomeWarner posts diagnostic warnings to connected chat app home channels and notifies listeners on connection changes.
+type HomeWarner interface {
+	WarnHomes(ctx context.Context, cfg *config.Config, text string) bool
+	Listen(fn func(profile string)) (stop func())
+}
+
+// WarnHomes posts text to connected home chats for cfg through any registered HomeWarner, reporting whether at least one received text or hid warnings.
+func (r *Runner) WarnHomes(ctx context.Context, cfg *config.Config, text string) bool {
+	warner, ok := capability[HomeWarner](&r.Registry)
+	return ok && warner.WarnHomes(ctx, cfg, text)
+}
+
+// ListenHomes subscribes fn to chat app connection state changes on any registered HomeWarner and returns a function that unsubscribes.
+func (r *Runner) ListenHomes(fn func(profile string)) (stop func()) {
+	warner, ok := capability[HomeWarner](&r.Registry)
+	if !ok {
+		return func() {}
+	}
+	return warner.Listen(fn)
+}
+
 // Store returns the session store for cfg.
 func (r *Runner) Store(cfg *config.Config) (sessions.Store, error) {
 	return r.sessions.Of(cfg)

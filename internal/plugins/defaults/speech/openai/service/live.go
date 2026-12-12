@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
@@ -29,7 +30,7 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 		return nil, err
 	}
 	ask := realtimeModel
-	ask.Fits = Speaking(hints.Language)
+	ask.Fits = compatible.Speaking(hints.Language)
 	model, err := c.Choose(ctx, job, ask)
 	if err != nil {
 		return nil, err
@@ -43,9 +44,9 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 // realtime manages a realtime transcription WebSocket session and adapts its language field or model when the server rejects them.
 type realtime struct {
 	job     *speech.Job
-	catalog Catalog
-	ask     Ask
-	// chosen is true when no model was explicitly configured, allowing fallback to other offered models.
+	catalog compatible.Catalog
+	ask     compatible.Ask
+	// chosen is true when no model was explicitly configured, allowing fallback to other offered models, at most compatible.Tries of them.
 	chosen bool
 	tried  map[string]bool
 	// switched tracks whether the language field format was already toggled in this session.
@@ -88,7 +89,7 @@ func (w *realtime) reshape(detail map[string]any) bool {
 	}
 	refusal := listing.Read(http.StatusBadRequest, string(raw))
 	switch {
-	case w.language != "" && !w.switched && (Concerns(refusal, "language") || Concerns(refusal, "languages")):
+	case w.language != "" && !w.switched && (compatible.Concerns(refusal, "language") || compatible.Concerns(refusal, "languages")):
 		next := "languages[]"
 		if strings.HasPrefix(w.job.Learned(config.Name, w.model).Refused["language"], "languages") {
 			next = "language"
@@ -102,7 +103,7 @@ func (w *realtime) reshape(detail map[string]any) bool {
 		w.switched = true
 		log.Info().Msgf("The %s realtime session rejected the language field; retrying as %s", config.Name, strings.TrimSuffix(next, "[]"))
 		return w.update() == nil
-	case w.catalog.RefusedBy(w.job, speech.KindRealtime, w.model, refusal) && w.chosen:
+	case w.catalog.RefusedBy(w.job, speech.KindRealtime, w.model, refusal) && w.chosen && len(w.tried) < compatible.Tries:
 		next, err := w.catalog.Choose(w.job.Context(), w.job, w.ask)
 		if err != nil || w.tried[next] {
 			return false

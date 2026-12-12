@@ -14,11 +14,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-type landers struct{}
+type landers struct {
+	memory *memory.Memory
+}
 
 // Register registers the migration lander for importing external memory entries into Notes or About you.
-func Register(host *migrate.Migrate) {
-	host.Register(migrate.Landers{{Kind: migrate.Memory{}.Kind(), Plan: landers{}.plan, Land: landers{}.land, Undo: landers{}.undo}})
+func Register(host *migrate.Migrate, mh ...*memory.Memory) {
+	var m *memory.Memory
+	if len(mh) > 0 {
+		m = mh[0]
+	}
+	l := landers{memory: m}
+	host.Register(migrate.Landers{{Kind: migrate.Memory{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
 // target returns the memory target corresponding to v.
@@ -63,9 +70,9 @@ func fresh(store *memory.Store, at string, entries []string) (all, fitting []str
 	return all, fitting
 }
 
-func (landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
+func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing) migrate.Fit {
 	v, _ := thing.Value.(migrate.Memory)
-	store := memory.StoreOf(cfg)
+	store := l.memory.StoreOf(cfg)
 	at := target(v)
 	fit := migrate.Fit{To: memory.Title(at) + ", " + filepath.Clean(store.Path(at))}
 	if !store.Enabled(at) {
@@ -98,9 +105,9 @@ func joined(a, b string) string {
 	return a + " " + b
 }
 
-func (landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thing, _ migrate.Settle) (migrate.Landed, error) {
+func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thing, _ migrate.Settle) (migrate.Landed, error) {
 	v, _ := thing.Value.(migrate.Memory)
-	store := memory.StoreOf(cfg)
+	store := l.memory.StoreOf(cfg)
 	at := target(v)
 	_, entries := fresh(store, at, v.Entries)
 	var flagged []string
@@ -135,8 +142,8 @@ func (landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thing
 }
 
 // undo removes entries added by the import that remain unchanged on disk.
-func (landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
-	store := memory.StoreOf(cfg)
+func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
+	store := l.memory.StoreOf(cfg)
 	held := store.Entries(landed.Name)
 	removed := 0
 	for _, entry := range landed.Parts {

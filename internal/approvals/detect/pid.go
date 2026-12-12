@@ -1,6 +1,8 @@
 package detect
 
 import (
+	"net/netip"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -151,30 +153,57 @@ func anyPID(tokens []string, pid int) bool {
 	return slices.ContainsFunc(tokens, func(token string) bool { return pidOperand(token, pid, true) })
 }
 
+// signalNumber reports whether arg is a numeric POSIX signal option (-0..-64) rather than a large PGID operand.
+func signalNumber(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	n, err := strconv.Atoi(arg[1:])
+	return err == nil && n >= 0 && n <= 64
+}
+
 // killTargetsPID reports whether POSIX kill with args signals pid; listings and harmless signals send nothing. A -N is a signal number
-// until a signal or -- was given, and a process-group target after that.
+// until a signal or -- was given, and a process-group target after that. Multiple signal options track across option arguments so an
+// earlier nonlethal signal (-0, -s 0) cannot hide a later lethal signal (-9, -s 9), and a lethal signal is never cancelled by a later -0.
 func killTargetsPID(args []string, pid int) bool {
-	given := false
+	given, harmless, lethal, targeted := false, false, false, false
 	for position := 0; position < len(args); {
 		arg := args[position]
 		switch {
 		case arg == "--":
-			return anyPID(args[position+1:], pid)
-		case killListing[arg] || !given && nonlethalOption(arg):
+			targeted = targeted || anyPID(args[position+1:], pid)
+			return targeted && (lethal || !harmless)
+		case !lethal && killListing[arg]:
 			return false
+		case !lethal && nonlethalOption(arg):
+			harmless = true
+			given = true
+			position++
+			continue
 		case killSignalValue[arg]:
 			next := ""
 			if position+1 < len(args) {
 				next = args[position+1]
 			}
-			if nonlethal(next) {
-				return false
+			if !lethal && nonlethal(next) {
+				harmless = true
+			} else {
+				harmless = false
+				lethal = true
 			}
 			given = true
 			position += 2
 			continue
+		case !lethal && harmless && signalNumber(arg):
+			harmless = false
+			lethal = true
+			given = true
+			position++
+			continue
 		case pidOperand(arg, pid, given):
-			return true
+			targeted = true
+			position++
+			continue
 		}
 		if at := redirectOp.FindStringIndex(arg); at != nil {
 			if at[1] == len(arg) {
@@ -186,12 +215,72 @@ func killTargetsPID(args []string, pid int) bool {
 		}
 		if !strings.HasPrefix(arg, "-") {
 			// The first operand ends option parsing: every later word is a target.
-			return anyPID(args[position+1:], pid)
+			targeted = targeted || anyPID(args[position+1:], pid)
+			return targeted && (lethal || !harmless)
+		}
+		if !nonlethalOption(arg) {
+			harmless = false
+			lethal = true
 		}
 		given = true
 		position++
 	}
+	return targeted && (lethal || !harmless)
+}
+
+var taskkillValueFlags = strs.Set("/u", "-u", "/p", "-p", "/fi", "-fi", "/pid", "-pid", "/im", "-im")
+
+// localSystem reports whether host names this machine (empty, ".", localhost, loopback/unspecified IP, or local host name).
+func localSystem(host string) bool {
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if host == "" || host == "localhost" || host == "localhost.localdomain" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if stripped, ok := strings.CutPrefix(host, "["); ok {
+		host = strings.TrimSuffix(stripped, "]")
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		return addr.IsLoopback() || addr.IsUnspecified()
+	}
+	if me, err := os.Hostname(); err == nil && me != "" {
+		if strings.EqualFold(host, me) {
+			return true
+		}
+		if short, _, ok := strings.Cut(me, "."); ok && strings.EqualFold(host, short) {
+			return true
+		}
+	}
+	if comp := os.Getenv("COMPUTERNAME"); comp != "" && strings.EqualFold(host, comp) {
+		return true
+	}
 	return false
+}
+
+// taskkillRemote reports whether lowered taskkill arguments specify a non-local /S target host and no local /S target.
+func taskkillRemote(lowered []string) bool {
+	remote := false
+	for i := 0; i < len(lowered); i++ {
+		flag, inline, colon := strings.Cut(lowered[i], ":")
+		switch {
+		case flag == "/s" || flag == "-s":
+			host := inline
+			if !colon {
+				if i+1 >= len(lowered) {
+					return false
+				}
+				host = lowered[i+1]
+				i++
+			}
+			if localSystem(host) {
+				return false
+			}
+			remote = true
+		case taskkillValueFlags[flag] && !colon:
+			i++
+		}
+	}
+	return remote
 }
 
 // windowsTargetsPID reports whether taskkill /PID n (local only: /S names another host) or Stop-Process -Id n signals pid, including
@@ -202,7 +291,7 @@ func windowsTargetsPID(name string, args []string, pid int, preview bool) bool {
 	for i, arg := range args {
 		lowered[i] = strings.ToLower(arg)
 	}
-	if name == "stop-process" && preview || name == "taskkill" && slices.Contains(lowered, "/s") {
+	if name == "stop-process" && preview || name == "taskkill" && taskkillRemote(lowered) {
 		return false
 	}
 	flags := []string{"-id"}

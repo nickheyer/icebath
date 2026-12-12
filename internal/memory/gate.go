@@ -40,7 +40,7 @@ func (m *Memory) Gate(ctx context.Context, cfg *config.Config, env *tools.Env, s
 	if len(ops) == 0 {
 		return Gated{}, nil
 	}
-	store := StoreOf(cfg)
+	store := m.StoreOf(cfg)
 	if !store.Enabled(target) {
 		return Gated{Refused: "Writes to " + fileOf(store, target) + " are disabled in memory settings. Nothing was written.",
 			Message: "Not saved because " + Title(target) + " is disabled in memory settings."}, nil
@@ -141,7 +141,7 @@ func edit(store *Store, target string, entries []string, ops []Op) tools.Edit {
 	working := slices.Clone(entries)
 	made := Result{Picked: make([]string, len(ops))}
 	for i, op := range ops {
-		apply(&working, op, &made, i)
+		store.apply(&working, op, &made, i)
 	}
 	after := strings.Join(strs.Unique(working), Delimiter)
 	change := tools.Edit{Path: path, After: &after}

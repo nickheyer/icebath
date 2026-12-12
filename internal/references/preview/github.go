@@ -90,7 +90,10 @@ var ghCredentials = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", 
 var (
 	githubLimited = &Failure{Kind: Limited, Detail: "GitHub's rate limit was reached, so the pull request preview waits until it resets."}
 	githubMissed  = &Failure{Kind: Missing, Detail: "The pull request does not exist, or this profile's GitHub credentials cannot see it."}
-	githubDown    = &Failure{Kind: Down, Detail: "GitHub could not be reached for the pull request preview. Try again later."}
+	// PublicMissed answers a lookup without credentials for a pull request that does not exist and for one in a private repository
+	// alike, so the answer never tells the two apart.
+	PublicMissed = &Failure{Kind: Missing, Detail: "The pull request does not exist or is not in a public repository."}
+	githubDown   = &Failure{Kind: Down, Detail: "GitHub could not be reached for the pull request preview. Try again later."}
 )
 
 // CheckPull returns owner and repo trimmed when they and number name a valid pull request, or an Invalid failure.
@@ -111,18 +114,42 @@ func CheckPull(owner, repo string, number int64) (string, string, error) {
 // GITHUB_TOKEN, the gh command's sign-in (remembered for five minutes), GitHub without credentials for public repositories, and gh
 // itself when no token could be read but gh is installed, since its own credential store may still reach a private repository.
 func (p *Previews) PullRequest(ctx context.Context, cfg *config.Config, owner, repo string, number int64) (*PullRequest, error) {
+	return p.pull(ctx, cfg, owner, repo, number, false)
+}
+
+// PublicPullRequest returns the preview of owner/repo#number as anyone sees it: GitHub is asked without credentials, the profile's and
+// gh's alike, and charged to the shared budget for lookups without them. A pull request of a private repository answers PublicMissed,
+// exactly as a missing one does, so a person without access to the profile learns nothing about its private repositories and spends none
+// of its quota.
+func (p *Previews) PublicPullRequest(ctx context.Context, cfg *config.Config, owner, repo string, number int64) (*PullRequest, error) {
+	return p.pull(ctx, cfg, owner, repo, number, true)
+}
+
+// pull answers PullRequest, or PublicPullRequest when public is set. The two keep apart cache entries, so an answer read with
+// credentials never answers a public lookup.
+func (p *Previews) pull(ctx context.Context, cfg *config.Config, owner, repo string, number int64, public bool) (*PullRequest, error) {
 	owner, repo, err := CheckPull(owner, repo, number)
 	if err != nil {
 		return nil, err
 	}
 	key := cfg.Profile() + "\x00" + strings.ToLower(owner) + "/" + strings.ToLower(repo) + "#" + strconv.FormatInt(number, 10)
+	missed := githubMissed
+	if public {
+		key, missed = "public\x00"+key, PublicMissed
+	}
 	return p.pulls.look(ctx, key, githubWait, githubDown, func(ctx context.Context, expired *PullRequest) (*PullRequest, *Failure,
 		time.Duration) {
-		token := p.githubToken(ctx, cfg)
+		token := ""
+		if !public {
+			token = p.githubToken(ctx, cfg)
+		}
 		var raw rawPull
-		err := p.fetchPull(ctx, cfg, owner, repo, number, token, &raw)
+		err := p.fetchPull(ctx, cfg, owner, repo, number, token, public, &raw)
 		if err == nil {
 			card, ok := raw.card(owner, repo, number)
+			if ok && public && card.Private {
+				return nil, PublicMissed, githubMissing
+			}
 			if ok {
 				keep := githubActive
 				if card.State == "merged" || card.State == "closed" {
@@ -145,10 +172,10 @@ func (p *Previews) PullRequest(ctx context.Context, cfg *config.Config, owner, r
 			return nil, githubLimited, 0
 		case u.status == 404:
 			// GitHub answers 404 for a private repository the credentials cannot see.
-			return nil, githubMissed, githubMissing
+			return nil, missed, githubMissing
 		case u.status == 401 || u.status == 403:
 			// Rejected credentials are retried soon, so a fixed token or sign-in takes effect quickly.
-			return nil, githubMissed, errorKeep
+			return nil, missed, errorKeep
 		}
 		return nil, githubDown, errorKeep
 	})
@@ -165,8 +192,9 @@ func githubKey(cfg *config.Config, token string) (string, rate) {
 
 // fetchPull runs one lookup, normally one upstream call, into raw. A second call follows only an answer that blames the credentials:
 // a rejected (401) or denied (403) token is retried without it, and with no token a repository GitHub hides (404 or 403) is asked of
-// gh. Rate limits, server errors and network failures never fan out.
-func (p *Previews) fetchPull(ctx context.Context, cfg *config.Config, owner, repo string, number int64, token string, raw *rawPull) error {
+// gh, unless the lookup is public, which never reaches gh's credentials. Rate limits, server errors and network failures never fan out.
+func (p *Previews) fetchPull(ctx context.Context, cfg *config.Config, owner, repo string, number int64, token string, public bool,
+	raw *rawPull) error {
 	key, r := githubKey(cfg, token)
 	if !p.budget.admit(key, r) {
 		return limitedFor(429, 0)
@@ -195,7 +223,7 @@ func (p *Previews) fetchPull(ctx context.Context, cfg *config.Config, owner, rep
 		return limitedFor(429, 0)
 	}
 	err := p.budget.upstreamCall(anon, func() error { return p.restPull(ctx, cfg, owner, repo, number, "", raw) })
-	if u, ok := err.(*upstream); ok && token == "" && (u.status == 404 || denied(u)) && ghPath(cfg) != "" {
+	if u, ok := err.(*upstream); ok && token == "" && !public && (u.status == 404 || denied(u)) && ghPath(cfg) != "" {
 		return p.budget.upstreamCall(anon, func() error { return ghPull(ctx, cfg, owner, repo, number, raw) })
 	}
 	return err

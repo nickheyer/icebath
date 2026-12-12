@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -204,15 +205,17 @@ type agent struct {
 	records                records
 	// Shared HTTP exchange serving this agent.
 	exchange *exchange
+	// Push notification clients, built once and never following a redirect or using a proxy: pushes judges each public callback
+	// address when it connects, and nearby serves loopback callbacks in local mode, dialing loopback addresses only.
+	pushes, nearby *http.Client
+	// Lifetime of the agent, which ends tasks whose callers went away when it closes.
+	running context.Context
 
 	mu sync.Mutex
 	// Pending request waiters per context ID (oldest first) and latest non-answer side message.
 	pending map[string][]*waiting
 	asides  map[string]string
-	// Recently accepted inbound requests: admission ID to the task that accepted it, with the IDs oldest first for eviction.
-	handed map[string]string
-	order  []string
-	stop   context.CancelFunc
+	stop    context.CancelFunc
 }
 
 // slugOf extracts the normalized first path segment, treating "default" and "root" as empty.
@@ -246,7 +249,8 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 		records:      recordsOf(cfg),
 		pending:      map[string][]*waiting{},
 		asides:       map[string]string{},
-		handed:       map[string]string{},
+		pushes:       web.Direct(cfg, 0, false),
+		nearby:       nearby(link.Env()),
 	}
 	a.shownSlug = slugOf(written(cfg, a2aconfig.Path))
 	if reserved[a.slug] {
@@ -277,7 +281,9 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	if bind == strings.Trim(strings.TrimSpace(a.security.host), "[]") {
 		a.said = net.JoinHostPort(strings.Trim(written(cfg, a2aconfig.Host), "[]"), written(cfg, a2aconfig.Port))
 	}
+	a.running, a.stop = context.WithCancel(link.Context())
 	if err := s.join(net.JoinHostPort(bind, strconv.Itoa(port)), a); err != nil {
+		a.stop()
 		return nil, err
 	}
 	switch {
@@ -303,9 +309,7 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	}
 	link.Log().Info().Str("address", a.told()).Str("path", a.shownSlug).Bool("guarded", !a.security.local()).
 		Msg("A2A agent started")
-	running, stop := context.WithCancel(link.Context())
-	a.stop = stop
-	go a.watch(running)
+	go a.watch(a.running)
 	return a, nil
 }
 
@@ -451,31 +455,6 @@ func (a *agent) forget(w *waiting) {
 		return
 	}
 	a.pending[w.talk] = left
-}
-
-// accept records task as the one accepting inbound request input, or returns the task that accepted it first when this is a resend.
-func (a *agent) accept(input, task string) (string, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if prior, seen := a.handed[input]; seen {
-		return prior, true
-	}
-	a.handed[input] = task
-	if a.order = append(a.order, input); len(a.order) > mostHanded {
-		delete(a.handed, a.order[0])
-		a.order = slices.Delete(a.order, 0, 1)
-	}
-	return "", false
-}
-
-// unaccept forgets a request refused before it was accepted, so a resend is judged again rather than taken for a retry.
-func (a *agent) unaccept(input string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, seen := a.handed[input]; seen {
-		delete(a.handed, input)
-		a.order = slices.DeleteFunc(a.order, func(other string) bool { return other == input })
-	}
 }
 
 // base returns the agent's external base URL from config or the incoming request.

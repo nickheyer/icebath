@@ -3,12 +3,14 @@ package kernelapp
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/kernel"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
@@ -53,9 +55,9 @@ func TestTheTerminalAppAttaches(t *testing.T) {
 		t.Errorf("terminal app missing kernel interface: seated %v, reacher %v, sayer %v, shedder %v, mover %v, speaker %v", seated,
 			reacher, sayer, shedder, mover, speaker)
 	}
-	// Build screens against the in-process server without a terminal.
+	// Build screens against the in-process server without a terminal, seeding the active profile as App.Run does.
 	screens := front.app.Screens(client.InProcess(prog.Server.Services, nil))
-	if _, err := tui.New(ctx, screens, tui.Options{}); err != nil {
+	if _, err := tui.New(ctx, screens, tui.Options{Settings: map[string]string{profileconfig.Active: strconv.Quote(profile.Default)}}); err != nil {
 		t.Errorf("tui.New() failed: %v", err)
 	}
 	if err := front.app.Close(); err != nil {

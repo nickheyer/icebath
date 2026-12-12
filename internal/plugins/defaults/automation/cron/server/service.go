@@ -454,7 +454,7 @@ func (s *service) Fill(ctx context.Context, request *cronv1.FillRequest) (*cronv
 	if err != nil {
 		return nil, err
 	}
-	job, err := s.scheduler.Instantiate(ctx, cfg, request.GetKey(), request.GetValues(), request.GetDeliver(), request.GetName(), nil)
+	job, err := s.scheduler.Instantiate(ctx, cfg, request.GetKey(), request.GetValues(), request.GetDeliver(), request.GetName(), nil, nil, "")
 	if err != nil {
 		return nil, invalid(err)
 	}

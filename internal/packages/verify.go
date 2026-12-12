@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Verdict is the outcome of verifying one program against the lockfile and its recorded digest.
@@ -210,18 +211,21 @@ func digestVerdict(entry string, got fact) (Verdict, string) {
 	return 0, ""
 }
 
-// purgeCache deletes the uv cache entries of names, cleaning them through uv when it is installed.
+// purgeCache deletes the uv cache entries of names, cleaning them through uv when it is already installed without realizing toolchains.
 func (h *Packages) purgeCache(ctx context.Context, cfg *config.Config, names []string) error {
+	cache := h.uvCache()
 	p, err := h.Package(UV)
 	if err != nil {
 		return err
 	}
-	if got, err := h.installed(p, true); err != nil || got == nil {
-		return removeCorrupt(h.uvCache(), names)
+	got, err := h.installed(p, true)
+	if err != nil || got == nil || got.Binary == "" || !fsx.IsFile(got.Binary) {
+		return removeCorrupt(cache, names)
 	}
-	e, err := h.pyenv(ctx, cfg, h.uvCache(), nil, true, nil)
+	env, err := uvBase(h.spawned(cfg), "")
 	if err != nil {
 		return err
 	}
+	e := &pyenv{uv: got.Binary, dest: cache, cache: cache, env: env, logs: h.logsDir(cfg), verbose: verbose(cfg)}
 	return e.purge(ctx, names)
 }

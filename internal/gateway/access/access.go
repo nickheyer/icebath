@@ -435,6 +435,37 @@ func (a *Access) admit(ctx context.Context, cfg *config.Config, request Request)
 	if several && request.Thread != "" && named && !request.weighed {
 		a.Engage(ctx, cfg, app, request.Chat, request.Thread)
 	}
+	return a.authorizeCommand(cfg, p, request, who, several, bot, why, named)
+}
+
+// Authorize re-evaluates command authorization and mention addressing after a message's text changes (such as after voice-room
+// transcription or claiming a parked voice message), without re-recording pairing state, thread engagement, or bot-loop counts.
+func (a *Access) Authorize(cfg *config.Config, request Request, decision Decision) Decision {
+	app := normal(request.Platform)
+	if app == "" || !config.Named(app) {
+		return Decision{Verdict: Ignore, Why: "missing chat app"}
+	}
+	p := policy{cfg: cfg, app: app, view: cfg.View(gatewayconfig.Platform(app))}
+	who := known(append([]string{request.User}, request.Aliases...)...)
+	several := request.Kind == Group || request.Kind == Channel
+	bot := request.Bot || p.peer(who)
+	named := decision.Named || request.Mentioned || !several || a.worded(p.list(accessconfig.MentionWords), request.Text)
+	checked := a.authorizeCommand(cfg, p, request, who, several, bot, decision.Why, named)
+	switch checked.Verdict {
+	case Allow, Answer:
+	case Refuse:
+		log.Info().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("user", request.User).Str("name", tidy(request.Name)).
+			Str("why", checked.Why).Msg("Refused chat app message")
+	default:
+		log.Debug().Str("profile", cfg.Profile()).Str("app", request.Platform).Str("chat", request.Chat).Str("user", request.User).
+			Str("why", checked.Why).Msg("Dropped chat app message")
+	}
+	return checked
+}
+
+// authorizeCommand enforces command permissions and handles /whoami for an already-admitted sender.
+func (a *Access) authorizeCommand(cfg *config.Config, p policy, request Request, who names, several, bot bool, why string,
+	named bool) Decision {
 	// A bot's command passes the same restrictions as a person's. A bot is never answered here, since in a room of bots a visible
 	// refusal or identity reply becomes the next bot's input.
 	var commands []string

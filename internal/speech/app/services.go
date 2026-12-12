@@ -25,18 +25,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// kind describes a Voice subsection (speech to text or text to speech) and its services.
+// kind describes a Voice subsection (speech to text, text to speech or live voice) and its services.
 type kind struct {
 	part, title, about string
 	// choice is the setting key for the selected service; enabled is the toggle key, if any.
 	choice, enabled string
 	// does is the active-state verb phrase appended after a service name.
 	does string
-	// table is the custom programs setting key; program is the description suffix for custom commands.
+	// table is the custom programs setting key, empty where no custom program can stand in; program is the description suffix for
+	// custom commands.
 	table, program string
 	kind           speechv1.Kind
-	// auto places Automatic first in the list.
-	auto bool
+	// auto places Automatic first in the list, automatic is the value that chooses it, and first describes what it picks.
+	auto             bool
+	automatic, first string
 	// leave lists subsection settings displayed elsewhere.
 	leave []string
 }
@@ -44,11 +46,14 @@ type kind struct {
 var (
 	recognizers = kind{part: speechconfig.STT, title: "Speech to text", about: "Service used for speech recognition.",
 		choice: speechconfig.STTProvider, enabled: speechconfig.STTEnabled, does: "transcribes speech", table: speechconfig.STTCommands,
-		program: "turns a recording into text", kind: speechv1.Kind_KIND_RECOGNIZER, auto: true,
-		leave: []string{speechconfig.STTEnabled, speechconfig.LocalCommand}}
+		program: "turns a recording into text", kind: speechv1.Kind_KIND_RECOGNIZER, auto: true, automatic: speechconfig.AutoRecognizer,
+		first: "First ready service, preferring local engines.", leave: []string{speechconfig.STTEnabled, speechconfig.LocalCommand}}
 	voices = kind{part: speechconfig.TTS, title: "Text to speech", about: "Voice that reads replies aloud.", choice: speechconfig.TTSProvider,
 		does: "reads replies aloud", table: speechconfig.TTSCommands, program: "reads text aloud", kind: speechv1.Kind_KIND_VOICE,
 		leave: []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}}
+	talkers = kind{part: speechconfig.Live, title: "Live voice", about: "A voice model that talks and passes work to the agent.",
+		choice: speechconfig.LiveService, does: "holds live voice sessions", kind: speechv1.Kind_KIND_TALKER, auto: true,
+		automatic: speechconfig.AutoLive, first: "First ready live voice service.", leave: []string{speechconfig.LiveService}}
 )
 
 // everyProgram lists settings shown on every custom text-to-speech program page.
@@ -65,10 +70,24 @@ type serviceRow struct {
 
 // offered returns the services for k from the last read.
 func (p *page) offered(k kind) []*speechv1.Service {
-	if k.auto {
+	switch k.kind {
+	case speechv1.Kind_KIND_RECOGNIZER:
 		return p.services.GetRecognizers()
+	case speechv1.Kind_KIND_TALKER:
+		return p.services.GetTalkers()
 	}
 	return p.services.GetVoices()
+}
+
+// automatic returns the service Automatic resolves to for k from the last read, or empty when none is ready.
+func (p *page) automatic(k kind) string {
+	switch k.kind {
+	case speechv1.Kind_KIND_RECOGNIZER:
+		return p.services.GetAutomatic()
+	case speechv1.Kind_KIND_TALKER:
+		return p.services.GetTalking()
+	}
+	return ""
 }
 
 // find returns the service matching name from the last read, or nil if not found.
@@ -83,8 +102,11 @@ func (p *page) find(k kind, name string) *speechv1.Service {
 
 // chosen returns the selected service name, or empty when Automatic is selected.
 func (p *page) chosen(k kind) string {
-	if k.auto {
+	switch k.kind {
+	case speechv1.Kind_KIND_RECOGNIZER:
 		return p.services.GetRecognizer()
+	case speechv1.Kind_KIND_TALKER:
+		return p.services.GetTalker()
 	}
 	return p.services.GetVoice()
 }
@@ -124,7 +146,9 @@ func (p *page) partRows(k kind) []serviceRow {
 	for _, s := range p.offered(k) {
 		rows = append(rows, serviceRow{service: s})
 	}
-	rows = append(rows, serviceRow{add: true})
+	if k.table != "" {
+		rows = append(rows, serviceRow{add: true})
+	}
 	shown, behind := p.partOptions(k)
 	for _, setting := range shown {
 		rows = append(rows, serviceRow{setting: setting})
@@ -179,7 +203,7 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 		Free:   map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
-				return []wm.Hint{{Action: "hub.add", Label: "add"}}
+				return adding(k)
 			}
 			return p.serviceHints(k, shown[i])
 		},
@@ -192,7 +216,7 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 					if p.chosen(k) == "" {
 						return nil
 					}
-					return p.write(k.title+" now uses the first ready service.", map[string]any{k.choice: speechconfig.AutoRecognizer})
+					return p.write(k.title+" now uses the first ready service.", map[string]any{k.choice: k.automatic})
 				case row.service != nil && p.usable(k, row.service):
 					return p.use(k, row.service)
 				case row.service != nil:
@@ -208,7 +232,12 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 				}
 				return nil
 			},
-			"hub.add": func(*cards.List, int) tea.Cmd { return p.addProgram(k, list) },
+			"hub.add": func(*cards.List, int) tea.Cmd {
+				if k.table == "" {
+					return nil
+				}
+				return p.addProgram(k, list)
+			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				switch row := shown[i]; {
 				case row.setting != nil:
@@ -244,7 +273,7 @@ func (p *page) serviceCells(k kind, row serviceRow) []string {
 	case row.auto:
 		chosen := p.chosen(k) == ""
 		mark := p.kit.Mark(true, chosen)
-		auto := p.find(k, p.services.GetAutomatic())
+		auto := p.find(k, p.automatic(k))
 		switch {
 		case auto == nil:
 			return []string{"Automatic", mark, render.Warm("None ready", t)}
@@ -267,7 +296,7 @@ func (p *page) serviceDetail(k kind, row serviceRow) []string {
 	case row.setting != nil:
 		return p.options.Detail(row.setting)
 	case row.auto:
-		return []string{"First ready service, preferring local engines."}
+		return []string{k.first}
 	case row.add:
 		return []string{"Custom command that " + k.program + "."}
 	case row.advanced:
@@ -285,15 +314,23 @@ func (p *page) serviceDetail(k kind, row serviceRow) []string {
 	return lines
 }
 
+// adding returns the hint for adding a custom program, or none where k takes no custom programs.
+func adding(k kind) []wm.Hint {
+	if k.table == "" {
+		return nil
+	}
+	return []wm.Hint{{Action: "hub.add", Label: "add"}}
+}
+
 func (p *page) serviceHints(k kind, row serviceRow) []wm.Hint {
-	add := wm.Hint{Action: "hub.add", Label: "add"}
+	add := adding(k)
 	switch {
 	case row.setting != nil:
 		return p.options.Hints(row.setting)
 	case row.auto && p.chosen(k) != "":
-		return []wm.Hint{{Action: "hub.use", Label: "use"}, add}
+		return append([]wm.Hint{{Action: "hub.use", Label: "use"}}, add...)
 	case row.auto:
-		return []wm.Hint{add}
+		return add
 	case row.service != nil:
 		hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 		if p.usable(k, row.service) {
@@ -302,7 +339,7 @@ func (p *page) serviceHints(k kind, row serviceRow) []wm.Hint {
 		if row.service.GetProgram() {
 			hints = append(hints, wm.Hint{Action: "hub.remove", Label: "remove"})
 		}
-		return append(hints, add)
+		return append(hints, add...)
 	case row.add:
 		return []wm.Hint{{Action: "hub.use", Label: "add"}}
 	}

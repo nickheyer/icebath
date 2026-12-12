@@ -12,7 +12,6 @@ const (
 	NoiseWScale   = Key + ".noise_w_scale"
 	Volume        = Key + ".volume"
 	Normalize     = Key + ".normalize_audio"
-	CUDA          = Key + ".use_cuda"
 	SpeakerID     = Key + ".speaker_id"
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
 	// DefaultLimit is the default per-request character limit.

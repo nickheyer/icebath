@@ -177,7 +177,20 @@ func (m *MediaClient) Upload(ctx context.Context, file, name string) (string, er
 	if !m.Ready() {
 		return "", errors.New("the media client holds no credentials")
 	}
-	data, err := os.ReadFile(file)
+	// The size is checked before reading, and the read stops past the cap, so a huge file is never loaded whole.
+	opened, err := os.Open(file)
+	if err != nil {
+		return "", errors.New("the attachment file is unreadable")
+	}
+	defer opened.Close()
+	info, err := opened.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("the attachment file is unreadable")
+	}
+	if info.Size() == 0 || info.Size() > MediaLimit {
+		return "", fmt.Errorf("the attachment size %d is outside 1 to %d bytes", info.Size(), MediaLimit)
+	}
+	data, err := io.ReadAll(io.LimitReader(opened, MediaLimit+1))
 	if err != nil {
 		return "", errors.New("the attachment file is unreadable")
 	}

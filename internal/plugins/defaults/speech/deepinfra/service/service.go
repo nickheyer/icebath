@@ -10,15 +10,15 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/deepinfra/config"
-	openaiservice "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/service"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
 // Model choices for DeepInfra speech and transcription.
 var (
-	speechModel = openaiservice.Ask{Setting: config.TTSModel, Kind: speech.KindSpeech, What: "speech model"}
-	transcriber = openaiservice.Ask{Setting: config.STTModel, Kind: speech.KindTranscription, What: "transcription model"}
+	speechModel = compatible.Ask{Setting: config.TTSModel, Kind: speech.KindSpeech, What: "speech model"}
+	transcriber = compatible.Ask{Setting: config.STTModel, Kind: speech.KindTranscription, What: "transcription model"}
 )
 
 func Register(registry *speech.Registry) {
@@ -62,7 +62,7 @@ func Register(registry *speech.Registry) {
 				if key(job) == "" {
 					return speech.Relay("DeepInfra needs an API key.")
 				}
-				return openaiservice.Hearing(ctx, job, catalog(job, config.STTBaseURL), transcriber)
+				return compatible.Hearing(ctx, job, catalog(job, config.STTBaseURL), hearer(job, key(job)), transcriber)
 			},
 			Setup: setup,
 			Choices: []speech.Choices{speech.Offered(config.STTModel, func(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
@@ -97,9 +97,27 @@ func headers(job *speech.Job) map[string]string {
 	return out
 }
 
+// hearer returns DeepInfra's transcription client with the DeepInfra retry and timeout settings.
+func hearer(job *speech.Job, apiKey string) speech.OpenAI {
+	return compatible.Client(job, apiKey, base(job, config.STTBaseURL), job.Config.GetInt(config.MaxRetries),
+		time.Duration(job.Seconds(config.Timeout, time.Second)*float64(time.Second)), nil)
+}
+
+// extra returns the optional speech request fields the DeepInfra settings give: lang_code and consent_attestation.
+func extra(job *speech.Job) map[string]any {
+	out := map[string]any{}
+	if language := job.Text(config.Language, ""); language != "" {
+		out["lang_code"] = language
+	}
+	if consent := job.Text(config.Consent, ""); consent != "" {
+		out["consent_attestation"] = consent
+	}
+	return out
+}
+
 // catalog returns DeepInfra's model listing in server order, filtering models by metadata tags.
-func catalog(job *speech.Job, setting string) openaiservice.Catalog {
-	return openaiservice.Catalog{Service: config.Name, Base: base(job, setting), Key: key(job), Query: "?filter=true&sort_by=icebath", Stated: true,
+func catalog(job *speech.Job, setting string) compatible.Catalog {
+	return compatible.Catalog{Service: config.Name, Base: base(job, setting), Key: key(job), Query: "?filter=true&sort_by=icebath", Stated: true,
 		Read: func(item map[string]any, row *speech.Row) {
 			metadata, _ := item["metadata"].(map[string]any)
 			row.About = listing.Text(metadata["description"])
@@ -328,7 +346,7 @@ func voices(ctx context.Context, job *speech.Job) ([]speech.Row, error) {
 
 // voice returns the selected voice ID and whether it was auto-selected (true if not explicitly configured).
 // Fallback order: model schema default, first schema voice, first learned voice, or empty.
-func voice(ctx context.Context, job *speech.Job, c openaiservice.Catalog, model string) (string, bool) {
+func voice(ctx context.Context, job *speech.Job, c compatible.Catalog, model string) (string, bool) {
 	if set := job.Text(config.Voice, ""); set != "" {
 		return set, false
 	}
@@ -375,7 +393,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 			if speed != 1 {
 				body["speed"] = max(0.25, min(4, speed))
 			}
-			for name, value := range openaiservice.Extra(job) {
+			for name, value := range extra(job) {
 				body[name] = value
 			}
 			return client.Speech(ctx, body, nil, path)
@@ -384,19 +402,36 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return request.Path, err
 }
 
-// voiced resolves DeepInfra speech for a client calling the service itself.
+// voiced resolves DeepInfra speech for a client calling the service itself, naming only a model and voice the service has proven: an
+// unproven pair is spoken once with a short phrase, the stream closed as soon as the service accepts it.
 func voiced(ctx context.Context, job *speech.Job) speech.Route {
-	if key(job) == "" {
+	apiKey := key(job)
+	if apiKey == "" {
 		return speech.Relay("DeepInfra needs an API key.")
 	}
 	c := catalog(job, config.TTSBaseURL)
-	model, err := c.Choose(ctx, job, speechModel)
+	client := speech.SpeechClient(job.Config.Getenv, apiKey, base(job, config.TTSBaseURL))
+	pick := func(model string) (string, bool) { return voice(ctx, job, c, model) }
+	say := func(ctx context.Context, model, voice, text string) error {
+		body := map[string]any{"model": model, "input": text}
+		if voice != "" {
+			body["voice"] = voice
+		}
+		for name, value := range extra(job) {
+			body[name] = value
+		}
+		response, err := client.SpeechStream(ctx, body, nil)
+		if err != nil {
+			return err
+		}
+		return response.Body.Close()
+	}
+	model, chosen, err := c.Voiced(ctx, job, speechModel, pick, say)
 	if err != nil {
 		return speech.Relay(err.Error())
 	}
-	chosen, _ := voice(ctx, job, c, model)
 	speed, _ := job.Speed(speech.Request{}, config.Speed)
-	return openaiservice.Voicing(c, model, chosen, speed, openaiservice.Extra(job))
+	return compatible.Voicing(c, model, chosen, speed, extra(job))
 }
 
 func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.Hints) speech.Transcript {
@@ -405,13 +440,10 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 	if apiKey == "" {
 		return r.Failure(config.KeyEnv + " not set")
 	}
-	client, err := openaiservice.Client(job, apiKey, base(job, config.STTBaseURL))
-	if err != nil {
-		return r.Failure(err.Error())
-	}
+	client := hearer(job, apiKey)
 	c := catalog(job, config.STTBaseURL)
 	ask := transcriber
-	ask.Start, ask.Fits = hints.Model, openaiservice.Speaking(hints.Language)
+	ask.Start, ask.Fits = hints.Model, compatible.Speaking(hints.Language)
 	model, err := c.Transcriber(ctx, job, client, ask)
 	if err != nil {
 		return r.Failure(err.Error())

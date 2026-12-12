@@ -435,7 +435,7 @@ func (o *ops) search(pattern, path, target, glob string, limit, offset int, mode
 
 // notFound builds a missing-path error with up to five similar entries from the parent directory.
 func (o *ops) notFound(path string) *searchResult {
-	parent := dirname(path)
+	parent := o.dir(path)
 	if parent == "" {
 		parent = "."
 	}
@@ -447,7 +447,7 @@ func (o *ops) notFound(path string) *searchResult {
 			for _, entry := range entries {
 				lower := strings.ToLower(entry)
 				if strings.Contains(lower, query) || strings.Contains(query, lower) || strings.HasPrefix(lower, strs.Head(query, 3)) {
-					candidates = append(candidates, join(parent, entry))
+					candidates = append(candidates, o.joinPath(parent, entry))
 				}
 			}
 			if len(candidates) > 0 {
@@ -606,7 +606,7 @@ func (o *ops) walkKeys(roots []string) []string {
 	var keys []string
 	for _, root := range roots {
 		if !strings.HasPrefix(root, "/") && !filepath.IsAbs(root) {
-			root = join(o.base, root)
+			root = o.joinPath(o.base, root)
 		}
 		key := fmt.Sprintf("%p", o.env) + "\x00" + fsx.Fold(posixClean(root))
 		if !slices.Contains(keys, key) {
@@ -748,10 +748,10 @@ func pruneGlobs() []string {
 	return out
 }
 
-// toolPath formats p for local CLI tools, converting Windows drive paths to forward slashes.
+// toolPath formats p for CLI tools in the target environment, converting Windows drive paths to forward slashes.
 func (o *ops) toolPath(p string) string {
-	if windows && o.host && p != "" {
-		return strings.ReplaceAll(msysToWindows(p), `\`, "/")
+	if o.windowsTarget() && p != "" {
+		return strings.ReplaceAll(msysToWindowsFor(p, true), `\`, "/")
 	}
 	return p
 }
@@ -1114,7 +1114,7 @@ func (o *ops) newestFirst(paths []string) []string {
 // hiddenRoot reports whether root or any ancestor component is a hidden directory.
 func (o *ops) hiddenRoot(root string) bool {
 	if !strings.HasPrefix(root, "/") && !filepath.IsAbs(root) {
-		root = join(o.base, root)
+		root = o.joinPath(o.base, root)
 	}
 	for _, part := range strings.Split(strings.ReplaceAll(root, `\`, "/"), "/") {
 		if strings.HasPrefix(part, ".") && part != "." && part != ".." {

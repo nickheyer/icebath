@@ -26,8 +26,8 @@ func (r *KeylessRefusal) Error() string { return r.Detail }
 
 // Keyless resolves where a message an extension injects without naming a place goes, in cfg's profile: the session the extension's
 // current call serves when there is one (a tool call, hook, or command run for it), else the one local session a client is watching.
-// It never guesses between several. A chat-linked session resolves to its chat (place, true), which the caller injects into like any
-// named chat; a local session resolves to its ID.
+// It never guesses between several. A chat-linked session resolves to its chat (place, true) and its own ID, which the caller injects
+// into like a named chat while keeping the message on that session and its sender; a local session resolves to its ID.
 func (g *Gateway) Keyless(cfg *config.Config, serving string) (place Place, chat bool, session string, err error) {
 	if serving != "" {
 		if app, at, ok := g.Where(cfg.Profile(), serving); ok {
@@ -35,7 +35,11 @@ func (g *Gateway) Keyless(cfg *config.Config, serving string) (place Place, chat
 			if !known {
 				return Place{}, false, "", fmt.Errorf("The chat app of session %s is not available.", serving)
 			}
-			return Place{App: platform.Name, AppTitle: platform.Title, Chat: at, Target: target(platform, at)}, true, "", nil
+			home := false
+			if homeChat, homeErr := g.address(cfg, platform, ""); homeErr == nil && homeChat.ID == at.ID && homeChat.Thread == at.Thread {
+				home = true
+			}
+			return Place{App: platform.Name, AppTitle: platform.Title, Chat: at, Home: home, Target: target(platform, at)}, true, serving, nil
 		}
 		return Place{}, false, serving, nil
 	}

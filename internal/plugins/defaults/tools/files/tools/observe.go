@@ -8,10 +8,7 @@ func (r *registrant) Ran(call *tools.Call) {
 	if call.Env == nil || call.Env.Config == nil {
 		return
 	}
-	r.memory.mu.Lock()
-	t := r.memory.sessions[sessionKey(call.Env.Config, call.SessionID)]
-	r.memory.mu.Unlock()
-	if t != nil {
+	for _, t := range r.memory.tracksFor(call.Env.Config, call.SessionID) {
 		r.memory.other(t)
 	}
 }

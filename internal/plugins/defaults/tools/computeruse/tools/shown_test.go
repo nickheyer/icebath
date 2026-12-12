@@ -42,3 +42,46 @@ func TestShownTypedMasksTheTypedText(t *testing.T) {
 		}
 	}
 }
+
+// TestScreenshotDedupSeparatesDevices verifies that screenshot deduplication and compaction track agent and user devices independently.
+func TestScreenshotDedupSeparatesDevices(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	if err := cfg.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+
+	r := &registrant{shots: map[slot]*shot{}}
+	target := [2]string{"Editor", "main.go"}
+	const (
+		session   = "chat-1"
+		devOne    = "default/device/win-pc:chat-1"
+		devTwo    = "default/device/laptop:chat-1"
+		sameImage = "sha256-same"
+	)
+	if r.unchanged(cfg, session, "", sameImage, target) {
+		t.Fatal("first agent capture marked unchanged")
+	}
+	if r.unchanged(cfg, session, devOne, sameImage, target) {
+		t.Fatal("first user-device capture collided with agent capture")
+	}
+	if r.unchanged(cfg, session, devTwo, sameImage, target) {
+		t.Fatal("second user-device capture collided with first user device")
+	}
+	if !r.unchanged(cfg, session, "", sameImage, target) {
+		t.Fatal("repeated agent capture should be marked unchanged")
+	}
+	if !r.unchanged(cfg, session, devOne, sameImage, target) {
+		t.Fatal("repeated user-device capture should be marked unchanged")
+	}
+	r.Compacted(cfg, session)
+	if r.unchanged(cfg, session, "", sameImage, target) {
+		t.Fatal("agent capture after compaction should resend image")
+	}
+	if r.unchanged(cfg, session, devOne, sameImage, target) {
+		t.Fatal("user-device capture after compaction should resend image")
+	}
+}

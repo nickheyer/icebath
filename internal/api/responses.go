@@ -432,7 +432,8 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	answering := &responding{id: "resp_" + strs.Random(14), model: strs.Filled(strings.TrimSpace(body.Model), modelName(cfg)),
 		created: time.Now().Unix(), limit: cfg.GetInt(apiconfig.ToolOutputLimit), calls: map[string]int{}, message: -1, reasoning: -1}
 	ask := asking{session: session, title: sessions.DeriveTitle(asked.first, ""), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
-		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider), tuning: tuning}
+		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider, cfg.GetBool(apiconfig.DirectModels)),
+		tuning: tuning}
 	headers := map[string]string{sessionHeader: session}
 	if key != "" {
 		headers[keyHeader] = key

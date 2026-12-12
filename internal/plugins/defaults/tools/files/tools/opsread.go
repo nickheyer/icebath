@@ -339,7 +339,7 @@ func (o *ops) utf16Native(path string, offset, limit int) (string, int, string, 
 // utf16Shell decodes a UTF-16 file page using Python in the command environment.
 func (o *ops) utf16Shell(path string, offset, limit int) (string, int, string, bool) {
 	code := "import sys, json, os\n" +
-		"p = " + pyString(path) + "\n" +
+		"p = " + pyString(o.toolPath(path)) + "\n" +
 		"offset = " + strconv.Itoa(offset) + "\n" +
 		"limit = " + strconv.Itoa(limit) + "\n" +
 		"MAX = " + strconv.Itoa(utf16Max) + "\n" +
@@ -470,7 +470,7 @@ func (o *ops) list(dir string, limit int) ([]string, bool) {
 
 // unicodeVariant finds a unique entry in path's directory that differs only by Unicode normalization or confusables.
 func (o *ops) unicodeVariant(path string) (string, bool) {
-	dir := dirname(path)
+	dir := o.dir(path)
 	if dir == "" {
 		dir = "."
 	}
@@ -493,14 +493,14 @@ func (o *ops) unicodeVariant(path string) (string, bool) {
 		return "", false
 	}
 	if dir != "." || strings.Contains(path, "/") {
-		return join(dir, found[0]), true
+		return o.joinPath(dir, found[0]), true
 	}
 	return found[0], true
 }
 
 // similar returns a not-found readResult with up to five similarly named entries from the same directory.
 func (o *ops) similar(path string) *readResult {
-	dir := dirname(path)
+	dir := o.dir(path)
 	if dir == "" {
 		dir = "."
 	}
@@ -535,7 +535,7 @@ func (o *ops) similar(path string) *readResult {
 			score = 50
 		}
 		if score > 0 {
-			all = append(all, scored{score, join(dir, entry)})
+			all = append(all, scored{score, o.joinPath(dir, entry)})
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].score > all[j].score })

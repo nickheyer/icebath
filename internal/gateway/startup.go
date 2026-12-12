@@ -333,3 +333,36 @@ func (g *Gateway) storeWarned(link *Link) {
 		}
 	}
 }
+
+// WarnHomes posts text to every connected home chat for cfg when warning notices are enabled on that chat app (LeafQuietWarnings),
+// using the same send path as session database warnings. It returns true when at least one connected home chat received text or hid
+// warnings, and false when no configured home chat could be reached yet.
+func (g *Gateway) WarnHomes(ctx context.Context, cfg *config.Config, text string) bool {
+	if cfg == nil {
+		cfg = g.config
+	} else {
+		cfg = g.settings(cfg.Profile())
+	}
+	handled := false
+	for _, platform := range g.Platforms(cfg) {
+		link, ok := g.linked(cfg.Profile(), platform.Name)
+		if !ok || link.parent == nil && !g.wanted(cfg, platform) {
+			continue
+		}
+		if _, err := link.connection(); err != nil {
+			continue
+		}
+		chat, err := g.address(cfg, platform, "")
+		if err != nil || chat.ID == "" || !g.borrows(link, chat) {
+			continue
+		}
+		if gatewayconfig.ShownOn(cfg, platform.Name, gatewayconfig.LeafQuietWarnings, false) {
+			handled = true
+			continue
+		}
+		if g.noticed(ctx, onlineTarget{Profile: cfg.Profile(), Platform: platform.Name, Chat: chat.ID, Thread: chat.Thread}, text) {
+			handled = true
+		}
+	}
+	return handled
+}

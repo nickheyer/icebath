@@ -1,4 +1,7 @@
-package service
+// Package compatible holds what speech plugins share for services that speak the OpenAI-compatible audio wire: the model catalog that
+// lists, chooses and learns from refusals, the routes a client calls such a service by itself, and the transcription client. What a
+// helper reads from a plugin's own settings is passed in by that plugin.
+package compatible
 
 import (
 	"cmp"
@@ -18,14 +21,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// keyless is a placeholder API key sent to private-network servers that do not require authentication.
-const keyless = "not-needed"
+// Keyless is the stand-in key sent to private-network servers that need no key; it never reaches a client.
+const Keyless = "not-needed"
+
+// Tries bounds how many models one call tries when the service refuses the chosen one. Every refusal is kept, so a later call goes on
+// from the models no call refused.
+const Tries = 6
 
 // Catalog queries GET {base}/models for an OpenAI-compatible audio service and caches learned model capabilities and refusals.
 type Catalog struct {
 	// Service is the name of the voice or recognizer that owns the listing.
 	Service string
-	// Base is the API base URL and Key is the bearer token (empty for private-network servers).
+	// Base is the API base URL and Key is the bearer token (Keyless for private-network servers).
 	Base, Key string
 	// Query is an optional query string appended to the models endpoint URL.
 	Query string
@@ -33,7 +40,8 @@ type Catalog struct {
 	Headers map[string]string
 	// Read extracts provider-specific metadata from a model JSON object into row.
 	Read func(item map[string]any, row *speech.Row)
-	// Stated restricts offerings to models with an explicit kind; when false, untyped models are offered for all kinds until rejected.
+	// Stated restricts offerings to models with an explicit kind; when false, untyped models are offered for all kinds until rejected,
+	// except live voice, which needs positive evidence.
 	Stated bool
 }
 
@@ -45,6 +53,8 @@ type Ask struct {
 	Start string
 	// Fits filters candidate model rows (for example by language); nil accepts all matching rows.
 	Fits func(speech.Row) bool
+	// Most bounds how many models one call tries, Tries when zero.
+	Most int
 }
 
 // Cached outcomes for a model and request kind.
@@ -56,23 +66,33 @@ const (
 // verdicts caches per-service model outcomes by endpoint and request kind.
 var verdicts = listing.Learned[map[string]string]{File: "speech_model_kinds.json"}
 
+// Root returns the catalog base URL without a trailing slash.
+func (c Catalog) Root() string {
+	return strings.TrimRight(strings.TrimSpace(c.Base), "/")
+}
+
+// Bearer returns the catalog key, or empty for private servers that need none.
+func (c Catalog) Bearer() string {
+	if c.Key == Keyless {
+		return ""
+	}
+	return c.Key
+}
+
 func (c Catalog) address() string {
-	return c.root() + "/models" + c.Query
+	return c.Root() + "/models" + c.Query
 }
 
 // Site returns the cache key identifying this service and base URL.
 func (c Catalog) Site() string {
-	return c.Service + " " + c.root()
+	return c.Service + " " + c.Root()
 }
 
 func (c Catalog) verdictKey() string { return listing.Key(c.Service, "kinds", c.address()) }
 
 // List returns a cached speech.List backed by GET {base}/models.
 func (c Catalog) List(job *speech.Job) speech.List {
-	key := c.Key
-	if key == keyless {
-		key = ""
-	}
+	key := c.Bearer()
 	return speech.List{Service: c.Service, Name: "models", Source: []string{c.address(), key}, Read: func(ctx context.Context) ([]speech.Row, error) {
 		address := c.address()
 		headers := map[string]string{"Accept": "application/json"}
@@ -131,7 +151,13 @@ func (c Catalog) Taught(kind string) speech.List {
 	return speech.List{Service: c.Service, Name: kind + " taught", Source: []string{c.address()}}
 }
 
-// fits reports whether row supports the requested kind based on its metadata.
+// untyped reports whether row states neither a kind nor its modalities.
+func untyped(row speech.Row) bool {
+	return row.Kind == "" && len(row.Inputs) == 0 && len(row.Outputs) == 0
+}
+
+// fits reports whether row supports the requested kind based on its metadata. A model that states nothing is offered for any kind until
+// refused, unless the catalog is Stated or the kind is live voice: a live session is only opened with a model some evidence backs.
 func (c Catalog) fits(row speech.Row, kind string) bool {
 	if row.Kind != "" {
 		return row.Kind == kind || kind == speech.KindRealtime && row.Kind == speech.KindTranscription
@@ -145,10 +171,11 @@ func (c Catalog) fits(row speech.Row, kind string) bool {
 		}
 		return slices.Contains(row.Inputs, "audio") && (len(row.Outputs) == 0 || slices.Contains(row.Outputs, "text"))
 	}
-	return !c.Stated
+	return !c.Stated && kind != speech.KindLive
 }
 
-// Offer returns candidate models for kind ordered by priority: learned accepted models, previously working models, and remaining compatible models.
+// Offer returns candidate models for kind ordered by priority: learned accepted models, previously working models, and remaining compatible
+// models.
 func (c Catalog) Offer(ctx context.Context, job *speech.Job, kind string) ([]speech.Row, error) {
 	taught, _ := job.Rows(ctx, c.Taught(kind), false)
 	listed, err := job.Rows(ctx, c.List(job), false)
@@ -183,6 +210,30 @@ func (c Catalog) Offer(ctx context.Context, job *speech.Job, kind string) ([]spe
 		return nil, err
 	}
 	return nil, fmt.Errorf("%s does not list a model for this", c.Service)
+}
+
+// Choices lists the models a person may pick for kind: the offered ones, then for live voice the listed models that state nothing and no
+// session refused, since a person may know a model the service says nothing about. Only a model a person picks is tried on that word.
+func (c Catalog) Choices(ctx context.Context, job *speech.Job, kind string) ([]speech.Row, error) {
+	offered, err := c.Offer(ctx, job, kind)
+	if kind != speech.KindLive {
+		return offered, err
+	}
+	listed, failed := job.Rows(ctx, c.List(job), false)
+	judged := verdicts.Get(job.Config, c.verdictKey())
+	out := slices.Clone(offered)
+	for _, row := range listed {
+		if row.ID == "" || row.Hidden || !untyped(row) || judged[kind+"\x00"+row.ID] == refused {
+			continue
+		}
+		if _, held := speech.Find(out, row.ID); !held {
+			out = append(out, row)
+		}
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	return nil, cmp.Or(err, failed)
 }
 
 // Choose selects a model from ask.Start, ask.Setting, or the first compatible offered model.
@@ -269,13 +320,15 @@ func (c Catalog) RefusedBy(job *speech.Job, kind, model string, refusal listing.
 	return true
 }
 
-// Attempt runs try with the selected model, falling back through offered models on model rejection when no model is explicitly configured.
+// Attempt runs try with the selected model, falling back through offered models on model rejection when no model is explicitly
+// configured, and trying at most ask.Most models, Tries when zero.
 func (c Catalog) Attempt(ctx context.Context, job *speech.Job, ask Ask, try func(model string) error) (string, error) {
 	model, err := c.Choose(ctx, job, ask)
 	if err != nil {
 		return "", err
 	}
 	chosen := job.Text(ask.Setting, "") == ""
+	most := cmp.Or(ask.Most, Tries)
 	tried := map[string]bool{}
 	for {
 		tried[model] = true
@@ -284,10 +337,10 @@ func (c Catalog) Attempt(ctx context.Context, job *speech.Job, ask Ask, try func
 			c.Worked(job, ask.Kind, model)
 			return model, nil
 		}
-		if !c.Refused(job, ask.Kind, model, err) || !chosen {
+		if !c.Refused(job, ask.Kind, model, err) || !chosen || len(tried) >= most {
 			return model, err
 		}
-		next, cerr := c.Choose(ctx, job, Ask{Setting: ask.Setting, Kind: ask.Kind, What: ask.What, Fits: ask.Fits})
+		next, cerr := c.Choose(ctx, job, Ask{Setting: ask.Setting, Kind: ask.Kind, What: ask.What, Fits: ask.Fits, Most: ask.Most})
 		if cerr != nil || tried[next] {
 			return model, err
 		}
@@ -306,7 +359,8 @@ func (c Catalog) known(ctx context.Context, job *speech.Job, kind, model string)
 	return ok && row.Kind == kind
 }
 
-// Transcriber selects a transcription model, probing unverified auto-selected models with a 1-second silent WAV before uploading the recording.
+// Transcriber selects a transcription model, probing unverified auto-selected models with a 1-second silent WAV before uploading the
+// recording.
 func (c Catalog) Transcriber(ctx context.Context, job *speech.Job, client speech.OpenAI, ask Ask) (string, error) {
 	ask.Kind = speech.KindTranscription
 	if job.Text(ask.Setting, "") != "" {
@@ -339,6 +393,26 @@ func (c Catalog) Transcriber(ctx context.Context, job *speech.Job, client speech
 	case err != nil && c.verdict(job, speech.KindTranscription, model) == refused:
 		return "", err
 	}
+	return model, nil
+}
+
+// Proved selects a transcription model as Transcriber does and proves it when no request has yet, sending one second of silence, so a
+// client that calls the service by itself never gets a model the service refuses.
+func (c Catalog) Proved(ctx context.Context, job *speech.Job, client speech.OpenAI, ask Ask) (string, error) {
+	model, err := c.Transcriber(ctx, job, client, ask)
+	if err != nil || c.known(ctx, job, speech.KindTranscription, model) {
+		return model, err
+	}
+	probe, err := silence(job.Scratch())
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(probe)
+	if _, err := client.Transcription(ctx, probe, [][2]string{{"model", model}, {"response_format", "json"}}); err != nil {
+		c.Refused(job, speech.KindTranscription, model, err)
+		return "", err
+	}
+	c.Worked(job, speech.KindTranscription, model)
 	return model, nil
 }
 

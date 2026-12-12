@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"syscall"
@@ -131,8 +132,62 @@ func Held(err error) bool {
 	return false
 }
 
-// Executable reports whether path resolves to a regular file (executable on Windows regardless of permission bits).
-func Executable(path string) bool { return IsFile(path) }
+// appExecLink is the reparse tag of a Windows App Execution Alias (IO_REPARSE_TAG_APPEXECLINK in winnt.h).
+const appExecLink = 0x8000001B
+
+// reparseTag returns the reparse tag of path itself without traversing it, or 0 when path is not a reparse point.
+func reparseTag(path string) uint32 {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0
+	}
+	h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(h)
+	var info struct{ attributes, tag uint32 }
+	if windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info))) != nil || info.attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		return 0
+	}
+	return info.tag
+}
+
+// appExecTarget reports whether path, following symlinks, resolves to a Windows App Execution Alias.
+func appExecTarget(path string) bool {
+	for range mostLinks {
+		switch reparseTag(path) {
+		case appExecLink:
+			return true
+		case windows.IO_REPARSE_TAG_SYMLINK:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return false
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(path), target)
+			}
+			path = target
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// Executable reports whether path resolves to a regular file or a Windows App Execution Alias (which os.Stat reports as ModeIrregular).
+func Executable(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors.Is(err, windows.ERROR_CANT_ACCESS_FILE) && appExecTarget(path)
+	}
+	if info.Mode().IsRegular() {
+		return true
+	}
+	return !info.IsDir() && info.Mode()&fs.ModeIrregular != 0 && appExecTarget(path)
+}
 
 // Disk returns available user bytes and total volume size for path, or false if unavailable.
 func Disk(path string) (free, total int64, ok bool) {

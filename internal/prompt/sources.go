@@ -83,8 +83,17 @@ type Lister interface {
 
 // Sources collects context files from all registered Listers in order.
 func (r *Registry) Sources(ctx context.Context, env *Env) ([]Source, error) {
+	r.stamp(env)
 	var sources []Source
 	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			more, err := nested.Sources(ctx, env)
+			if err != nil {
+				return nil, err
+			}
+			sources = append(sources, more...)
+			continue
+		}
 		lister, ok := registrant.(Lister)
 		if !ok {
 			continue

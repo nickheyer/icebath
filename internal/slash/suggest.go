@@ -40,7 +40,7 @@ func (r *Registry) Suggest(ctx context.Context, cfg *config.Config, line string,
 		return r.recalled(ctx, cfg, line, where)
 	}
 	commands := r.visible(cfg, where)
-	name, argument, spaced := strings.Cut(typed, " ")
+	name, argument, spaced := Split(typed)
 	if !spaced {
 		return Suggestion{Suffix: shortest(commands, name), Source: SuggestCommand}.filled()
 	}

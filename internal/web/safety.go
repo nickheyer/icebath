@@ -399,13 +399,17 @@ func ambiguity(raw string, floor bool) (string, error) {
 	return "", nil
 }
 
-// literal parses an IP address literal, stripping optional brackets and zone.
+// literal parses an IP address literal, stripping optional brackets and zone. A lowercase host written in another IPv4 notation that
+// inet_aton and URL parsers accept, such as 2852039166 or 0x7f.1, is the address those parsers dial.
 func literal(hostname string) (netip.Addr, bool) {
 	ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(hostname, "["), "]"))
-	if err != nil {
-		return netip.Addr{}, false
+	if err == nil {
+		return ip.WithZone(""), true
 	}
-	return ip.WithZone(""), true
+	if numericHost.MatchString(hostname) {
+		return lenientIPv4(hostname)
+	}
+	return netip.Addr{}, false
 }
 
 // SafeURL reports whether raw is an unambiguous public HTTP(S) URL permitted by config.
@@ -413,8 +417,22 @@ func SafeURL(cfg *config.Config, raw string) bool {
 	return SafeFor(cfg, raw, cfg.GetBool(webconfig.PrivateURLs))
 }
 
-// SafeFor checks raw like SafeURL using the caller's private flag.
+// SafeFor checks raw like SafeURL using the caller's private flag. A name that does not resolve passes only when a proxy is configured,
+// since the proxy may resolve names this host cannot.
 func SafeFor(cfg *config.Config, raw string, private bool) bool {
+	return permitted(cfg, raw, private, httpx.Proxied(cfg.Getenv))
+}
+
+// SafeDirect reports whether raw is an unambiguous HTTP(S) URL permitted by config for a client from Direct. A name that does not
+// resolve passes, because Direct resolves it again when it connects and refuses it there, so a name cannot answer public for this
+// check and private for the socket.
+func SafeDirect(cfg *config.Config, raw string) bool {
+	return permitted(cfg, raw, cfg.GetBool(webconfig.PrivateURLs), true)
+}
+
+// permitted reports whether raw is an unambiguous public HTTP(S) URL, allowing private addresses when private is set, and reports
+// unresolved for a name that does not resolve.
+func permitted(cfg *config.Config, raw string, private, unresolved bool) bool {
 	p, err := split(raw)
 	if err != nil || !httpScheme(p.scheme) {
 		return false
@@ -435,7 +453,7 @@ func SafeFor(cfg *config.Config, raw string, private bool) bool {
 		defer cancel()
 		resolved, err := lookup(ctx, hostname)
 		if err != nil {
-			return httpx.Proxied(cfg.Getenv)
+			return unresolved
 		}
 		addresses = resolved
 	}
@@ -454,6 +472,13 @@ func (e *BlockedError) Error() string { return e.Message }
 
 // connectIPs resolves and validates target IPs at connect time to prevent DNS rebinding.
 func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([]string, error) {
+	return vetted(ctx, cfg, host, scheme, false)
+}
+
+// vetted resolves host and returns its addresses after judging each one, refusing metadata names and addresses always and private ones
+// unless private URLs are allowed. For a target a proxy carries, a name that does not resolve here passes with no addresses, since the
+// proxy resolves it.
+func vetted(ctx context.Context, cfg *config.Config, host, scheme string, proxied bool) ([]string, error) {
 	hostname := bare(host)
 	switch {
 	case hostname == "":
@@ -467,7 +492,10 @@ func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([
 		addresses = []netip.Addr{ip}
 	} else {
 		resolved, err := lookup(ctx, hostname)
-		if err != nil {
+		switch {
+		case err != nil && proxied:
+			return nil, nil
+		case err != nil:
 			return nil, &BlockedError{"Blocked request because DNS resolution failed for: " + hostname}
 		}
 		addresses = resolved
@@ -481,40 +509,68 @@ func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([
 			safe = append(safe, text)
 		}
 	}
-	if len(safe) == 0 {
+	if len(safe) == 0 && !proxied {
 		return nil, &BlockedError{"Blocked request: DNS did not return any results for: " + hostname}
 	}
 	return safe, nil
 }
 
-// Client returns an HTTP client enforcing SafeURL checks at connect time and across redirects while exempting configured proxies.
+// proxiedTarget judges the target of a request a proxy carries. The proxy resolves and dials that target, so the connect-time check
+// never sees it.
+func proxiedTarget(ctx context.Context, cfg *config.Config, target *url.URL) error {
+	hostname := target.Hostname()
+	if ascii, err := idna.Lookup.ToASCII(hostname); err == nil {
+		hostname = ascii
+	}
+	_, err := vetted(ctx, cfg, hostname, target.Scheme, true)
+	return err
+}
+
+// Client returns an HTTP client enforcing SafeURL checks at connect time and across redirects. A configured proxy carries a request only
+// after its target passes the same checks, and the proxy address itself is exempt from them.
 func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client {
+	return shielded(cfg, timeout, follow, httpx.Proxy(cfg.Getenv))
+}
+
+// Direct returns an HTTP client like Client that never uses a proxy, so every target is resolved and judged here when it connects.
+// Callers keep the client for reuse, since each call builds a new transport.
+func Direct(cfg *config.Config, timeout time.Duration, follow bool) *http.Client {
+	return shielded(cfg, timeout, follow, nil)
+}
+
+// shielded builds a client enforcing SafeURL checks at connect time and across redirects, sending requests through proxy when it is
+// set and picks a proxy for the request.
+func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func(*http.Request) (*url.URL, error)) *http.Client {
 	dial := httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
 	var mu sync.Mutex
 	proxies := map[string]bool{}
-	proxy := httpx.Proxy(cfg.Getenv)
 	transport := &http.Transport{
-		Proxy: func(req *http.Request) (*url.URL, error) {
-			via, err := proxy(req)
-			if err != nil || via == nil {
-				return nil, nil
-			}
-			mu.Lock()
-			proxies[proxyAddress(via)] = true
-			mu.Unlock()
-			return via, nil
-		},
 		TLSHandshakeTimeout: 15 * time.Second,
 		ForceAttemptHTTP2:   true,
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: httpx.Roots(cfg.Getenv)},
 		IdleConnTimeout:     90 * time.Second,
 		HTTP2:               httpx.Lively(),
 	}
+	if proxy != nil {
+		transport.Proxy = func(req *http.Request) (*url.URL, error) {
+			via, err := proxy(req)
+			if err != nil || via == nil {
+				return nil, nil
+			}
+			if err := proxiedTarget(req.Context(), cfg, req.URL); err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			proxies[proxyAddress(via)] = true
+			mu.Unlock()
+			return via, nil
+		}
+	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		mu.Lock()
-		proxy := proxies[strings.ToLower(address)]
+		through := proxies[strings.ToLower(address)]
 		mu.Unlock()
-		if proxy {
+		if through {
 			return dial(ctx, network, address)
 		}
 		host, port, err := net.SplitHostPort(address)

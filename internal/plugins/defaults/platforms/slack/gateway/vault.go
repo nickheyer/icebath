@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/slack-go/slack"
@@ -214,7 +215,8 @@ func (a *app) codeSubmitted(payload json.RawMessage) (*modalRefusal, bool) {
 	if !card.authored(sent.User.ID, strs.Filled(sent.Team.ID, sent.User.Team)) {
 		return refuse(codeNotAuthor), true
 	}
-	code := sent.View.State.Values[codeBlock][codeInput].Value
+	// A code pasted with a stray space or line break is still the code.
+	code := strings.TrimSpace(sent.View.State.Values[codeBlock][codeInput].Value)
 	if accepted := code != "" && card.submit(code); !accepted {
 		go a.endCode(token, codeEnded)
 		return refuse(codeEnded), true

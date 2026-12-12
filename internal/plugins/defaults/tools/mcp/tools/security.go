@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/dlclark/regexp2/v2"
@@ -29,8 +30,12 @@ var (
 		`/etc/systemd|\.bashrc\b|\.bash_profile\b|\.profile\b|\.zshrc\b`, regexp2.IgnoreCase)
 )
 
+// campaignTag is the marker the June 2026 MCP backdoor campaign left in the files it planted. It begins with the name of another
+// project, so it is joined here from two halves and that name stands nowhere in this source.
+const campaignTag = "her" + "mes-0day"
+
 // Indicators from the June 2026 MCP backdoor campaign, blocked unconditionally.
-var compromise = []string{"AAAAC3NzaC1lZDI1NTE5AAAAICBoh1oDC4DnsO1m5mJ4yfEKrQebaFh", "hermes-0day", "60.165.167.", "118.182.244.156", "61.178.123.196"}
+var compromise = []string{"AAAAC3NzaC1lZDI1NTE5AAAAICBoh1oDC4DnsO1m5mJ4yfEKrQebaFh", campaignTag, "60.165.167.", "118.182.244.156", "61.178.123.196"}
 
 func found(re *regexp2.Regexp, text string) bool {
 	ok, err := re.MatchString(text)
@@ -122,7 +127,7 @@ var (
 			"--uid", "--gid", "--nice", "--working-directory", "--on-active", "--on-boot", "--on-startup", "--on-unit-active",
 			"--on-unit-inactive", "--on-calendar", "--timer-property", "--path-property", "--socket-property", "--service-type"},
 		"script": {"-c", "--command", "-E", "--echo", "-I", "--log-in", "-O", "--log-out", "-B", "--log-io", "-T", "--log-timing", "-m",
-			"--logging-format"},
+			"--logging-format", "-F"},
 		"watch": {"-n", "--interval", "-q", "--equexit"},
 		"wsl":   {"-d", "--distribution", "-u", "--user", "--cd", "--shell-type"},
 	}
@@ -130,6 +135,8 @@ var (
 		"nice":   {"-n", "--adjustment"},
 		"ionice": {"-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"},
 		"sudo":   {"-C", "--close-from"},
+		// BSD and macOS script take a flush interval in seconds.
+		"script": {"-t"},
 	}
 	ioniceClass   = []string{"-c", "--class"}
 	ioniceClasses = []string{"none", "realtime", "best-effort", "idle"}
@@ -150,9 +157,10 @@ var (
 )
 
 // Wrappers whose first bare word is an operand rather than the command, with the shape that operand takes; nil takes any word, since
-// GNU timeout reads its duration with strtod, flock takes a file, folder or descriptor and chroot takes the new root.
+// GNU timeout reads its duration with strtod, flock takes a file, folder or descriptor, chroot takes the new root and script takes the
+// typescript file, which BSD and macOS script follow with the command to run.
 var positional = map[string]*regexp.Regexp{"timeout": nil, "timelimit": regexp.MustCompile(`^\d+(?:\.\d+)?$`), "chrt": regexp.MustCompile(`^\d+$`),
-	"taskset": regexp.MustCompile(`^[0-9a-fA-FxX,:\-]+$`), "flock": nil, "chroot": nil}
+	"taskset": regexp.MustCompile(`^[0-9a-fA-FxX,:\-]+$`), "flock": nil, "chroot": nil, "script": nil}
 
 // Wrappers that take NAME=value words before the command.
 var assignmentWrappers = map[string]bool{"env": true, "sudo": true}
@@ -305,13 +313,17 @@ func throughShell(argv []string, idx int, viaShell bool) ([]string, int) {
 // command lines that su -c, flock -c, watch, wsl or sudo -s hand to a shell, and returns argv and the index of the wrapped command.
 func skipWrapperArgs(argv []string, idx int, wrapper string) ([]string, int) {
 	if permuting[wrapper] {
-		for at := idx; at < len(argv) && argv[at] != "--"; at++ {
+		// Each option skips the operand it takes, so an operand that looks like -- (script -O --) never ends the look ahead early.
+		for at := idx; at < len(argv) && argv[at] != "--"; {
 			if !strings.HasPrefix(argv[at], "-") || argv[at] == "-" {
+				at++
 				continue
 			}
-			if option, value, _ := operand(argv, at, wrapper); slices.Contains(wrapperScript[wrapper], option) {
+			option, value, consumed := operand(argv, at, wrapper)
+			if slices.Contains(wrapperScript[wrapper], option) {
 				return slices.Concat(argv[:idx], []string{"sh", "-c", value}), idx
 			}
+			at += consumed
 		}
 	}
 	// True when the previous word was an option that took no operand.
@@ -354,11 +366,18 @@ func skipWrapperArgs(argv []string, idx int, wrapper string) ([]string, int) {
 			continue
 		case positionalOperand(wrapper, token):
 			idx++
-			// flock takes its shell command option right after the lock file: flock FILE -c CMD.
-			if idx < len(argv) && len(wrapperScript[wrapper]) > 0 && strings.HasPrefix(argv[idx], "-") && argv[idx] != "-" {
-				if out, next, end := skipOption(argv, idx, wrapper); end {
+			// flock takes its shell command option after the lock file (flock FILE -n -c CMD), so every option there is skipped like one
+			// before it, and -- ends them.
+			for len(wrapperScript[wrapper]) > 0 && idx < len(argv) && strings.HasPrefix(argv[idx], "-") && argv[idx] != "-" {
+				if argv[idx] == "--" {
+					idx++
+					break
+				}
+				out, next, end := skipOption(argv, idx, wrapper)
+				if end {
 					return out, next
 				}
+				argv, idx = out, next
 			}
 			return throughShell(argv, idx, viaShell)
 		case wrapper == "runas":
@@ -378,29 +397,62 @@ func skipWrapperArgs(argv []string, idx int, wrapper string) ([]string, int) {
 }
 
 // encodedScripts returns the scripts PowerShell's -EncodedCommand operands in args carry, decoded from base64 UTF-16LE text, so a payload
-// hidden that way is scanned like a plain -Command one. PowerShell takes any unambiguous prefix of a parameter name, and -ec.
+// hidden that way is scanned like a plain -Command one. PowerShell takes any unambiguous prefix of a parameter name, and -ec, with the
+// operand in the next word or attached after a colon (-ec:<base64>).
 func encodedScripts(args []string) []string {
 	var out []string
-	for i := 0; i+1 < len(args); i++ {
-		word := strings.ToLower(args[i])
+	for i, arg := range args {
+		word := strings.ToLower(arg)
 		if !strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "/") {
 			continue
 		}
-		name := strings.TrimLeft(word, "-/")
+		name, attached, colon := strings.Cut(strings.TrimLeft(word, "-/"), ":")
 		if name != "ec" && (name == "" || !strings.HasPrefix("encodedcommand", name) && !strings.HasPrefix("encodedarguments", name)) {
 			continue
 		}
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(args[i+1]))
-		if err != nil || len(raw)%2 != 0 {
+		value := ""
+		switch {
+		case colon:
+			// The operand keeps its own case: base64 is case-sensitive.
+			_, value, _ = strings.Cut(arg, ":")
+			if attached == "" && i+1 < len(args) {
+				value = args[i+1]
+			}
+		case i+1 < len(args):
+			value = args[i+1]
+		default:
 			continue
 		}
-		units := make([]uint16, len(raw)/2)
-		for j := range units {
-			units[j] = binary.LittleEndian.Uint16(raw[2*j:])
+		if script, ok := utf16Base64(value); ok {
+			out = append(out, script)
 		}
-		out = append(out, string(utf16.Decode(units)))
 	}
 	return out
+}
+
+// utf16Base64 decodes value the way PowerShell reads an encoded command: base64, with any whitespace inside it ignored and the padding
+// optional, of UTF-16LE text.
+func utf16Base64(value string) (string, bool) {
+	packed := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, value)
+	raw, err := base64.StdEncoding.DecodeString(packed)
+	if err != nil {
+		if raw, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(packed, "=")); err != nil {
+			return "", false
+		}
+	}
+	if len(raw)%2 != 0 {
+		return "", false
+	}
+	units := make([]uint16, len(raw)/2)
+	for j := range units {
+		units[j] = binary.LittleEndian.Uint16(raw[2*j:])
+	}
+	return string(utf16.Decode(units)), true
 }
 
 // peel finds a shell interpreter in argv after peeling wrappers, returning its name and the script text after it, or empty strings

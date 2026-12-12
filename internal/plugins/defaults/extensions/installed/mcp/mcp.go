@@ -4,6 +4,7 @@ package mcp
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,14 +12,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
+	"github.com/nickheyer/icebath/v2/internal/extensions/apps"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
-)
-
-// folders lists placeholder tokens expanded to the extension directory, and datas those expanded to its data directory.
-var (
-	folders = []string{"${EXTENSION_DIR}", "$EXTENSION_DIR", "${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT", "${PLUGIN_ROOT}"}
-	datas   = []string{"${EXTENSION_DATA}", "$EXTENSION_DATA", "${CLAUDE_PLUGIN_DATA}", "${PLUGIN_DATA}"}
 )
 
 type servers struct {
@@ -38,7 +34,6 @@ func (s servers) Catalog(cfg *config.Config) []mcp.Entry {
 	active := slices.Clone(s.host.Active(cfg))
 	slices.SortFunc(active, func(a, b *extensions.Extension) int { return strings.Compare(a.Name, b.Name) })
 	for _, e := range active {
-		dirs := folder{dir: e.Dir, data: e.DataDir(cfg)}
 		for _, name := range slices.Sorted(maps.Keys(e.Manifest.Servers)) {
 			if owner, taken := owners[name]; taken {
 				out = append(out, mcp.Entry{Name: name, Description: "From " + e.Title() + " extension", Extension: e.Name,
@@ -47,31 +42,103 @@ func (s servers) Catalog(cfg *config.Config) []mcp.Entry {
 				continue
 			}
 			owners[name] = e.Name
-			// The server's API key variable reads the key the person saves for it under this extension, never the key of the profile's
-			// own server or of another extension's.
-			server := e.Manifest.Servers[name].Keyed(mcp.ExtensionKeyEnv(name, e.Name))
-			launch := mcp.Launch{Type: "stdio", Command: located(dirs.placed(server.Command), e.Dir), Env: dirs.placedAll(server.Env)}
-			for _, arg := range server.Args {
-				launch.Args = append(launch.Args, located(dirs.placed(arg), e.Dir))
-			}
-			if server.URL != "" {
-				launch = mcp.Launch{Type: "http", URL: dirs.placed(server.URL), Headers: dirs.placedAll(server.Headers)}
-			}
-			// A local server's working folder is relative to the extension folder unless absolute, and never outside it.
-			cwd := dirs.placed(server.Cwd)
-			if cwd != "" && !filepath.IsAbs(cwd) {
-				if cwd = filepath.Join(e.Dir, filepath.FromSlash(cwd)); !fsx.Below(cwd, e.Dir) {
-					cwd = e.Dir
-				}
-			}
-			out = append(out, mcp.Entry{Name: name, Description: "From " + e.Title() + " extension", Source: e.Manifest.Homepage, Launch: launch,
-				Auth: signIn(server), Extension: e.Name, Trust: server.Trust, Cwd: cwd,
-				Timeout: time.Duration(server.Timeout * float64(time.Second)), Costs: server.Costs, SpendLimit: server.SpendLimit,
-				CostUnit: server.CostUnit})
+			out = append(out, entry(cfg, e, name))
 		}
 	}
 	slices.SortStableFunc(out, func(a, b mcp.Entry) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// entry converts the server name that extension e brings into its catalog entry, or an entry with the problem that keeps it from running.
+func entry(cfg *config.Config, e *extensions.Extension, name string) mcp.Entry {
+	data := e.DataDir(cfg)
+	// The server's API key variable reads the key the person saves for it under this extension, never the key of the profile's own
+	// server or of another extension's.
+	server := e.Manifest.Servers[name].Keyed(mcp.ExtensionKeyEnv(name, e.Name))
+	out := mcp.Entry{Name: name, Description: "From " + e.Title() + " extension", Source: e.Manifest.Homepage, Auth: signIn(server),
+		Extension: e.Name, Trust: server.Trust, Timeout: time.Duration(server.Timeout * float64(time.Second)), Costs: server.Costs,
+		SpendLimit: server.SpendLimit, CostUnit: server.CostUnit}
+	// A server that drives a desktop application is judged now: one whose application is missing, too old or not running stays set
+	// up and fails each connection with the sentence that says what to do, and one whose running application names its own loopback
+	// address connects there with the token that application wrote.
+	var live apps.Endpoint
+	if declared, err := e.Manifest.Servers[name].Declaration(name); err == nil && declared.Declared() {
+		st := declared.Status()
+		out.Unavailable, live = declared.Describe(e.Title(), st), st.Endpoint
+	}
+	if server.URL != "" {
+		out.Launch = mcp.Launch{Type: "http", URL: extensions.Placed(server.URL, e.Dir, data), Headers: placedAll(server.Headers, e.Dir, data)}
+		if live.URL != "" {
+			out.Launch.URL = live.URL
+			// A token that holds a ${...} reference is left out, since the MCP host would expand it with a value of this profile.
+			if live.Token != "" && !strings.Contains(live.Token, "${") {
+				if out.Launch.Headers == nil {
+					out.Launch.Headers = map[string]string{}
+				}
+				for header := range out.Launch.Headers {
+					if strings.EqualFold(header, "authorization") {
+						delete(out.Launch.Headers, header)
+					}
+				}
+				out.Launch.Headers["Authorization"] = "Bearer " + live.Token
+			}
+		}
+		// A portable package's remote server drops its headers on a redirect to another origin, as the Agent Plugins format requires.
+		out.Strict = e.Manifest.Portable
+		return out
+	}
+	env := placedAll(server.Env, e.Dir, data)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["PLUGIN_ROOT"], env["PLUGIN_DATA"] = e.Dir, data
+	out.Launch = mcp.Launch{Type: "stdio", Command: located(extensions.Placed(server.Command, e.Dir, data), e.Dir), Env: env}
+	for _, arg := range server.Args {
+		out.Launch.Args = append(out.Launch.Args, located(extensions.Placed(arg, e.Dir, data), e.Dir))
+	}
+	cwd, problem := workFolder(name, server.Cwd, e, data)
+	if problem != "" {
+		out.Problem = problem
+		return out
+	}
+	// A portable package's local server starts in the package folder unless it names another, as the Agent Plugins format requires.
+	if cwd == "" && e.Manifest.Portable {
+		cwd = e.Dir
+	}
+	out.Cwd = cwd
+	// The data folder exists before the server starts, so a server that keeps its state there finds it, and so does a working folder
+	// inside it. Folders of the package itself are never created.
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		out.Problem = fmt.Sprintf("The data folder of extension %s could not be created at %s, so its MCP server %s cannot start: %s. "+
+			"Check the folder's permissions, then reload the MCP servers.", e.Name, data, name, strings.TrimSuffix(err.Error(), "."))
+		return out
+	}
+	if cwd != "" && fsx.Within(cwd, data) {
+		if err := os.MkdirAll(cwd, 0o700); err != nil {
+			out.Problem = fmt.Sprintf("The working folder %s of MCP server %s could not be created: %s. Check the folder's permissions, then "+
+				"reload the MCP servers.", cwd, name, strings.TrimSuffix(err.Error(), "."))
+		}
+	}
+	return out
+}
+
+// workFolder returns the working folder a local server names, with its folder variables expanded and relative to the extension folder,
+// or "" when it names none. A folder outside the extension folder and its data folder, after links are followed, is refused with the
+// problem to show.
+func workFolder(name, cwd string, e *extensions.Extension, data string) (string, string) {
+	if cwd = strings.TrimSpace(cwd); cwd == "" {
+		return "", ""
+	}
+	placed := filepath.FromSlash(extensions.Placed(cwd, e.Dir, data))
+	if !filepath.IsAbs(placed) {
+		placed = filepath.Join(e.Dir, placed)
+	}
+	placed = filepath.Clean(placed)
+	if !fsx.Inside(placed, e.Dir) && !fsx.Inside(placed, data) {
+		return "", fmt.Sprintf("MCP server %s of extension %s names the working folder %s, which is outside the extension folder and its "+
+			"data folder, so it does not start. Update or remove the extension in /extensions.", name, e.Name, cwd)
+	}
+	return placed, ""
 }
 
 // signIn converts the sign-in a package declares for its server into the catalog's form: an OAuth sign-in with the client the package
@@ -103,25 +170,11 @@ func signIn(server extensions.Server) mcp.Auth {
 	return mcp.Auth{Type: "none"}
 }
 
-// folder holds the extension and data directories placeholders expand to.
-type folder struct{ dir, data string }
-
-// placed expands extension and data directory placeholders in text.
-func (f folder) placed(text string) string {
-	for _, mark := range folders {
-		text = strings.ReplaceAll(text, mark, f.dir)
-	}
-	for _, mark := range datas {
-		text = strings.ReplaceAll(text, mark, f.data)
-	}
-	return text
-}
-
-// placedAll expands extension and data directory placeholders across a map of values.
-func (f folder) placedAll(values map[string]string) map[string]string {
+// placedAll expands the extension and data folder variables across a map of values.
+func placedAll(values map[string]string, dir, data string) map[string]string {
 	out := maps.Clone(values)
 	for key, value := range out {
-		out[key] = f.placed(value)
+		out[key] = extensions.Placed(value, dir, data)
 	}
 	return out
 }

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -22,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -152,7 +154,7 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 	// Set the execution kind (cron, kanban, or compute) for this run.
 	kind := workers.Kind(job.Worker)
 	text := strings.TrimSpace(job.Text)
-	word, _, _ := strings.Cut(text, " ")
+	word, _, _ := slash.Split(text)
 	// The turn is attributed to the sanitized run author.
 	author, _ := tools.CleanAuthor(job.Author.ID, job.Author.Name, job.Author.Bot, job.Author.Hops, "")
 	if command, _, ok := a.slash.Command(a.settingsWith(r, asked), text); ok && named.MatchString(word) {
@@ -187,8 +189,18 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		t := newTicket()
 		t.worker = kind
 		begun, ended := &agentv1.WatchResponse{}, &agentv1.WatchResponse{}
-		t.opened = func() { mark(r, events, begun) }
-		t.told = func(turnEnd) { mark(r, events, ended) }
+		// The marks go to this run's watcher only under this run's lock. A ticket that moved to the session's next run reports through
+		// its channels instead (await).
+		t.opened = func() {
+			if t.owner.Load() == r {
+				mark(r, events, begun)
+			}
+		}
+		t.told = func(turnEnd) {
+			if t.owner.Load() == r {
+				mark(r, events, ended)
+			}
+		}
 		turnStarted := ""
 		if job.Source == "kanban" {
 			turnStarted = approvals.StartedWake
@@ -616,9 +628,13 @@ type ticket struct {
 	ended   chan turnEnd
 	// Cancels the running turn, or nil before start and after completion (requires r.mu).
 	stop context.CancelFunc
-	// Lifecycle callbacks invoked once under r.mu when the turn starts and finishes.
+	// Lifecycle callbacks invoked once when the turn starts and finishes, under the lock of the run that holds the ticket.
 	opened func()
 	told   func(turnEnd)
+	// Run whose queue or turn holds the ticket, set under that run's lock when its message is queued there. A message queued after an
+	// idle close moves to the session's next run and takes its ticket along, so the callbacks and a cancellation read it to learn
+	// whose lock guards the ticket.
+	owner atomic.Pointer[run]
 	// Worker execution kind requested by the run, defaulting to compute when empty.
 	worker workers.Kind
 }
@@ -700,9 +716,18 @@ func (t *ticket) end(e turnEnd) {
 	}
 }
 
-// cancelTicket cancels the running turn for t or removes it from r.queue if still pending.
+// cancelTicket cancels the running turn for t or removes it from the queue it waits in. r is the run the caller knows the ticket
+// by: a ticket whose message moved to another run of the session is cancelled there, under that run's lock.
 func (a *Agent) cancelTicket(r *run, t *ticket, cause string) {
-	r.mu.Lock()
+	for {
+		r.mu.Lock()
+		owner := t.owner.Load()
+		if owner == nil || owner == r {
+			break
+		}
+		r.mu.Unlock()
+		r = owner
+	}
 	if t.stop != nil {
 		if r.halt == "" {
 			r.halt = cause

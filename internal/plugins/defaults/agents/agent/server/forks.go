@@ -1083,7 +1083,7 @@ func (a *Agent) forkTool(ctx context.Context, env *tools.Env, settings *config.C
 	text += after
 	if def.Untrusted {
 		var threats []string
-		if text, threats = untrusted(def, text); len(threats) > 0 {
+		if text, threats = untrusted(a.prompts.Scanner(), def, text); len(threats) > 0 {
 			a.prompts.Report(ctx, prompt.Found{Profile: env.Config.Profile(), Session: f.session, Source: prompt.SourceTool,
 				From: "output from " + def.Label() + " in a background run of extension " + f.extension, Threats: threats, Did: prompt.DidFence})
 		}

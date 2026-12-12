@@ -9,6 +9,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 )
@@ -28,8 +29,7 @@ func (Editors) EditorActions() []string {
 // for, and false for any other text. The editor's action wins over a command of the same name, because only it moves the editor
 // to the new session.
 func editorAnswer(text string) (string, bool) {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	word, _, _ := strings.Cut(line, " ")
+	word, _, _ := slash.Split(strings.TrimSpace(text))
 	name, slashed := strings.CutPrefix(word, "/")
 	answer, own := editorOwn[strings.ToLower(name)]
 	if !slashed || !own {
@@ -57,12 +57,16 @@ func (a *Agent) editorText(ctx context.Context, r *run, settings *config.Config,
 	return len(diff.Close(strings.ToLower(strings.TrimPrefix(word, "/")), known, 3, 0.6)) == 0
 }
 
-// commanded runs command for call after the two checks every command gets: a form of the command that command permissions name on
-// its own needs that name from a sender whose commands are limited, and a command that waits for an idle session is refused while
-// a reply runs.
-func (a *Agent) commanded(ctx context.Context, r *run, command slash.Command, call *slash.Call) (string, error) {
+// commanded runs command for call after the checks every command gets: a form of the command that command permissions name on
+// its own needs that name from a sender whose commands are limited, a command the chat app did not admit by name (indirect) needs
+// its name from such a sender unless every admitted sender can run it, and a command that waits for an idle session is refused
+// while a reply runs.
+func (a *Agent) commanded(ctx context.Context, r *run, command slash.Command, call *slash.Call, indirect bool) (string, error) {
 	if form, ok := command.Form(call.Argument); ok && !call.May(form.Key) {
 		return "", fmt.Errorf("Only command admins can run /%s %s here.", command.Name, form.Usage)
+	}
+	if indirect && !access.Always(command.Name) && !command.Permitted(call.Argument, call.Commands) {
+		return "", fmt.Errorf("Only command admins can run /%s here.", command.Name)
 	}
 	if command.Policy() == slash.BusyIdle {
 		r.mu.Lock()

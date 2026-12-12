@@ -2,7 +2,16 @@
 
 package install
 
-import "context"
+import (
+	"context"
+	"os/exec"
+
+	"github.com/nickheyer/icebath/v2/pkg/proc"
+)
+
+func serviceCommand(ctx context.Context, argv ...string) *exec.Cmd {
+	return proc.Helper(ctx, nil, argv...)
+}
 
 // units finds no service where icebath knows no service manager.
 func units(context.Context, string) ([]Unit, error) {

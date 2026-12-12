@@ -369,7 +369,8 @@ func webhook(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 	if err != nil {
 		return nil, err
 	}
-	response, err := (&http.Client{Timeout: checkLimit}).Do(request)
+	// The listener runs on this machine or its network, so the handshake never goes through a configured proxy.
+	response, err := httpx.Client(httpx.Unproxied(cfg.Getenv), checkLimit).Do(request)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Warn, Text: "WhatsApp Business webhook listener is not answering",
 			Detail: net.JoinHostPort(host, port), Fix: "Enable WhatsApp Business and start the chat apps, then run this check again. " + steps}}, nil

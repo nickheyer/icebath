@@ -80,7 +80,7 @@ func Register(registry *speech.Registry) {
 	e := &engine{}
 	registry.Register(speech.Services{Recognizing: []speech.Recognizer{{
 		Name: config.Name, Title: "faster-whisper", About: "Free and private on this computer, no API key needed", Local: true, Rank: 1,
-		Fallback: "local_command", Label: "local faster-whisper",
+		Fallback: true, Label: "local faster-whisper",
 		Warning: "STT provider 'local' configured but unavailable (install faster-whisper or set " + speechconfig.LocalCommandEnv + ")",
 		Missing: func(_ context.Context, job *speech.Job) string {
 			if !job.Provisioned(config.Extra) {

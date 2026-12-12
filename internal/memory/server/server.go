@@ -88,7 +88,7 @@ func (s *service) State(ctx context.Context, request *memoryv1.StateRequest) (*m
 	if err != nil {
 		return nil, err
 	}
-	store := memory.StoreOf(cfg)
+	store := s.memory.StoreOf(cfg)
 	response := &memoryv1.StateResponse{Service: cfg.GetString(memoryconfig.Service), Approval: memoryconfig.Approval(cfg),
 		Tool: s.memory.ToolOffered(cfg)}
 	for _, name := range memory.Targets() {
@@ -205,7 +205,7 @@ func (s *service) Add(ctx context.Context, request *memoryv1.AddRequest) (*memor
 	if err != nil {
 		return nil, err
 	}
-	result, err := memory.StoreOf(cfg).Add(ctx, name, request.GetText())
+	result, err := s.memory.StoreOf(cfg).Add(ctx, name, request.GetText())
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (s *service) Edit(ctx context.Context, request *memoryv1.EditRequest) (*mem
 	if err != nil {
 		return nil, err
 	}
-	result, err := memory.StoreOf(cfg).Set(ctx, name, request.GetEntry(), request.GetText())
+	result, err := s.memory.StoreOf(cfg).Set(ctx, name, request.GetEntry(), request.GetText())
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ func (s *service) Remove(ctx context.Context, request *memoryv1.RemoveRequest) (
 	if err != nil {
 		return nil, err
 	}
-	result, err := memory.StoreOf(cfg).Remove(ctx, name, request.GetEntry())
+	result, err := s.memory.StoreOf(cfg).Remove(ctx, name, request.GetEntry())
 	if err != nil {
 		return nil, err
 	}

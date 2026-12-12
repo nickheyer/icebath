@@ -137,6 +137,8 @@ type app struct {
 	answers map[string]string
 	// Slash command metadata keyed by synthetic message ID (receive.go).
 	privates map[string]*private
+	// Per-session order of slash commands on their way to the gateway (lanes.go).
+	turns lanes
 	// The gateway's command menu as Slack reaches it, nil until the host provides it (receive.go). Read without mu.
 	menu atomic.Pointer[commandMenu]
 	// Threads where the bot was mentioned since connect, keyed by workspace, channel, and thread (receive.go).
@@ -420,22 +422,31 @@ func (a *app) listen(ctx context.Context, opened chan<- error) {
 				} else {
 					a.socket.Ack(*event.Request)
 				}
-				go a.handle(event.Request.Type, event.Request.Payload)
+				a.queue(event.Request.Type, event.Request.Payload)
 			}
 		}
 	}
 }
 
-// handle routes one Socket Mode payload by envelope type.
+// handle routes one Socket Mode event or interaction payload by envelope type.
 func (a *app) handle(kind string, payload json.RawMessage) {
 	switch kind {
 	case "events_api":
 		a.event(payload)
 	case "interactive":
 		a.pressed(payload)
-	case "slash_commands":
-		a.slashed(payload)
 	}
+}
+
+// queue hands one Socket Mode payload over on its own goroutine. A slash command first takes its session's next slot here, where
+// commands arrive in the order Slack sent them.
+func (a *app) queue(kind string, payload json.RawMessage) {
+	if kind == "slash_commands" {
+		held := a.turns.take(a.lane(payload))
+		go a.slashed(payload, held)
+		return
+	}
+	go a.handle(kind, payload)
 }
 
 // unread acknowledges and dispatches raw Socket Mode envelopes that slack-go failed to decode.
@@ -466,7 +477,7 @@ func (a *app) unread(ctx context.Context, raw json.RawMessage) {
 		a.link.Log().Debug().Err(err).Msg("Failed to acknowledge Slack envelope")
 	}
 	if !coded {
-		go a.handle(envelope.Type, envelope.Payload)
+		a.queue(envelope.Type, envelope.Payload)
 	}
 }
 

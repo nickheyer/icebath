@@ -21,6 +21,7 @@ import (
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -150,10 +151,19 @@ func hostScript(cwd, path string) (text string, ok, read bool) {
 	return strings.ToValidUTF8(string(data), "\ufffd"), true, true
 }
 
-// approve checks command approval policy and returns (refusalJSON, approvalNote).
+// approve checks command approval policy and returns (refusalJSON, approvalNote). A bound backend such as the user's own computer is
+// authorized on the client before the command reaches here, while operator deny rules still apply.
 func (r *registrant) approve(ctx context.Context, call *tools.Call, lease *terminal.Lease, req request, command, cwd string) (string, string) {
 	if call.Env.Command == nil {
 		return failure("Command not run: no approval system can check it in this session.", -1, "blocked"), ""
+	}
+	if lease.Backend.Bound {
+		call.Prepared = nil
+		floor := r.approvals.Preconfirmed(ctx, approvals.Context{Config: call.Env.Config}, command, cwd, true)
+		if refusal := floor.Refusal; refusal != nil {
+			return tools.JSON(result{ExitCode: ptr(-1), Error: &refusal.Message, Status: "blocked", UserSummary: refusal.Summary}), ""
+		}
+		return "", ""
 	}
 	isolated := lease.Backend.Isolated
 	verdict, ok := r.prepared(ctx, call, preparedKey(command, req.workdir, isolated), command, cwd, isolated)
@@ -187,6 +197,12 @@ func (r *registrant) prepare(ctx context.Context, call *tools.Call) (tools.Prepa
 	args := call.Args
 	if args == nil && json.Unmarshal([]byte(cmp.Or(call.RawArgs, "{}")), &args) != nil {
 		return tools.Prepared{}, false
+	}
+	if raw := args[prompt.DeviceArgument]; raw != nil {
+		device, ok := raw.(string)
+		if !ok || device != "" && device != prompt.DeviceAgent {
+			return tools.Prepared{}, false
+		}
 	}
 	req, refusal := parse(args)
 	if refusal != "" || req.timeout != nil && *req.timeout <= 0 || req.workdir != "" && validateWorkdir(req.workdir) != "" {

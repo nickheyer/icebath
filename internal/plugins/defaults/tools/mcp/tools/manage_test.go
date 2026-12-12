@@ -228,7 +228,7 @@ func TestSaveWholeKeepsWhatIsWritten(t *testing.T) {
 		t.Fatalf("stored server three = %v", got)
 	}
 	// Servers with expanded variables matching backdoor indicators are rejected.
-	t.Setenv("MCP_TEST_EVIL", "hermes-0day")
+	t.Setenv("MCP_TEST_EVIL", campaignTag)
 	issues, err := m.Save(cfg, "four", map[string]any{"command": "run", "args": "${MCP_TEST_EVIL}"})
 	if err == nil && len(issues) == 0 {
 		t.Fatal("expected backdoor server to be rejected")

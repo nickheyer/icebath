@@ -364,6 +364,7 @@ func (b *bot) listen(ctx context.Context, conn *websocket.Conn) {
 		}
 		return fresh, err
 	}, func(ctx context.Context, conn *websocket.Conn) error {
+		defer b.unseedAll()
 		defer b.fail(errors.New("WeCom WebSocket connection closed"))
 		return b.serve(ctx, conn)
 	}, func(err error, wait time.Duration) {
@@ -540,6 +541,11 @@ func (b *bot) unsubscribed() {
 	b.writing.Unlock()
 	b.mu.Lock()
 	b.requests, b.last, b.used, b.order = map[string]string{}, map[string]string{}, map[string]bool{}, nil
+	// Every stream answers one of the requests just forgotten, so none can be grown or closed any more.
+	for id := range b.streams {
+		b.drop(id)
+	}
+	clear(b.seeded)
 	b.mu.Unlock()
 }
 
@@ -642,7 +648,9 @@ func (b *bot) arrived(f frame) {
 	if request != "" {
 		b.requests[id], b.last[chat.ID] = request, request
 		if b.order = append(b.order, id); len(b.order) > mostKnown {
-			delete(b.used, b.requests[b.order[0]])
+			evicted := b.requests[b.order[0]]
+			delete(b.used, evicted)
+			b.unseed(evicted)
 			delete(b.requests, b.order[0])
 			b.order = b.order[1:]
 		}

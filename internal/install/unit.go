@@ -71,9 +71,14 @@ const definitionMost = 1 << 20
 // started again. The task's launcher starts the server again while the file exists.
 var restartMark = filepath.Join("service", "restart")
 
+// stopMark is the marker file inside the settings folder written before stopping a Task or Startup server, so a non-zero exit status
+// (including forced termination) finishes the launcher cleanly with status 0 instead of triggering a respawn.
+var stopMark = filepath.Join("service", "stop")
+
 // MarkRestart leaves the restart mark in the settings folder dir, so the launcher of the Task that runs its server starts the server again
 // as soon as it exits. undo removes the mark again, for a restart that did not go ahead.
 func MarkRestart(dir string) (undo func(), err error) {
+	os.Remove(filepath.Join(dir, stopMark))
 	path := filepath.Join(dir, restartMark)
 	if err := fsx.Write(path, nil, 0o600); err != nil {
 		return func() {}, refused(ServiceCommandFailed, "The restart mark "+path+" could not be written: "+err.Error()+".")
@@ -372,6 +377,12 @@ func S6Program(name string) string {
 		return path
 	}
 	return name
+}
+
+// ServiceCommand builds an external service manager command with a sanitized machine environment and, on Linux, this account's runtime
+// folder, session bus, and runit service directory.
+func ServiceCommand(ctx context.Context, argv ...string) *exec.Cmd {
+	return serviceCommand(ctx, argv...)
 }
 
 // launchPath returns the path a service definition starts exe by: a link on the program search path that leads to exe, which a package

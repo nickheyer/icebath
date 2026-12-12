@@ -106,6 +106,7 @@ const (
 	Kind_KIND_UNSPECIFIED Kind = 0
 	Kind_KIND_VOICE       Kind = 1
 	Kind_KIND_RECOGNIZER  Kind = 2
+	Kind_KIND_TALKER      Kind = 3
 )
 
 // Enum value maps for Kind.
@@ -114,11 +115,13 @@ var (
 		0: "KIND_UNSPECIFIED",
 		1: "KIND_VOICE",
 		2: "KIND_RECOGNIZER",
+		3: "KIND_TALKER",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_VOICE":       1,
 		"KIND_RECOGNIZER":  2,
+		"KIND_TALKER":      3,
 	}
 )
 
@@ -3636,7 +3639,13 @@ type ServicesReply struct {
 	Voice      string `protobuf:"bytes,3,opt,name=voice,proto3" json:"voice,omitempty"`
 	Recognizer string `protobuf:"bytes,4,opt,name=recognizer,proto3" json:"recognizer,omitempty"`
 	// Currently resolved recognizer for Automatic; empty if none is ready.
-	Automatic     string `protobuf:"bytes,5,opt,name=automatic,proto3" json:"automatic,omitempty"`
+	Automatic string `protobuf:"bytes,5,opt,name=automatic,proto3" json:"automatic,omitempty"`
+	// Live voice services, each one voice model that holds a whole spoken exchange.
+	Talkers []*Service `protobuf:"bytes,6,rep,name=talkers,proto3" json:"talkers,omitempty"`
+	// Configured live voice service; empty for Automatic.
+	Talker string `protobuf:"bytes,7,opt,name=talker,proto3" json:"talker,omitempty"`
+	// Currently resolved live voice service for Automatic; empty if none is ready.
+	Talking       string `protobuf:"bytes,8,opt,name=talking,proto3" json:"talking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3702,6 +3711,27 @@ func (x *ServicesReply) GetRecognizer() string {
 func (x *ServicesReply) GetAutomatic() string {
 	if x != nil {
 		return x.Automatic
+	}
+	return ""
+}
+
+func (x *ServicesReply) GetTalkers() []*Service {
+	if x != nil {
+		return x.Talkers
+	}
+	return nil
+}
+
+func (x *ServicesReply) GetTalker() string {
+	if x != nil {
+		return x.Talker
+	}
+	return ""
+}
+
+func (x *ServicesReply) GetTalking() string {
+	if x != nil {
+		return x.Talking
 	}
 	return ""
 }
@@ -5028,7 +5058,7 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\aservice\x18\x03 \x01(\tR\aservice\x12\x14\n" +
 	"\x05model\x18\x04 \x01(\tR\x05model\"+\n" +
 	"\x0fServicesRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xd5\x01\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xbd\x02\n" +
 	"\rServicesReply\x122\n" +
 	"\x06voices\x18\x01 \x03(\v2\x1a.icebath.speech.v1.ServiceR\x06voices\x12<\n" +
 	"\vrecognizers\x18\x02 \x03(\v2\x1a.icebath.speech.v1.ServiceR\vrecognizers\x12\x14\n" +
@@ -5036,7 +5066,10 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\n" +
 	"recognizer\x18\x04 \x01(\tR\n" +
 	"recognizer\x12\x1c\n" +
-	"\tautomatic\x18\x05 \x01(\tR\tautomatic\"\xe1\x03\n" +
+	"\tautomatic\x18\x05 \x01(\tR\tautomatic\x124\n" +
+	"\atalkers\x18\x06 \x03(\v2\x1a.icebath.speech.v1.ServiceR\atalkers\x12\x16\n" +
+	"\x06talker\x18\a \x01(\tR\x06talker\x12\x18\n" +
+	"\atalking\x18\b \x01(\tR\atalking\"\xe1\x03\n" +
 	"\aService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -5127,12 +5160,13 @@ const file_icebath_speech_v1_speech_proto_rawDesc = "" +
 	"\n" +
 	"LACK_SETUP\x10\x06\x12\x0f\n" +
 	"\vLACK_SWITCH\x10\a\x12\x10\n" +
-	"\fLACK_SERVICE\x10\b*A\n" +
+	"\fLACK_SERVICE\x10\b*R\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"KIND_VOICE\x10\x01\x12\x13\n" +
-	"\x0fKIND_RECOGNIZER\x10\x022\xf7\f\n" +
+	"\x0fKIND_RECOGNIZER\x10\x02\x12\x0f\n" +
+	"\vKIND_TALKER\x10\x032\xf7\f\n" +
 	"\rSpeechService\x12G\n" +
 	"\x05Voice\x12\x1f.icebath.speech.v1.VoiceRequest\x1a\x1d.icebath.speech.v1.VoiceReply\x12D\n" +
 	"\x05Speak\x12\x1f.icebath.speech.v1.SpeakRequest\x1a\x18.icebath.speech.v1.Audio0\x01\x12Q\n" +
@@ -5268,64 +5302,65 @@ var file_icebath_speech_v1_speech_proto_depIdxs = []int32{
 	42, // 24: icebath.speech.v1.ConverseRequest.history:type_name -> icebath.speech.v1.Said
 	46, // 25: icebath.speech.v1.ServicesReply.voices:type_name -> icebath.speech.v1.Service
 	46, // 26: icebath.speech.v1.ServicesReply.recognizers:type_name -> icebath.speech.v1.Service
-	55, // 27: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
-	54, // 28: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
-	2,  // 29: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
-	62, // 30: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
-	1,  // 31: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	1,  // 32: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	1,  // 33: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
-	53, // 34: icebath.speech.v1.MicrophonesReply.microphones:type_name -> icebath.speech.v1.Microphone
-	56, // 35: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
-	1,  // 36: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
-	59, // 37: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
-	3,  // 38: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
-	10, // 39: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
-	14, // 40: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
-	16, // 41: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
-	19, // 42: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
-	21, // 43: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
-	23, // 44: icebath.speech.v1.SpeechService.Arm:input_type -> icebath.speech.v1.ArmRequest
-	29, // 45: icebath.speech.v1.SpeechService.Disarm:input_type -> icebath.speech.v1.DisarmRequest
-	28, // 46: icebath.speech.v1.SpeechService.PauseWake:input_type -> icebath.speech.v1.WakeHolder
-	28, // 47: icebath.speech.v1.SpeechService.ResumeWake:input_type -> icebath.speech.v1.WakeHolder
-	31, // 48: icebath.speech.v1.SpeechService.FeedWake:input_type -> icebath.speech.v1.FeedWakeRequest
-	32, // 49: icebath.speech.v1.SpeechService.WakeStatus:input_type -> icebath.speech.v1.WakeStatusRequest
-	35, // 50: icebath.speech.v1.SpeechService.Direct:input_type -> icebath.speech.v1.DirectRequest
-	39, // 51: icebath.speech.v1.SpeechService.Talk:input_type -> icebath.speech.v1.TalkRequest
-	41, // 52: icebath.speech.v1.SpeechService.Converse:input_type -> icebath.speech.v1.ConverseRequest
-	44, // 53: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
-	47, // 54: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
-	48, // 55: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
-	49, // 56: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
-	51, // 57: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
-	57, // 58: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
-	4,  // 59: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
-	11, // 60: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
-	15, // 61: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
-	17, // 62: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
-	20, // 63: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
-	22, // 64: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
-	24, // 65: icebath.speech.v1.SpeechService.Arm:output_type -> icebath.speech.v1.Armed
-	30, // 66: icebath.speech.v1.SpeechService.Disarm:output_type -> icebath.speech.v1.WakeReply
-	30, // 67: icebath.speech.v1.SpeechService.PauseWake:output_type -> icebath.speech.v1.WakeReply
-	30, // 68: icebath.speech.v1.SpeechService.ResumeWake:output_type -> icebath.speech.v1.WakeReply
-	30, // 69: icebath.speech.v1.SpeechService.FeedWake:output_type -> icebath.speech.v1.WakeReply
-	33, // 70: icebath.speech.v1.SpeechService.WakeStatus:output_type -> icebath.speech.v1.WakeStatusReply
-	36, // 71: icebath.speech.v1.SpeechService.Direct:output_type -> icebath.speech.v1.DirectReply
-	40, // 72: icebath.speech.v1.SpeechService.Talk:output_type -> icebath.speech.v1.TalkReply
-	43, // 73: icebath.speech.v1.SpeechService.Converse:output_type -> icebath.speech.v1.ConverseReply
-	45, // 74: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
-	50, // 75: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
-	50, // 76: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
-	50, // 77: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
-	52, // 78: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
-	58, // 79: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
-	59, // [59:80] is the sub-list for method output_type
-	38, // [38:59] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	46, // 27: icebath.speech.v1.ServicesReply.talkers:type_name -> icebath.speech.v1.Service
+	55, // 28: icebath.speech.v1.Service.setup:type_name -> icebath.speech.v1.Setup
+	54, // 29: icebath.speech.v1.Service.choices:type_name -> icebath.speech.v1.Choice
+	2,  // 30: icebath.speech.v1.Service.hindrance:type_name -> icebath.speech.v1.Hindrance
+	62, // 31: icebath.speech.v1.Service.fields:type_name -> icebath.config.v1.Setting
+	1,  // 32: icebath.speech.v1.AddProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	1,  // 33: icebath.speech.v1.ChangeProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	1,  // 34: icebath.speech.v1.RemoveProgramRequest.kind:type_name -> icebath.speech.v1.Kind
+	53, // 35: icebath.speech.v1.MicrophonesReply.microphones:type_name -> icebath.speech.v1.Microphone
+	56, // 36: icebath.speech.v1.Setup.absent:type_name -> icebath.speech.v1.Program
+	1,  // 37: icebath.speech.v1.ValuesRequest.kind:type_name -> icebath.speech.v1.Kind
+	59, // 38: icebath.speech.v1.ValuesReply.values:type_name -> icebath.speech.v1.Value
+	3,  // 39: icebath.speech.v1.SpeechService.Voice:input_type -> icebath.speech.v1.VoiceRequest
+	10, // 40: icebath.speech.v1.SpeechService.Speak:input_type -> icebath.speech.v1.SpeakRequest
+	14, // 41: icebath.speech.v1.SpeechService.Transcribe:input_type -> icebath.speech.v1.TranscribeRequest
+	16, // 42: icebath.speech.v1.SpeechService.Listen:input_type -> icebath.speech.v1.ListenRequest
+	19, // 43: icebath.speech.v1.SpeechService.Feed:input_type -> icebath.speech.v1.FeedRequest
+	21, // 44: icebath.speech.v1.SpeechService.Lease:input_type -> icebath.speech.v1.LeaseRequest
+	23, // 45: icebath.speech.v1.SpeechService.Arm:input_type -> icebath.speech.v1.ArmRequest
+	29, // 46: icebath.speech.v1.SpeechService.Disarm:input_type -> icebath.speech.v1.DisarmRequest
+	28, // 47: icebath.speech.v1.SpeechService.PauseWake:input_type -> icebath.speech.v1.WakeHolder
+	28, // 48: icebath.speech.v1.SpeechService.ResumeWake:input_type -> icebath.speech.v1.WakeHolder
+	31, // 49: icebath.speech.v1.SpeechService.FeedWake:input_type -> icebath.speech.v1.FeedWakeRequest
+	32, // 50: icebath.speech.v1.SpeechService.WakeStatus:input_type -> icebath.speech.v1.WakeStatusRequest
+	35, // 51: icebath.speech.v1.SpeechService.Direct:input_type -> icebath.speech.v1.DirectRequest
+	39, // 52: icebath.speech.v1.SpeechService.Talk:input_type -> icebath.speech.v1.TalkRequest
+	41, // 53: icebath.speech.v1.SpeechService.Converse:input_type -> icebath.speech.v1.ConverseRequest
+	44, // 54: icebath.speech.v1.SpeechService.Services:input_type -> icebath.speech.v1.ServicesRequest
+	47, // 55: icebath.speech.v1.SpeechService.AddProgram:input_type -> icebath.speech.v1.AddProgramRequest
+	48, // 56: icebath.speech.v1.SpeechService.ChangeProgram:input_type -> icebath.speech.v1.ChangeProgramRequest
+	49, // 57: icebath.speech.v1.SpeechService.RemoveProgram:input_type -> icebath.speech.v1.RemoveProgramRequest
+	51, // 58: icebath.speech.v1.SpeechService.Microphones:input_type -> icebath.speech.v1.MicrophonesRequest
+	57, // 59: icebath.speech.v1.SpeechService.Values:input_type -> icebath.speech.v1.ValuesRequest
+	4,  // 60: icebath.speech.v1.SpeechService.Voice:output_type -> icebath.speech.v1.VoiceReply
+	11, // 61: icebath.speech.v1.SpeechService.Speak:output_type -> icebath.speech.v1.Audio
+	15, // 62: icebath.speech.v1.SpeechService.Transcribe:output_type -> icebath.speech.v1.Transcript
+	17, // 63: icebath.speech.v1.SpeechService.Listen:output_type -> icebath.speech.v1.Heard
+	20, // 64: icebath.speech.v1.SpeechService.Feed:output_type -> icebath.speech.v1.FeedReply
+	22, // 65: icebath.speech.v1.SpeechService.Lease:output_type -> icebath.speech.v1.LeaseReply
+	24, // 66: icebath.speech.v1.SpeechService.Arm:output_type -> icebath.speech.v1.Armed
+	30, // 67: icebath.speech.v1.SpeechService.Disarm:output_type -> icebath.speech.v1.WakeReply
+	30, // 68: icebath.speech.v1.SpeechService.PauseWake:output_type -> icebath.speech.v1.WakeReply
+	30, // 69: icebath.speech.v1.SpeechService.ResumeWake:output_type -> icebath.speech.v1.WakeReply
+	30, // 70: icebath.speech.v1.SpeechService.FeedWake:output_type -> icebath.speech.v1.WakeReply
+	33, // 71: icebath.speech.v1.SpeechService.WakeStatus:output_type -> icebath.speech.v1.WakeStatusReply
+	36, // 72: icebath.speech.v1.SpeechService.Direct:output_type -> icebath.speech.v1.DirectReply
+	40, // 73: icebath.speech.v1.SpeechService.Talk:output_type -> icebath.speech.v1.TalkReply
+	43, // 74: icebath.speech.v1.SpeechService.Converse:output_type -> icebath.speech.v1.ConverseReply
+	45, // 75: icebath.speech.v1.SpeechService.Services:output_type -> icebath.speech.v1.ServicesReply
+	50, // 76: icebath.speech.v1.SpeechService.AddProgram:output_type -> icebath.speech.v1.ProgramReply
+	50, // 77: icebath.speech.v1.SpeechService.ChangeProgram:output_type -> icebath.speech.v1.ProgramReply
+	50, // 78: icebath.speech.v1.SpeechService.RemoveProgram:output_type -> icebath.speech.v1.ProgramReply
+	52, // 79: icebath.speech.v1.SpeechService.Microphones:output_type -> icebath.speech.v1.MicrophonesReply
+	58, // 80: icebath.speech.v1.SpeechService.Values:output_type -> icebath.speech.v1.ValuesReply
+	60, // [60:81] is the sub-list for method output_type
+	39, // [39:60] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_icebath_speech_v1_speech_proto_init() }

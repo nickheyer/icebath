@@ -254,6 +254,9 @@ func treeDigest(root string) (string, error) {
 		switch {
 		case link:
 			items = append(items, item{filepath.ToSlash(rel), path})
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		case d.IsDir() && d.Name() == "__pycache__":
 			return fs.SkipDir

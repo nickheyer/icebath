@@ -233,6 +233,8 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 	cfg.Register(sections{host: h})
 	// Withhold private extension variables from child commands.
 	tm.Register(&keeper{host: h, last: map[string]map[string][]string{}})
+	// Show a skill that needs a desktop application only where an active extension's MCP server finds that application.
+	sk.Register(appGate{host: h})
 	// Start background provisioning and update checks when sessions start.
 	stores.OnStart(h.Start)
 	// Stop project extensions when the last session in that project closes.

@@ -133,7 +133,7 @@ func (o *ops) atomicWrite(path, content string) run {
 		}
 		return run{}
 	}
-	parent := dirname(path)
+	parent := o.dir(path)
 	if parent == "" {
 		parent = "."
 	}
@@ -341,7 +341,7 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 	if lint.ok || lint.skipped {
 		diagnostics = o.diagnostics(path, before, &content, started)
 	}
-	return &writeResult{BytesWritten: len(data), DirsCreated: dirname(path) != "", Verified: verified, Lint: lint, LSPDiagnostics: diagnostics,
+	return &writeResult{BytesWritten: len(data), DirsCreated: o.dir(path) != "", Verified: verified, Lint: lint, LSPDiagnostics: diagnostics,
 		sha256: digest(data)}
 }
 
@@ -483,9 +483,12 @@ func (o *ops) remove(target string) string {
 				}
 			}
 		}
+	} else if o.windowsRemote() {
+		result := o.shellRemove(target)
+		output, code = result.output, result.code
 	} else {
 		result := o.snippet("import os, pathlib, sys\n" +
-			"p = pathlib.Path(" + pyString(target) + ")\n" +
+			"p = pathlib.Path(" + pyString(o.toolPath(target)) + ")\n" +
 			"try:\n" +
 			"    if p.is_dir() and not p.is_symlink():\n" +
 			"        print('is a directory: ' + str(p), file=sys.stderr); sys.exit(2)\n" +
@@ -499,6 +502,9 @@ func (o *ops) remove(target string) string {
 			"    print(reason[:1].lower() + reason[1:] + ': ' + str(p), file=sys.stderr); sys.exit(1)\n" +
 			"except Exception as exc:\n" +
 			"    print(str(exc), file=sys.stderr); sys.exit(1)\n")
+		if result.code == 127 || result.code == 9009 {
+			result = o.shellRemove(target)
+		}
 		output, code = result.output, result.code
 	}
 	if code == 0 {
@@ -509,6 +515,14 @@ func (o *ops) remove(target string) string {
 		message = "unknown error"
 	}
 	return "Failed to delete " + target + ": " + message
+}
+
+// shellRemove deletes a single non-directory entry through the POSIX shell when native I/O or Python is unavailable.
+func (o *ops) shellRemove(target string) run {
+	script := "t=" + o.path(target) + "; s=" + quote(pure(target)) +
+		`; if [ -d "$t" ] && [ ! -L "$t" ]; then printf 'is a directory: %s\n' "$s" >&2; exit 2; fi; ` +
+		`if [ -e "$t" ] || [ -L "$t" ]; then rm -f -- "$t"; fi`
+	return o.exec(script, "", 0)
 }
 
 // move renames or moves from to to after checking write guards on both paths.
@@ -564,7 +578,7 @@ func (o *ops) notesTarget(resolved string) (string, bool) {
 	if !o.host || o.r.notes == nil || resolved == "" {
 		return "", false
 	}
-	return notes.StoreOf(o.cfg).TargetOf(resolved)
+	return o.r.notes.StoreOf(o.cfg).TargetOf(resolved)
 }
 
 // hasNotes reports whether any path in values or entry maps to a managed notes file.
@@ -572,7 +586,7 @@ func (o *ops) hasNotes(values []string, entry map[string]string) bool {
 	if !o.host || o.r.notes == nil {
 		return false
 	}
-	store := notes.StoreOf(o.cfg)
+	store := o.r.notes.StoreOf(o.cfg)
 	for _, p := range values {
 		if _, ok := store.TargetOf(o.canonical(p)); ok {
 			return true
@@ -601,7 +615,7 @@ func (o *ops) allNotes(t *trial) bool {
 
 // applyNotes updates a managed notes file through the memory store and approval gate.
 func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
-	store := notes.StoreOf(o.cfg)
+	store := o.r.notes.StoreOf(o.cfg)
 	file := filepath.Base(store.Path(target))
 	ops := store.OpsTo(target, text)
 	if len(ops) == 0 {

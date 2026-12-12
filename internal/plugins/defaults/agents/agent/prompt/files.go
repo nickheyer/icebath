@@ -175,7 +175,7 @@ func scan(env *prompt.Env, content, name string) string {
 // Scans content for prompt-injection threats and reports whether it was blocked.
 func screened(env *prompt.Env, content, name string) (string, bool) {
 	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
-	found := prompt.Threats(content, prompt.Context)
+	found := env.Threats(content, prompt.Context)
 	if len(found) == 0 {
 		return content, false
 	}

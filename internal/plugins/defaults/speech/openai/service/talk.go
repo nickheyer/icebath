@@ -9,10 +9,15 @@ import (
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
 )
 
-// liveModel selects the model for live voice sessions.
-var liveModel = Ask{Setting: config.LiveModel, Kind: speech.KindLive, What: "live voice model"}
+// sessions bounds how many models one live voice request opens a session with before it gives up.
+const sessions = 3
+
+// liveModel selects the model for live voice sessions: only a model with evidence that it holds one, such as a stated live kind, audio in
+// and out, an earlier session, or a list the service taught, and at most sessions of them per request.
+var liveModel = compatible.Ask{Setting: config.LiveModel, Kind: speech.KindLive, What: "live voice model", Most: sessions}
 
 // talker describes OpenAI live voice: the client holds the WebRTC media session, and the server only exchanges its offer for an answer so
 // the API key never reaches the client.
@@ -53,25 +58,26 @@ func talkRoute(job *speech.Job) (string, string, error) {
 		return key, base, nil
 	}
 	if private(base) {
-		return keyless, base, nil
+		return compatible.Keyless, base, nil
 	}
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Live voice"))
 }
 
 // talking returns the model catalog for OpenAI live voice.
-func talking(job *speech.Job) (Catalog, speech.OpenAI, error) {
+func talking(job *speech.Job) (compatible.Catalog, speech.OpenAI, error) {
 	key, base, err := talkRoute(job)
 	if err != nil {
-		return Catalog{}, speech.OpenAI{}, err
+		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
 	headers, err := attributed(job, base)
 	if err != nil {
-		return Catalog{}, speech.OpenAI{}, err
+		return compatible.Catalog{}, speech.OpenAI{}, err
 	}
-	return Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, speech.OpenAI{}, nil
+	return compatible.Catalog{Service: config.Name, Base: base, Key: key, Headers: headers}, speech.OpenAI{}, nil
 }
 
-// converse opens a live voice session, falling back through listed models when the service rejects an automatically chosen one.
+// converse opens a live voice session, falling back through the models with live voice evidence when the service rejects an automatically
+// chosen one.
 func converse(ctx context.Context, job *speech.Job, offer speech.Offer) (speech.Answer, error) {
 	c, _, err := talking(job)
 	if err != nil {
@@ -92,7 +98,7 @@ func converse(ctx context.Context, job *speech.Job, offer speech.Offer) (speech.
 
 // session posts the offer to {base}/live/sessions with client delegation, so each request the live model hands off reaches the client,
 // which sends it to the agent and streams the reply back for the voice to speak.
-func session(ctx context.Context, job *speech.Job, c Catalog, model string, offer speech.Offer) (speech.Answer, error) {
+func session(ctx context.Context, job *speech.Job, c compatible.Catalog, model string, offer speech.Offer) (speech.Answer, error) {
 	settings := map[string]any{"model": model, "instructions": offer.Instructions, "delegation": map[string]any{"type": "client"}}
 	if voice := job.Text(config.LiveVoice, ""); voice != "" {
 		settings["audio"] = map[string]any{"output": map[string]any{"voice": voice}}
@@ -102,11 +108,11 @@ func session(ctx context.Context, job *speech.Job, c Catalog, model string, offe
 	}
 	headers := map[string]string{"Accept": "application/json"}
 	maps.Copy(headers, c.Headers)
-	if key := c.bearer(); key != "" {
+	if key := c.Bearer(); key != "" {
 		headers["Authorization"] = "Bearer " + key
 	}
 	body := map[string]any{"session": settings, "transport": map[string]any{"type": "webrtc", "sdp": offer.SDP}}
-	response, err := speech.PostJSON(ctx, job.Config.Getenv, c.root()+"/live/sessions", body, headers)
+	response, err := speech.PostJSON(ctx, job.Config.Getenv, c.Root()+"/live/sessions", body, headers)
 	if err != nil {
 		return speech.Answer{}, err
 	}

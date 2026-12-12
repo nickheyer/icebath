@@ -11,16 +11,18 @@ import (
 // issuers are the authorization servers known to depart from the strict MCP sign-in rules. Each entry is matched against the issuer a
 // sign-in discovers, exactly, so a server on any other address keeps the strict rules.
 var issuers = []mcp.Issuer{
-	// Google's sign-in server advertises iss in its metadata but leaves it out of redirects, and grants a refresh token only for an
-	// offline request with consent.
-	{URL: "https://accounts.google.com", Unnamed: true, Offline: true},
+	// Google's sign-in server advertises iss in its metadata but leaves it out of redirects, grants a refresh token only for an
+	// offline request with consent, and serves its token and device endpoints from googleapis.com.
+	{URL: "https://accounts.google.com", Unnamed: true, Offline: true, Sites: []string{"googleapis.com"}},
 	// Figma's sign-in server advertises iss in its metadata but leaves it out of redirects.
 	{URL: "https://api.figma.com", Unnamed: true},
 	// monday.com's path-scoped sign-in server names its bare origin as iss in redirects.
 	{URL: "https://auth.monday.com/mcp", Origin: true},
-	// Microsoft Entra's multi-tenant sign-in servers publish one {tenantid} template as their issuer, and redirects name the tenant.
+	// Microsoft Entra's multi-tenant sign-in servers publish one {tenantid} template as their issuer, redirects name the tenant, and
+	// device sign-in asks the person to approve on microsoft.com.
 	{URL: "https://login.microsoftonline.com/{tenantid}/v2.0",
-		Servers: []string{"https://login.microsoftonline.com/common/v2.0", "https://login.microsoftonline.com/organizations/v2.0"}},
+		Servers: []string{"https://login.microsoftonline.com/common/v2.0", "https://login.microsoftonline.com/organizations/v2.0"},
+		Sites:   []string{"microsoft.com"}},
 }
 
 // signin returns the sign-in configuration for s: its own settings, the authorization servers known to depart from the strict rules,

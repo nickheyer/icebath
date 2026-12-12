@@ -63,8 +63,8 @@ type Shell interface {
 
 // Apps reports availability of external app integrations required by skills.
 type Apps interface {
-	// App reports whether name is a known integration and currently offerable.
-	App(name string) (declared, offerable bool)
+	// App reports whether name is an application an integration of cfg's profile declares, and whether it is offerable on this computer.
+	App(cfg *config.Config, name string) (declared, offerable bool)
 }
 
 var ErrNoRunner = errors.New("Sessions are unavailable here, so the message was not sent.")

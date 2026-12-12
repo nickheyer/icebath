@@ -65,6 +65,9 @@ func (o *ops) canonical(p string) string {
 	if o.host {
 		return fsx.Resolved(o.hostTilde(p))
 	}
+	if pather, ok := o.env.(shellPather); ok {
+		p = pather.ShellPath(p)
+	}
 	if strings.HasPrefix(p, "/") {
 		return posixClean(p)
 	}
@@ -112,7 +115,7 @@ func (o *ops) device(raw string) bool {
 		text = o.hostTilde(raw)
 	}
 	if !filepath.IsAbs(text) && !strings.HasPrefix(text, "/") {
-		text = join(o.base, text)
+		text = o.joinPath(o.base, text)
 	}
 	text = posixClean(text)
 	if blockedDevice(text) {
@@ -436,11 +439,21 @@ func (o *ops) denied(p, verb string, entry bool) string {
 		kind = o.denial(homes, o.canonical(p))
 	}
 	if kind == "" && entry {
-		parent, leaf := splitEntry(p)
+		entryPath := p
+		if !o.host {
+			if pather, ok := o.env.(shellPather); ok {
+				entryPath = pather.ShellPath(entryPath)
+			}
+		}
+		parent, leaf := splitEntry(entryPath)
 		if parent == "" {
 			parent = "."
 		}
-		kind = o.denial(homes, filepath.Join(o.canonical(parent), leaf))
+		joined := filepath.Join(o.canonical(parent), leaf)
+		if !o.host {
+			joined = posixJoin(strings.TrimSuffix(o.canonical(parent), "/")+"/", leaf)
+		}
+		kind = o.denial(homes, joined)
 	}
 	if kind == "" {
 		return o.unbounded(p, verb)
@@ -710,17 +723,23 @@ func (o *ops) sandboxHomePath(home string) string {
 
 // binaryWrite blocks plain-text writes to container documents, SQLite sidecars, or existing binary files.
 func (o *ops) binaryWrite(raw, resolved string) string {
-	extension := ext(raw)
+	check := raw
+	if !o.host {
+		if pather, ok := o.env.(shellPather); ok {
+			check = pather.ShellPath(raw)
+		}
+	}
+	extension := ext(check)
 	switch {
-	case opaqueDocument(raw):
+	case opaqueDocument(check):
 		return "Refusing to write plain text to binary document '" + raw + "' (" + extension + "). A text write cannot produce a valid document " +
 			"container and would corrupt the file (read_file showed you EXTRACTED text, not the real bytes). Use the microsoft-office skill or a " +
 			"library like python-docx/openpyxl/python-pptx via the terminal to create or edit this document."
-	case sqliteSidecar(raw):
+	case sqliteSidecar(check):
 		return "Refusing to write plain text to binary SQLite sidecar '" + raw + "' (" + extension + "). A -wal/-shm/-journal file contains raw " +
 			"database pages that SQLite reads on the next open, so text there corrupts the database. Use the sqlite3 CLI or a SQLite library via the " +
 			"terminal to modify the database instead."
-	case !pdf(raw) && !binaryExtension(raw):
+	case !pdf(check) && !binaryExtension(check):
 		return ""
 	}
 	exists := false
@@ -740,7 +759,7 @@ func (o *ops) binaryWrite(raw, resolved string) string {
 	switch {
 	case !exists:
 		return ""
-	case pdf(raw):
+	case pdf(check):
 		return "Refusing to overwrite existing PDF '" + raw + "' with plain text. read_file showed you EXTRACTED text, not the real bytes, and writing " +
 			"text back would destroy the document. Use the pdf skill or a PDF library via the terminal to modify it. (Creating a NEW .pdf file is allowed.)"
 	}

@@ -169,13 +169,17 @@ func pciDisplays() (devices []pciDisplay, ok bool) {
 	keys := map[string]uintptr{}
 	defer func() {
 		for _, ref := range keys {
-			purego.SyscallN(calls.release, ref)
+			if ref != 0 {
+				purego.SyscallN(calls.release, ref)
+			}
 		}
 	}()
 	for _, key := range []string{"class-code", "vendor-id", "device-id", "model", "VRAM,totalMB", "VRAM,totalsize"} {
-		if keys[key] = calls.cfString(key); keys[key] == 0 {
+		ref := calls.cfString(key)
+		if ref == 0 {
 			return nil, false
 		}
+		keys[key] = ref
 	}
 	devices = []pciDisplay{}
 	for range pciDevicesMost {

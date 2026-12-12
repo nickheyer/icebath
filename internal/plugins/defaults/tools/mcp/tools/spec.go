@@ -40,6 +40,8 @@ type spec struct {
 	Raw map[string]any
 	// Extension name for bundled servers, or empty for profile-configured servers.
 	Extension string
+	// Why a bundled server cannot run on this computer now and what to do, or empty when it can (mcp.Entry.Unavailable).
+	Unavailable string
 
 	Command   string
 	Args      []string

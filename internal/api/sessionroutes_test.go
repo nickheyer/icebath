@@ -5,14 +5,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -168,14 +171,23 @@ func TestSessionsOfAProfile(t *testing.T) {
 	if strings.Join(names, " ") != want || text != "In May." {
 		t.Errorf("stream events = %q text=%q", names, text)
 	}
-	// Verify session model locking via configured aliases, direct requests, and global reset.
+	// Verify session model locking via native bare models, explicit providers, configured aliases, and global reset.
 	lock := func(body map[string]any) (int, map[string]any) {
 		status, _, told := call(t, http.MethodPost, at+"/api/sessions/"+id+"/model", body, nil)
 		return status, told
 	}
-	if status, told := lock(map[string]any{"model": "big", "provider": "acme"}); status != http.StatusConflict ||
+	if status, told := lock(map[string]any{"model": "moa/missing"}); status != http.StatusConflict ||
 		told["error"].(map[string]any)["code"] != "model_lock_unavailable" {
-		t.Errorf("unallowed model lock returned %d %v", status, told)
+		t.Errorf("unconfigured mixture model lock returned %d %v", status, told)
+	}
+	if status, locked := lock(map[string]any{"model": "bare-model"}); status != http.StatusOK ||
+		locked["runtime"].(map[string]any)["model"] != "bare-model" || locked["runtime"].(map[string]any)["route_source"] != "request" {
+		t.Errorf("native bare model lock while DirectModels=false returned %d %v", status, locked)
+	}
+	if status, locked := lock(map[string]any{"model": "big", "provider": "acme"}); status != http.StatusOK ||
+		locked["runtime"].(map[string]any)["model"] != "big" || locked["runtime"].(map[string]any)["provider"] != "acme" ||
+		locked["runtime"].(map[string]any)["route_source"] != "request" {
+		t.Errorf("explicit provider model lock while DirectModels=false returned %d %v", status, locked)
 	}
 	if status, told := lock(map[string]any{}); status != http.StatusBadRequest || told["error"].(map[string]any)["code"] != "missing_model" {
 		t.Errorf("empty model lock returned %d %v", status, told)
@@ -236,6 +248,20 @@ func TestSessionsOfAProfile(t *testing.T) {
 		t.Errorf("session created with model lock = %d %v", status, held)
 	}
 	call(t, http.MethodDelete, at+"/api/sessions/"+one(got)["id"].(string), nil, nil)
+	// Creating a session with only model_options (omitting model and provider) applies effort and speed without pinning a model route.
+	status, _, got = call(t, http.MethodPost, at+"/api/sessions", map[string]any{"title": "Tuned only",
+		"model_options": map[string]any{"reasoning": map[string]any{"effort": "High"}, "fast": true}}, nil)
+	tunedSession := one(got)
+	if status != http.StatusCreated || tunedSession["reasoning_effort"] != "high" || tunedSession["service_tier"] != "fast" ||
+		tunedSession["has_model_config"] != true || tunedSession["model"] != "" || tunedSession["provider"] != "" {
+		t.Fatalf("session created with only model_options = %d %v", status, tunedSession)
+	}
+	tunedID := tunedSession["id"].(string)
+	call(t, http.MethodPost, at+"/api/sessions/"+tunedID+"/chat", map[string]any{"message": "Use options"}, nil)
+	if last := agent.runs()[len(agent.runs())-1]; last.Session != tunedID || last.Effort != "high" || last.Speed != "fast" || last.Pinned {
+		t.Errorf("turn on model_options-only session = %+v", last)
+	}
+	call(t, http.MethodDelete, at+"/api/sessions/"+tunedID, nil, nil)
 	status, _, gone := call(t, http.MethodDelete, at+"/api/sessions/"+branched, nil, nil)
 	if status != http.StatusOK || gone["object"] != "icebath.session.deleted" || gone["deleted"] != true || gone["id"] != branched {
 		t.Errorf("DELETE branch returned %d %v", status, gone)
@@ -456,5 +482,29 @@ func TestUsageAnalyticsOfAProfile(t *testing.T) {
 		if _, _, told := call(t, http.MethodGet, at+"/api/analytics/usage?days="+asked, nil, nil); told["period_days"] != want {
 			t.Fatalf("days=%s returned period_days=%v, want %v", asked, told["period_days"], want)
 		}
+	}
+}
+
+type readerTool struct{}
+
+func (readerTool) Tools() []tools.Def {
+	paths := func(*tools.Env, map[string]any) ([]string, bool) { return nil, false }
+	return []tools.Def{
+		{Name: "read_file", Toolset: "fs", Effect: tools.ReadOnly, Paths: paths,
+			Schema: map[string]any{}, Handler: func(context.Context, *tools.Call) string { return "" }},
+		{Name: "write_file", Toolset: "fs", Effect: tools.Mutates, Paths: paths,
+			Schema: map[string]any{}, Handler: func(context.Context, *tools.Call) string { return "" }},
+	}
+}
+
+func TestSubagentTouchedSortsBeforeCompacting(t *testing.T) {
+	a, cfg, _, _ := answering(t)
+	a.tools.Register(readerTool{})
+	read, written := a.touched(cfg, []hooks.Step{
+		{Tool: "read_file", Status: "ok", Input: map[string]any{"targets": map[string]any{"path": []string{"b.go", "a.go", "b.go"}}}},
+		{Tool: "write_file", Status: "ok", Input: map[string]any{"targets": map[string]any{"path": []string{"z.go", "m.go", "z.go"}}}},
+	})
+	if !slices.Equal(read, []string{"a.go", "b.go"}) || !slices.Equal(written, []string{"m.go", "z.go"}) {
+		t.Fatalf("touched() = read %v, written %v", read, written)
 	}
 }

@@ -22,11 +22,12 @@ const excerptMost = 2000
 
 // FireReporting starts job ref now like Fire, then notes the outcome into session once the run is booked and its delivery settles, so
 // the chat that asked for the run learns how it went without waiting for it. author, when set, is the chat user who gave the one-time
-// context extra from the chat app whose tool surface is place: the run acts for them and keeps to their limits there.
+// context extra from the chat app whose tool surface is place: the run acts for them and keeps to their limits there, and starts only
+// while the chat of the session asked still accepts them.
 func (s *Scheduler) FireReporting(ctx context.Context, cfg *config.Config, ref, extra, session string, author *tools.Author,
-	place string) error {
+	place, asked string) error {
 	if strings.TrimSpace(extra) == "" {
-		author, place = nil, ""
+		author, place, asked = nil, "", ""
 	}
 	if session == "" && author == nil {
 		return s.Fire(ctx, cfg, ref, extra)
@@ -44,7 +45,7 @@ func (s *Scheduler) FireReporting(ctx context.Context, cfg *config.Config, ref, 
 			s.reportRun(context.WithoutCancel(ctx), cfg, job.ID, session, done)
 		}
 	}
-	return s.manualRun(ctx, cfg, job.ID, fire{extra: extra, report: report, author: author, place: place}, session)
+	return s.manualRun(ctx, cfg, job.ID, fire{extra: extra, report: report, author: author, place: place, asked: asked}, session)
 }
 
 // reportRun notes a manual run's outcome into session. The job's own result is quoted only when no delivery target other than local
