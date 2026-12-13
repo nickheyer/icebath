@@ -590,29 +590,32 @@ func (a *Agent) keepOrphans(held []*run) {
 		due[r.sessionID()] = latest(now.Add(grace), active.Add(restartIdle))
 	}
 	a.closes.mu.Lock()
-	waiting := maps.Clone(a.closes.pending)
 	for id, kept := range a.closes.orphans {
 		kept.timer.Stop()
 		switch {
 		case kept.close != nil:
 			// Its end is stored already and waits for the same time after the next start.
 			delete(due, id)
-			waiting[id] = kept.close
 		case due[id].IsZero():
 			// The window vanished before the server stopped, so the end waits only as long as it would have here.
 			due[id] = kept.at
 		}
 	}
+	for id, close := range a.closes.pending {
+		if close != nil {
+			delete(due, id)
+		}
+	}
 	a.closes.orphans = nil
 	a.closes.mu.Unlock()
+	if len(due) == 0 {
+		return
+	}
 	store, err := a.store()
 	if err != nil {
 		return
 	}
 	for _, id := range slices.Sorted(maps.Keys(due)) {
-		if waiting[id] != nil {
-			continue
-		}
 		session, err := store.Get(ctx, id)
 		if err != nil || session.GetEnded() != nil || session.GetSource() == acp.Source {
 			continue
