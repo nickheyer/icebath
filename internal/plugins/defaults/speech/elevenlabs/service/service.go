@@ -49,8 +49,8 @@ func Register(registry *speech.Registry) {
 					"e.g. for game NPCs).",
 				About:  "ElevenLabs voice for this audio (a voice_id from find_voices). Omit to use the user's configured voice.",
 				Search: searchSchema(),
-				// Accept any voice ID; library voices work without appearing in the account voice list.
-				Valid: func(string) error { return nil },
+				// Accept any safe single-segment voice ID; library voices work without appearing in the account voice list.
+				Valid: validVoiceID,
 				Find:  find,
 			},
 			Direct: voiced,
@@ -89,8 +89,18 @@ func base(job *speech.Job) string {
 	return strings.TrimRight(job.Text(config.TTSBaseURL, config.DefaultBase), "/")
 }
 
+func validVoiceID(id string) error {
+	if id == "" || id == "." || id == ".." || len(id) > 256 || strings.ContainsAny(id, "/\\?#%\r\n\t ") {
+		return fmt.Errorf("Invalid ElevenLabs voice_id %q.", id)
+	}
+	return nil
+}
+
 // post sends a streaming TTS request and returns the open HTTP response, or a *speech.StatusError on failure.
 func post(ctx context.Context, job *speech.Job, voice, format, model, text string) (*http.Response, error) {
+	if err := validVoiceID(voice); err != nil {
+		return nil, speech.Misconfigured(err.Error())
+	}
 	address := base(job) + "/v1/text-to-speech/" + url.PathEscape(voice) + "?output_format=" + url.QueryEscape(format)
 	payload, err := json.Marshal(map[string]any{"text": text, "model_id": model})
 	if err != nil {
@@ -169,9 +179,15 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	if err != nil {
 		return "", err
 	}
-	_, err = io.Copy(f, response.Body)
+	n, err := io.Copy(f, io.LimitReader(response.Body, speech.AudioCap+1))
+	if err == nil && n > speech.AudioCap {
+		err = fmt.Errorf("ElevenLabs audio response exceeds %d bytes", speech.AudioCap)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(request.Path)
 	}
 	return request.Path, err
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -175,7 +176,13 @@ func (c *Console) masked() (string, error) {
 		data, err := term.ReadPassword(fd)
 		return string(data), err
 	}
-	defer term.Restore(fd, state)
+	var restoreOnce sync.Once
+	restore := func() { restoreOnce.Do(func() { _ = term.Restore(fd, state) }) }
+	stopRestore := context.AfterFunc(c.ctx, restore)
+	defer func() {
+		stopRestore()
+		restore()
+	}()
 	var typed []rune
 	var pending []byte
 	// Escape sequence parser state: 0 = normal, 1 = after ESC, 2 = inside CSI/SS3.
@@ -281,10 +288,13 @@ func (c *Console) Ask(question string, def bool) bool {
 	return c.Agree(c.Paint("  "+question+" ["+hint(def)+"]: ", Yellow), def)
 }
 
-// Agree prompts with prompt and returns def on empty input, EOF, or cancellation.
+// Agree prompts with prompt and returns def on empty input or EOF, and false when interrupted by context cancellation.
 func (c *Console) Agree(prompt string, def bool) bool {
 	value, ok := c.Input(prompt)
 	if !ok {
+		if c.ctx.Err() != nil {
+			return false
+		}
 		c.Blank()
 		return def
 	}

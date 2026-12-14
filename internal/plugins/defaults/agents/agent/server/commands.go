@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
@@ -709,14 +710,21 @@ func (a *Agent) Profile(id, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := store.Move(a.ctx, id, name); err != nil {
+	if err := store.Move(a.ctx, r.sessionID(), name); err != nil {
 		return "", err
 	}
 	r.mu.Lock()
 	r.profile, r.provider, r.model, r.effort = name, "", "", ""
+	r.failover, r.once = nil, nil
+	if r.known != nil {
+		cloned := proto.CloneOf(r.known)
+		cloned.Profile = name
+		r.known = cloned
+	}
 	r.mu.Unlock()
 	// Clear profile-specific provider, model, effort, and account overrides.
-	dropped := map[string]any{agentconfig.Provider: nil, agentconfig.Model: nil, agentconfig.ReasoningEffort: nil}
+	dropped := map[string]any{agentconfig.Provider: nil, agentconfig.Model: nil, agentconfig.Fallbacks: nil,
+		agentconfig.ReasoningEffort: nil}
 	for key := range r.own() {
 		if strings.HasPrefix(key, providerconfig.Key+".") {
 			dropped[key] = nil
@@ -725,6 +733,8 @@ func (a *Agent) Profile(id, name string) (string, error) {
 	if err := a.keepOwn(a.ctx, r, dropped); err != nil {
 		return "", err
 	}
+	a.changed(r)
+	a.stir()
 	return "Switched this session to profile " + name + ".", nil
 }
 

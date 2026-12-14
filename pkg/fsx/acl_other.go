@@ -12,6 +12,18 @@ func Elevated() bool {
 	return false
 }
 
+// TightenFile restricts path to owner read and write permissions, refusing symbolic links.
+func TightenFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return &UnsafeLockError{Path: path}
+	}
+	return os.Chmod(path, 0o600)
+}
+
 // Survey inspects a directory tree for Windows ACL repair (unsupported on non-Windows).
 func Survey(string, int) (string, []Seen, error) {
 	return "", nil, errors.New("ACL inspection is only supported on Windows.")

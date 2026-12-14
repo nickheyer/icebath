@@ -204,8 +204,8 @@ func (r *Registry) Host() *Doctor {
 // Doctor coordinates registered diagnostic checks and sequential repairs.
 type Doctor struct {
 	Registry
-	// Serializes repairs across all concurrent runs.
-	repairing sync.Mutex
+	// Coordinates parallel read checks against exclusive sequential repairs across concurrent runs.
+	repairing sync.RWMutex
 }
 
 // New creates a Doctor with built-in system checks and registers its settings.

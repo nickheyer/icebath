@@ -476,6 +476,60 @@ func (a *Agent) unorphan(id string) *viewerClose {
 	return kept.close
 }
 
+// carryCloses re-keys any in-memory pending close and vanished-window orphan timer from previous to next after compaction.
+func (a *Agent) carryCloses(previous, next string) {
+	if previous == "" || next == "" || previous == next {
+		return
+	}
+	var movedClose, movedOrphanClose *viewerClose
+	var rearm *orphanTimer
+	a.closes.mu.Lock()
+	if close := a.closes.pending[previous]; close != nil {
+		if a.closes.pending == nil {
+			a.closes.pending = map[string]*viewerClose{}
+		}
+		delete(a.closes.pending, previous)
+		if a.closes.pending[next] == nil {
+			a.closes.pending[next] = close
+			movedClose = close
+		}
+	}
+	for i := range a.closes.queued {
+		if a.closes.queued[i].id == previous {
+			a.closes.queued[i].id = next
+		}
+	}
+	if kept := a.closes.orphans[previous]; kept != nil {
+		kept.timer.Stop()
+		delete(a.closes.orphans, previous)
+		if a.closes.orphans[next] == nil {
+			rearm = kept
+			movedOrphanClose = kept.close
+		}
+	}
+	a.closes.mu.Unlock()
+	if rearm != nil {
+		a.orphanAfter(next, time.Until(rearm.at), rearm.close)
+	}
+	if movedClose != nil || movedOrphanClose != nil {
+		work := func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), leftWait)
+			defer cancel()
+			if movedClose != nil {
+				a.forgetClose(ctx, previous, movedClose)
+				a.keepClose(ctx, next, movedClose)
+			}
+			if movedOrphanClose != nil && movedOrphanClose != movedClose {
+				a.forgetClose(ctx, previous, movedOrphanClose)
+				a.keepClose(ctx, next, movedOrphanClose)
+			}
+		}
+		if !a.aside(work) {
+			work()
+		}
+	}
+}
+
 // orphanFired ends session id nobody came back to when its timer kept fires: as a client close would, once its work finished, without
 // stopping that work.
 func (a *Agent) orphanFired(id string, kept *orphanTimer) {

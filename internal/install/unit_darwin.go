@@ -423,7 +423,7 @@ func (u *Unit) launchdState(ctx context.Context, printed string, parsed job) err
 	}
 	if found.env != nil {
 		for _, key := range []string{"ICEBATH_HOME", "PATH"} {
-			if value, ok := parsed.env[key]; ok && found.env[key] != value {
+			if found.env[key] != parsed.env[key] {
 				u.outdated = true
 			}
 		}
@@ -817,7 +817,11 @@ func enroll(ctx context.Context, dir, exe string, s shape) (Unit, []string, erro
 	lines = append(lines, "Wrote "+unit.File+".")
 	if printed, code, _ := launchctl(ctx, "print", unit.Scope+"/"+label); code == 0 {
 		unit.loaded = true
-		if found := readHeld(printed); found.args != nil && !slices.Equal(found.args, arguments) {
+		found := readHeld(printed)
+		if found.args != nil && !slices.Equal(found.args, arguments) {
+			unit.outdated = true
+		}
+		if found.env != nil && (found.env["ICEBATH_HOME"] != dir || found.env["PATH"] != search) {
 			unit.outdated = true
 		}
 	}

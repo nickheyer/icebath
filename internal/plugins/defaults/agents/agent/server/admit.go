@@ -820,6 +820,9 @@ func (a *Agent) handOn(r *run) {
 		return
 	}
 	a.mu.Lock()
+	if a.left == nil {
+		a.left = map[string][]queued{}
+	}
 	a.left[id] = append(a.left[id], kept...)
 	again := a.runs[id]
 	a.mu.Unlock()

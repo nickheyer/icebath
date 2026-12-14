@@ -15,7 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term/emu"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
@@ -570,13 +570,13 @@ func (c *Controller) Leaves(key string) bool {
 
 // Press sends key chords in key-map syntax (for example, "ctrl+g").
 func (c *Controller) Press(chords ...string) {
-	emu := c.Seat.Emulator()
-	if emu == nil {
+	em := c.Seat.Emulator()
+	if em == nil {
 		return
 	}
 	for _, chord := range chords {
 		press := keys.Press(chord)
-		c.Seat.Send(emu.Key(term.Key{Code: press.Code, Shifted: press.ShiftedCode, Base: press.BaseCode, Text: press.Text, Mod: uv.KeyMod(press.Mod)}))
+		c.Seat.Send(em.Key(emu.Key{Code: press.Code, Shifted: press.ShiftedCode, Base: press.BaseCode, Text: press.Text, Mod: uv.KeyMod(press.Mod)}))
 	}
 }
 
@@ -595,12 +595,12 @@ func (c *Controller) Type(text string) {
 
 // Click presses and releases the left mouse button on a cell.
 func (c *Controller) Click(x, y int) {
-	emu := c.Seat.Emulator()
-	if emu == nil {
+	em := c.Seat.Emulator()
+	if em == nil {
 		return
 	}
-	for _, kind := range []term.MouseKind{term.MousePress, term.MouseRelease} {
-		if data, ok := emu.Mouse(term.Mouse{X: x, Y: y, Button: uv.MouseLeft, Kind: kind}); ok {
+	for _, kind := range []emu.MouseKind{emu.MousePress, emu.MouseRelease} {
+		if data, ok := em.Mouse(emu.Mouse{X: x, Y: y, Button: uv.MouseLeft, Kind: kind}); ok {
 			c.Seat.Send(data)
 			time.Sleep(30 * time.Millisecond)
 		}

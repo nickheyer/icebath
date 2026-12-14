@@ -229,7 +229,10 @@ func (o *ops) hostTilde(p string) string {
 		}
 		return p
 	}
-	home := o.r.terminal.ChildEnv(o.cfg, nil)["HOME"]
+	var home string
+	if o.r != nil && o.r.terminal != nil {
+		home = o.r.terminal.ChildEnv(o.cfg, nil)["HOME"]
+	}
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
@@ -244,10 +247,11 @@ func (o *ops) resolve(p string) string {
 	if o.host {
 		text := o.hostTilde(msysToWindows(p))
 		if !filepath.IsAbs(text) {
-			text = filepath.Join(o.base, text)
-		}
-		if windows {
-			return filepath.Clean(text)
+			if o.base != "" {
+				text = filepath.Join(o.base, text)
+			} else if abs, err := filepath.Abs(text); err == nil {
+				text = abs
+			}
 		}
 		return fsx.Resolved(text)
 	}

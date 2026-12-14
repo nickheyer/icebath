@@ -184,36 +184,40 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 	t := kit.Env.Theme
 	var sections [][]string
 	for _, plan := range plans {
-		lines := []string{render.Group(cmp.Or(plan.Terminal.Name, "This terminal"), t)}
-		if plan.Terminal.Known != "" {
-			lines = append(lines, render.Dim("Known here as "+plan.Terminal.Known+".", t))
+		lines := []string{render.Group(cmp.Or(render.CleanLine(plan.Terminal.Name), "This terminal"), t)}
+		if known := render.CleanLine(plan.Terminal.Known); known != "" {
+			lines = append(lines, render.Dim("Known here as "+known+".", t))
 		}
 		if len(plan.Missing) > 0 && !undo {
 			lines = append(lines, "Terminal does not send "+strs.And(plan.Missing)+".")
 		}
-		if plan.Refused != "" {
-			sections = append(sections, append(lines, plan.Refused))
+		if refused := render.Clean(plan.Refused); refused != "" {
+			sections = append(sections, append(lines, refused))
 			continue
 		}
 		for _, change := range plan.Changes {
+			path, backup, edits := render.CleanLine(change.Path), render.CleanLine(change.Backup), render.CleanLine(change.Edits)
+			run := render.CleanLine(strings.Join(change.Run, " "))
 			switch {
-			case len(change.Run) > 0 && change.Edits != "":
-				lines = append(lines, "Runs "+strings.Join(change.Run, " ")+", which changes "+change.Edits+".")
+			case len(change.Run) > 0 && edits != "":
+				lines = append(lines, "Runs "+run+", which changes "+edits+".")
 			case len(change.Run) > 0:
-				lines = append(lines, "Runs "+strings.Join(change.Run, " "))
+				lines = append(lines, "Runs "+run)
 			case change.After == nil:
 			case change.Before == nil:
-				lines = append(lines, "Creates "+change.Path+":")
+				lines = append(lines, "Creates "+path+":")
 				lines = append(lines, added(change, t)...)
 			case undo:
-				lines = append(lines, "Removes /terminal-setup changes from "+change.Path+" (backup: "+change.Backup+").")
+				lines = append(lines, "Removes /terminal-setup changes from "+path+" (backup: "+backup+").")
 			default:
-				lines = append(lines, "Updates "+change.Path+" (backup: "+change.Backup+"):")
+				lines = append(lines, "Updates "+path+" (backup: "+backup+"):")
 				lines = append(lines, added(change, t)...)
 			}
 		}
 		if len(plan.Changes) == 0 {
-			lines = append(lines, plan.Notes...)
+			for _, note := range plan.Notes {
+				lines = append(lines, render.Clean(note))
+			}
 		}
 		sections = append(sections, lines)
 	}
@@ -232,7 +236,7 @@ func added(change termsetup.Change, t theme.Theme) []string {
 			before[line]--
 			continue
 		}
-		out = append(out, render.Dim(line, t))
+		out = append(out, render.Dim(render.Clean(line), t))
 	}
 	return out
 }

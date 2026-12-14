@@ -51,6 +51,8 @@ const (
 	maxDepth = 3
 	// Maximum expanded word spellings evaluated before marking excess spellings unread.
 	maxSpellings = 1024
+	// Maximum byte length of any single expanded word spelling before marking unread.
+	maxWordBytes = 64 << 10
 	// Maximum brace expansion nesting depth.
 	maxBraces = 8
 	// Maximum bytes read from a script or substitution source file before marking unread.
@@ -2547,6 +2549,10 @@ func (rd *reading) carried(w *walk, name, word string, args []string, here strin
 		return "", nil, nil
 	}
 	if wrapper, ok := runsRest[name]; ok {
+		if depth >= maxDepth {
+			rd.truncate()
+			return "", nil, nil
+		}
 		// Evaluate the wrapped command as an independent command.
 		runs := func(rest []string) (found string, same []string, out *printed) {
 			rd.apart(func() {
@@ -2629,6 +2635,10 @@ func scriptHead(path string) bool {
 
 // parallelAct evaluates GNU parallel commands paired with ::: arguments.
 func (rd *reading) parallel(w *walk, args []string, depth int) (string, []string, *printed) {
+	if depth >= maxDepth {
+		rd.truncate()
+		return "", nil, nil
+	}
 	at := slices.IndexFunc(args, func(arg string) bool { return rd.first(arg, depth) == ":::" })
 	if at < 0 {
 		return rd.act(w, args, nil, "", false, nil, depth+1)
@@ -3183,6 +3193,10 @@ func (rd *reading) first(word string, depth int) string {
 
 // spell expands braces, ~, variables, parameter forms, and command substitutions in word up to maxSpellings entries, stripping quotes and escapes.
 func (rd *reading) spell(word string, depth int) []spelling {
+	if depth > maxDepth {
+		rd.truncate()
+		return nil
+	}
 	var out []spelling
 	alternatives, whole := braced(word, 0)
 	if !whole {
@@ -3361,15 +3375,34 @@ func closing(text string, open int) int {
 func (rd *reading) spellOne(word string, depth int) []spelling {
 	outs := []string{""}
 	glob := false
+	over := false
 	add := func(text string) {
+		if over || text == "" {
+			return
+		}
 		for i := range outs {
+			if len(outs[i])+len(text) > maxWordBytes {
+				rd.truncate()
+				outs = nil
+				over = true
+				return
+			}
 			outs[i] += text
 		}
 	}
 	fork := func(alternatives []string, quoted bool) {
+		if over {
+			return
+		}
 		if !quoted {
 			var fields []string
 			for _, alternative := range alternatives {
+				if len(alternative) > maxWordBytes {
+					rd.truncate()
+					outs = nil
+					over = true
+					return
+				}
 				if split := strings.Fields(alternative); len(split) > 0 {
 					fields = append(fields, split...)
 				} else {
@@ -3385,6 +3418,12 @@ func (rd *reading) spellOne(word string, depth int) []spelling {
 		var next []string
 		for _, out := range outs {
 			for _, alternative := range alternatives {
+				if len(out)+len(alternative) > maxWordBytes {
+					rd.truncate()
+					outs = nil
+					over = true
+					return
+				}
 				if len(next) >= maxSpellings {
 					rd.truncate()
 					break
@@ -3463,6 +3502,9 @@ func (rd *reading) spellOne(word string, depth int) []spelling {
 			add(word[i : i+1])
 			i++
 		}
+	}
+	if over {
+		return nil
 	}
 	out := make([]spelling, len(outs))
 	for k, text := range outs {
@@ -3629,7 +3671,12 @@ func (rd *reading) parameter(inner string, depth int) []string {
 		for _, value := range values {
 			for _, p := range word(pattern) {
 				for _, r := range word(replacement) {
-					out = append(out, substituted(value, p, r, mode))
+					rep := substituted(value, p, r, mode)
+					if len(rep) > maxWordBytes {
+						rd.truncate()
+						return nil
+					}
+					out = append(out, rep)
 				}
 			}
 		}

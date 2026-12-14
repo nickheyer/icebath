@@ -11,7 +11,17 @@ import (
 
 // Number formats n with thousands separators and up to three decimal places.
 func Number(n float64) string {
-	text := strconv.FormatFloat(math.Round(n*1000)/1000, 'f', -1, 64)
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	}
+	rounded := n
+	if math.Abs(n) < 1e16 {
+		rounded = math.Round(n*1000) / 1000
+	}
+	if rounded == 0 {
+		rounded = 0
+	}
+	text := strconv.FormatFloat(rounded, 'f', -1, 64)
 	sign := ""
 	if strings.HasPrefix(text, "-") {
 		sign, text = "-", text[1:]

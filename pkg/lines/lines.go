@@ -51,18 +51,33 @@ func (w *Writer) Flush() {
 	}
 }
 
-// Next reads a line without its trailing newline. Lines longer than limit bytes are drained to the newline and returned as ("", true, err).
+// Next reads a line without its trailing newline. Lines longer than limit bytes (excluding trailing \r\n or \n) are drained to the newline and
+// returned as ("", true, err).
 func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
+	if limit < 0 {
+		long = true
+	}
 	var read []byte
 	for {
 		chunk, failed := r.ReadSlice('\n')
+		if !errors.Is(failed, bufio.ErrBufferFull) {
+			if !long {
+				read = append(read, chunk...)
+				read = bytes.TrimSuffix(read, []byte("\n"))
+				read = bytes.TrimSuffix(read, []byte("\r"))
+				if len(read) > limit {
+					return "", true, failed
+				}
+				return text(read), false, failed
+			}
+			return "", true, failed
+		}
 		if !long {
-			if read = append(read, chunk...); len(read) > limit {
+			read = append(read, chunk...)
+			// Allow one extra trailing '\r' byte across a buffer split in case the next byte is '\n'.
+			if len(read) > limit+1 || (len(read) == limit+1 && read[len(read)-1] != '\r') {
 				read, long = nil, true
 			}
-		}
-		if !errors.Is(failed, bufio.ErrBufferFull) {
-			return text(bytes.TrimSuffix(read, []byte("\n"))), long, failed
 		}
 	}
 }

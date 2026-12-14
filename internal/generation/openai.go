@@ -160,7 +160,7 @@ func reply(raw []byte) map[string]any {
 // send executes a request with retries honoring x-should-retry and Retry-After.
 func (c OpenAI) send(ctx context.Context, method, path string, header http.Header, body func() (io.Reader, string)) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
-		status, h, raw, away, err := c.attempt(ctx, method, path, header, attempt, body)
+		status, h, raw, away, retry, err := c.attempt(ctx, method, path, header, attempt, body)
 		left := openAIRetries - attempt
 		if err == nil && status >= 200 && status < 300 {
 			return raw, nil
@@ -168,34 +168,37 @@ func (c OpenAI) send(ctx context.Context, method, path string, header http.Heade
 		if err == nil && (left <= 0 || !httpx.Retried(status, h)) {
 			return nil, apiError(status, raw, away)
 		}
-		if err != nil && (left <= 0 || ctx.Err() != nil) {
+		if err != nil && (!retry || left <= 0 || ctx.Err() != nil) {
 			return nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, fmt.Errorf("Request canceled: %w", ctx.Err())
+			}
+			return nil, fmt.Errorf("Request timed out: %w", ctx.Err())
 		case <-time.After(httpx.Backoff(attempt, h)):
 		}
 	}
 }
 
-// attempt executes a single HTTP request and returns status, headers, body, and any cross-origin redirect message.
-func (c OpenAI) attempt(ctx context.Context, method, path string, header http.Header, attempt int, body func() (io.Reader, string)) (int, http.Header, []byte,
-	string, error) {
+// attempt executes a single HTTP request and returns status, headers, body, any cross-origin redirect message, and whether transport failures can retry.
+func (c OpenAI) attempt(parent context.Context, method, path string, header http.Header, attempt int, body func() (io.Reader, string)) (int, http.Header, []byte,
+	string, bool, error) {
 	var reader io.Reader
 	var kind string
 	if body != nil {
 		reader, kind = body()
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	base := strings.TrimSpace(c.BaseURL)
 	if base == "" {
-		return 0, nil, nil, "", errors.New("The provider has no Base URL for generation requests. Set its Base URL in /providers.")
+		return 0, nil, nil, "", false, errors.New("The provider has no Base URL for generation requests. Set its Base URL in /providers.")
 	}
 	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+"/"+path, reader)
 	if err != nil {
-		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)
+		return 0, nil, nil, "", false, fmt.Errorf("Invalid request URL: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", Agent)
@@ -221,17 +224,34 @@ func (c OpenAI) attempt(ctx context.Context, method, path string, header http.He
 	defer transport.CloseIdleConnections()
 	response, err := (&http.Client{Transport: transport, CheckRedirect: httpx.Redirect}).Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0, nil, nil, "", fmt.Errorf("Request timed out: %w", err)
+		var u *url.Error
+		if errors.As(err, &u) && (strings.Contains(u.Err.Error(), "unsupported protocol scheme") || strings.Contains(u.Err.Error(), "no Host in request URL")) {
+			return 0, nil, nil, "", false, fmt.Errorf("Invalid request URL: %w", err)
 		}
-		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)
+		if errors.Is(parent.Err(), context.Canceled) {
+			return 0, nil, nil, "", false, fmt.Errorf("Request canceled: %w", err)
+		}
+		if parent.Err() != nil {
+			return 0, nil, nil, "", false, fmt.Errorf("Request timed out: %w", err)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &u) && u.Timeout() {
+			return 0, nil, nil, "", method == http.MethodGet || method == http.MethodHead, fmt.Errorf("Request timed out: %w", err)
+		}
+		return 0, nil, nil, "", true, fmt.Errorf("Connection error: %w", err)
 	}
 	defer response.Body.Close()
 	raw, err := Idle(response.Body, openAITimeout, cancel)
 	if err != nil {
-		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)
+		retry := (method == http.MethodGet || method == http.MethodHead) && parent.Err() == nil
+		if errors.Is(parent.Err(), context.Canceled) {
+			return 0, nil, nil, "", false, fmt.Errorf("Request canceled: %w", err)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || parent.Err() != nil {
+			return 0, nil, nil, "", retry, fmt.Errorf("Request timed out: %w", err)
+		}
+		return 0, nil, nil, "", retry, fmt.Errorf("Connection error: %w", err)
 	}
-	return response.StatusCode, response.Header, raw, moved(response), nil
+	return response.StatusCode, response.Header, raw, moved(response), false, nil
 }
 
 // APIError represents a non-2xx response from an OpenAI-compatible API.

@@ -40,6 +40,9 @@ type Entry struct {
 
 // Entries lists up to limit entries under typed's directory matching its basename prefix, directories first. Hidden and skipped directories appear only once typed begins matching them.
 func Entries(folder, typed string, limit int, folders bool) []Entry {
+	if limit <= 0 {
+		return nil
+	}
 	dir, part := filepath.Split(typed)
 	search := fsx.ExpandHome(dir)
 	if !filepath.IsAbs(search) {
@@ -122,7 +125,7 @@ func entries(ask references.Ask, prefix, typed string, limit int, folders bool) 
 
 // Fuzzy-matches workspace files and directories for bare @ queries, returning @file and @folder offers.
 func (b *builtin) matches(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
-	if ask.Folder == "" {
+	if ask.Folder == "" || limit <= 0 {
 		return nil
 	}
 	type hit struct {

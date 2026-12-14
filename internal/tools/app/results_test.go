@@ -2,7 +2,11 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // TestTextRowsAreSafeToDraw verifies that Text strips ANSI escapes, control characters, bidi controls, and hidden TAG runes while preserving emoji tag sequences.
@@ -29,6 +33,34 @@ func TestTextRowsAreSafeToDraw(t *testing.T) {
 	} {
 		if got := Text(c.in); !slices.Equal(got, c.want) {
 			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestContentAndDiffSanitizeUntrustedMetadata(t *testing.T) {
+	hostile := "bad\x1b[31m\x1b]0;pwn\x07\u202e\U000E0041name"
+	unsafe := func(s string) bool {
+		return strings.Contains(s, "\x1b]0;") || strings.ContainsRune(s, 0x07) || strings.ContainsRune(s, '\u202e') || strings.ContainsRune(s, '\U000E0041')
+	}
+
+	res := &mcp.CallToolResult{
+		IsError: true,
+		Content: []*mcp.ContentBlock{
+			{Type: "audio", MimeType: "audio/" + hostile, URI: "file:///tmp/" + hostile},
+			{Type: "resource_link", Name: hostile, URI: "https://example.test/" + hostile, Description: "desc " + hostile},
+		},
+	}
+	shown := Content(res, 100, theme.Plain())
+	for _, line := range append([]string{shown.Head}, shown.Rows...) {
+		if unsafe(line) {
+			t.Fatalf("Content leaked control or bidi runes: %q", line)
+		}
+	}
+
+	rawDiff := "--- a/" + hostile + "\n+++ b/" + hostile + "\n@@ -1 +1 @@ " + hostile + "\n-" + hostile + "\n+" + hostile + "\n"
+	for _, line := range Diff(rawDiff, 100, theme.Plain()) {
+		if unsafe(line) {
+			t.Fatalf("Diff leaked control or bidi runes: %q", line)
 		}
 	}
 }

@@ -696,30 +696,37 @@ func (h *Extensions) sweepPlaces() {
 
 // released stops project extension processes when the last active session in that project closes or is deleted.
 func (h *Extensions) released(ctx context.Context, session string) {
-	if len(h.placedGuests()) == 0 {
+	placed := h.placedGuests()
+	if len(placed) == 0 {
 		return
 	}
-	store, err := h.sessions.Of(h.config)
-	if err != nil {
-		return
+	byProfile := map[string][]*Guest{}
+	for _, guest := range placed {
+		byProfile[guest.profile] = append(byProfile[guest.profile], guest)
 	}
-	gone, err := store.Get(ctx, session)
-	if err != nil || gone.GetDirectory() == "" {
-		return
-	}
-	profile, root := gone.GetProfile(), places.Root(gone.GetDirectory())
-	cfg := h.Config(profile)
-	others, _, err := store.List(ctx, &sessionsv1.Filter{Profile: profile, Directory: root, Limit: 50,
-		ActiveAfter: timestamppb.New(time.Now().Add(-cfg.GetDuration(extensionsconfig.ProjectIdle)))})
-	if err != nil {
-		return
-	}
-	if slices.ContainsFunc(others, func(s *sessionsv1.Session) bool { return s.GetId() != session && s.GetEnded() == nil }) {
-		return
-	}
-	for _, guest := range h.placedGuests() {
-		if guest.profile == profile && guest.extension.Place == root {
-			h.stopPlace(profile, guest.extension.Dir)
+	for profile, guests := range byProfile {
+		cfg := h.Config(profile)
+		store, err := h.sessions.Of(cfg)
+		if err != nil {
+			continue
+		}
+		gone, err := store.Get(ctx, session)
+		if err != nil || gone.GetProfile() != profile || gone.GetDirectory() == "" {
+			continue
+		}
+		root := places.Root(gone.GetDirectory())
+		others, _, err := store.List(ctx, &sessionsv1.Filter{Profile: profile, Directory: root, Limit: 50,
+			ActiveAfter: timestamppb.New(time.Now().Add(-cfg.GetDuration(extensionsconfig.ProjectIdle)))})
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(others, func(s *sessionsv1.Session) bool { return s.GetId() != session && s.GetEnded() == nil }) {
+			continue
+		}
+		for _, guest := range guests {
+			if guest.extension.Place == root {
+				h.stopPlace(profile, guest.extension.Dir)
+			}
 		}
 	}
 }

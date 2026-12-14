@@ -513,18 +513,15 @@ func (r *runs) watch() tea.Cmd {
 }
 
 func (r *runs) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !r.hub.Shown():
-				r.watching = false
-				return nil
-			case r.hub.Waiting():
-				return r.tick()
-			}
-			return tea.Batch(r.load(), r.tick())
+	return tui.After(r.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !r.hub.Shown():
+			r.watching = false
+			return nil
+		case r.hub.Waiting():
+			return r.tick()
 		}
+		return tea.Batch(r.load(), r.tick())
 	})
 }
 

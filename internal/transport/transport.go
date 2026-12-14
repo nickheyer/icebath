@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -156,13 +157,20 @@ func (r *Registry) Client(route provider.Route) (provider.Client, error) {
 // prepared wraps a client to run spec.Prepare (e.g. starting a local server or loading a model) before streaming.
 type prepared struct {
 	registry *Registry
+	mu       sync.Mutex
 	client   provider.Client
 	prepare  func(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request, emit provider.StreamFunc) (provider.Route,
 		error)
 }
 
+func (p *prepared) current() provider.Client {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.client
+}
+
 func (p *prepared) Route() provider.Route {
-	return p.client.Route()
+	return p.current().Route()
 }
 
 func (p *prepared) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
@@ -171,7 +179,8 @@ func (p *prepared) Stream(ctx context.Context, request *provider.Request, fn pro
 	if emit == nil {
 		emit = func(provider.StreamEvent) error { return nil }
 	}
-	current := p.client.Route()
+	active := p.current()
+	current := active.Route()
 	route, err := p.prepare(ctx, cfg, current, request, emit)
 	if err != nil {
 		return nil, err
@@ -181,9 +190,12 @@ func (p *prepared) Stream(ctx context.Context, request *provider.Request, fn pro
 		if err != nil {
 			return nil, err
 		}
+		p.mu.Lock()
 		p.client = client
+		p.mu.Unlock()
+		active = client
 	}
-	return p.client.Stream(ctx, request, fn)
+	return active.Stream(ctx, request, fn)
 }
 
 // wired resolves the effective API mode for chat-completions routes targeting endpoints that serve another mode.

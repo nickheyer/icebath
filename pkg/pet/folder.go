@@ -369,7 +369,7 @@ func Unpack(data []byte) (Manifest, []byte, string, error) {
 	return Manifest{}, nil, "", errors.New("zip archive is missing a sprite sheet")
 }
 
-// Slug converts title to a lowercase ASCII alphanumeric folder name (up to 200 bytes), defaulting to "pet".
+// Slug converts title to a lowercase ASCII alphanumeric folder name (up to 90 bytes), defaulting to "pet".
 func Slug(title string) string {
 	var b strings.Builder
 	dash := false
@@ -385,8 +385,8 @@ func Slug(title string) string {
 		}
 	}
 	slug := strings.TrimRight(b.String(), "-")
-	if len(slug) > 200 {
-		slug = strings.TrimRight(slug[:200], "-")
+	if len(slug) > 90 {
+		slug = strings.TrimRight(slug[:90], "-")
 	}
 	if slug == "" {
 		return "pet"
@@ -394,12 +394,20 @@ func Slug(title string) string {
 	return slug
 }
 
-// Unique returns name or the first "<name>-N" suffix for which taken returns false.
+// Unique returns name or the first "<name>-N" suffix (bounded to 100 bytes) for which taken returns false.
 func Unique(name string, taken func(name string) bool) string {
 	for n := 1; ; n++ {
 		candidate := name
 		if n > 1 {
-			candidate = fmt.Sprintf("%s-%d", name, n)
+			suffix := fmt.Sprintf("-%d", n)
+			base := name
+			if len(base)+len(suffix) > 100 {
+				base = strings.TrimRight(base[:max(0, 100-len(suffix))], "-")
+				if base == "" {
+					base = "pet"
+				}
+			}
+			candidate = base + suffix
 		}
 		if !taken(candidate) {
 			return candidate

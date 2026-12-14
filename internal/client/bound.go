@@ -109,9 +109,14 @@ func (b *bounds) intercept(next connect.ClientFunc) connect.ClientFunc {
 	}
 }
 
+type probingKey struct{}
+
 // bounded applies call deadlines or idle-stream monitoring based on the call class.
 func (b *bounds) bounded(next connect.ClientFunc) connect.ClientFunc {
 	return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+		if ctx.Value(probingKey{}) != nil {
+			return next(ctx, spec)
+		}
 		wait := b.window.waited()
 		class := calls.Of(spec.Procedure, spec.StreamType != connect.StreamTypeUnary)
 		if deadline := calls.Deadline(class, wait); deadline > 0 {
@@ -173,14 +178,18 @@ func (b *bounds) probe(wait time.Duration) bool {
 	if conn == nil || ping == nil {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), probingKey{}, true), wait)
 	defer cancel()
 	err := ping(ctx, conn)
 	switch connect.CodeOf(err) {
 	case connect.CodeDeadlineExceeded, connect.CodeUnavailable, connect.CodeCanceled:
 		return false
 	}
-	return err == nil || ctx.Err() == nil
+	alive := err == nil || ctx.Err() == nil
+	if alive {
+		b.answered()
+	}
+	return alive
 }
 
 // prompted wraps a call with a per-attempt deadline and optional user-confirmed retries.
@@ -192,6 +201,7 @@ type prompted struct {
 	deadline time.Duration
 
 	mu      sync.Mutex
+	closed  bool
 	stream  connect.ClientStream
 	attempt context.Context
 	cancel  context.CancelFunc
@@ -203,6 +213,12 @@ type prompted struct {
 
 // open starts a new attempt with p.deadline.
 func (p *prompted) open() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return context.Canceled
+	}
+	p.mu.Unlock()
 	attempt, cancel := context.WithTimeout(p.parent, p.deadline)
 	stream, err := p.next(attempt, p.spec)
 	if err != nil {
@@ -210,6 +226,12 @@ func (p *prompted) open() error {
 		return err
 	}
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		stream.Close()
+		cancel()
+		return context.Canceled
+	}
 	p.stream, p.attempt, p.cancel = stream, attempt, cancel
 	p.mu.Unlock()
 	return nil
@@ -305,11 +327,18 @@ func (p *prompted) Receive(msg any) error {
 
 // Close closes the stream and suppresses stream-close errors after an attempt timeout.
 func (p *prompted) Close() error {
-	stream, expired := p.now()
-	err := stream.Close()
 	p.mu.Lock()
-	p.cancel()
+	p.closed = true
+	stream, cancel := p.stream, p.cancel
+	expired := p.attempt != nil && errors.Is(p.attempt.Err(), context.DeadlineExceeded) && p.parent.Err() == nil
 	p.mu.Unlock()
+	var err error
+	if stream != nil {
+		err = stream.Close()
+	}
+	if cancel != nil {
+		cancel()
+	}
 	if expired {
 		return nil
 	}

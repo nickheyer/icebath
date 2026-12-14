@@ -205,9 +205,33 @@ func (r *Runner) before(run *Run) {
 // used computes the token and cost delta consumed across the sessions touched by the run.
 func (r *Runner) used(run *Run, last string) spent {
 	run.mu.Lock()
-	ran := []string{run.Session, run.current, last}
+	began := run.Session
+	first := began
+	if first == "" && len(run.entered) > 0 {
+		first = run.entered[0]
+	}
+	ran := make([]string, 0, len(run.entered)+3)
+	ran = append(ran, run.Session)
+	ran = append(ran, run.entered...)
+	ran = append(ran, run.current, last)
 	earlier := run.used
 	run.mu.Unlock()
+	ctx := context.Background()
+	if tip := last; tip != "" {
+		if store, err := r.Store(r.Settings(run.Profile)); err == nil {
+			if chain, err := store.Lineage(ctx, tip); err == nil && len(chain) > 0 {
+				start := 0
+				if first != "" {
+					if idx := slices.Index(chain, first); idx >= 0 {
+						start = idx
+					} else {
+						start = len(chain)
+					}
+				}
+				ran = append(ran, chain[start:]...)
+			}
+		}
+	}
 	var total spent
 	var seen []string
 	for _, session := range ran {
@@ -215,7 +239,7 @@ func (r *Runner) used(run *Run, last string) spent {
 			continue
 		}
 		seen = append(seen, session)
-		now := r.usage(context.Background(), run.Profile, session)
+		now := r.usage(ctx, run.Profile, session)
 		was := earlier[session]
 		total.input += max(now.input-was.input, 0)
 		total.output += max(now.output-was.output, 0)

@@ -33,9 +33,9 @@ var blocked = []string{"GH_TOKEN", "GITHUB_TOKEN", "ICEBATH_GITHUB_TOKEN", "SUDO
 // forcePrefix marks variables explicitly injected by a backend, bypassing credential filtering.
 const forcePrefix = "_ICEBATH_FORCE_"
 
-// supervisorIdentity lists process-supervisor variables stripped from child processes.
+// supervisorIdentity lists process-supervisor and terminal-resume variables stripped from child processes.
 var supervisorIdentity = []string{"ICEBATH_LAUNCHD_LABEL", "ICEBATH_GATEWAY_EXTERNAL_SUPERVISOR", "NOTIFY_SOCKET", "WATCHDOG_USEC", "WATCHDOG_PID",
-	SpawnEnv}
+	"OSC7577_TOKEN", SpawnEnv}
 
 // LineageEnv marks processes started during an agent turn so nested runs are not treated as direct user invocations.
 const LineageEnv = "ICEBATH_TURN_LINEAGE"
@@ -357,7 +357,7 @@ func (t *Terminal) forwarded(cfg *config.Config, known secrets, passed map[strin
 	}
 	out := map[string]string{}
 	for _, name := range names {
-		if known.managed(name) {
+		if known.managed(name) || slices.ContainsFunc(supervisorIdentity, func(id string) bool { return strings.EqualFold(id, name) }) {
 			continue
 		}
 		if value, ok := cfg.LookupEnv(name); ok {

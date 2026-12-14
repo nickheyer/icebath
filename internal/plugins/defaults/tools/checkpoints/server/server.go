@@ -160,6 +160,9 @@ func (s *service) Restore(ctx context.Context, request *checkpointsv1.RestoreReq
 	if err != nil {
 		return nil, err
 	}
+	if err := s.sessions.Guard(ctx, request.GetSessionId()); err != nil {
+		return nil, err
+	}
 	// Complete the restore even if the RPC request is canceled.
 	sha, err := target(context.WithoutCancel(ctx), scope, request.GetCheckpoint())
 	if err != nil {

@@ -33,6 +33,8 @@ func (p *Profiles) CollapsePaste(name, text string) (Collapsed, error) {
 	if err != nil {
 		return Collapsed{}, err
 	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
 	if !p.Exists(canon) {
 		return Collapsed{}, missing(canon)
 	}

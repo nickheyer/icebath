@@ -60,15 +60,25 @@ func (a *accumulator) Calls() map[int]*entry {
 	return a.calls
 }
 
-// starts reports whether a named delta at a reused index begins a new tool call.
-func (a *accumulator) starts(name string, slot int) bool {
-	if name == "" {
+// isOpenBrace reports whether s begins with a JSON object brace after optional whitespace.
+func isOpenBrace(s string) bool {
+	return strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "{")
+}
+
+// starts reports whether a tool-call delta at a reused index begins a new tool call.
+func (a *accumulator) starts(slot int, id, last string, seen bool, name, args string) bool {
+	current, ok := a.calls[slot]
+	if !ok || current == nil {
 		return false
 	}
-	if current, ok := a.calls[slot]; !ok || current.Name != name {
-		return true
+	emptyArgs := len(a.parts[slot]) == 0 || strings.TrimSpace(strings.Join(a.parts[slot], "")) == ""
+	if id != "" && seen && id != last {
+		return (name != "" && current.Name != name) || a.closed(slot) || emptyArgs || isOpenBrace(args)
 	}
-	return a.closed(slot)
+	if (id == "" || !seen) && name != "" && current.Name != "" {
+		return current.Name != name || a.closed(slot)
+	}
+	return false
 }
 
 // closed reports whether the slot's buffered arguments form balanced JSON brackets outside strings.
@@ -121,15 +131,20 @@ func (a *accumulator) Feed(delta map[string]any) (string, int) {
 	id := deltaID(delta["id"])
 	function, _ := delta["function"].(map[string]any)
 	name, _ := function["name"].(string)
+	arguments, _ := function["arguments"].(string)
+	replace, _ := function["replace"].(bool)
 	if _, ok := a.slot[index]; !ok {
 		a.slot[index] = index
 	}
-	if last, seen := a.lastID[index]; id != "" && seen && id != last && a.starts(name, a.slot[index]) {
+	if last, seen := a.lastID[index]; !replace && a.starts(a.slot[index], id, last, seen, name, arguments) {
 		next := -1
 		for slot := range a.calls {
 			next = max(next, slot)
 		}
 		a.slot[index] = next + 1
+		if id == "" {
+			delete(a.lastID, index)
+		}
 	}
 	if id != "" {
 		a.lastID[index] = id
@@ -147,7 +162,10 @@ func (a *accumulator) Feed(delta map[string]any) (string, int) {
 		if name != "" {
 			call.Name = name
 		}
-		if arguments, ok := function["arguments"].(string); ok && arguments != "" {
+		if replace {
+			a.parts[slot] = []string{arguments}
+			delete(a.scans, slot)
+		} else if arguments != "" {
 			a.parts[slot] = append(a.parts[slot], arguments)
 		}
 		if signature, ok := function["thought_signature"].(string); ok && signature != "" {

@@ -98,9 +98,14 @@ func openSource(path string) (source, error) {
 	}
 	z := &zipped{file: file, files: map[string]*zip.File{}}
 	for _, f := range file.File {
-		if !strings.HasSuffix(f.Name, "/") {
-			z.files[f.Name] = f
+		if strings.HasSuffix(f.Name, "/") {
+			continue
 		}
+		if _, dup := z.files[f.Name]; dup {
+			file.Close()
+			return nil, fmt.Errorf("%s contains duplicate member %q.", path, f.Name)
+		}
+		z.files[f.Name] = f
 	}
 	return z, nil
 }

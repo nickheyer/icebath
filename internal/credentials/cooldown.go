@@ -21,6 +21,41 @@ const (
 // AccountWindows lists plan windows that apply to the entire account rather than a single model.
 var AccountWindows = []string{"five_hour", "seven_day"}
 
+// accountBillingCodes and accountBillingWords identify account-wide credit/billing exhaustion rather than per-model quota windows.
+var (
+	accountBillingCodes = map[string]bool{
+		"insufficient_quota":              true,
+		"billing_hard_limit_reached":      true,
+		"billing_not_active":              true,
+		"payment_required":                true,
+		"credit_balance_too_low":          true,
+		"insufficient_balance":            true,
+		"insufficient_credits":            true,
+		"insufficient_g1_credits_balance": true,
+		"balance_depleted":                true,
+		"account_deactivated":             true,
+		"delinquent":                      true,
+	}
+	accountBillingWords = []string{
+		"credit balance", "insufficient credits", "credits exhausted", "credits have been exhausted",
+		"account balance is too low", "insufficient balance", "insufficient funds", "out of funds",
+		"run out of funds", "top up your credits", "billing hard limit", "spending limit", "budget limit",
+		"account is deactivated",
+	}
+)
+
+// accountWideBilling reports whether failure reflects account-wide billing or credit exhaustion rather than a per-model quota window.
+func accountWideBilling(failure *provider.APIError) bool {
+	if failure.StatusCode == 402 || slices.Contains(AccountWindows, strings.ToLower(strings.TrimSpace(failure.Window))) {
+		return true
+	}
+	if accountBillingCodes[strings.ToLower(strings.TrimSpace(reasonOf(failure)))] {
+		return true
+	}
+	lower := strings.ToLower(failure.Message)
+	return slices.ContainsFunc(accountBillingWords, func(word string) bool { return strings.Contains(lower, word) })
+}
+
 // usageCodes and usageWords identify quota-exhaustion responses that trigger immediate rotation.
 var (
 	usageCodes = []string{"usage_limit_reached", "gousagelimit"}
@@ -29,9 +64,11 @@ var (
 
 // Cooldown records a model-specific temporary block on an account.
 type Cooldown struct {
-	Until time.Time `json:"until"`
-	Code  int       `json:"code,omitempty"`
-	Kind  string    `json:"kind,omitempty"`
+	Until   time.Time `json:"until"`
+	Resets  time.Time `json:"resets,omitzero"`
+	Code    int       `json:"code,omitempty"`
+	Kind    string    `json:"kind,omitempty"`
+	Message string    `json:"message,omitempty"`
 }
 
 // cooling returns the active cooldown for model, or false if expired or absent.
@@ -213,20 +250,32 @@ func (r *Registry) cool(instance provider.Instance, account Account, credential 
 	reason provider.Reason) []string {
 	now := time.Now()
 	prior := r.statusWith(account, credential)
-	cooldown := Cooldown{Until: now.Add(entitlementBench), Code: failure.StatusCode, Kind: CooldownEntitlement}
+	held := secrets(account, credential, used)
+	message := Masked(failure.Message, held...)
+	cooldown := Cooldown{Until: now.Add(entitlementBench), Code: failure.StatusCode, Kind: CooldownEntitlement, Message: message}
 	strikes := 0
 	if reason != provider.ReasonEntitlement {
-		kind, counted, lifts := benching(prior, 429, failure, reason, resets(failure, time.Time{}), now)
+		reported := resets(failure, time.Time{})
+		kind, counted, lifts := benching(prior, 429, failure, reason, reported, now)
 		if kind == "" {
 			kind = CooldownWindow
 		}
+		code := failure.StatusCode
+		if code == 0 {
+			code = 429
+		}
 		if lifts.IsZero() {
-			lifts = now.Add(ttl(Status{Code: 429, Kind: kind, Strikes: counted}, r.sole(instance)))
+			reported = time.Time{}
+			lifts = now.Add(ttl(Status{Code: code, Verdict: reason, Unverified: reason == provider.ReasonBilling && failure.Unverified,
+				Kind: kind, Strikes: counted}, r.sole(instance)))
 		}
 		if capped := now.Add(windowCap); lifts.After(capped) {
 			lifts = capped
+			if !reported.IsZero() && reported.After(capped) {
+				reported = capped
+			}
 		}
-		cooldown = Cooldown{Until: lifts, Code: failure.StatusCode, Kind: kind}
+		cooldown = Cooldown{Until: lifts, Resets: reported, Code: failure.StatusCode, Kind: kind, Message: message}
 		if kind == CooldownTransient {
 			strikes = counted
 		}

@@ -57,6 +57,15 @@ var optionKeys = map[string]string{optionName: providerconfig.Title, optionDefau
 	optionEnabled: providerconfig.Enabled, optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account,
 	optionExhausted: providerconfig.OnExhausted}
 
+// optionTitles provides fallback row titles while settings are loading.
+var optionTitles = map[string]string{
+	optionName:      "Name",
+	optionDefault:   "Default model",
+	optionAddress:   "Address",
+	optionUsed:      "Account",
+	optionExhausted: "Account limit",
+}
+
 // keyedOptions defines the fixed order of setting-backed options for row cache comparison.
 var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionEnabled, optionAddress, optionUsed, optionExhausted}
 
@@ -231,13 +240,20 @@ func (p *providers) show(name string) tea.Cmd {
 				return nil
 			case rows[i].account != nil:
 				return append(accountFacts(entry, rows[i].account), p.accountSignedFacts(name, rows[i].account)...)
-			case rows[i].outside != "", i == 0 && !slices.ContainsFunc(rows, func(row pageRow) bool {
-				return row.account != nil || row.outside != ""
-			}):
-				// Show sign-in facts on the first row when no credential row exists.
-				return append(p.signedFacts(name), p.optionsOf(entry, rows[i].option).Facts(p.rowSetting(entry, rows[i]))...)
 			}
-			return p.optionsOf(entry, rows[i].option).Facts(p.rowSetting(entry, rows[i]))
+			setting := p.rowSetting(entry, rows[i])
+			facts := p.optionsOf(entry, rows[i].option).Facts(setting)
+			if rows[i].option == optionDefault && entry.GetDefaultModel() != "" &&
+				(setting == nil || setting.GetSource() == configv1.Source_SOURCE_DEFAULT && setting.GetVariable() == "") {
+				facts = append(facts, render.Fact{Label: "Default", Value: entry.GetDefaultModel()})
+			}
+			if rows[i].outside != "" || i == 0 && !slices.ContainsFunc(rows, func(row pageRow) bool {
+				return row.account != nil || row.outside != ""
+			}) {
+				// Show sign-in facts on the first row when no credential row exists.
+				return append(p.signedFacts(name), facts...)
+			}
+			return facts
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "Provider "+name+" not found in this profile.") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true, "providers.check": true},
@@ -515,6 +531,19 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 			return []string{"Listed", "", "Off"}
 		}
 		return []string{"Listed", "", "On"}
+	case optionDefault:
+		if setting := p.settingOf(entry, optionDefault); setting != nil {
+			cells := p.optionsOf(entry, optionDefault).Cells(setting)
+			if cells[2] == "" && setting.GetVariable() == "" && entry.GetDefaultModel() != "" {
+				cells[2] = render.Dim(entry.GetDefaultModel(), t)
+			}
+			return cells
+		}
+		shown := ""
+		if entry.GetDefaultModel() != "" {
+			shown = render.Dim(entry.GetDefaultModel(), t)
+		}
+		return []string{optionTitles[optionDefault], "", shown}
 	case optionModels:
 		return []string{"Models", opens, render.Dim(offeredWords(entry), t)}
 	case optionUsage:
@@ -527,7 +556,7 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 	if setting := p.settingOf(entry, row.option); setting != nil {
 		return p.optionsOf(entry, row.option).Cells(setting)
 	}
-	return []string{row.option, "", ""}
+	return []string{cmp.Or(optionTitles[row.option], row.option), "", ""}
 }
 
 // offeredWords formats the selected model or model count for display, or empty if unset.
@@ -756,7 +785,11 @@ func (p *providers) unname(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 // pickDefault opens the model picker for the provider's default model.
 func (p *providers) pickDefault(entry *providerv1.Provider) tea.Cmd {
 	key := entry.GetSection() + "." + providerconfig.DefaultModel
-	ask := tui.Ask{Title: "Default model", Key: key, Values: map[string]string{key: p.options.Setting(key).GetValue()}, Profile: p.profile}
+	current := p.options.Setting(key).GetValue()
+	if decode(current) == "" && entry.GetDefaultModel() != "" {
+		current = quoted(entry.GetDefaultModel())
+	}
+	ask := tui.Ask{Title: "Default model", Key: key, Values: map[string]string{key: current}, Profile: p.profile}
 	ask.Done = func(values map[string]string) tea.Cmd { return p.save(entry, key, values[key]) }
 	cmd, _ := p.kit.Choose(p.hub, providerconfig.PickModel, ask)
 	return cmd

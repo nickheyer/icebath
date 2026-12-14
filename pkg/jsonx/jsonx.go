@@ -412,10 +412,42 @@ func Float(v any) (float64, bool) {
 	return 0, false
 }
 
-// Int returns the integer value of v, or false if v is non-numeric or fractional.
+// Int returns the integer value of v, or false if v is non-numeric, fractional, or outside int64 bounds.
 func Int(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), true
+	case int64:
+		return x, true
+	case int32:
+		return int64(x), true
+	case int16:
+		return int64(x), true
+	case int8:
+		return int64(x), true
+	case uint:
+		if uint64(x) > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(x), true
+	case uint64:
+		if x > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(x), true
+	case uint32:
+		return int64(x), true
+	case uint16:
+		return int64(x), true
+	case uint8:
+		return int64(x), true
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			return n, true
+		}
+	}
 	f, ok := Float(v)
-	if !ok || f != math.Trunc(f) || math.IsInf(f, 0) {
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < -0x1p63 || f >= 0x1p63 {
 		return 0, false
 	}
 	return int64(f), true

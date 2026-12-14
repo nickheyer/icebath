@@ -92,10 +92,10 @@
 "Sent the message without these attachments.": "이 첨부 파일들 없이 메시지를 전송했습니다."
 "What do you see in this image?": "이 이미지에서 무엇이 보이나요?"
 "Enter a file path.": "파일 경로를 입력하세요."
-"Choose a PNG, JPEG, GIF or WebP image.": "PNG, JPEG, GIF 또는 WebP 이미지를 선택하세요."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "PNG, JPEG, GIF, WebP, BMP 또는 TIFF 이미지를 선택하세요."
 "File not found: %s.": "파일을 찾을 수 없습니다: %s."
 "Permission denied: %s.": "%s 파일을 읽을 권한이 없습니다."
-"Could not read %s.": "%s 파일을 읽을 수 없습니다."
+"File size: %s. Maximum: %s.": "파일 크기: %s. 최대 크기: %s."
 "Attached %s, %s.": "%s(%s)을(를) 첨부했습니다."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   other: "이미지 %[1]s개 첨부됨, %[2]s"

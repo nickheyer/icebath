@@ -41,7 +41,7 @@ func argument(key string) func(toolsapp.Call) string {
 		var args map[string]any
 		call.Args(&args)
 		text, _ := args[key].(string)
-		return strs.Line(text)
+		return render.CleanLine(text)
 	}
 }
 
@@ -67,10 +67,10 @@ type memory struct {
 func memories(list []memory, none string, look theme.Theme) *toolsapp.Shown {
 	var rows []string
 	for _, m := range list {
-		if text := strs.Line(m.Content); text != "" {
+		if text := render.CleanLine(m.Content); text != "" {
 			row := render.Dim(look.Glyphs.Bullet, look) + " " + text
-			if m.Kind != "" {
-				row += render.Dim(" · "+m.Kind, look)
+			if kind := render.CleanLine(m.Kind); kind != "" {
+				row += render.Dim(" · "+kind, look)
 			}
 			rows = append(rows, row)
 		}
@@ -121,7 +121,7 @@ func recalled(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	}{{"Known about you", r.Profile}, {"Relevant", r.Relevant}} {
 		var items []string
 		for _, item := range group.items {
-			items = append(items, render.Item(render.Dim(look.Glyphs.Bullet, look), []string{strs.Line(item)}, width)...)
+			items = append(items, render.Item(render.Dim(look.Glyphs.Bullet, look), []string{render.CleanLine(item)}, width)...)
 		}
 		sections = append(sections, render.Section(group.title, items, look))
 	}
@@ -137,10 +137,11 @@ func uploadLine(call toolsapp.Call) string {
 		Remote string `json:"remote_path"`
 	}
 	call.Args(&args)
-	if args.Remote == "" {
-		return args.Local
+	local, remote := render.CleanLine(args.Local), render.CleanLine(args.Remote)
+	if remote == "" {
+		return local
 	}
-	return args.Local + " → " + args.Remote
+	return local + " → " + remote
 }
 
 // uploaded shows the resulting store URI and whether ingestion was requested.
@@ -155,8 +156,8 @@ func uploaded(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		return nil
 	}
 	head := render.Good("Uploaded", look)
-	if r.File.Address != "" {
-		head += render.Dim(" · "+r.File.Address, look)
+	if addr := render.CleanLine(r.File.Address); addr != "" {
+		head += render.Dim(" · "+addr, look)
 	}
 	if r.Ingest != nil {
 		head += render.Dim(" · searchable", look)
@@ -181,7 +182,7 @@ func files(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strs.Count(len(r.Files), "file"), look), Open: len(r.Files) <= listOpen}
 	for _, file := range r.Files {
-		row := cmp.Or(file.Path, file.Name)
+		row := render.CleanLine(cmp.Or(file.Path, file.Name))
 		if file.Size > 0 {
 			size := render.Dim(strs.Size(file.Size), look)
 			if row != "" {
@@ -199,8 +200,10 @@ func readLine(call toolsapp.Call) string {
 	var r struct {
 		Name string `json:"name"`
 	}
-	if call.Decode(&r) && r.Name != "" {
-		return r.Name
+	if call.Decode(&r) {
+		if name := render.CleanLine(r.Name); name != "" {
+			return name
+		}
 	}
 	return "a file"
 }
@@ -216,7 +219,7 @@ func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		return nil
 	}
 	if r.Content == nil {
-		return &toolsapp.Shown{Head: render.Dim(cmp.Or(r.Note, "Not text"), look)}
+		return &toolsapp.Shown{Head: render.Dim(cmp.Or(render.CleanLine(r.Note), "Not text"), look)}
 	}
 	lines := toolsapp.Text(*r.Content)
 	if len(lines) == 0 {

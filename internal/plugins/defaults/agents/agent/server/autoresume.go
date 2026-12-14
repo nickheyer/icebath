@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -22,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -57,7 +57,7 @@ var transientRefusals = []string{"still running", "being continued", "still stop
 
 // autoScheduler manages automatic subagent resume scheduling, pending hand-backs, and retry backoff.
 type autoScheduler struct {
-	mu sync.Mutex
+	mu memlock.Lock
 	// True when this process runs the scheduler and may promise auto-resumes.
 	serving, started bool
 	wake             chan struct{}

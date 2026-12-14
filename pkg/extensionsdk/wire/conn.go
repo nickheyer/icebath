@@ -152,6 +152,19 @@ func (c *Conn) route(ctx context.Context, frame *protocolv1.Frame) {
 	}
 	serve, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
+	select {
+	case <-c.done:
+		c.mu.Unlock()
+		cancel()
+		return
+	default:
+	}
+	if _, exists := c.serving[id]; exists {
+		c.mu.Unlock()
+		cancel()
+		c.reply(id, nil, errors.New("duplicate in-flight frame id"))
+		return
+	}
 	c.serving[id] = cancel
 	caller := c.callers[frame.GetCause()]
 	c.mu.Unlock()

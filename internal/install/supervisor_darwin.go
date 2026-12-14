@@ -15,7 +15,7 @@ func supervisor() Supervisor {
 	if label == "" || label == "0" || strings.HasPrefix(label, "application.") {
 		return Supervisor{}
 	}
-	tried := domains()
+	tried := append(domains(), "system")
 	if os.Getuid() == 0 {
 		tried = []string{"system"}
 	}

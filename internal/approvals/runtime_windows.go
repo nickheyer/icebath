@@ -5,6 +5,8 @@ package approvals
 import (
 	"errors"
 	"os"
+
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // enterable reports whether path resolves to an existing directory that this process can open.
@@ -32,20 +34,12 @@ func processSession() int {
 var errKind = errors.New("not a regular file or folder")
 
 // openRegular opens a regular file after rejecting non-regular files such as named pipes and devices.
-func openRegular(path string) (*os.File, os.FileInfo, error) {
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+func openRegular(path string) (*sqlitex.RegularFile, os.FileInfo, error) {
+	f, info, err := sqlitex.OpenRegular(path)
+	if errors.Is(err, sqlitex.ErrNotRegular) {
 		return nil, nil, errKind
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
-		return nil, nil, errKind
-	}
-	return f, info, nil
+	return f, info, err
 }
 
 // openFolder opens a directory after verifying the path is a directory.

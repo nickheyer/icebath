@@ -326,11 +326,14 @@ type barGate struct {
 	want, bellW                int
 	docked                     bool
 	readout                    Segment
+	labels                     string
 }
 
-// barShape describes how the bar fits: retained dial count, field width, session folding level, cut level, and total shrink steps.
+// barShape describes how the bar fits: retained dial count, field width, session folding level, cut level, shrink steps, and domain.
 type barShape struct {
 	kept, field, sessions, cut, steps int
+	dials, spaces                     int
+	hasSessions                       bool
 }
 
 // barCut records which bar elements beyond dials are hidden: sessions, new-space button, bell, and workspace chips outside [lo, hi).
@@ -360,6 +363,25 @@ func (m *Model) cutOf(cut int) barCut {
 // cut returns the hidden elements for the current barShape.
 func (m *Model) cut() barCut { return m.cutOf(m.barShape.cut) }
 
+// spaceLabels concatenates per-workspace chip labels for barGate invalidation.
+func (m *Model) spaceLabels() string {
+	if len(m.spaces) == 0 {
+		return ""
+	}
+	ell := m.theme.Glyphs.Ellipsis
+	if len(m.spaces) == 1 {
+		return spaceLabelOf(m.spaces[0], ell)
+	}
+	var b strings.Builder
+	for i, ws := range m.spaces {
+		if i > 0 {
+			b.WriteByte(0)
+		}
+		b.WriteString(spaceLabelOf(ws, ell))
+	}
+	return b.String()
+}
+
 // layoutBar recomputes bar element positions when any input changes.
 func (m *Model) layoutBar() {
 	want, docked := 0, m.docked()
@@ -368,7 +390,8 @@ func (m *Model) layoutBar() {
 	}
 	reading, read := m.readoutDial()
 	gate := barGate{ok: true, gen: m.barGen, width: m.width, gap: m.edgeX(), active: m.active, spaces: len(m.spaces), look: m.look,
-		keys: m.keys.Version(), words: lang.Version(), want: want, bellW: m.bellActualWidth(), docked: docked != nil, readout: reading}
+		keys: m.keys.Version(), words: lang.Version(), want: want, bellW: m.bellActualWidth(), docked: docked != nil, readout: reading,
+		labels: m.spaceLabels()}
 	if gate == m.barGate {
 		return
 	}
@@ -391,16 +414,23 @@ func (m *Model) layoutBar() {
 		return
 	}
 	shape := m.fitBar(m.width, lanes, dials, st.Sessions, st.Hidden)
-	// Add hysteresis before expanding back so single-cell counter updates do not jitter the bar.
-	if shape.steps < m.barShape.steps {
-		if loose := m.fitBar(m.width-barSlack, lanes, dials, st.Sessions, st.Hidden); loose.steps < m.barShape.steps {
+	// Add hysteresis before expanding back within the same structural domain so single-cell counter updates do not jitter the bar.
+	sameDomain := shape.dials == m.barShape.dials && shape.spaces == m.barShape.spaces && shape.hasSessions == m.barShape.hasSessions
+	if sameDomain && shape.steps < m.barShape.steps {
+		if loose := m.fitBar(max(m.width-barSlack, 0), lanes, dials, st.Sessions, st.Hidden); loose.steps < m.barShape.steps {
 			shape = loose
 		} else {
-			shape = m.barShape
-			shape.kept = min(shape.kept, len(dials))
+			need := m.barNeed(lanes, dials[len(dials)-m.barShape.kept:], st.Sessions, st.Hidden, m.barShape)
+			if m.barShape.field > 0 {
+				need += barGap + m.barShape.field
+			}
+			if need <= m.width {
+				shape = m.barShape
+			}
 		}
 	}
 	m.barShape = shape
+	m.fitted.shape = shape
 	m.placeChips(lanes)
 	m.placeSessions(st.Sessions, st.Hidden, shape.sessions)
 	kept := dials[len(dials)-shape.kept:]
@@ -478,7 +508,9 @@ func (m *Model) steadyDials(dials []Segment) []Segment {
 		was, known := m.dialWidths[key]
 		if !known || was.text != d.Text {
 			tw := ansi.StringWidth(d.Text)
-			was.w = max(tw, was.w)
+			if tw > was.w || tw+barSlack < was.w {
+				was.w = tw
+			}
 			was.text, was.padded = d.Text, d.Text+strings.Repeat(" ", was.w-tw)
 		}
 		was.seen = m.dialGen
@@ -505,7 +537,7 @@ func (m *Model) fitBar(width int, lanes map[*Workspace]Lane, dials []Segment, se
 	want := m.restingWant()
 	floor := min(want, fieldEase)
 	hasSessions := len(sessions) > 0 || hidden > 0
-	var s barShape
+	s := barShape{dials: len(dials), spaces: len(m.spaces), hasSessions: hasSessions}
 	for {
 		need := m.barNeed(lanes, dials, sessions, hidden, s)
 		// Reserve barGap before the field; the trailing gap before dials is already included in need.
@@ -734,14 +766,18 @@ func spotsWidth(spots []sessionSpot) int {
 	return w
 }
 
-// placeSessions positions session items barGap columns past the new-space button unless hidden.
+// placeSessions positions session items barGap columns past the left chip group (or at edgeX when no chips are shown) unless hidden.
 func (m *Model) placeSessions(sessions []Entry, hidden, folded int) {
 	m.sessions = m.sessions[:0]
-	if m.cut().sessions {
+	c := m.cut()
+	if c.sessions {
 		return
 	}
 	m.sessions = m.sessionSpots(sessions, hidden, folded)
-	x := m.newEnd() + barGap
+	x := m.edgeX()
+	if !(c.lo == c.hi && c.newChip) {
+		x = m.newEnd() + barGap
+	}
 	for i := range m.sessions {
 		m.sessions[i].x = x
 		x += m.sessions[i].w

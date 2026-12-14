@@ -376,7 +376,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 		}
 		w.Hooks().Release(record.Path)
 		gcGit(context.Background(), repo, 10*time.Second, "worktree", "unlock", record.Path)
-		removed, err := gcGit(context.Background(), repo, 30*time.Second, "worktree", "remove", record.Path, "--force")
+		removed, err := gcGit(context.Background(), repo, 30*time.Second, "worktree", "remove", "--force", "--", record.Path)
 		switch {
 		case err != nil:
 			actions = append(actions, fmt.Sprintf("%s could not be removed: %s", record.Name, err))
@@ -389,7 +389,7 @@ func (w *Worktrees) Reclaim(cfg *config.Config, repo string, dryRun bool, record
 			continue
 		}
 		if record.Branch != "" && !protected[record.Branch] {
-			gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", record.Branch)
+			gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", "--", record.Branch)
 		}
 		actions = append(actions, "Removed "+record.Name+".")
 	}
@@ -505,7 +505,7 @@ func ReclaimBranches(repo string, dryRun bool, records []BranchRecord) ([]string
 			actions = append(actions, fmt.Sprintf("Would delete branch %s: %s.", record.Name, record.Reason))
 			continue
 		}
-		result, err := gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", record.Name)
+		result, err := gcGit(context.Background(), repo, 10*time.Second, "branch", "-D", "--", record.Name)
 		if err != nil {
 			return nil, err
 		}

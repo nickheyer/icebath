@@ -141,15 +141,42 @@ type Approvals struct {
 	rule atomic.Pointer[func() *regexp2.Regexp]
 }
 
-// session stores per-session approval grants, yolo state, and pending prompts.
+// session stores per-session approval grants, mode overrides, yolo state, and pending prompts.
 type session struct {
 	// approved stores session-scoped grant keys scoped by profile via grantKey.
 	approved map[string]bool
 	yolo     bool
+	// Explicit per-session approval mode ("manual", "smart", or "off"), or "" when inheriting the profile mode.
+	mode string
 	// queue stores pending prompts in FIFO order.
 	queue []*prompt
+	// Bounded FIFO ring of recently settled prompt IDs mapped to their settlement reason so late ObserveSettle calls fire immediately.
+	settled      map[string]string
+	settledOrder []string
 	// notify signals attached clients when the session prompt queue changes.
 	notify func()
+}
+
+// Maximum recently settled prompt IDs retained per session for late settlement observers.
+const maxSettledPrompts = 64
+
+// noteSettled records reason for prompt id in s.settled, evicting the oldest entry past maxSettledPrompts. Caller must hold a.mu.
+func (s *session) noteSettled(id, reason string) {
+	if s == nil || id == "" {
+		return
+	}
+	if s.settled == nil {
+		s.settled = map[string]string{}
+	}
+	if _, exists := s.settled[id]; !exists {
+		s.settledOrder = append(s.settledOrder, id)
+		for len(s.settledOrder) > maxSettledPrompts {
+			oldest := s.settledOrder[0]
+			s.settledOrder = s.settledOrder[1:]
+			delete(s.settled, oldest)
+		}
+	}
+	s.settled[id] = reason
 }
 
 // Maximum number of sessions tracked for consecutive denial counts.
@@ -242,7 +269,53 @@ func (a *Approvals) Skips(id string) bool {
 func (a *Approvals) Yolo(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.sessions[id] != nil && a.sessions[id].yolo
+	s := a.sessions[id]
+	return s != nil && (s.yolo || s.mode == approvalsconfig.Off)
+}
+
+// SessionMode returns the active per-session mode override ("manual", "smart", or "off") for id, or "" when inheriting the profile mode.
+func (a *Approvals) SessionMode(id string) string {
+	if id == "" {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[id]
+	if s == nil {
+		return ""
+	}
+	if s.mode != "" {
+		return s.mode
+	}
+	if s.yolo {
+		return approvalsconfig.Off
+	}
+	return ""
+}
+
+// EffectiveMode returns the approval mode governing session id ("manual", "smart", or "off"), honoring launch and per-session overrides.
+func (a *Approvals) EffectiveMode(cfg *config.Config, id string) string {
+	if a.launch {
+		return approvalsconfig.Off
+	}
+	if id != "" {
+		a.mu.Lock()
+		s := a.sessions[id]
+		var override string
+		if s != nil {
+			switch {
+			case s.yolo || s.mode == approvalsconfig.Off:
+				override = approvalsconfig.Off
+			case s.mode != "":
+				override = s.mode
+			}
+		}
+		a.mu.Unlock()
+		if override != "" {
+			return override
+		}
+	}
+	return Mode(cfg)
 }
 
 // Launched reports whether ICEBATH_YOLO_MODE was enabled at startup.
@@ -250,12 +323,17 @@ func (a *Approvals) Launched() bool {
 	return a.launch
 }
 
-// SetYolo enables or disables per-session yolo mode for id and notifies OnYolo hooks on changes.
+// SetYolo enables or disables per-session yolo mode for id, clearing any per-session mode override when disabled, and notifies OnYolo hooks on changes.
 func (a *Approvals) SetYolo(id string, on bool) {
 	a.mu.Lock()
 	s := a.session(id)
 	changed := s.yolo != on
 	s.yolo = on
+	if on {
+		s.mode = approvalsconfig.Off
+	} else {
+		s.mode = ""
+	}
 	hooks := a.yoloed
 	a.mu.Unlock()
 	if changed {
@@ -284,6 +362,9 @@ func (a *Approvals) Restore(id string, persisted bool) bool {
 		return false
 	}
 	s.yolo = true
+	if s.mode == "" {
+		s.mode = approvalsconfig.Off
+	}
 	return true
 }
 

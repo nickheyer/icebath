@@ -128,14 +128,16 @@ type reply struct {
 
 // process tracks a running server process and its stdio pipes.
 type process struct {
-	cmd     *exec.Cmd
-	pid     int
-	stdin   *os.File
-	stdout  *os.File
-	stderr  *os.File
-	exited  chan struct{}
-	code    int
-	closing atomic.Bool
+	cmd        *exec.Cmd
+	pid        int
+	start      int64
+	startKnown bool
+	stdin      *os.File
+	stdout     *os.File
+	stderr     *os.File
+	exited     chan struct{}
+	code       int
+	closing    atomic.Bool
 	// Ordered outbound message queue and pipe lifecycle channels.
 	out     chan []byte
 	lost    chan struct{}
@@ -343,7 +345,9 @@ func (c *client) spawn() error {
 		}
 		return started
 	}
-	p := &process{cmd: cmd, pid: cmd.Process.Pid, stdin: ourIn, stdout: outR, stderr: errR, exited: make(chan struct{}), out: make(chan []byte, writeQueue),
+	start, startKnown := terminal.StartTime(cmd.Process.Pid)
+	p := &process{cmd: cmd, pid: cmd.Process.Pid, start: start, startKnown: startKnown, stdin: ourIn, stdout: outR, stderr: errR,
+		exited: make(chan struct{}), out: make(chan []byte, writeQueue),
 		lost: make(chan struct{}), quit: make(chan struct{}), written: make(chan struct{}), read: make(chan struct{}), drained: make(chan struct{})}
 	go func() {
 		cmd.Wait()
@@ -738,7 +742,19 @@ func (c *client) shutdown(ctx context.Context) error {
 	return err
 }
 
-// cleanup closes pipes, terminates the process tree, and releases supervisor tracking; skip waiting for p.read when called from reader.
+// sameProc reports whether pid is still running with its recorded start time.
+func sameProc(pid int, start int64, known bool) bool {
+	if !terminal.Alive(pid) {
+		return false
+	}
+	if !known {
+		return true
+	}
+	cur, ok := terminal.StartTime(pid)
+	return ok && terminal.SameStart(start, cur)
+}
+
+// cleanup terminates the process tree first (so Windows synchronous pipe reads unblock), closes pipes, and releases tracking.
 func (c *client) cleanup(fromReader bool) {
 	c.cleaning.Lock()
 	defer c.cleaning.Unlock()
@@ -749,26 +765,38 @@ func (c *client) cleanup(fromReader bool) {
 	if p == nil {
 		return
 	}
+	if p.status() == nil && sameProc(p.pid, p.start, p.startKnown) {
+		type childProc struct {
+			pid   int
+			start int64
+			known bool
+		}
+		var descendants []childProc
+		for _, pid := range term.Descendants(p.pid) {
+			st, ok := terminal.StartTime(pid)
+			descendants = append(descendants, childProc{pid: pid, start: st, known: ok})
+		}
+		killGroup(p.pid)
+		p.cmd.Process.Kill()
+		for _, d := range descendants {
+			if sameProc(d.pid, d.start, d.known) {
+				if child, err := os.FindProcess(d.pid); err == nil {
+					child.Kill()
+				}
+			}
+		}
+		wait(p.exited, shutdownGrace)
+	}
 	p.stdout.Close()
 	p.stderr.Close()
 	if !fromReader {
 		<-p.read
 	}
 	<-p.drained
-	defer c.closeStdin(p)
-	if p.status() == nil {
-		descendants := term.Descendants(p.pid)
-		killGroup(p.pid)
-		p.cmd.Process.Kill()
-		for _, pid := range descendants {
-			if child, err := os.FindProcess(pid); err == nil {
-				child.Kill()
-			}
-		}
-		wait(p.exited, shutdownGrace)
-	}
+	c.closeStdin(p)
 	c.record(p)
 	c.m.terminal.Supervisor.Release(p.pid)
+	terminal.UnregisterChild(p.pid)
 }
 
 // closeStdin stops the close watcher and writer goroutines, then closes stdin.

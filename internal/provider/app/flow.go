@@ -222,8 +222,9 @@ func checkAddress(value string) string {
 
 // connectStep prompts for account credentials unless auto-detected, local, or no connection methods exist.
 func (p *providers) connectStep(j *job, a *adding) tea.Cmd {
+	area := providerconfig.Key + "." + config.Escape(a.spec.GetName())
 	stand := &providerv1.Provider{Name: a.spec.GetName(), Spec: a.spec.GetName(), DisplayName: a.spec.GetDisplayName(), Keyed: a.spec.GetKeyed(),
-		SignupUrl: a.spec.GetSignupUrl(), KeyEnv: a.spec.GetKeyEnv(), SignsIn: a.spec.GetSignsIn()}
+		Section: area, SignupUrl: a.spec.GetSignupUrl(), KeyEnv: a.spec.GetKeyEnv(), SignsIn: a.spec.GetSignsIn()}
 	ways := p.ways(stand)
 	if a.spec.GetDetectedOrigin() != providerv1.Origin_ORIGIN_UNSPECIFIED || a.spec.GetLocal() || len(ways) == 0 {
 		return p.finishAdd(j, a, nil)
@@ -367,9 +368,10 @@ func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea
 		Intro:   func() []string { return []string{intro} },
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
+			now := p.kit.Env.Theme
 			rows := make([][]string, len(ways))
 			for i, w := range ways {
-				rows[i] = []string{w.Title, render.Dim(w.about, t)}
+				rows[i] = []string{w.Title, render.Dim(w.about, now)}
 			}
 			return rows
 		},

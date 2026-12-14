@@ -473,6 +473,9 @@ func (a *Agent) leave(r *run) {
 	}
 	id := r.sessionID()
 	a.mu.Lock()
+	if a.left == nil {
+		a.left = map[string][]queued{}
+	}
 	a.left[id] = append(a.left[id], kept...)
 	again := a.runs[id]
 	a.mu.Unlock()
@@ -526,10 +529,11 @@ func (a *Agent) restoreLeft(r *run, still func(admission string) bool) {
 
 // ListQueue returns the pending queue items and hold reason for a local run.
 func (s *service) ListQueue(ctx context.Context, request *agentv1.ListQueueRequest) (*agentv1.ListQueueResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	messages, held, err := s.agent.Queued(request.GetSessionId())
+	messages, held, err := s.agent.Queued(id)
 	if err != nil {
 		return nil, err
 	}
@@ -538,10 +542,11 @@ func (s *service) ListQueue(ctx context.Context, request *agentv1.ListQueueReque
 
 func (s *service) EditQueued(ctx context.Context, request *agentv1.EditQueuedRequest) (*agentv1.EditQueuedResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, messages, err := s.agent.editQueued(request.GetSessionId(), pick{id: request.GetId()}, request.GetText())
+	said, messages, err := s.agent.editQueued(r.sessionID(), pick{id: request.GetId()}, request.GetText())
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -549,10 +554,11 @@ func (s *service) EditQueued(ctx context.Context, request *agentv1.EditQueuedReq
 }
 
 func (s *service) RemoveQueued(ctx context.Context, request *agentv1.RemoveQueuedRequest) (*agentv1.RemoveQueuedResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, messages, err := s.agent.removeQueued(request.GetSessionId(), pick{id: request.GetId()})
+	said, messages, err := s.agent.removeQueued(r.sessionID(), pick{id: request.GetId()})
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -560,10 +566,11 @@ func (s *service) RemoveQueued(ctx context.Context, request *agentv1.RemoveQueue
 }
 
 func (s *service) MoveQueued(ctx context.Context, request *agentv1.MoveQueuedRequest) (*agentv1.MoveQueuedResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, messages, err := s.agent.moveQueued(request.GetSessionId(), pick{id: request.GetId()}, int(request.GetTo()), false)
+	said, messages, err := s.agent.moveQueued(r.sessionID(), pick{id: request.GetId()}, int(request.GetTo()), false)
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -571,10 +578,11 @@ func (s *service) MoveQueued(ctx context.Context, request *agentv1.MoveQueuedReq
 }
 
 func (s *service) SteerQueued(ctx context.Context, request *agentv1.SteerQueuedRequest) (*agentv1.SteerQueuedResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, messages, err := s.agent.steerQueued(ctx, request.GetSessionId(), pick{id: request.GetId()})
+	said, messages, err := s.agent.steerQueued(ctx, r.sessionID(), pick{id: request.GetId()})
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -582,10 +590,11 @@ func (s *service) SteerQueued(ctx context.Context, request *agentv1.SteerQueuedR
 }
 
 func (s *service) ReleaseQueue(ctx context.Context, request *agentv1.ReleaseQueueRequest) (*agentv1.ReleaseQueueResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, messages, err := s.agent.releaseQueue(request.GetSessionId())
+	said, messages, err := s.agent.releaseQueue(r.sessionID())
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -593,10 +602,11 @@ func (s *service) ReleaseQueue(ctx context.Context, request *agentv1.ReleaseQueu
 }
 
 func (s *service) ClearQueue(ctx context.Context, request *agentv1.ClearQueueRequest) (*agentv1.ClearQueueResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, err := s.agent.ClearQueue(ctx, request.GetSessionId())
+	said, err := s.agent.ClearQueue(ctx, r.sessionID())
 	if err != nil {
 		return nil, refusal(err)
 	}

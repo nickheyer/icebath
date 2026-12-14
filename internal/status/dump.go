@@ -31,7 +31,11 @@ func (s *Status) Dump(ctx context.Context, cfg *config.Config, keys bool) string
 		form = Ends
 	}
 	report := s.Report(ctx, cfg, Full, form, "")
-	return redact.Shared(dumpOpens+"\n"+report.Text()+dumpCloses+"\n", Secrets(cfg)...)
+	var secrets []string
+	if cfg != nil {
+		secrets = append(Secrets(cfg), redact.GotOf(cfg.Profile())...)
+	}
+	return redact.Shared(dumpOpens+"\n"+report.Text()+dumpCloses+"\n", secrets...)
 }
 
 // Text renders the report as indented plain text.

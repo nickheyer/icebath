@@ -188,7 +188,7 @@ func (r Refused) classify(status int, body string, header http.Header, err error
 		}
 	}
 	now := time.Now()
-	wait := c.reset(now)
+	wait := c.reset(now, v.reason)
 	if v.reset > 0 {
 		wait = v.reset
 	}
@@ -226,7 +226,9 @@ func (r Refused) classified(failure *provider.APIError) {
 func (c *classing) shape(failure *provider.APIError) {
 	reason := failure.Reason
 	switch {
-	case Phase(c.err) != "" || strings.Contains(c.message, "timed out"):
+	case Phase(c.err) != "" ||
+		(reason == provider.ReasonTimeout || c.status == http.StatusRequestTimeout || c.status == http.StatusGatewayTimeout) &&
+			strings.Contains(c.message, "timed out"):
 		failure.Transport = "timeout"
 	case reason == provider.ReasonTimeout && c.status == 0, c.has(disconnects), c.has(prematureClose), c.has(connectionMessages):
 		failure.Transport = "connection"
@@ -431,10 +433,13 @@ func (c *classing) transient() bool {
 			}
 		}
 	}
-	for _, name := range []string{"Retry-After", "Retry-After-Ms", rateLimitReset} {
+	for _, name := range []string{"Retry-After", "Retry-After-Ms"} {
 		if c.header.Get(name) != "" {
 			return true
 		}
+	}
+	if c.header.Get(rateLimitReset) != "" && !hasRemaining(c.header.Get("x-ratelimit-remaining")) {
+		return true
 	}
 	return false
 }
@@ -699,18 +704,21 @@ const (
 const rateLimitReset = "x-ratelimit-reset"
 
 // reset determines the retry wait duration from explicit reset fields, rate-limit headers, or message text.
-func (c *classing) reset(now time.Time) time.Duration {
-	wait, found := c.stated(now)
-	if plan, whole, ok := planWindow(c.header, now); ok && (!found || whole) {
-		wait, found = plan, true
+func (c *classing) reset(now time.Time, reason provider.Reason) time.Duration {
+	serverFault := reason == provider.ReasonOverloaded || reason == provider.ReasonServerError || reason == provider.ReasonTimeout
+	wait, found := c.stated(now, serverFault)
+	if !serverFault {
+		if plan, whole, ok := planWindow(c.header, now); ok && (!found || whole) {
+			wait, found = plan, true
+		}
+		if !found {
+			wait, found = provider.Refill(c.header, now)
+		}
+		if unified := provider.UnifiedOf(c.header, now); !found && unified.Blocked && unified.Reset > 0 {
+			wait, found = unified.Reset, true
+		}
 	}
-	if !found {
-		wait, found = provider.Refill(c.header, now)
-	}
-	if unified := provider.UnifiedOf(c.header, now); !found && unified.Blocked && unified.Reset > 0 {
-		wait, found = unified.Reset, true
-	}
-	if !found {
+	if !found && (!serverFault || !containsAny(c.message, "quotaresetdelay", "quota_reset_delay", "quota will reset", "quota resets")) {
 		wait, found = credentials.Delay(c.message)
 	}
 	// Distinguish an immediate reset (0s) from an unspecified reset.
@@ -723,13 +731,21 @@ func (c *classing) reset(now time.Time) time.Duration {
 // liftsNow represents an immediate rate-limit reset without colliding with the zero duration sentinel.
 const liftsNow = time.Millisecond
 
+// hasRemaining reports whether a rate-limit remaining header explicitly states positive capacity.
+func hasRemaining(value string) bool {
+	n, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0
+}
+
 // stated extracts an explicit future reset duration from error body fields or HTTP headers.
-func (c *classing) stated(now time.Time) (time.Duration, bool) {
+func (c *classing) stated(now time.Time, serverFault bool) (time.Duration, bool) {
 	payloads := []map[string]any{errorObject(c.body), c.body}
-	for _, payload := range payloads {
-		for _, field := range []string{"resets_at", "reset_at"} {
-			if at, ok := instant(payload[field]); ok && at.After(now) {
-				return at.Sub(now), true
+	if !serverFault {
+		for _, payload := range payloads {
+			for _, field := range []string{"resets_at", "reset_at"} {
+				if at, ok := instant(payload[field]); ok && at.After(now) {
+					return at.Sub(now), true
+				}
 			}
 		}
 	}
@@ -738,8 +754,10 @@ func (c *classing) stated(now time.Time) (time.Duration, bool) {
 			return wait, true
 		}
 	}
-	if wait, ok := provider.MetadataReset(c.body, now); ok && wait > 0 {
-		return wait, true
+	if !serverFault {
+		if wait, ok := provider.MetadataReset(c.body, now); ok && wait > 0 {
+			return wait, true
+		}
 	}
 	asked := c.header.Clone()
 	asked.Del(rateLimitReset)
@@ -751,8 +769,10 @@ func (c *classing) stated(now time.Time) (time.Duration, bool) {
 			return wait, true
 		}
 	}
-	if wait, ok := provider.ResetIn(c.header.Get(rateLimitReset), now); ok && wait > 0 {
-		return wait, true
+	if !serverFault && !hasRemaining(c.header.Get("x-ratelimit-remaining")) {
+		if wait, ok := provider.ResetIn(c.header.Get(rateLimitReset), now); ok && wait > 0 {
+			return wait, true
+		}
 	}
 	return 0, false
 }

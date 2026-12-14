@@ -40,6 +40,7 @@ var reaper struct {
 	as     Reaping
 	reaped int64
 	work   chan func()
+	done   chan struct{}
 }
 
 // State owned exclusively by the initial OS thread.
@@ -51,22 +52,28 @@ var first struct {
 // Main runs program on a worker goroutine while reserving the initial OS thread for orphan collection.
 func Main(program func()) {
 	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		program()
-	}()
 	// Without running on the thread group leader, orphan wait calls could steal awaited children.
 	if unix.Gettid() != unix.Getpid() {
+		go func() {
+			defer close(done)
+			program()
+		}()
 		<-done
 		return
 	}
 	work := make(chan func())
+	stopping := make(chan struct{})
 	reaper.mu.Lock()
 	reaper.work = work
+	reaper.done = stopping
 	reaper.mu.Unlock()
 	if unix.Getpid() == 1 {
 		begin(First)
 	}
+	go func() {
+		defer close(done)
+		program()
+	}()
 	// Run collection passes on SIGCHLD, and poll periodically only while a tracked orphan remains.
 	var again *time.Timer
 	for {
@@ -83,6 +90,14 @@ func Main(program func()) {
 		}
 		select {
 		case <-done:
+			reaper.mu.Lock()
+			reaper.work = nil
+			reaper.done = nil
+			reaper.mu.Unlock()
+			close(stopping)
+			if first.ended != nil {
+				pass()
+			}
 			return
 		case job := <-work:
 			job()
@@ -111,18 +126,22 @@ func begin(as Reaping) {
 // onFirst runs job synchronously on the initial OS thread, returning false if Main is not active.
 func onFirst(job func()) bool {
 	reaper.mu.Lock()
-	work := reaper.work
+	work, done := reaper.work, reaper.done
 	reaper.mu.Unlock()
 	if work == nil {
 		return false
 	}
 	finished := make(chan struct{})
-	work <- func() {
+	select {
+	case work <- func() {
 		defer close(finished)
 		job()
+	}:
+		<-finished
+		return true
+	case <-done:
+		return false
 	}
-	<-finished
-	return true
 }
 
 // Adopt enables PR_SET_CHILD_SUBREAPER if not already active (or PID 1) and starts collecting orphans.
@@ -139,7 +158,9 @@ func Adopt() (Reaping, error) {
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		return Unadopted, fmt.Errorf("cannot enable child subreaper: %w", err)
 	}
-	onFirst(func() { begin(Adopting) })
+	if !onFirst(func() { begin(Adopting) }) {
+		return Unadopted, errUnkept
+	}
 	return Adopting, nil
 }
 

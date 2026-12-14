@@ -9,6 +9,24 @@ import (
 	"strings"
 )
 
+const (
+	// maxTemplateAlloc caps single string/buffer allocations during chat template rendering.
+	maxTemplateAlloc = 16 << 20
+	// maxListItems caps repeated list expansion during chat template rendering.
+	maxListItems = 1 << 20
+)
+
+// repeatString repeats s count times up to maxTemplateAlloc bytes, returning "" for non-positive counts.
+func repeatString(s string, count int64) (string, error) {
+	if count <= 0 || s == "" {
+		return "", nil
+	}
+	if count > maxTemplateAlloc || int64(len(s))*count > maxTemplateAlloc {
+		return "", fmt.Errorf("chat: repeated string exceeds %d-byte limit", maxTemplateAlloc)
+	}
+	return strings.Repeat(s, int(count)), nil
+}
+
 // List represents a mutable Python list (or tuple when Tuple is true) with shared reference semantics.
 type List struct {
 	Items []any
@@ -24,13 +42,13 @@ type Dict struct {
 
 func NewDict() *Dict { return &Dict{values: map[any]any{}} }
 
-// dictKey normalizes integer and integral float keys to int64 so 1 and 1.0 share one slot.
+// dictKey normalizes integer and integral float keys within int64 bounds so 1 and 1.0 share one slot.
 func dictKey(k any) any {
 	switch v := k.(type) {
 	case int:
 		return int64(v)
 	case float64:
-		if v == math.Trunc(v) {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v >= -0x1p63 && v < 0x1p63 && v == math.Trunc(v) && float64(int64(v)) == v {
 			return int64(v)
 		}
 	}
@@ -283,8 +301,14 @@ func toJSON(v any, indent string, item, key string, sortKeys bool, depth int) st
 	case int64:
 		return strconv.FormatInt(x, 10)
 	case float64:
-		if math.IsInf(x, 0) || math.IsNaN(x) {
-			return map[bool]string{true: "Infinity", false: "-Infinity"}[x > 0]
+		if math.IsNaN(x) {
+			return "NaN"
+		}
+		if math.IsInf(x, 0) {
+			if x > 0 {
+				return "Infinity"
+			}
+			return "-Infinity"
 		}
 		return pyFloat(x)
 	case string:

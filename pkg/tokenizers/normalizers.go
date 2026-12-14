@@ -188,10 +188,11 @@ func newCharsMap(blob []byte) (*charsMap, error) {
 	if len(blob) < 4 {
 		return nil, fmt.Errorf("tokenizers: precompiled character map is too short (%d bytes)", len(blob))
 	}
-	size := int(binary.LittleEndian.Uint32(blob))
-	if size%4 != 0 || 4+size > len(blob) {
-		return nil, fmt.Errorf("tokenizers: precompiled character map trie size %d invalid for %d-byte payload", size, len(blob))
+	rawSize := binary.LittleEndian.Uint32(blob)
+	if rawSize%4 != 0 || uint64(rawSize) > uint64(len(blob)-4) {
+		return nil, fmt.Errorf("tokenizers: precompiled character map trie size %d invalid for %d-byte payload", rawSize, len(blob))
 	}
+	size := int(rawSize)
 	m := &charsMap{trie: make([]uint32, size/4), text: blob[4+size:]}
 	for i := range m.trie {
 		m.trie[i] = binary.LittleEndian.Uint32(blob[4+4*i:])

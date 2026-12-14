@@ -3,11 +3,14 @@ package browse
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -31,14 +34,18 @@ type Picker struct{}
 
 // Pick launches the full-screen session picker on attended terminals with measurable dimensions, returning false otherwise.
 func (Picker) Pick(console *cli.Console, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
-	if !console.Attended() {
+	return (Picker{}).PickSession(console.Context(), console.Attended(), sessions, remove)
+}
+
+// PickSession launches the full-screen session picker on attended terminals with measurable dimensions, returning false otherwise.
+func (Picker) PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
+	if !attended {
 		return "", false
 	}
 	width, height, err := xterm.GetSize(os.Stdout.Fd())
 	if err != nil {
 		return "", false
 	}
-	ctx := console.Context()
 	list := &picker{all: sessions, rows: sessions, width: width, height: height, reveal: true, remove: remove, language: lang.Of(ctx),
 		theme: theme.Blackwall()}
 	result, err := tea.NewProgram(list, tea.WithContext(ctx)).Run()
@@ -58,7 +65,7 @@ type picker struct {
 	reveal        bool
 	filter        string
 	filtering     bool
-	confirming    bool
+	confirming    string
 	flash         string
 	width, height int
 	chosen        string
@@ -184,15 +191,27 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		p.grip.Hover(p.rail(), row, on)
 	case tea.MouseReleaseMsg:
 		p.grip.Release()
+	case tea.PasteMsg:
+		if p.confirming != "" {
+			break
+		}
+		if text := cleanInput(msg.Content, true); text != "" {
+			p.filter += text
+			p.filtering = true
+			p.refilter()
+		}
 	case tea.KeyPressMsg:
 		key := msg.String()
 		p.flash = ""
-		if p.confirming {
-			p.confirming = false
+		if p.confirming != "" {
+			id := p.confirming
+			p.confirming = ""
 			if key == "y" || key == "Y" {
-				session := p.rows[p.cursor]
-				p.flash = "Deleting the session..."
-				return p, func() tea.Msg { return removed{id: session.GetId(), err: p.remove(session)} }
+				if at := slices.IndexFunc(p.all, func(s *sessionsv1.Session) bool { return s.GetId() == id }); at >= 0 {
+					session := p.all[at]
+					p.flash = "Deleting the session..."
+					return p, func() tea.Msg { return removed{id: session.GetId(), err: p.remove(session)} }
+				}
 			}
 			break
 		}
@@ -231,20 +250,23 @@ func (p *picker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return p, tea.Quit
 		case key == "backspace":
 			if p.filter != "" {
-				p.filter = string([]rune(p.filter)[:len([]rune(p.filter))-1])
+				_, size := utf8.DecodeLastRuneInString(p.filter)
+				p.filter = p.filter[:len(p.filter)-size]
 				p.filtering = p.filter != ""
 				p.refilter()
 			}
 		case key == "q" && p.filter == "":
 			return p, tea.Quit
 		case key == "d" && p.filter == "" && len(p.rows) > 0:
-			p.confirming = true
+			p.confirming = p.rows[p.cursor].GetId()
 		case key == "ctrl+c":
 			return p, tea.Quit
-		case len(msg.Text) == 1 && msg.Text[0] >= 32 && msg.Text[0] <= 126:
-			p.filter += msg.Text
-			p.filtering = true
-			p.refilter()
+		case msg.Text != "":
+			if text := cleanInput(msg.Text, false); text != "" {
+				p.filter += text
+				p.filtering = true
+				p.refilter()
+			}
 		}
 	}
 	return p, nil
@@ -323,9 +345,17 @@ func (p *picker) View() tea.View {
 	} else {
 		footer += "   Open enter  Move ↑↓  Clear search esc"
 	}
+	var target *sessionsv1.Session
+	if p.confirming != "" {
+		if at := slices.IndexFunc(p.all, func(s *sessionsv1.Session) bool { return s.GetId() == p.confirming }); at >= 0 {
+			target = p.all[at]
+		} else {
+			p.confirming = ""
+		}
+	}
 	switch {
-	case p.confirming:
-		footer = cli.Painted(fmt.Sprintf("  Delete \"%s\"? This history cannot be recovered. [y/N]", strs.Clip(sessionscli.Label(p.rows[p.cursor]), 40)),
+	case target != nil:
+		footer = cli.Painted(fmt.Sprintf("  Delete \"%s\"? This history cannot be recovered. [y/N]", strs.Clip(sessionscli.Label(target), 40)),
 			cli.Bold, cli.Red)
 	case p.flash != "":
 		footer = "  " + p.flash
@@ -338,6 +368,21 @@ func (p *picker) View() tea.View {
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
 	return view
+}
+
+// cleanInput strips terminal control sequences and keeps printable UTF-8 runes for the single-line search filter.
+func cleanInput(raw string, collapse bool) string {
+	cleaned := term.StripToolMetadata(term.SanitizeDisplay(raw))
+	if collapse {
+		cleaned = strs.Line(cleaned)
+	}
+	var out strings.Builder
+	for _, r := range cleaned {
+		if unicode.IsPrint(r) {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }
 
 // padLeft pads text on the left with spaces to width.

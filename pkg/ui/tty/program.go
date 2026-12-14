@@ -34,31 +34,32 @@ var ErrTerminalGone = errors.New("tty: the terminal is gone")
 
 // Program is a Bubble Tea program with terminal bytes, modes, size, job control and restore owned by tty.
 type Program struct {
-	ctx     context.Context
-	model   tea.Model
-	tea     *tea.Program
-	r       *Renderer
-	in      *os.File
-	out     *os.File
-	opened  []*os.File
-	unadopt func() error
-	tty     *ttyState
-	guard   *guard
-	last    atomic.Pointer[tea.View]
-	mu      sync.Mutex
-	held    bool
-	execing bool
-	conts   int
-	ended   syscall.Signal
-	fault   error
-	done    chan struct{}
-	ready   chan struct{}
-	onFrame func(FrameStat)
-	onPanic func(any)
-	line    func() string
-	forget  func() []byte
-	sweep   func() string
-	lost    sync.Once
+	ctx       context.Context
+	model     tea.Model
+	tea       *tea.Program
+	r         *Renderer
+	in        *os.File
+	out       *os.File
+	opened    []*os.File
+	unadopt   func() error
+	tty       *ttyState
+	guard     *guard
+	last      atomic.Pointer[tea.View]
+	mu        sync.Mutex
+	held      bool
+	execing   bool
+	conts     int
+	ended     syscall.Signal
+	fault     error
+	done      chan struct{}
+	ready     chan struct{}
+	onFrame   func(FrameStat)
+	onPanic   func(any)
+	line      func() string
+	forget    func() []byte
+	sweep     func() string
+	lost      sync.Once
+	suspended atomic.Bool
 	// colors reports whether the input tap delivers OSC 10/11 replies directly, so Bubble Tea's parsed color messages are dropped.
 	colors bool
 }
@@ -284,9 +285,9 @@ func (h *host) compose() {
 	h.p.r.render(v, time.Since(began))
 }
 
-// settle flushes any pending wheel burst and composes a final stale view after the event loop exits.
+// settle clears any un-flushed wheel burst and composes a final stale view after the event loop exits.
 func (h *host) settle() {
-	h.flushWheel()
+	h.wheel.pending, h.wheel.count = false, 0
 	if h.stale {
 		h.compose()
 	}
@@ -446,8 +447,12 @@ func (p *Program) filter(_ tea.Model, msg tea.Msg) tea.Msg {
 		}
 		return SuspendRefusedMsg{}
 	case tea.ResumeMsg:
-		p.release()
-		p.reclaim()
+		if p.suspended.CompareAndSwap(true, false) {
+			p.release()
+			p.reclaim()
+		} else {
+			p.refresh()
+		}
 	case tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseMotionMsg:
 		if v := p.last.Load(); v != nil && v.OnMouse != nil {
 			if cmd := v.OnMouse(m.(tea.MouseMsg)); cmd != nil {
@@ -499,6 +504,23 @@ func (p *Program) reclaim() {
 	w, h := p.size()
 	p.r.Resize(w, h)
 	p.r.Unhold()
+	go p.tea.Send(tea.WindowSizeMsg{Width: w, Height: h})
+}
+
+// refresh non-destructively re-applies raw mode and triggers a full repaint on external SIGCONT without draining unread input.
+func (p *Program) refresh() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.held {
+		return
+	}
+	if err := p.tty.raw(); err != nil {
+		p.failLocked(fmt.Errorf("tty: raw mode on resume: %w", err))
+		return
+	}
+	w, h := p.size()
+	p.r.Resize(w, h)
+	p.r.Clear()
 	go p.tea.Send(tea.WindowSizeMsg{Width: w, Height: h})
 }
 

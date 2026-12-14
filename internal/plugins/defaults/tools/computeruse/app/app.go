@@ -82,8 +82,8 @@ type job struct {
 
 // checks configures an include or skip filter for Health checks.
 type checks struct {
-	title, about string
-	names        *[]string
+	title, about, empty string
+	names               *[]string
 }
 
 func (p *page) open() tea.Cmd {
@@ -102,7 +102,7 @@ func (p *page) open() tea.Cmd {
 				case r.job != nil:
 					cells[i] = []string{r.job.title, "", r.job.about}
 				case r.checks != nil:
-					cells[i] = []string{r.checks.title, named(*r.checks.names), r.checks.about}
+					cells[i] = []string{r.checks.title, named(*r.checks.names, r.checks.empty), r.checks.about}
 				case r.setting != nil:
 					cells[i] = p.options.Cells(r.setting)
 				default:
@@ -210,8 +210,8 @@ func (p *page) order() []row {
 	for _, j := range jobs {
 		rows = append(rows, row{job: j})
 	}
-	rows = append(rows, row{checks: &checks{title: "Only", about: "Checks to run in Health (all when empty)", names: &p.only}},
-		row{checks: &checks{title: "Skip", about: "Checks to exclude from Health", names: &p.skip}})
+	rows = append(rows, row{checks: &checks{title: "Only", about: "Checks to run in Health (all when empty)", empty: "All", names: &p.only}},
+		row{checks: &checks{title: "Skip", about: "Checks to exclude from Health", empty: "None", names: &p.skip}})
 	everyday, rare := p.options.Own(computeruseconfig.Key)
 	_, _, apart := p.options.OwnAdvanced(computeruseconfig.Key)
 	if !apart {
@@ -226,10 +226,10 @@ func (p *page) order() []row {
 	return rows
 }
 
-// named formats a check-name slice or returns "All" when empty.
-func named(names []string) string {
+// named formats a check-name slice or returns empty when unset.
+func named(names []string, empty string) string {
 	if len(names) == 0 {
-		return "All"
+		return empty
 	}
 	return strings.Join(names, ", ")
 }

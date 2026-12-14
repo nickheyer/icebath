@@ -19,7 +19,8 @@ func Environ(base []string, version string) []string {
 	out := make([]string, 0, len(base)+len(termEnv)+1)
 	for _, kv := range base {
 		key, _, _ := strings.Cut(kv, "=")
-		if _, drop := termEnv[key]; drop || key == "TERM_PROGRAM_VERSION" || key == "LINES" || key == "COLUMNS" {
+		upper := strings.ToUpper(key)
+		if _, drop := termEnv[upper]; drop || upper == "TERM_PROGRAM_VERSION" || upper == "LINES" || upper == "COLUMNS" {
 			continue
 		}
 		out = append(out, kv)

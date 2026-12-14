@@ -72,6 +72,7 @@ func (b *Bridge) Unserve(s *Serving) {
 		c.serving = nil
 		b.tidyLocked(s.window)
 	}
+	b.rebindRoutesFromLocked(s.window)
 	b.mu.Unlock()
 	s.close()
 }

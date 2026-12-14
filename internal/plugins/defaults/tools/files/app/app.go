@@ -53,6 +53,7 @@ func inline(call toolsapp.Call) bool {
 func readLine(call toolsapp.Call) string {
 	args := arguments(call)
 	path, _ := args["path"].(string)
+	path = render.CleanLine(path)
 	offset, ok := config.Whole(args["offset"])
 	if !ok || offset <= 0 {
 		return path
@@ -100,21 +101,21 @@ func pathLine(call toolsapp.Call) string {
 	}
 	call.Args(&args)
 	path, _ := args.Path.(string)
-	return path
+	return render.CleanLine(path)
 }
 
 // patchLine returns the target path or summarized file list from a patch call.
 func patchLine(call toolsapp.Call) string {
 	args := arguments(call)
 	if path, _ := args["path"].(string); path != "" {
-		return path
+		return render.CleanLine(path)
 	}
 	patch, _ := args["patch"].(string)
 	var files []string
 	for line := range strings.SplitSeq(patch, "\n") {
 		for _, lead := range []string{"*** Update File:", "*** Add File:", "*** Delete File:", "*** Move File:"} {
 			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), lead); ok {
-				files = append(files, strings.TrimSpace(rest))
+				files = append(files, render.CleanLine(rest))
 			}
 		}
 	}
@@ -131,23 +132,26 @@ func patchLine(call toolsapp.Call) string {
 func searchLine(call toolsapp.Call) string {
 	args := arguments(call)
 	pattern, _ := args["pattern"].(string)
+	pattern = render.CleanLine(pattern)
 	line := "Text “" + pattern + "”"
 	if target, _ := args["target"].(string); target == "files" || target == "find" {
 		line = "Files named “" + pattern + "”"
 	}
 	if path, _ := args["path"].(string); path != "" && path != "." {
-		line += " in " + path
+		if path = render.CleanLine(path); path != "" && path != "." {
+			line += " in " + path
+		}
 	}
 	return line
 }
 
-// rows splits text into lines with tabs expanded.
+// rows splits text into sanitized lines with tabs expanded.
 func rows(text string) []string {
-	text = strings.TrimRight(text, "\n")
+	text = strings.TrimRight(render.Clean(text), "\n")
 	if text == "" {
 		return nil
 	}
-	return strings.Split(render.Untab(text), "\n")
+	return strings.Split(text, "\n")
 }
 
 // refusal decodes guardrail_refusal for repeated identical calls.
@@ -181,7 +185,11 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case call.Failed:
 		shown := toolsapp.Failure(call, look)
 		if len(r.Similar) > 0 {
-			shown.Rows = append([]string{render.Dim("Files with similar names", look)}, r.Similar...)
+			similar := make([]string, len(r.Similar))
+			for i, s := range r.Similar {
+				similar[i] = render.CleanLine(s)
+			}
+			shown.Rows = append([]string{render.Dim("Files with similar names", look)}, similar...)
 			shown.Open = true
 		}
 		return shown
@@ -193,7 +201,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	lines := rows(r.Content)
 	if len(lines) == 0 {
 		// Show file-length hint when reading past EOF, or "Empty" for empty files.
-		return &toolsapp.Shown{Head: render.Dim(strs.Filled(r.Hint, "Empty"), look)}
+		return &toolsapp.Shown{Head: render.Dim(strs.Filled(render.CleanLine(r.Hint), "Empty"), look)}
 	}
 	unit := "line"
 	if r.HexView {
@@ -345,15 +353,18 @@ func searchResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 				Content string `json:"content"`
 			}
 			json.Unmarshal(raw, &m)
-			shown.Rows = append(shown.Rows, render.Untab(fmt.Sprintf("%s:%d: %s", m.Path, m.Line, m.Content)))
+			content := strings.ReplaceAll(strings.TrimRight(render.Clean(m.Content), "\n"), "\n", " ")
+			shown.Rows = append(shown.Rows, fmt.Sprintf("%s:%d: %s", render.CleanLine(m.Path), m.Line, content))
 		}
 	case len(r.Files) > 0:
 		shown.Head = strs.Count(r.Total, "file") + more + " found"
-		shown.Rows = r.Files
+		for _, f := range r.Files {
+			shown.Rows = append(shown.Rows, render.CleanLine(f))
+		}
 	case len(r.Counts) > 0:
 		shown.Head = strs.Count(r.Total, "match") + " in " + strs.Count(len(r.Counts), "file")
 		for _, path := range slices.Sorted(maps.Keys(r.Counts)) {
-			shown.Rows = append(shown.Rows, fmt.Sprintf("%s: %d", path, r.Counts[path]))
+			shown.Rows = append(shown.Rows, fmt.Sprintf("%s: %d", render.CleanLine(path), r.Counts[path]))
 		}
 	default:
 		shown.Head = "Nothing found"

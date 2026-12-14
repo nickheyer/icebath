@@ -81,6 +81,21 @@ func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *ter
 	return &Seats{config: cfg, store: store, host: host, shells: shells, gate: gate, running: map[string]*guest{}}
 }
 
+// Holds reports whether any active guest room runs are currently executing on profile name.
+func (s *Seats) Holds(name string) string {
+	if name == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.running {
+		if g.run.Profile == name {
+			return "A shared room reply is still running on profile " + name + ". Wait for it to finish."
+		}
+	}
+	return ""
+}
+
 // Catalog returns the current guest capabilities and reachability advertised for the active profile.
 func (s *Seats) Catalog(ctx context.Context, cfg *config.Config) (link.Catalog, error) {
 	installation, err := s.store.Authority(ctx)
@@ -268,6 +283,9 @@ func (s *Seats) Offer(ctx context.Context, cfg *config.Config, token string, fil
 	if err != nil {
 		return room.GuestFile{}, err
 	}
+	if s.host != nil && s.host.Held(claims.Profile) != "" {
+		return room.GuestFile{}, room.ErrBusy
+	}
 	return s.store.BeginGuest(ctx, claims.Scope(), room.GuestFile{Name: file.Name, Kind: file.Kind, Mime: file.Mime, Size: file.Size,
 		SHA256: file.SHA256})
 }
@@ -277,6 +295,9 @@ func (s *Seats) Chunk(ctx context.Context, cfg *config.Config, token, id string,
 	claims, err := s.authorize(ctx, cfg, token, link.MayDispatch)
 	if err != nil {
 		return room.GuestFile{}, err
+	}
+	if s.host != nil && s.host.Held(claims.Profile) != "" {
+		return room.GuestFile{}, room.ErrBusy
 	}
 	return s.store.ChunkGuest(ctx, claims.Scope(), id, offset, data)
 }
@@ -317,6 +338,9 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 			return room.GuestRun{}, false, room.ErrTaskTaken
 		}
 		return kept, true, nil
+	}
+	if s.host != nil && s.host.Held(claims.Profile) != "" {
+		return room.GuestRun{}, false, room.ErrBusy
 	}
 	catalog, err := s.Catalog(ctx, cfg)
 	if err != nil {

@@ -126,7 +126,12 @@ func (s *store) liveHold(ctx context.Context, tx *sql.Tx, table, column, key str
 	case err != nil:
 		return false, err
 	}
-	if expires > now() && s.holderLives(holder) {
+	at := now()
+	expired := leaseExpired(expires, at)
+	if table == "compression_locks" {
+		expired = lockExpired(expires, at)
+	}
+	if !expired && s.holderLives(holder) {
 		return true, nil
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+column+` = ? AND holder = ?`, key, holder)

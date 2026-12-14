@@ -60,11 +60,11 @@ func (s *service) Plan(ctx context.Context, request *updatev1.PlanRequest) (*upd
 		Channel: p.Channel, Waits: p.Waits, Checked: p.Checked, Page: p.Target.Page, Ahead: int32(p.Ahead)}, nil
 }
 
-// confined refuses a request that changes the whole installation when the connection's ticket is confined to one profile.
+// confined refuses a request that changes the whole installation when the connection's ticket is profile-scoped or web-delegated.
 func confined(ctx context.Context) error {
 	if Confined(ctx) {
-		return connect.NewError(connect.CodePermissionDenied, "This connection may act for one profile only, and updates change the "+
-			"whole installation. Connect with a ticket for the whole computer to update.")
+		return connect.NewError(connect.CodePermissionDenied, "This connection cannot modify the host installation. Connect directly as "+
+			"this computer's account to update.")
 	}
 	return nil
 }

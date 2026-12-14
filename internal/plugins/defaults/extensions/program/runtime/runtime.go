@@ -88,8 +88,12 @@ func (r program) Start(_ context.Context, spec extensions.Spec) (extensions.Proc
 	if logs == nil {
 		logs = io.Discard
 	}
-	p := &process{tree: tree, in: inW, out: outR, errs: errR, done: make(chan struct{})}
-	go io.Copy(logs, errR)
+	drained := make(chan struct{})
+	p := &process{tree: tree, in: inW, out: outR, errs: errR, drained: drained, done: make(chan struct{})}
+	go func() {
+		defer close(drained)
+		io.Copy(logs, errR)
+	}()
 	go p.wait()
 	return p, nil
 }
@@ -117,6 +121,7 @@ type process struct {
 	tree *terminal.HostProc
 	// Stdin, stdout, and stderr pipes connected to the child process.
 	in, out, errs *os.File
+	drained       chan struct{}
 	done          chan struct{}
 	mu            sync.Mutex
 	// killed is true when Stop terminated the process after grace expired.
@@ -135,8 +140,9 @@ func (p *process) Err() error {
 	return p.err
 }
 
-// wait waits for exit, kills remaining descendant processes, closes pipes after drain, and records any non-zero exit error.
+// wait waits for exit, kills remaining descendant processes, drains stderr logs, releases tracking, and closes done.
 func (p *process) wait() {
+	pid := p.tree.Pid()
 	code, _ := p.tree.Wait(0)
 	p.mu.Lock()
 	if code != 0 && !p.killed {
@@ -144,10 +150,17 @@ func (p *process) wait() {
 	}
 	p.mu.Unlock()
 	p.tree.KillTree()
+	timer := time.NewTimer(drain)
+	select {
+	case <-p.drained:
+		timer.Stop()
+	case <-timer.C:
+	}
+	fsx.CloseAll(p.in, p.out, p.errs)
+	<-p.drained
+	terminal.UnregisterChild(pid)
 	p.tree.Release()
 	close(p.done)
-	time.Sleep(drain)
-	fsx.CloseAll(p.in, p.out, p.errs)
 }
 
 // exited formats a non-zero exit code or signal into an error.

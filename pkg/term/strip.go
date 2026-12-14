@@ -6,10 +6,15 @@ import (
 	"unicode/utf8"
 )
 
-// escapes matches ECMA-48 escape sequences and C1 controls.
-// Unterminated OSC sequences strip only their ESC ] prefix, and ESC followed by bytes outside 0x20-0x7E is preserved.
-var escapes = regexp.MustCompile(`\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][\s\S]*?(?:\x07|\x1b\\)|[PX^_][\s\S]*?\x1b\\|` +
-	`[\x20-\x2f]+[\x30-\x7e]|[\x30-\x7e])|\x{9b}[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\x{9d}[\s\S]*?(?:\x07|\x{9c})|[\x{80}-\x{9f}]`)
+// escapes matches ECMA-48 escape sequences and 7-bit/8-bit C1 control sequences (including mixed 7-bit/8-bit string terminators).
+// Unterminated OSC/DCS/APC/PM/SOS sequences strip only their introducer prefix, and ESC followed by bytes outside 0x20-0x7E is preserved.
+var escapes = regexp.MustCompile(
+	`(?:\x1b\]|\x{9d})[\s\S]*?(?:\x07|\x1b\\|\x{9c})|` +
+		`(?:\x1b[PX^_]|[\x{90}\x{98}\x{9e}\x{9f}])[\s\S]*?(?:\x1b\\|\x{9c})|` +
+		`(?:\x1b\[|\x{9b})[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|` +
+		`\x1b(?:[\x20-\x2f]+[\x30-\x7e]|[\x30-\x7e])|` +
+		`[\x{80}-\x{9f}]`,
+)
 
 // scrubbed matches CSI sequences and OSC sequences (terminated or truncated at BEL, ESC, or EOF, e.g. from killed secret tools).
 var scrubbed = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)`)
@@ -51,6 +56,12 @@ func SanitizeDisplay(text string) string {
 		}
 		return r
 	}, text)
+}
+
+// CleanText strips ANSI/C1 escape sequences, C0/DEL controls, bidirectional overrides/isolates, and hidden Unicode TAGs while
+// normalizing CR/CRLF to LF and preserving tabs, newlines, and valid emoji tag/ZWJ sequences.
+func CleanText(text string) string {
+	return StripToolMetadata(SanitizeDisplay(text))
 }
 
 // control reports whether r requires SanitizeDisplay to rewrite text.

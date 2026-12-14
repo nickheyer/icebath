@@ -82,6 +82,7 @@ type catalog struct {
 	list    *cards.List
 	// while returns a context canceled when the user leaves the screen.
 	while  func() context.Context
+	active *records
 	listed []*logsv1.File
 	loaded bool
 	err    error
@@ -135,7 +136,14 @@ func (c *catalog) open(words string) tea.Cmd {
 			return []render.Fact{{Label: label, Value: strings.Join(file.GetPaths(), "\n")}, {Label: "Older files", Value: older}}
 		},
 		Empty: func() string { return tui.Waiting(c.loaded, c.err, "No logs yet.") },
-		Free:  map[string]bool{"hub.refresh": true},
+		OnFocus: func(*cards.List) tea.Cmd {
+			if c.active != nil {
+				c.active.halt()
+				c.active = nil
+			}
+			return nil
+		},
+		Free: map[string]bool{"hub.refresh": true},
 		Hints: func(*cards.List, int) []wm.Hint {
 			return []wm.Hint{{Action: "hub.use", Label: "read"}, {Action: "hub.refresh", Label: "refresh"}}
 		},
@@ -194,6 +202,10 @@ func (c *catalog) cells(file *logsv1.File) []string {
 
 // read opens the log records view with the given request options.
 func (c *catalog) read(request *logsv1.ReadRequest) tea.Cmd {
+	if c.active != nil {
+		c.active.halt()
+	}
 	r := &records{kit: c.kit, service: c.service, profile: c.profile, hub: c.hub, while: c.while}
+	c.active = r
 	return r.open(request)
 }

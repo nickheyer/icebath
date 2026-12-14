@@ -61,10 +61,36 @@ func (r *run) status(text string) {
 	r.u.emit(Event{Kind: Progressed, Text: text, Update: r.receipt.ID})
 }
 
+// edit mutates the active receipt under u.mu.
+func (r *run) edit(fn func(*Receipt)) {
+	r.u.mu.Lock()
+	fn(r.receipt)
+	r.u.mu.Unlock()
+}
+
+// save mutates the active receipt under u.mu and persists a cloned snapshot outside u.mu.
+func (r *run) save(fn func(*Receipt)) {
+	r.u.mu.Lock()
+	if fn != nil {
+		fn(r.receipt)
+	}
+	snap := r.receipt.clone()
+	r.u.mu.Unlock()
+	r.u.keep(&snap)
+}
+
+// snapshot returns an independent deep copy of the active receipt under u.mu.
+func (r *run) snapshot() Receipt {
+	r.u.mu.Lock()
+	defer r.u.mu.Unlock()
+	return r.receipt.clone()
+}
+
 // step records a step on the receipt, persists it, and logs the detail.
 func (r *run) step(name string, ok bool, detail string) {
-	r.receipt.step(name, ok, detail)
-	r.u.keep(r.receipt)
+	r.save(func(rec *Receipt) {
+		rec.step(name, ok, detail)
+	})
 	r.say(detail)
 }
 
@@ -82,7 +108,7 @@ func (u *Updater) Current() (Receipt, bool) {
 	if u.current == nil {
 		return Receipt{}, false
 	}
-	return *u.current.receipt, true
+	return u.current.receipt.clone(), true
 }
 
 // Apply updates icebath to the latest build on its channel, emitting progress steps and returning the update receipt. Returns *Question
@@ -119,7 +145,9 @@ func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) 
 		u.mu.Unlock()
 	}()
 	u.settle(r.id, in)
-	return r.receipt, r.apply(ctx)
+	err = r.apply(ctx)
+	snap := r.snapshot()
+	return &snap, err
 }
 
 // apply executes the update under the update lock and finalizes the receipt.
@@ -128,20 +156,29 @@ func (r *run) apply(ctx context.Context) (err error) {
 	defer func() {
 		// Record the stop reason if steps were already written before confirmation.
 		if question, asked := errors.AsType[*Question](err); asked {
-			if len(r.receipt.Steps) > 0 {
-				r.receipt.finish(FailedOutcome, question.Text+" No changes were made while waiting for confirmation.")
-				u.keep(r.receipt)
+			var snap Receipt
+			var keep bool
+			r.edit(func(rec *Receipt) {
+				if len(rec.Steps) > 0 {
+					rec.finish(FailedOutcome, question.Text+" No changes were made while waiting for confirmation.")
+					snap = rec.clone()
+					keep = true
+				}
+			})
+			if keep {
+				u.keep(&snap)
 			}
 			return
 		}
-		switch {
-		case r.receipt.Outcome != Going:
-		case err == nil:
-			r.receipt.finish(Success, "")
-		default:
-			r.receipt.finish(FailedOutcome, err.Error())
-		}
-		u.keep(r.receipt)
+		r.save(func(rec *Receipt) {
+			switch {
+			case rec.Outcome != Going:
+			case err == nil:
+				rec.finish(Success, "")
+			default:
+				rec.finish(FailedOutcome, err.Error())
+			}
+		})
 		if err != nil {
 			u.emit(Event{Kind: Failed, Text: err.Error(), Update: r.receipt.ID})
 		}
@@ -152,11 +189,15 @@ func (r *run) apply(ctx context.Context) (err error) {
 		return err
 	}
 	r.plan = p
-	r.receipt.Channel, r.receipt.Route = p.Channel, p.Route
-	r.receipt.Target = cmp.Or(p.Target.Tag, p.Target.Commit)
+	r.edit(func(rec *Receipt) {
+		rec.Channel, rec.Route = p.Channel, p.Route
+		rec.Target = cmp.Or(p.Target.Tag, p.Target.Commit)
+	})
 	if !p.Moves {
 		said := cmp.Or(p.Waits, "Already on the latest build of "+p.Channel+": "+p.Build.Shown()+".")
-		r.receipt.finish(Current, said)
+		r.edit(func(rec *Receipt) {
+			rec.finish(Current, said)
+		})
 		r.say(said)
 		p.saw()
 		return nil
@@ -194,9 +235,11 @@ func (r *run) apply(ctx context.Context) (err error) {
 		undo()
 		return &Question{Text: question}
 	}
-	r.receipt.To, r.receipt.Checked = &built, p.Checked
-	r.receipt.step("plan", true, "Updating "+p.Build.Shown()+" to "+built.Shown()+" on "+p.Channel+".")
-	u.keep(r.receipt)
+	r.save(func(rec *Receipt) {
+		to := built
+		rec.To, rec.Checked = &to, p.Checked
+		rec.step("plan", true, "Updating "+p.Build.Shown()+" to "+built.Shown()+" on "+p.Channel+".")
+	})
 	r.holder.doing(r.id, "updating to "+built.Shown())
 	u.emit(Event{Kind: Started, Text: "Updating icebath to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 	r.backup(ctx)
@@ -231,12 +274,13 @@ func (r *run) apply(ctx context.Context) (err error) {
 	u.emit(Event{Kind: Changed, Text: "Updated icebath binary to " + built.Shown() + ".", Version: built.Shown(), Update: r.receipt.ID})
 	r.handOver(context.WithoutCancel(ctx), h, built, since)
 	r.selfDefinition(context.WithoutCancel(ctx), h)
-	if h.stopsSelf() {
-		r.receipt.ask(stepStart, fmt.Sprintf("This icebath server (process %d) was started by hand and stops once its active work finishes, so "+
-			"it does not keep running %s. Start it again with icebath server to run %s.", h.self.PID, p.Build.Shown(), built.Shown()))
-	}
-	r.receipt.finish(Success, "")
-	u.keep(r.receipt)
+	r.save(func(rec *Receipt) {
+		if h.stopsSelf() {
+			rec.ask(stepStart, fmt.Sprintf("This icebath server (process %d) was started by hand and stops once its active work finishes, so "+
+				"it does not keep running %s. Start it again with icebath server to run %s.", h.self.PID, p.Build.Shown(), built.Shown()))
+		}
+		rec.finish(Success, "")
+	})
 	r.close(h, built)
 	return nil
 }
@@ -263,8 +307,10 @@ func (r *run) hold(built install.Build) error {
 			" in /backup and update again.")
 	}
 	said := why + " Staying on " + p.Build.Shown() + " until a newer " + p.Channel + " build supports it."
-	r.receipt.step("compatibility", true, said)
-	r.receipt.finish(Held, said)
+	r.edit(func(rec *Receipt) {
+		rec.step("compatibility", true, said)
+		rec.finish(Held, said)
+	})
 	r.say(said)
 	return nil
 }
@@ -275,7 +321,6 @@ func (r *run) backup(ctx context.Context) {
 		return
 	}
 	taken := r.u.backups.BeforeUpdate(ctx, r.opts.Backup, r.say)
-	r.receipt.Backup = &Backed{Snapshot: taken.Snapshot, Archive: taken.Archive, Problems: taken.Problems}
 	detail := "Skipped pre-update backup."
 	switch {
 	case taken.Archive != "":
@@ -283,8 +328,10 @@ func (r *run) backup(ctx context.Context) {
 	case taken.Snapshot != "":
 		detail = "Created pre-update snapshot: " + taken.Snapshot + "."
 	}
-	r.receipt.step("backup", len(taken.Problems) == 0, detail)
-	r.u.keep(r.receipt)
+	r.save(func(rec *Receipt) {
+		rec.Backup = &Backed{Snapshot: taken.Snapshot, Archive: taken.Archive, Problems: append([]string(nil), taken.Problems...)}
+		rec.step("backup", len(taken.Problems) == 0, detail)
+	})
 	r.say(detail)
 	for _, problem := range taken.Problems {
 		r.say(problem)
@@ -297,6 +344,7 @@ func (r *run) callOff(h *handover, built install.Build) {
 		return
 	}
 	h.asked.Off("The update to " + built.Shown() + " was canceled, so no changes were made.")
+	h.asked.WaitNoticed(context.Background(), 3*time.Second)
 	h.asked.Close()
 }
 
@@ -312,10 +360,14 @@ func (r *run) stamp(built install.Build) {
 	}
 	stamp.Version, stamp.Commit = built.Version, built.Commit
 	if err := install.WriteStamp(in.Tree, stamp); err != nil {
-		r.receipt.owe("stamp", "Failed to update install stamp in "+in.Tree+": "+err.Error(), "")
+		r.edit(func(rec *Receipt) {
+			rec.owe("stamp", "Failed to update install stamp in "+in.Tree+": "+err.Error(), "")
+		})
 		return
 	}
-	r.receipt.step("stamp", true, "Updated install stamp in "+in.Tree+" to "+built.Shown()+".")
+	r.edit(func(rec *Receipt) {
+		rec.step("stamp", true, "Updated install stamp in "+in.Tree+" to "+built.Shown()+".")
+	})
 }
 
 // launchFiles rewrites the service definition icebath wrote for this settings folder when the installed program needs another one,
@@ -325,7 +377,9 @@ func (r *run) launchFiles(ctx context.Context) {
 	line, err := r.u.refreshFolder(ctx, r.plan.Install.Program)
 	switch {
 	case err != nil:
-		r.receipt.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		r.edit(func(rec *Receipt) {
+			rec.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		})
 		r.say(err.Error())
 	case line != "":
 		r.step("launch_files", true, line)
@@ -339,13 +393,17 @@ func (r *run) selfDefinition(ctx context.Context, h *handover) {
 		return
 	}
 	if line, err := r.u.refresh(ctx, h.self.Supervisor, r.plan.Install.Program); err != nil {
-		r.receipt.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		r.edit(func(rec *Receipt) {
+			rec.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		})
 		r.say(err.Error())
 	} else if line != "" {
 		r.step("launch_files", true, line)
 	}
 	if h.drift = r.u.drifted(ctx, h.self.Supervisor, r.plan.Install); h.drift != "" {
-		r.receipt.ask(StepRestart, h.drift)
+		r.edit(func(rec *Receipt) {
+			rec.ask(StepRestart, h.drift)
+		})
 	}
 }
 

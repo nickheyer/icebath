@@ -20,12 +20,13 @@ const tabHead = 1 + space.InsetY
 
 // Tabs hosts multiple cards behind a scrollable horizontal tab bar inside one frame.
 type Tabs struct {
-	title  string
-	glyph  string
-	cards  []Card
-	active int
-	theme  theme.Theme
-	spans  []int
+	title   string
+	glyph   string
+	cards   []Card
+	active  int
+	focused bool
+	theme   theme.Theme
+	spans   []int
 	// first is the first visible tab index; start is the scroll target; revealed tracks the last auto-revealed tab.
 	first, start, revealed int
 	// ahead is the column of the forward scroll arrow, or -1 if no tabs overflow right.
@@ -142,7 +143,7 @@ func (g *Tabs) Holds(c Card) bool {
 	return false
 }
 
-// Select switches to tab i, clearing hover and updating focus on the old and new cards.
+// Select switches to tab i, clearing hover and updating focus on the old and new cards when the group is focused.
 func (g *Tabs) Select(i int) tea.Cmd {
 	if i < 0 || i >= len(g.cards) || i == g.active {
 		return nil
@@ -152,8 +153,10 @@ func (g *Tabs) Select(i int) tea.Cmd {
 	_, cmd := g.cards[g.active].Update(FocusMsg{})
 	cmds = append(cmds, cmd)
 	g.active = i
-	_, cmd = g.cards[i].Update(FocusMsg{Focused: true})
-	cmds = append(cmds, cmd)
+	if g.focused {
+		_, cmd = g.cards[i].Update(FocusMsg{Focused: true})
+		cmds = append(cmds, cmd)
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -323,6 +326,7 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 		msg.Y -= tabHead
 		return g, g.forward(msg)
 	case FocusMsg:
+		g.focused = msg.Focused
 		return g, g.forward(msg)
 	}
 	cmds := make([]tea.Cmd, 0, len(g.cards))

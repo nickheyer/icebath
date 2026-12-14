@@ -121,8 +121,106 @@ func weztermFiles(sys System) []string {
 var (
 	luaReturnName  = regexp.MustCompile(`(?m)^[ \t]*return[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*$`)
 	luaReturnTable = regexp.MustCompile(`(?m)^[ \t]*return[ \t]*\{[ \t]*$`)
-	luaKitty       = regexp.MustCompile(`enable_kitty_keyboard\s*=\s*(true|false)`)
+	luaKitty       = regexp.MustCompile(`\benable_kitty_keyboard\s*=\s*(true|false)\b`)
 )
+
+// luaLongOpen checks whether s begins with a Lua long bracket "[=*[" and returns the closing delimiter "]=*]" and opener length.
+func luaLongOpen(s string) (string, int) {
+	if len(s) < 2 || s[0] != '[' {
+		return "", 0
+	}
+	i := 1
+	for i < len(s) && s[i] == '=' {
+		i++
+	}
+	if i < len(s) && s[i] == '[' {
+		return "]" + strings.Repeat("=", i-1) + "]", i + 1
+	}
+	return "", 0
+}
+
+// stripLuaComments removes Lua line and block comments (and blanks string literal contents) while preserving newlines.
+func stripLuaComments(src string) string {
+	var b strings.Builder
+	b.Grow(len(src))
+	for i := 0; i < len(src); {
+		switch {
+		case src[i] == '\'' || src[i] == '"':
+			quote := src[i]
+			b.WriteByte(quote)
+			i++
+			for i < len(src) && src[i] != quote {
+				if src[i] == '\\' && i+1 < len(src) {
+					b.WriteString("  ")
+					i += 2
+					continue
+				}
+				if src[i] == '\n' {
+					b.WriteByte('\n')
+				} else {
+					b.WriteByte(' ')
+				}
+				i++
+			}
+			if i < len(src) {
+				b.WriteByte(quote)
+				i++
+			}
+		case strings.HasPrefix(src[i:], "--"):
+			if close, n := luaLongOpen(src[i+2:]); n > 0 {
+				i += 2 + n
+				end := strings.Index(src[i:], close)
+				span := src[i:]
+				if end >= 0 {
+					span = src[i : i+end]
+					i += end + len(close)
+				} else {
+					i = len(src)
+				}
+				for j := 0; j < len(span); j++ {
+					if span[j] == '\n' {
+						b.WriteByte('\n')
+					}
+				}
+				continue
+			}
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case src[i] == '[':
+			if close, n := luaLongOpen(src[i:]); n > 0 {
+				i += n
+				end := strings.Index(src[i:], close)
+				span := src[i:]
+				if end >= 0 {
+					span = src[i : i+end]
+					i += end + len(close)
+				} else {
+					i = len(src)
+				}
+				for j := 0; j < len(span); j++ {
+					if span[j] == '\n' {
+						b.WriteByte('\n')
+					} else {
+						b.WriteByte(' ')
+					}
+				}
+				continue
+			}
+			b.WriteByte(src[i])
+			i++
+		default:
+			b.WriteByte(src[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+// underWSL reports whether sys has WSL environment markers set.
+func underWSL(sys System) bool {
+	return sys.Env("WSL_DISTRO_NAME") != "" || sys.Env("WSL_INTEROP") != ""
+}
 
 // weztermPlan plans enabling enable_kitty_keyboard in WezTerm's config file.
 func weztermPlan(t Terminal, sys System) Plan {
@@ -133,7 +231,7 @@ func weztermPlan(t Terminal, sys System) Plan {
 		return plan
 	}
 	content := string(before)
-	if found := luaKitty.FindStringSubmatch(content); found != nil {
+	if found := luaKitty.FindStringSubmatch(stripLuaComments(content)); found != nil {
 		if found[1] == "true" {
 			plan.Notes = append(plan.Notes, "WezTerm already sends all required keys.")
 			return plan
@@ -247,7 +345,7 @@ func windowsTerminalPlan(t Terminal, sys System) Plan {
 		return plan
 	}
 	file := ""
-	if sys.Env("WSL_DISTRO_NAME") != "" {
+	if underWSL(sys) {
 		file = windowsTerminalFile(sys)
 	}
 	if file == "" {
@@ -359,7 +457,7 @@ func windowsTerminalUndo(t Terminal, sys System) Plan {
 		return Plan{Terminal: t, Notes: []string{"/terminal-setup does not modify Windows Terminal on Windows."}}
 	}
 	file := ""
-	if sys.Env("WSL_DISTRO_NAME") != "" {
+	if underWSL(sys) {
 		file = windowsTerminalFile(sys)
 	}
 	if file == "" {

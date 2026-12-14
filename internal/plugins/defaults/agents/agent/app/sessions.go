@@ -138,13 +138,22 @@ func (b *browser) runBy(row listing) string {
 	if row.draft != nil {
 		return ""
 	}
-	return b.desk.runByOf(row.session.GetId(), row.session.GetOwner())
+	return b.desk.sessionRunBy(row.session.GetId(), row.session.GetSource(), row.session.GetOwner())
 }
 
 // running reports whether the server is actively running the session for this terminal.
 func (b *browser) running(row listing) bool {
 	live := b.live(row)
 	return live != nil && live.GetMine()
+}
+
+// canEnd reports whether this tab may close or delete the session (not held open by a peer tab).
+func (b *browser) canEnd(row listing) bool {
+	if !b.writable(row) {
+		return false
+	}
+	live := b.live(row)
+	return live == nil || live.GetMine()
 }
 
 // projectCell returns the sanitized project name or directory basename for a session row.
@@ -308,7 +317,7 @@ func (b *browser) hints(row listing) []wm.Hint {
 	}
 	hints = append(hints, wm.Hint{Action: "hub.rename"})
 	switch {
-	case shown:
+	case shown || !b.canEnd(row):
 		hints = append(hints, b.pinHint(row))
 	case b.running(row):
 		hints = append(hints, wm.Hint{Action: "hub.remove", Label: "close"})
@@ -382,7 +391,7 @@ func (b *browser) more(row *listing) tea.Cmd {
 				}
 				deeds = append(deeds, deed{"Rename", own, "hub.rename", "rename", func() tea.Cmd { return b.rename(r) }}, pin, archive)
 				switch {
-				case shown:
+				case shown || !b.canEnd(r):
 				case b.running(r):
 					deeds = append(deeds, deed{"Close, keeping it in your sessions", own, "hub.remove", "close", func() tea.Cmd { return b.remove(r) }})
 				default:
@@ -454,7 +463,10 @@ func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd 
 		return nil
 	}
 	if said := b.runBy(row); said != "" {
-		return b.hub.Fail(said + " Clone it to change it here.")
+		if !strings.Contains(said, "Clone it") {
+			said += " Clone it to change it here."
+		}
+		return b.hub.Fail(said)
 	}
 	return change(row)
 }
@@ -463,7 +475,7 @@ func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd 
 func (b *browser) state(row listing) string {
 	var words []string
 	id, live := row.session.GetId(), b.live(row)
-	shown, other := b.desk.showing(id), b.desk.runnerOf(id, row.session.GetOwner())
+	shown, other := b.desk.showing(id), b.desk.sessionRunner(id, row.session.GetSource(), row.session.GetOwner())
 	switch {
 	case shown != nil && shown == b.from:
 		words = append(words, "in this window")
@@ -515,6 +527,8 @@ func origin(source string) string {
 		return "a scheduled job"
 	case "subagent":
 		return "a subagent"
+	case sessions.SourceKanban:
+		return "a Kanban task"
 	}
 	return strs.Capital(source)
 }
@@ -564,7 +578,10 @@ func (b *browser) detail(i int) []string {
 	}
 	switch said := b.runBy(row); {
 	case said != "":
-		stateBlock = []string{render.Warm(said+" Clone it to edit.", t)}
+		if !strings.Contains(said, "Clone it") {
+			said += " Clone it to edit."
+		}
+		stateBlock = []string{render.Warm(said, t)}
 	case s.GetAutoArchived():
 		stateBlock = []string{"Auto-archived after inactivity."}
 	}
@@ -809,7 +826,7 @@ func (b *browser) read() tea.Cmd {
 				missingParents[prof] = append(missingParents[prof], pid)
 			}
 		}
-		parentTitles := map[string]string{}
+		parentSessions := map[string]*sessionsv1.Session{}
 		for _, prof := range parentProfiles {
 			got, failed := b.desk.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Ids: missingParents[prof], Profile: prof,
 				IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true}})
@@ -817,26 +834,13 @@ func (b *browser) read() tea.Cmd {
 				continue
 			}
 			for _, p := range got.GetSessions() {
-				parentTitles[p.GetId()] = b.desk.nameFor(p.GetId(), p.GetTitle(), p.GetPreview())
+				parentSessions[p.GetId()] = p
 			}
 		}
 
-		// Populate folder, parentName, and search words.
 		for i := range rows {
-			s := rows[i].session
-			if pid := s.GetParentId(); pid != "" {
-				if pIdx, ok := byKey[pid]; ok {
-					rows[i].parentName = b.name(rows[pIdx])
-				} else if title := parentTitles[pid]; title != "" {
-					rows[i].parentName = title
-				}
-			}
-			live := b.live(rows[i])
-			proj := projectCell(s, live)
-			rows[i].words = strings.Join([]string{s.GetId(), s.GetDirectory(), proj, s.GetGitBranch(), s.GetModel(),
-				s.GetOwner().GetHost(), rows[i].parentName, s.GetRelation()}, " ")
-			if s.GetDirectory() != "" {
-				rows[i].folder = fsx.Tilde(s.GetDirectory())
+			if dir := rows[i].session.GetDirectory(); dir != "" {
+				rows[i].folder = fsx.Tilde(dir)
 			}
 		}
 
@@ -845,6 +849,39 @@ func (b *browser) read() tea.Cmd {
 			if ctx.Err() != nil {
 				b.reading, b.again = false, false
 				return nil
+			}
+			// Populate parent titles, live project names, and search words on the UI thread so desk and registry maps are never read
+			// or mutated concurrently.
+			parentTitles := make(map[string]string, len(parentSessions))
+			for id, p := range parentSessions {
+				parentTitles[id] = b.desk.nameFor(id, p.GetTitle(), p.GetPreview())
+			}
+			orderedKey := make(map[string]int, len(rows)*2)
+			for i := range rows {
+				s := rows[i].session
+				orderedKey[s.GetId()] = i
+				if conv := s.GetConversationId(); conv != "" {
+					orderedKey[conv] = i
+				}
+			}
+			for old, cur := range lineages {
+				if idx, ok := orderedKey[cur]; ok {
+					orderedKey[old] = idx
+				}
+			}
+			for i := range rows {
+				s := rows[i].session
+				if pid := s.GetParentId(); pid != "" {
+					if pIdx, ok := orderedKey[pid]; ok {
+						rows[i].parentName = b.name(rows[pIdx])
+					} else if title := parentTitles[pid]; title != "" {
+						rows[i].parentName = title
+					}
+				}
+				live := b.live(rows[i])
+				proj := projectCell(s, live)
+				rows[i].words = strings.Join([]string{s.GetId(), s.GetDirectory(), proj, s.GetGitBranch(), s.GetModel(),
+					s.GetOwner().GetHost(), rows[i].parentName, s.GetRelation()}, " ")
 			}
 			cmd := b.take(rows, scope, err)
 			if !b.again {
@@ -1120,7 +1157,11 @@ func (b *browser) clone(row listing) tea.Cmd {
 
 // notWritable displays an error when trying to modify a session owned by another process.
 func (b *browser) notWritable(row listing) tea.Cmd {
-	return b.hub.Fail(b.runBy(row) + " Clone it to change it here.")
+	said := b.runBy(row)
+	if !strings.Contains(said, "Clone it") {
+		said += " Clone it to change it here."
+	}
+	return b.hub.Fail(said)
 }
 
 func (b *browser) rename(row listing) tea.Cmd {
@@ -1207,6 +1248,9 @@ func (b *browser) remove(row listing) tea.Cmd {
 	if !b.writable(row) {
 		return b.notWritable(row)
 	}
+	if !b.canEnd(row) {
+		return b.hub.Fail(b.name(row) + " is open in another window. Close that window first.")
+	}
 	kit := b.desk.kit
 	name, id, on := b.name(row), row.session.GetId(), row.session.GetProfile()
 	if b.desk.showing(id) != nil {
@@ -1272,6 +1316,7 @@ func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd
 		Pick:    true,
 		Columns: []render.Column{{}, {Right: true}},
 		Rows: func() [][]string {
+			t := kit.Env.Theme
 			rows := make([][]string, len(deeds))
 			for i, d := range deeds {
 				rows[i] = []string{d.title, render.Dim(kit.Env.Keys.Reach(d.action), t)}

@@ -44,7 +44,7 @@ func line(call toolsapp.Call) string {
 	}
 	text := func(key string) string {
 		value, _ := args[key].(string)
-		return strs.Line(value)
+		return render.CleanLine(value)
 	}
 	var parts []string
 	if action := text("action"); action != "" {
@@ -95,9 +95,9 @@ func (n named) row(look theme.Theme) string {
 	case len(by) == 0 && n.Owner != nil:
 		by = append(by, n.Owner.Name)
 	}
-	row := strs.Line(n.Name)
+	row := render.CleanLine(n.Name)
 	if len(by) > 0 {
-		row += render.Dim(" · "+strs.Line(strings.Join(by, ", ")), look)
+		row += render.Dim(" · "+render.CleanLine(strings.Join(by, ", ")), look)
 	}
 	return row
 }
@@ -126,11 +126,13 @@ func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		}
 		head := render.Good(state, look) + " " + r.Item.row(look)
 		if r.Device != nil && r.Device.Name != "" {
-			head += render.Dim(" on "+strs.Line(r.Device.Name), look)
+			if dev := render.CleanLine(r.Device.Name); dev != "" {
+				head += render.Dim(" on "+dev, look)
+			}
 		}
 		return &toolsapp.Shown{Head: head}
 	case r.Message != "":
-		return &toolsapp.Shown{Head: render.Dim(strs.Line(r.Message), look)}
+		return &toolsapp.Shown{Head: render.Dim(render.CleanLine(r.Message), look)}
 	case len(r.Items) > 0:
 		rows := make([]string, len(r.Items))
 		for i, played := range r.Items {
@@ -163,7 +165,7 @@ func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		if d.Active {
 			mark = render.Good(look.Glyphs.Active, look)
 		}
-		cells[i] = []string{mark, strs.Line(d.Name) + render.Dim(" · "+strings.ToLower(d.Type), look)}
+		cells[i] = []string{mark, render.CleanLine(d.Name) + render.Dim(" · "+render.CleanLine(strings.ToLower(d.Type)), look)}
 	}
 	rows := strings.Split(render.Table([]render.Column{{}, {Flex: 1}}, cells, width, look), "\n")
 	return &toolsapp.Shown{Head: render.Dim(strs.Count(len(rows), "device"), look), Rows: rows, Open: true}

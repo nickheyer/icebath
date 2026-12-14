@@ -13,11 +13,13 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/pkg/browser"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
@@ -87,16 +89,22 @@ func (s *signing) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// cleanLine strips ANSI escapes, tool tags, bidi controls, and line breaks from untrusted sign-in text.
+func cleanLine(text string) string {
+	return strs.Line(term.StripToolMetadata(term.SanitizeDisplay(text)))
+}
+
 // sayings returns buffered output lines excluding empty lines and lines duplicating link or code (caller must hold s.mu).
 func (s *signing) sayings() []string {
 	if s.saidOK && s.saidAt == s.wrote {
 		return s.said
 	}
+	link, code := cleanLine(s.link), cleanLine(s.code)
 	var said []string
-	for line := range strings.SplitSeq(strings.TrimRight(string(s.text), "\n"), "\n") {
+	for _, line := range toolsapp.Text(string(s.text)) {
 		switch {
 		case strings.TrimSpace(line) == "":
-		case s.link != "" && strings.Contains(line, s.link), s.code != "" && strings.Contains(line, s.code):
+		case link != "" && strings.Contains(line, link), code != "" && strings.Contains(line, code):
 		default:
 			said = append(said, line)
 		}
@@ -109,9 +117,9 @@ func (s *signing) sayings() []string {
 func (s *signing) lines(w int) []string {
 	t := s.kit.Env.Theme
 	s.mu.Lock()
-	link, code, said := s.link, s.code, s.sayings()
+	link, code, said := cleanLine(s.link), cleanLine(s.code), s.sayings()
 	s.mu.Unlock()
-	name := s.target.Provider.GetDisplayName()
+	name := cleanLine(s.target.Provider.GetDisplayName())
 	var steps []string
 	switch {
 	case link != "" && code != "":
@@ -224,15 +232,16 @@ func (s *signing) run() tea.Cmd {
 
 // failure formats an actionable error message for a failed sign-in.
 func failure(err error, name string) string {
+	name = cleanLine(name)
 	switch {
 	case credentials.Cancelled(err):
 		return "Sign-in cancelled. Go back and try again."
 	case credentials.Unreachable(err):
 		return "icebath could not reach " + name + ". Check your internet connection or proxy, then go back and try again."
 	}
-	reason := strings.TrimSuffix(strings.TrimSpace(lang.Reason(err)), ".")
+	reason := strings.TrimSuffix(strings.TrimSpace(cleanLine(lang.Reason(err))), ".")
 	if refused, ok := errors.AsType[*credentials.AuthError](err); ok {
-		reason = strings.TrimSuffix(strings.TrimSpace(refused.Message), ".")
+		reason = strings.TrimSuffix(strings.TrimSpace(cleanLine(refused.Message)), ".")
 		if refused.Code == credentials.Expired {
 			return reason + ". Go back and try again to get a new code."
 		}
@@ -258,7 +267,7 @@ func (s *signing) shown(link bool) string {
 func (s *signing) ask(ctx context.Context, hub *cards.Hub, label string, secret bool) (string, bool) {
 	// answer receives submitted text, or nil if the prompt was dismissed without input.
 	answer := make(chan *string, 1)
-	field := cards.Field{Label: strings.TrimRight(strings.TrimSpace(label), ":")}
+	field := cards.Field{Label: strings.TrimRight(strings.TrimSpace(cleanLine(label)), ":")}
 	if secret {
 		field.Kind = cards.FieldSecret
 	}

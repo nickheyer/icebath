@@ -84,13 +84,16 @@ func redacted(data string) map[string]any {
 	return block("reasoningContent", map[string]any{"redactedContent": data})
 }
 
-// arguments parses JSON tool arguments while preserving number formatting, defaulting to an empty object.
+// arguments parses JSON tool arguments while preserving number formatting, repairing recoverable JSON or defaulting to an empty object.
 func arguments(raw string) any {
 	var value any
-	if !exact([]byte(raw), &value) {
-		return map[string]any{}
+	if exact([]byte(raw), &value) {
+		return value
 	}
-	return value
+	if repaired := transport.RepairArguments(raw, ""); repaired != "{}" && exact([]byte(repaired), &value) {
+		return value
+	}
+	return map[string]any{}
 }
 
 // decoded unmarshals a JSON object while preserving number formatting.
@@ -125,9 +128,9 @@ func tokens(value any) int64 {
 	return 0
 }
 
-// userBlocks converts a user message into Converse text and image blocks.
-func userBlocks(m *sessionsv1.Message) []any {
-	out := []any{textBlock(safe(m.GetText()))}
+// mediaBlocks converts message attachments into Converse image blocks or unsupported-media text notices.
+func mediaBlocks(m *sessionsv1.Message) []any {
+	var out []any
 	for _, media := range m.GetMedia() {
 		mime := media.GetMimeType()
 		if !strings.HasPrefix(mime, "image/") {
@@ -142,6 +145,11 @@ func userBlocks(m *sessionsv1.Message) []any {
 		out = append(out, block("image", map[string]any{"format": format, "source": map[string]any{"bytes": base64.StdEncoding.EncodeToString(media.GetData())}}))
 	}
 	return out
+}
+
+// userBlocks converts a user message into Converse text and image blocks.
+func userBlocks(m *sessionsv1.Message) []any {
+	return append([]any{textBlock(safe(m.GetText()))}, mediaBlocks(m)...)
 }
 
 // ordered rebuilds an assistant turn in its original block order from Converse or Anthropic carriers, matching current tool calls.
@@ -324,7 +332,8 @@ func convert(messages []*sessionsv1.Message, maker, model string, facts provider
 				add("assistant", []any{textBlock(resultText(m))})
 				continue
 			}
-			add("user", []any{block("toolResult", map[string]any{"toolUseId": m.GetToolCallId(), "content": []any{textBlock(safe(m.GetText()))}})})
+			content := append([]any{textBlock(safe(m.GetText()))}, mediaBlocks(m)...)
+			add("user", []any{block("toolResult", map[string]any{"toolUseId": m.GetToolCallId(), "content": content})})
 		case sessionsv1.Role_ROLE_ASSISTANT:
 			blocks := assistantBlocks(m, issued(m, maker, model), reasons)
 			if textual && len(m.GetToolCalls()) > 0 {

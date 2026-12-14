@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,8 +27,41 @@ var assistQuota = map[string]bool{"QUOTA_EXHAUSTED": true, "QUOTA_ENDPOINT_EXHAU
 	"QUOTA_RECIPE_EXHAUSTED": true, "INSUFFICIENT_G1_CREDITS_BALANCE": true}
 
 // assistCapacity lists Google ErrorInfo reasons for temporary server capacity exhaustion.
-var assistCapacity = map[string]bool{"MODEL_CAPACITY_EXHAUSTED": true, "MODEL_CAPACITY_EXCEEDED": true, "PREFILL_QUEUE_OVERLOADED": true,
-	"TPU_EXECUTE_ERROR": true, "THROTTLED_TASK_LIMIT": true}
+var assistCapacity = map[string]bool{
+	"MODEL_CAPACITY_EXHAUSTED":         true,
+	"MODEL_CAPACITY_EXCEEDED":          true,
+	"PREFILL_QUEUE_OVERLOADED":         true,
+	"TPU_EXECUTE_ERROR":                true,
+	"THROTTLED_TASK_LIMIT":             true,
+	"SERVICE_UNAVAILABLE":              true,
+	"RESOURCE_TEMPORARILY_UNAVAILABLE": true,
+	"INSUFFICIENT_CAPACITY":            true,
+	"NO_CAPACITY_AVAILABLE":            true,
+	"MODEL_SATURATED":                  true,
+	"SERVER_OVERLOADED":                true,
+	"OVERLOADED":                       true,
+	"REQUEST_SHED":                     true,
+	"QUEUE_TIMEOUT":                    true,
+	"UNAVAILABLE":                      true,
+}
+
+// assistSaturationPhrases lists lowercase substrings indicating transient server saturation or queue shedding.
+var assistSaturationPhrases = []string{
+	"is saturated", "model saturated", "server saturated", "saturated, retry",
+	"request shed", "load shed", "timed out in queue", "queue timeout", "queue is full", "queue full",
+	"overloaded", "high demand", "temporarily unavailable", "retry shortly", "try again shortly",
+	"insufficient capacity", "no capacity", "at capacity", "over capacity", "model capacity",
+}
+
+// assistSaturated reports whether lowercase error text describes server capacity exhaustion or queue shedding.
+func assistSaturated(lower string) bool {
+	for _, phrase := range assistSaturationPhrases {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "capacity") && !strings.Contains(lower, "exhausted your capacity")
+}
 
 // assistMessageWait matches retry durations embedded in Code Assist error messages.
 var assistMessageWait = regexp.MustCompile(`(?i)\b(?:after|retry\s+in)\s+((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)`)
@@ -136,11 +170,25 @@ func googleDuration(text string) (time.Duration, bool) {
 	return 0, false
 }
 
-// wait returns the retry delay from RetryInfo, quota reset metadata, or the error message.
-func (d assistDetails) wait(message string, now time.Time) time.Duration {
+// retryWait returns an explicit server retry delay from RetryInfo or non-quota error text.
+func (d assistDetails) retryWait(message string) time.Duration {
 	if d.retry > 0 {
 		return d.retry
 	}
+	lower := strings.ToLower(message)
+	if strings.Contains(lower, "quota will reset") || strings.Contains(lower, "quota resets") {
+		return 0
+	}
+	if m := assistMessageWait.FindStringSubmatch(message); m != nil {
+		if wait, ok := googleDuration(m[1]); ok {
+			return wait
+		}
+	}
+	return 0
+}
+
+// quotaWait returns the quota window reset delay from ErrorInfo metadata or error text.
+func (d assistDetails) quotaWait(message string, now time.Time) time.Duration {
 	for _, key := range []string{"quotaResetDelay", "quota_reset_delay"} {
 		if wait, ok := googleDuration(transport.Text(d.metadata[key])); ok && wait > 0 {
 			return wait
@@ -177,17 +225,22 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 	message := strings.TrimSpace(transport.Text(object["message"]))
 	state := strings.TrimSpace(transport.Text(object["status"]))
 	info := details(object)
-	now := time.Now()
-	wait := info.wait(message, now)
-	if wait > 0 {
-		failure.RetryAfter = wait
+	if info.reason != "" && failure.Code == "" {
+		failure.Code = info.reason
 	}
+	now := time.Now()
+	retryWait := info.retryWait(message)
+	quotaWait := info.quotaWait(message, now)
 	text := fmt.Sprintf("HTTP %d: %s", status, strings.ToValidUTF8(string(data), "�"))
 	if message != "" {
 		text = fmt.Sprintf("HTTP %d: %s, %s", status, cmp.Or(state, "error"), message)
 	}
 	no, yes := false, true
 	lower := strings.ToLower(message)
+	quotaWindowWait := quotaWait
+	if retryWait > quotaWindowWait && (assistQuota[info.reason] || retryWait > assistRateWait) {
+		quotaWindowWait = retryWait
+	}
 	switch {
 	case info.reason == "TOS_VIOLATION":
 		failure.Reason, failure.Hints = provider.ReasonAuthPermanent, provider.Hints{Rotate: true, Fallback: true}
@@ -204,23 +257,37 @@ func assistRefusal(failure *provider.APIError, status int, data []byte) *provide
 		if link != "" {
 			text += " Open " + link + ", complete verification, then retry."
 		}
-	case assistCapacity[info.reason] || status == 503 && strings.Contains(lower, "capacity"):
+	case status == http.StatusServiceUnavailable || status == 529 || strings.EqualFold(state, "UNAVAILABLE") ||
+		assistCapacity[info.reason] || assistSaturated(lower):
 		failure.Reason, failure.Hints = provider.ReasonOverloaded, provider.Hints{Retry: true}
 		failure.Kind, failure.Rotate = failure.Reason.Kind(), &no
+		if retryWait > 0 && retryWait <= time.Minute {
+			failure.RetryAfter = retryWait
+		} else {
+			failure.RetryAfter = 0
+		}
 		text += "\n\nGoogle currently has insufficient capacity for this model across all accounts. Try again shortly or switch models with /model."
-	case assistQuota[info.reason] || daily(info.quotas) || wait > assistRateWait:
+	case (status == http.StatusTooManyRequests || status == http.StatusPaymentRequired || status == http.StatusForbidden || status == 0) &&
+		info.reason != "RATE_LIMIT_EXCEEDED" &&
+		(assistQuota[info.reason] || daily(info.quotas) || (retryWait == 0 || retryWait > assistRateWait) && quotaWindowWait > assistRateWait):
 		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
-		text += "\n\nThis account's quota for this model is exhausted" + resetText(wait, now) + ". Other models have separate quotas; " +
+		if quotaWindowWait > 0 {
+			failure.RetryAfter = quotaWindowWait
+		}
+		text += "\n\nThis account's quota for this model is exhausted" + resetText(quotaWindowWait, now) + ". Other models have separate quotas; " +
 			"switch with /model."
-	case info.reason == "RATE_LIMIT_EXCEEDED" || status == 429 && wait > 0:
+	case info.reason == "RATE_LIMIT_EXCEEDED" || status == http.StatusTooManyRequests && cmp.Or(retryWait, quotaWait) > 0:
 		failure.Reason, failure.Hints = provider.ReasonRateLimit, provider.Hints{Retry: true, Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
-	case status == 429 && (strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "quota")):
+		if w := cmp.Or(retryWait, quotaWait); w > 0 {
+			failure.RetryAfter = w
+		}
+	case status == http.StatusTooManyRequests && (strings.Contains(lower, "exhausted your capacity") || strings.Contains(lower, "quota")):
 		failure.Reason, failure.Hints = provider.ReasonBilling, provider.Hints{Rotate: true, Fallback: true}
 		failure.Kind = failure.Reason.Kind()
 		text += "\n\nThis account's quota for this model is exhausted. Other models have separate quotas; switch with /model."
-	case status == 404:
+	case status == http.StatusNotFound:
 		failure.Reason, failure.Hints = provider.ReasonModelNotFound, provider.Hints{Fallback: true}
 		failure.Kind = failure.Reason.Kind()
 		text += "\n\nThis account's Google plan does not include this model. Switch models with /model."

@@ -82,13 +82,16 @@ func (f *follow) judge(reply runner.Reply, began bool) verdict {
 	f.mu.Lock()
 	busy, asked, why := f.busy, f.asked, f.why
 	f.mu.Unlock()
+	paused := reply.Halt == runner.HaltPaused || (reply.Halt == runner.HaltAsked && reply.Failure == heldWhy && !asked)
 	cut := reply.Halt == runner.HaltCut || reply.Halt == runner.HaltShutdown || reply.Halt == runner.HaltProfile ||
-		reply.Halt == runner.HaltSession || reply.Halt == runner.HaltPaused
+		reply.Halt == runner.HaltSession || paused
 	switch {
 	case busy && !began:
 		return verdict{end: f.busyEnd()}
 	case asked:
 		return verdict{end: mail.End{Status: mail.Cancelled, Reason: mail.Stopped, Error: why}}
+	case paused && !began:
+		return verdict{again: true, cut: false}
 	case cut && !began && d.Cuts+1 < mostCuts:
 		return verdict{again: true, cut: true}
 	case cut && !began:

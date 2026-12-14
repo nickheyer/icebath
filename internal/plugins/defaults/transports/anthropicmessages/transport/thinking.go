@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -54,13 +55,11 @@ func (r *rejections) path(session string) string {
 	return filepath.Join(r.dir, "anthropic", "rejected-thinking", hex.EncodeToString(sum[:12])+".json")
 }
 
-// of returns the set of rejected thinking fingerprints for session.
-func (r *rejections) of(session string) map[string]bool {
-	if session == "" {
-		return nil
+// loadLocked returns or initializes the session fingerprint map; caller must hold r.mu.
+func (r *rejections) loadLocked(session string) map[string]bool {
+	if r.sessions == nil {
+		r.sessions = map[string]map[string]bool{}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if known, ok := r.sessions[session]; ok {
 		return known
 	}
@@ -77,14 +76,24 @@ func (r *rejections) of(session string) map[string]bool {
 	return known
 }
 
+// of returns a snapshot copy of rejected thinking fingerprints for session.
+func (r *rejections) of(session string) map[string]bool {
+	if session == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.loadLocked(session))
+}
+
 // add records rejected thinking fingerprints for session and persists them.
 func (r *rejections) add(session string, fingerprints []string) {
 	if session == "" || len(fingerprints) == 0 {
 		return
 	}
-	known := r.of(session)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	known := r.loadLocked(session)
 	for _, fp := range fingerprints {
 		known[fp] = true
 	}

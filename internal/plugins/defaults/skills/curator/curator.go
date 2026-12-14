@@ -23,5 +23,5 @@ func Register(registries *plugins.Registries) {
 	slash.Register(registries.Slash, curator)
 	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
-	registerPause(registries.Pause)
+	registerPause(registries.Pause, curator)
 }

@@ -54,7 +54,7 @@ func run(ctx context.Context, c command) (result, error) {
 		cmd.Stdin = strings.NewReader(c.stdin)
 	}
 	cmd.WaitDelay = 5 * time.Second
-	proc.HideWindow(cmd)
+	group(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

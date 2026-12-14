@@ -82,7 +82,7 @@ func TestInfoRefusesWhatIsNoPDF(t *testing.T) {
 	pdf := filepath.Join(dir, "report.pdf")
 	os.WriteFile(pdf, []byte("%PDF-1.7\n"), 0o600)
 	read := func(_ context.Context, argv []string, _ time.Duration) (Output, error) {
-		if !slices.Equal(argv, []string{"pdfinfo", pdf}) {
+		if !slices.Equal(argv, []string{"pdfinfo", "--", pdf}) {
 			t.Fatalf("%v", argv)
 		}
 		return Output{Stdout: []byte("Pages: 3\n")}, nil
@@ -110,7 +110,7 @@ func TestRenderEachPageInTurn(t *testing.T) {
 	if filepath.Base(files[1]) != "report.pdf page 10.png" {
 		t.Fatalf("%s", files[1])
 	}
-	want := []string{"pdftoppm", "-png", "-r", "150", "-f", "9", "-l", "9", "-singlefile", "/docs/report.pdf", filepath.Join(dir, "report.pdf page 9")}
+	want := []string{"pdftoppm", "-png", "-r", "150", "-f", "9", "-l", "9", "-singlefile", "--", "/docs/report.pdf", filepath.Join(dir, "report.pdf page 9")}
 	if !slices.Equal(runs[0], want) {
 		t.Fatalf("%v", runs[0])
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -241,5 +242,33 @@ func TestNoteLeftAsItOpenedKeepsTheStoredNote(t *testing.T) {
 	if key, value, moved := noteChange(map[string]string{}, "", map[string]string{"key": "fresh", "value": "text"}); key != "fresh" ||
 		value != "text" || moved {
 		t.Errorf("new note produced key=%q value=%q moved=%v", key, value, moved)
+	}
+}
+
+func TestBlueprintChoicesGroupByCategoryRank(t *testing.T) {
+	in := []*cronv1.Blueprint{
+		{Key: "custom-z", Title: "Z", Category: "ops"},
+		{Key: "empty", Title: "Empty", Category: "  "},
+		{Key: "rep-1", Title: "Rep 1", Category: "reporting"},
+		{Key: "mon-1", Title: "Mon 1", Category: "monitoring"},
+		{Key: "eng-1", Title: "Eng 1", Category: "engineering"},
+		{Key: "rep-2", Title: "Rep 2", Category: "reporting"},
+		{Key: "custom-a", Title: "A", Category: "analytics"},
+		{Key: "per-1", Title: "Per 1", Category: "personal"},
+		{Key: "bus-1", Title: "Bus 1", Category: "business"},
+	}
+	choices := blueprintChoices(in)
+	var keys, groups []string
+	for _, c := range choices {
+		keys = append(keys, c.ID)
+		groups = append(groups, c.Group)
+	}
+	wantKeys := []string{"mon-1", "eng-1", "rep-1", "rep-2", "bus-1", "per-1", "empty", "custom-a", "custom-z"}
+	if !slices.Equal(keys, wantKeys) {
+		t.Fatalf("blueprintChoices keys = %v, want %v", keys, wantKeys)
+	}
+	wantGroups := []string{"Monitoring", "Engineering", "Reporting", "Reporting", "Business", "Personal", "General", "Analytics", "Ops"}
+	if !slices.Equal(groups, wantGroups) {
+		t.Fatalf("blueprintChoices groups = %v, want %v", groups, wantGroups)
 	}
 }

@@ -958,6 +958,8 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		result, err := run()
 		done <- outcome{result, err}
 	}()
+	backstop := time.NewTimer(timeout + backstopGrace)
+	defer backstop.Stop()
 	var result *Result
 	select {
 	case out := <-done:
@@ -965,7 +967,7 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 			return nil, out.err
 		}
 		result = out.result
-	case <-time.After(timeout + backstopGrace):
+	case <-backstop.C:
 		mu.Lock()
 		p, collected := spawned, output
 		mu.Unlock()

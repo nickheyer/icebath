@@ -128,7 +128,7 @@ func (s *store) OneRead(ctx context.Context, read func(ctx context.Context) erro
 	}
 	if v := viewIn(ctx, s); v != nil {
 		if err := read(ctx); err != nil {
-			return false, v.db != nil, err
+			return false, v.db != nil, translate(v.path, err)
 		}
 		return v.holds(ctx), v.db != nil, nil
 	}
@@ -167,7 +167,7 @@ func (s *store) oneRead(ctx context.Context, read func(ctx context.Context) erro
 	if conn == nil {
 		defer v.close()
 		if err := read(context.WithValue(ctx, viewKey{s: s}, v)); err != nil {
-			return true, false, false, false, err
+			return true, false, false, false, translate(v.path, err)
 		}
 		return true, v.holds(ctx), false, false, nil
 	}
@@ -195,6 +195,7 @@ func (s *store) oneRead(ctx context.Context, read func(ctx context.Context) erro
 		}
 		ran = true
 		if err = read(context.WithValue(ctx, viewKey{s: s}, v)); err != nil {
+			err = translate(v.path, err)
 			return err
 		}
 		held = v.holds(ctx)

@@ -3,6 +3,7 @@ package generate
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
 	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -60,7 +62,7 @@ func (s *services) draw(ctx context.Context, job *generation.Job, request genera
 		uploads = append(uploads, generation.Upload{Name: name, Data: data})
 	}
 	base := strings.TrimRight(strs.Filled(cfg.GetString(deepinfraconfig.BaseURL), route.BaseURL), "/")
-	client := generation.OpenAI{BaseURL: base, Key: route.APIKey, Env: cfg.Getenv}
+	client := openAIClient(base, route, cfg.Getenv)
 	started := time.Now()
 	var reply, body map[string]any
 	var notes []string
@@ -208,7 +210,7 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 		}
 	}
 	call = generation.Call{Provider: deepinfraconfig.Name, Model: model, Prompt: request.Prompt, Aspect: request.Aspect}
-	client := generation.OpenAI{BaseURL: route.BaseURL, Key: route.APIKey, Env: cfg.Getenv}
+	client := openAIClient(route.BaseURL, route, cfg.Getenv)
 	started := time.Now()
 	var video, body map[string]any
 	var err error
@@ -251,8 +253,12 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 		path, err = job.Download(ctx, generation.Video, delivery, generation.Fetch{Prefix: deepinfraconfig.Name, Origin: route.BaseURL})
 	} else {
 		var raw []byte
-		if raw, err = client.Content(ctx, generation.Text(video, "id")); err == nil {
-			path, err = job.Save(generation.Video, raw, deepinfraconfig.Name, "mp4")
+		var safeID string
+		safeID, err = validJobID(generation.Text(video, "id"))
+		if err == nil {
+			if raw, err = client.Content(ctx, safeID); err == nil {
+				path, err = job.Save(generation.Video, raw, deepinfraconfig.Name, "mp4")
+			}
 		}
 	}
 	if err != nil {
@@ -274,13 +280,38 @@ func (s *services) makeVideo(ctx context.Context, job *generation.Job, request g
 	return made
 }
 
+// openAIClient constructs a generation.OpenAI client preserving custom route headers and KeyForm formatting.
+func openAIClient(base string, route provider.Route, env func(string) string) generation.OpenAI {
+	headers := maps.Clone(route.Headers)
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	if route.APIKey != "" {
+		maps.Copy(headers, route.KeyForm().Headers(route.APIKey))
+	}
+	return generation.OpenAI{BaseURL: base, Headers: headers, Env: env}
+}
+
+// validJobID rejects empty or path-traversing upstream job IDs before constructing poll or download paths.
+func validJobID(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
+		return "", fmt.Errorf("DeepInfra returned an invalid video job ID %q", id)
+	}
+	return id, nil
+}
+
 // poll checks video job status every five seconds until completion or the 15-minute timeout.
 func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, video map[string]any) (map[string]any, error) {
 	var err error
 	deadline := time.Now().Add(videoPollFor)
 	for !videoEnded[generation.Text(video, "status")] {
+		safeID, idErr := validJobID(generation.Text(video, "id"))
+		if idErr != nil {
+			return nil, idErr
+		}
 		if !time.Now().Before(deadline) {
-			return nil, fmt.Errorf("video job %s did not reach a terminal status within %ds (last status=%s)", strs.Filled(generation.Text(video, "id"), "?"),
+			return nil, fmt.Errorf("video job %s did not reach a terminal status within %ds (last status=%s)", safeID,
 				int(videoPollFor.Seconds()), generation.Text(video, "status"))
 		}
 		job.Report(-1, "Video is "+strs.Filled(strings.ReplaceAll(generation.Text(video, "status"), "_", " "), "queued")+" at DeepInfra")
@@ -289,7 +320,7 @@ func poll(ctx context.Context, job *generation.Job, client generation.OpenAI, vi
 			return nil, ctx.Err()
 		case <-time.After(videoPollEvery):
 		}
-		if video, err = client.Video(ctx, generation.Text(video, "id")); err != nil {
+		if video, err = client.Video(ctx, safeID); err != nil {
 			return nil, err
 		}
 	}

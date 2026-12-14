@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,6 +225,7 @@ func (s *Subagent) ask(ctx context.Context, query *protocolv1.DelegationQuery) (
 	case <-ctx.Done():
 		s.mu.Lock()
 		delete(s.waiting, query.Id)
+		s.queued = slices.DeleteFunc(s.queued, func(q *protocolv1.DelegationQuery) bool { return q == query })
 		s.mu.Unlock()
 		return nil, ctx.Err()
 	}

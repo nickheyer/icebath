@@ -436,18 +436,15 @@ func (s *servers) watch() tea.Cmd {
 }
 
 func (s *servers) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !s.hub.Shown():
-				s.watching = false
-				return nil
-			case s.hub.Waiting():
-				return s.tick()
-			}
-			return tea.Batch(s.load(""), s.tick())
+	return tui.After(s.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !s.hub.Shown():
+			s.watching = false
+			return nil
+		case s.hub.Waiting():
+			return s.tick()
 		}
+		return tea.Batch(s.load(""), s.tick())
 	})
 }
 

@@ -106,6 +106,9 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 // known returns every secret value the full report is scrubbed of: settings marked secret, keys file values, provider headers, and the
 // keys, sign-in tokens and headers this process obtained at run time for the profile.
 func known(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
 	return append(status.Secrets(cfg), redact.GotOf(cfg.Profile())...)
 }
 
@@ -206,14 +209,23 @@ func last(text string, count int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// take retrieves and deletes a collected bundle by token, returning false if missing or expired.
-func (d *Debug) take(token string) (Bundle, bool) {
+// peek retrieves a collected bundle by token without deleting it, pruning expired bundles and returning false if missing or expired.
+func (d *Debug) peek(token string) (Bundle, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	bundle, ok := d.bundles[token]
-	delete(d.bundles, token)
-	if !ok || time.Since(bundle.Made) > keptFor {
-		return Bundle{}, false
+	now := time.Now()
+	for key, kept := range d.bundles {
+		if now.Sub(kept.Made) > keptFor {
+			delete(d.bundles, key)
+		}
 	}
-	return bundle, true
+	bundle, ok := d.bundles[token]
+	return bundle, ok
+}
+
+// drop removes a collected bundle token after a successful upload.
+func (d *Debug) drop(token string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.bundles, token)
 }

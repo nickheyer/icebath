@@ -4,42 +4,73 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/recipes"
 	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 type service struct {
-	config   *config.Config
-	ledger   *verifytools.Ledger
-	terminal *terminal.Terminal
+	config    *config.Config
+	tools     *tools.Registry
+	approvals *approvals.Approvals
+	ledger    *verifytools.Ledger
+	terminal  *terminal.Terminal
 	// Session registry used to verify session ownership against the active profile.
 	sessions *sessions.Registry
 }
 
-func Register(registry *server.Registry, cfg *config.Config, ledger *verifytools.Ledger, host *terminal.Terminal, stores *sessions.Registry) {
-	registry.Register(&service{config: cfg, ledger: ledger, terminal: host, sessions: stores})
+func Register(registry *server.Registry, cfg *config.Config, toolReg *tools.Registry, ap *approvals.Approvals, ledger *verifytools.Ledger,
+	host *terminal.Terminal, stores *sessions.Registry) {
+	registry.Register(&service{config: cfg, tools: toolReg, approvals: ap, ledger: ledger, terminal: host, sessions: stores})
 }
 
 func (s *service) Mount(services *connect.Server) {
 	verifyv1connect.RegisterVerifyServiceHandler(services, s)
 }
 
+func here(ctx context.Context) bool {
+	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+		return true
+	}
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
+}
+
 func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out verifyv1connect.VerifyServiceRunServerStream) error {
+	if !here(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "Project verification on the server computer can only be run from a local client.")
+	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return err
+	}
+	if tools.HostedProfile(cfg) {
+		return connect.NewError(connect.CodePermissionDenied, "Project verification on the server computer is not available for a hosted profile.")
+	}
+	var backend terminal.Backend
+	if s.terminal != nil {
+		backend, err = s.terminal.Configured(cfg)
+		if err != nil {
+			return connect.NewError(connect.CodeFailedPrecondition, terminal.RedactError(err.Error()))
+		}
+		if backend.Remote || backend.Container || s.terminal.Sandboxed(cfg) {
+			return connect.NewError(connect.CodeFailedPrecondition, "Project verification requires a local terminal backend.")
+		}
 	}
 	if _, err := s.owned(ctx, cfg, request.GetSessionId()); err != nil {
 		return err
@@ -56,6 +87,28 @@ func (s *service) Run(ctx context.Context, request *verifyv1.RunRequest, out ver
 	}
 	if seconds := request.GetReadyTimeout(); seconds > 0 {
 		o.ReadyTimeout = time.Duration(seconds * float64(time.Second))
+	}
+	if s.tools != nil {
+		o.Unwritable = func(path string) string { return s.tools.Unwritable(cfg, path) }
+	}
+	resolvedRoot := fsx.Resolved(request.GetFolder())
+	o.Allow = func(command string) error {
+		if s.approvals == nil {
+			return nil
+		}
+		if refusal := s.approvals.Lifecycle(cfg, command, resolvedRoot, nil); refusal != "" {
+			return errors.New(refusal)
+		}
+		ev := s.approvals.Evaluate(cfg, request.GetSessionId(), command, backend.Name, backend.Isolated)
+		switch ev.Verdict {
+		case approvals.Hardline, approvals.UserDeny:
+			return fmt.Errorf("Command %q blocked by approval policy: %s", command, ev.Detail)
+		case approvals.Asks:
+			if !server.Yolo(ctx) {
+				return fmt.Errorf("Command %q requires explicit approval (%s); add it to Allowed in /approvals before running verify", command, ev.Rule)
+			}
+		}
+		return nil
 	}
 	// Stream live progress events, retaining the first send error.
 	var sendErr error

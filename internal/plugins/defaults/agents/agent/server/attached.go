@@ -930,10 +930,11 @@ func (s *service) Detach(ctx context.Context, request *agentv1.DetachRequest) (*
 }
 
 func (s *service) Attached(ctx context.Context, request *agentv1.AttachedRequest) (*agentv1.AttachedResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return &agentv1.AttachedResponse{Staged: s.agent.staging.list(request.GetSessionId())}, nil
+	return &agentv1.AttachedResponse{Staged: s.agent.staging.list(id)}, nil
 }
 
 func (s *service) DetectDrop(ctx context.Context, request *agentv1.DetectDropRequest) (*agentv1.DetectDropResponse, error) {

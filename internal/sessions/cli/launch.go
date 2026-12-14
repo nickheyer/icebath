@@ -97,6 +97,12 @@ func Launch(ctx context.Context, conn *connect.Client, dir string, args []string
 			return true, err
 		}
 		id = session.GetId()
+		if session.GetSource() == sessions.SourceKanban {
+			return true, sessions.KanbanRefusal(id)
+		}
+	}
+	if l.keepCwd {
+		ctx = sessions.WithKeepCwd(ctx)
 	}
 	return true, openApp(ctx, conn, app, id)
 }
@@ -151,7 +157,7 @@ func continued(ctx context.Context, conn *connect.Client, service sessionsv1conn
 	// Terminal breadcrumbs span all profiles, whereas Resolve matches only sessions in the active profile.
 	if crumb, ok := sessions.Remembered(dir); ok && followsTerminal(ctx, configv1connect.NewConfigServiceClient(conn), client.WindowOf(ctx).Profile()) {
 		response, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: crumb.SessionID, Tip: true})
-		if err == nil {
+		if err == nil && response.GetSession().GetSource() != sessions.SourceKanban {
 			return response.GetSession(), nil
 		}
 	}

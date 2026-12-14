@@ -235,7 +235,11 @@ type ended struct {
 func (e *ended) Wait() int       { return e.code }
 func (e *ended) Kill(bool) error { return nil }
 
-const readMost = 4 << 20
+const (
+	readMost          = 4 << 20
+	maxBufferedOutput = 2 * readMost
+	reapGrace         = 15 * time.Second
+)
 
 type terminals struct {
 	ctx    context.Context
@@ -247,33 +251,77 @@ type terminals struct {
 }
 
 type running struct {
-	process TerminalProcess
-	mu      sync.Mutex
-	data    []byte
-	over    bool
-	failed  error
-	nudge   chan struct{}
+	process   TerminalProcess
+	mu        sync.Mutex
+	data      []byte
+	over      bool
+	killed    bool
+	failed    error
+	nudge     chan struct{}
+	space     chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+	waitOnce  sync.Once
+	exitCode  int
+	reapTimer *time.Timer
+}
+
+func (r *running) wait() int {
+	r.waitOnce.Do(func() {
+		r.exitCode = r.process.Wait()
+	})
+	return r.exitCode
+}
+
+func (r *running) unblock() {
+	r.closeOnce.Do(func() {
+		close(r.closed)
+	})
+}
+
+func (r *running) markKilled() {
+	r.mu.Lock()
+	r.killed = true
+	r.mu.Unlock()
+	select {
+	case r.space <- struct{}{}:
+	default:
+	}
 }
 
 func (t *terminals) keep(process TerminalProcess) string {
-	r := &running{process: process, nudge: make(chan struct{}, 1)}
+	r := &running{process: process, nudge: make(chan struct{}, 1), space: make(chan struct{}, 1), closed: make(chan struct{})}
 	t.mu.Lock()
 	t.made++
 	id := "process" + strconv.Itoa(t.made)
 	t.procs[id] = r
 	t.mu.Unlock()
 	if runtime.GOOS != "wasip1" {
-		go r.pump()
+		go r.pump(t, id)
 	}
 	return id
 }
 
-func (r *running) pump() {
+func (r *running) pump(t *terminals, id string) {
 	buffer := make([]byte, 64<<10)
 	for {
+		r.mu.Lock()
+		full := len(r.data) >= maxBufferedOutput && !r.killed
+		r.mu.Unlock()
+		if full {
+			select {
+			case <-r.space:
+				continue
+			case <-r.closed:
+				return
+			}
+		}
 		n, err := r.process.Read(buffer)
 		r.mu.Lock()
-		r.data = append(r.data, buffer[:n]...)
+		if n > 0 && len(r.data) < maxBufferedOutput {
+			take := min(n, maxBufferedOutput-len(r.data))
+			r.data = append(r.data, buffer[:take]...)
+		}
 		if err != nil {
 			r.over = true
 			if !errors.Is(err, io.EOF) {
@@ -286,6 +334,12 @@ func (r *running) pump() {
 		default:
 		}
 		if err != nil {
+			r.wait()
+			r.mu.Lock()
+			r.reapTimer = time.AfterFunc(reapGrace, func() {
+				t.forget(id)
+			})
+			r.mu.Unlock()
 			return
 		}
 	}
@@ -299,7 +353,7 @@ func (r *running) read(ctx context.Context, wait time.Duration) (*protocolv1.Ter
 		out := &protocolv1.TerminalOutput{Data: buffer[:n]}
 		switch {
 		case errors.Is(err, io.EOF):
-			out.Exited, out.Code = true, int32(r.process.Wait())
+			out.Exited, out.Code = true, int32(r.wait())
 		case err != nil:
 			return nil, err
 		}
@@ -312,14 +366,25 @@ func (r *running) read(ctx context.Context, wait time.Duration) (*protocolv1.Ter
 		if len(r.data) > 0 || r.over {
 			n := min(len(r.data), readMost)
 			out := &protocolv1.TerminalOutput{Data: bytes.Clone(r.data[:n])}
-			r.data = r.data[n:]
+			if n == len(r.data) {
+				r.data = nil
+			} else {
+				r.data = r.data[n:]
+			}
+			belowCap := len(r.data) < maxBufferedOutput
 			over, failed, rest := r.over, r.failed, len(r.data)
 			r.mu.Unlock()
+			if belowCap {
+				select {
+				case r.space <- struct{}{}:
+				default:
+				}
+			}
 			if over && rest == 0 {
 				if failed != nil {
 					out.Data = append(out.Data, []byte("\n[command read error: "+failed.Error()+"]")...)
 				}
-				out.Exited, out.Code = true, int32(r.process.Wait())
+				out.Exited, out.Code = true, int32(r.wait())
 			}
 			return out, nil
 		}
@@ -388,6 +453,12 @@ func (t *terminals) release() {
 	t.envs, t.procs = map[string]*TerminalMade{}, map[string]*running{}
 	t.mu.Unlock()
 	for _, r := range procs {
+		r.unblock()
+		r.mu.Lock()
+		if r.reapTimer != nil {
+			r.reapTimer.Stop()
+		}
+		r.mu.Unlock()
 		r.process.Kill(true)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -429,8 +500,18 @@ func (t *terminals) proc(id string) (*running, error) {
 
 func (t *terminals) forget(id string) {
 	t.mu.Lock()
+	r := t.procs[id]
 	delete(t.procs, id)
 	t.mu.Unlock()
+	if r != nil {
+		r.unblock()
+		r.mu.Lock()
+		if r.reapTimer != nil {
+			r.reapTimer.Stop()
+		}
+		r.data = nil
+		r.mu.Unlock()
+	}
 }
 
 func (t Terminal) serve(ctx context.Context, held *terminals, name string, request proto.Message) (proto.Message, error) {
@@ -481,11 +562,24 @@ func (t Terminal) serve(ctx context.Context, held *terminals, name string, reque
 		}
 		return out, err
 	case *protocolv1.TerminalKill:
-		r, err := held.proc(asked.GetProcess())
+		id := asked.GetProcess()
+		r, err := held.proc(id)
 		if err != nil {
 			return nil, err
 		}
-		return nil, r.process.Kill(asked.GetForce())
+		r.markKilled()
+		killErr := r.process.Kill(asked.GetForce())
+		if runtime.GOOS == "wasip1" && asked.GetForce() {
+			r.mu.Lock()
+			if r.reapTimer == nil {
+				r.reapTimer = time.AfterFunc(reapGrace, func() {
+					r.wait()
+					held.forget(id)
+				})
+			}
+			r.mu.Unlock()
+		}
+		return nil, killErr
 	case *protocolv1.TerminalCleanup:
 		made, err := held.take(asked.GetEnvironment())
 		if err != nil {

@@ -51,7 +51,8 @@ type server struct {
 	pool *pool
 	name string
 	// True for temporary probe connections that are never registered in the pool.
-	probe bool
+	probe   bool
+	retries int
 
 	mu      sync.Mutex
 	spec    *spec
@@ -112,8 +113,9 @@ type breaker struct {
 
 func newServer(p *pool, s *spec) *server {
 	now := time.Now()
-	return &server{pool: p, name: s.Name, spec: s, state: stateConnecting, inflight: map[*inflight]bool{}, changed: make(chan struct{}),
-		rpc: make(chan struct{}, 1), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), lastCall: now, started: now}
+	return &server{pool: p, name: s.Name, retries: maxInitialRetries, spec: s, state: stateConnecting, inflight: map[*inflight]bool{},
+		changed: make(chan struct{}), rpc: make(chan struct{}, 1), wake: make(chan struct{}, 1), stop: make(chan struct{}),
+		done: make(chan struct{}), lastCall: now, started: now}
 }
 
 // set applies a state update and wakes every waiter on the state
@@ -300,7 +302,7 @@ func (s *server) run(ctx context.Context, signer mcp.Signer, requested bool) {
 			retries, initial, backoff = 0, 0, time.Second
 			continue
 		case !ever:
-			if initial++; initial > maxInitialRetries {
+			if initial++; initial > s.retries {
 				if !s.park(ctx, err, "after initial connection failures") {
 					return
 				}
@@ -532,7 +534,7 @@ func (s *server) options() mcp.SessionOptions {
 // attend negotiates the session, lists and publishes its tools, and serves until shutdown, a reconnect, a recycle or a dropped session
 func (s *server) attend(ctx context.Context, session *mcp.Session, spec *spec, stdio *mcp.StdioTransport) (string, error) {
 	mode := cmp.Or(spec.Protocol, mcp.ModeAuto)
-	result, err := session.Negotiate(ctx, mode, spec.ConnectTimeout)
+	result, err := session.Negotiate(ctx, mode, max(spec.ConnectTimeout, spec.LoginTimeout))
 	if err != nil {
 		return "", err
 	}
@@ -930,8 +932,12 @@ func (s *server) serveHTTP(ctx context.Context, spec *spec) (string, error) {
 	for k := range spec.Headers {
 		configured[strings.ToLower(k)] = true
 	}
+	readTimeout := 300 * time.Second
+	if s.probe {
+		readTimeout = cmp.Or(spec.ConnectTimeout, 30*time.Second)
+	}
 	opts := mcp.HTTPOptions{URL: url, Headers: headers, Configured: configured, Strict: spec.Strict, SSLVerify: spec.SSLVerify, ClientCert: spec.ClientCert,
-		ClientKey: spec.ClientKey, Passphrase: spec.Passphrase, ConnectTimeout: spec.ConnectTimeout, ReadTimeout: 300 * time.Second,
+		ClientKey: spec.ClientKey, Passphrase: spec.Passphrase, ConnectTimeout: spec.ConnectTimeout, ReadTimeout: readTimeout,
 		Server: s.name, Env: s.pool.cfg.Getenv}
 	if spec.Auth == "oauth" {
 		provider, err := s.pool.provider(spec, opts)

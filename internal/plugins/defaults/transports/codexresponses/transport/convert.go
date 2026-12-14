@@ -866,13 +866,12 @@ func softFailure(response map[string]any, state string) *softFailed {
 	return &softFailed{body: body, message: responseError(response["error"], state)}
 }
 
-// classified maps a soft failure to a rate-limit, quota, auth, or context error when applicable, or an empty-response error otherwise.
+// classified maps a soft failure to its classified provider error, falling back to an empty-response error when unclassified.
 func (e *softFailed) classified(refused transport.Refused) *provider.APIError {
 	refusal := &transport.StreamError{Body: map[string]any{"error": e.body}, Text: e.message}
 	probe := refused
 	probe.Classify = nil
-	switch failure := probe.Stream(refusal); {
-	case failure.Kind == provider.ErrRateLimit, failure.Kind == provider.ErrQuota, failure.Kind == provider.ErrAuth, failure.Reason.Pressure():
+	if failure := probe.Stream(refusal); failure.Reason != provider.ReasonUnknown || failure.Kind != provider.ErrUnknown {
 		return refused.Stream(refusal)
 	}
 	return refused.Empty(e.message, e)
@@ -1060,6 +1059,8 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 		out.finish = "tool_calls"
 	case filtered:
 		out.finish = "content_filter"
+	case out.exhausted:
+		out.finish = "length"
 	case leak || streaming || (incomplete || commentary) && !final || only && !trusted:
 		out.finish = "incomplete"
 	default:

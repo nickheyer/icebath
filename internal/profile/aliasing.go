@@ -57,18 +57,19 @@ func (p *Profiles) SetAlias(name, alias string) (Aliased, error) {
 	if err := ValidAlias(command); err != nil {
 		return Aliased{}, &ValueError{strs.Sentence(err.Error())}
 	}
-	collision, err := Collision(command)
+	dataDir := filepath.Clean(p.config.Dir())
+	conflict, err := collision(dataDir, command)
 	switch {
 	case err != nil:
 		return Aliased{}, Worded("Could not check the shell command " + command + ": " + failure(err) + ".")
-	case collision != "":
-		return Aliased{}, &ValueError{collision + " Choose another name for the shell command."}
+	case conflict != "":
+		return Aliased{}, &ValueError{conflict + " Choose another name for the shell command."}
 	}
 	target := ""
 	if command != canon {
 		target = canon
 	}
-	path, err := MakeAlias(command, target)
+	path, err := makeAlias(dataDir, command, target)
 	if err != nil {
 		return Aliased{}, Worded(strs.Full(failure(err)))
 	}
@@ -100,7 +101,7 @@ func (p *Profiles) RemoveShellAlias(name, alias string) (Aliased, error) {
 	if command != canon && !exists {
 		return Aliased{}, missing(canon)
 	}
-	removed, err := RemoveAlias(command)
+	removed, err := removeAlias(filepath.Clean(p.config.Dir()), command)
 	if err != nil {
 		return Aliased{}, Worded("Could not remove the shell command " + command + ": " + failure(err) + ".")
 	}
@@ -132,7 +133,7 @@ func (p *Profiles) ShellAliases() ([]ShellAlias, string, bool, error) {
 		}
 		return nil, folder, onPath, err
 	}
-	data := currentFolder()
+	data := filepath.Clean(p.config.Dir())
 	windows := runtime.GOOS == "windows"
 	var out []ShellAlias
 	for _, entry := range entries {
@@ -150,4 +151,24 @@ func (p *Profiles) ShellAliases() ([]ShellAlias, string, bool, error) {
 	}
 	slices.SortFunc(out, func(a, b ShellAlias) int { return strings.Compare(a.Alias, b.Alias) })
 	return out, folder, onPath, nil
+}
+
+// Aliases returns a map from profile name to primary launcher alias for this Profiles data directory.
+func (p *Profiles) Aliases() (map[string]string, error) {
+	return aliasesOf(filepath.Clean(p.config.Dir()))
+}
+
+// AllAliases returns a map from profile name to all sorted launcher aliases for this Profiles data directory.
+func (p *Profiles) AllAliases() (map[string][]string, error) {
+	return allAliasesOf(filepath.Clean(p.config.Dir()))
+}
+
+// AliasOf returns the primary launcher alias for profile in this Profiles data directory, or empty if none exists.
+func (p *Profiles) AliasOf(profile string) (string, error) {
+	canon, err := Normalize(profile)
+	if err != nil {
+		return "", err
+	}
+	aliases, err := p.Aliases()
+	return aliases[canon], err
 }

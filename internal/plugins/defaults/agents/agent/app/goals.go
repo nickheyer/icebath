@@ -140,11 +140,12 @@ type goalBoard struct {
 	hub     *cards.Hub
 	list    *cards.List
 	goals   []*agentv1.Goal
-	// Session owners keyed by session ID.
-	owners map[string]*sessionsv1.Owner
-	all    bool
-	loaded bool
-	failed error
+	// Session owners and sources keyed by session ID.
+	owners  map[string]*sessionsv1.Owner
+	sources map[string]string
+	all     bool
+	loaded  bool
+	failed  error
 	// Version counter for row changes and async request counter to drop stale responses.
 	moved uint64
 	asked int
@@ -203,7 +204,8 @@ func (b *goalBoard) reread() tea.Cmd {
 
 // runBy returns the owner notice if goal's session is read-only to this terminal.
 func (b *goalBoard) runBy(goal *agentv1.Goal) string {
-	return b.desk.runByOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
+	id := goal.GetSessionId()
+	return b.desk.sessionRunBy(id, b.sources[id], b.owners[id])
 }
 
 func (b *goalBoard) load() tea.Cmd {
@@ -213,8 +215,9 @@ func (b *goalBoard) load() tea.Cmd {
 	asked := b.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := b.desk.agents.Goals(kit.Env.Ctx, &agentv1.GoalsRequest{Profile: profile, All: all})
-		// Fetch session owners; omit if the session store query fails.
+		// Fetch session owners and sources; omit if the session store query fails.
 		owners := map[string]*sessionsv1.Owner{}
+		sources := map[string]string{}
 		var ids []string
 		for _, goal := range response.GetGoals() {
 			ids = append(ids, goal.GetSessionId())
@@ -225,6 +228,7 @@ func (b *goalBoard) load() tea.Cmd {
 			if failed == nil {
 				for _, session := range listed.GetSessions() {
 					owners[session.GetId()] = session.GetOwner()
+					sources[session.GetId()] = session.GetSource()
 				}
 			}
 		}
@@ -250,7 +254,7 @@ func (b *goalBoard) load() tea.Cmd {
 				b.list.Refresh()
 				return b.hub.Fail(lang.Reason(err))
 			}
-			b.goals, b.owners = response.GetGoals(), owners
+			b.goals, b.owners, b.sources = response.GetGoals(), owners, sources
 			b.list.Refresh()
 			return nil
 		}
@@ -278,18 +282,24 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 		}
 	}
 	if said := b.runBy(goal); said != "" {
-		detail = append(detail, render.Warm(said+" You can view it or clone it.", b.desk.kit.Env.Theme))
-		session += ", " + b.desk.runnerOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
+		note := said
+		if !strings.Contains(note, "Clone it") {
+			note += " You can view it or clone it."
+		}
+		detail = append(detail, render.Warm(note, b.desk.kit.Env.Theme))
+		id := goal.GetSessionId()
+		session += ", " + b.desk.sessionRunner(id, b.sources[id], b.owners[id])
 	}
 	return pageRow{group: group, cells: []string{safeLine(goal.GetText()), goalWord(goal), session}, detail: detail,
 		words: goal.GetText() + " " + goal.GetSessionTitle(), hints: []wm.Hint{{Action: "hub.use", Label: "open"}},
 		use: func(*cards.List) tea.Cmd { return b.hub.Push(b.page(goal)) }}
 }
 
-// goalChange holds the response message and updated goal from a goal mutation.
+// goalChange holds the response message, updated goal, and whether to pop the detail subpage on completion.
 type goalChange struct {
 	said string
 	goal *agentv1.Goal
+	pop  bool
 }
 
 // page builds the detail and action subpage for a single goal.
@@ -309,7 +319,11 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				moved++
 			}
 			list.Refresh()
-			return tea.Batch(b.hub.Done(changed.said), b.load())
+			var pop tea.Cmd
+			if changed.pop {
+				pop = b.hub.Pop()
+			}
+			return tea.Batch(pop, b.hub.Done(changed.said), b.load())
 		})
 	}
 	agents := b.desk.agents
@@ -347,7 +361,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						l.Confirm(cards.Question{Text: "Remove this subgoal?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 							return change(func() (goalChange, error) {
 								response, err := agents.RemoveSubgoal(ctx, &agentv1.RemoveSubgoalRequest{SessionId: id, Index: int32(i + 1), Profile: on})
-								return goalChange{response.GetSaid(), response.GetGoal()}, err
+								return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 							})
 						})
 						return nil
@@ -371,7 +385,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						l.Confirm(cards.Question{Text: "Remove this gate?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 							return change(func() (goalChange, error) {
 								response, err := agents.RemoveGate(ctx, &agentv1.RemoveGateRequest{SessionId: id, Index: int32(i + 1), Profile: on})
-								return goalChange{response.GetSaid(), response.GetGoal()}, err
+								return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 							})
 						})
 						return nil
@@ -397,7 +411,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				rows = append(rows, action("Pause", "pause", "Stop working toward the goal until you resume it.", func(*cards.List) tea.Cmd {
 					return change(func() (goalChange, error) {
 						response, err := agents.PauseGoal(ctx, &agentv1.PauseGoalRequest{SessionId: id, Profile: on})
-						return goalChange{response.GetSaid(), response.GetGoal()}, err
+						return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 					})
 				}))
 				if goal.GetWaiting() != "" {
@@ -405,7 +419,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						func(*cards.List) tea.Cmd {
 							return change(func() (goalChange, error) {
 								response, err := agents.UnwaitGoal(ctx, &agentv1.UnwaitGoalRequest{SessionId: id, Profile: on})
-								return goalChange{response.GetSaid(), response.GetGoal()}, err
+								return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 							})
 						}))
 				}
@@ -413,7 +427,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				rows = append(rows, action("Resume", "resume", "Resume the goal with a fresh turn budget.", func(*cards.List) tea.Cmd {
 					return change(func() (goalChange, error) {
 						response, err := agents.ResumeGoal(ctx, &agentv1.ResumeGoalRequest{SessionId: id, Profile: on})
-						return goalChange{response.GetSaid(), response.GetGoal()}, err
+						return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 					})
 				}))
 			}
@@ -427,7 +441,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 							func(text string) func() (goalChange, error) {
 								return func() (goalChange, error) {
 									response, err := agents.SetGoal(ctx, &agentv1.SetGoalRequest{SessionId: id, Text: text, Profile: on, Keep: true})
-									return goalChange{response.GetSaid(), response.GetGoal()}, err
+									return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 								}
 							})
 					}),
@@ -436,14 +450,14 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 						return change(func() (goalChange, error) {
 							response, err := agents.SetGoal(ctx, &agentv1.SetGoalRequest{SessionId: id, Text: goal.GetText(), Draft: true, Profile: on,
 								Keep: true})
-							return goalChange{response.GetSaid(), response.GetGoal()}, err
+							return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 						})
 					}),
 				action("Subgoal", "add", "Add a criterion the goal must also meet.", func(*cards.List) tea.Cmd {
 					return ask("Subgoal", "Criterion", "", "", func(text string) func() (goalChange, error) {
 						return func() (goalChange, error) {
 							response, err := agents.AddSubgoal(ctx, &agentv1.AddSubgoalRequest{SessionId: id, Text: text, Profile: on})
-							return goalChange{response.GetSaid(), response.GetGoal()}, err
+							return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 						}
 					})
 				}),
@@ -458,7 +472,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 								}
 								response, err := agents.AddGate(ctx, &agentv1.AddGateRequest{SessionId: id, Command: command, Profile: on,
 									Freeze: freeze})
-								return goalChange{response.GetSaid(), response.GetGoal()}, err
+								return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 							}
 						})
 				}))
@@ -467,7 +481,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					l.Confirm(cards.Question{Text: "Remove every subgoal?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 						return change(func() (goalChange, error) {
 							response, err := agents.ClearSubgoals(ctx, &agentv1.ClearSubgoalsRequest{SessionId: id, Profile: on})
-							return goalChange{response.GetSaid(), response.GetGoal()}, err
+							return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 						})
 					})
 					return nil
@@ -478,7 +492,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					l.Confirm(cards.Question{Text: "Remove every gate?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 						return change(func() (goalChange, error) {
 							response, err := agents.ClearGates(ctx, &agentv1.ClearGatesRequest{SessionId: id, Profile: on})
-							return goalChange{response.GetSaid(), response.GetGoal()}, err
+							return goalChange{said: response.GetSaid(), goal: response.GetGoal()}, err
 						})
 					})
 					return nil
@@ -486,10 +500,10 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 			}
 			return append(rows, action("Clear", "clear", "Stop pursuing this goal permanently.", func(l *cards.List) tea.Cmd {
 				l.Confirm(cards.Question{Text: "Clear the goal? The agent stops working toward it.", Verb: "Clear", Deletes: true}, func() tea.Cmd {
-					return tea.Batch(change(func() (goalChange, error) {
+					return change(func() (goalChange, error) {
 						response, err := agents.ClearGoal(ctx, &agentv1.ClearGoalRequest{SessionId: id, Profile: on})
-						return goalChange{said: response.GetSaid()}, err
-					}), b.hub.Pop())
+						return goalChange{said: response.GetSaid(), pop: true}, err
+					})
 				})
 				return nil
 			}))

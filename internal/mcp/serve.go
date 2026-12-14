@@ -73,10 +73,20 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 					callCtx, cancelCall := context.WithCancel(ctx)
 					key := IDKey(msg.ID)
 					mu.Lock()
+					if _, exists := inflight[key]; exists {
+						mu.Unlock()
+						cancelCall()
+						calls.Add(1)
+						go func(id json.RawMessage) {
+							defer calls.Done()
+							write(NewErrorResponse(id, CodeInvalidRequest, "duplicate in-flight request id"))
+						}(msg.ID)
+						continue
+					}
 					inflight[key] = cancelCall
 					mu.Unlock()
 					calls.Add(1)
-					go func() {
+					go func(msg *Message) {
 						defer calls.Done()
 						defer func() {
 							mu.Lock()
@@ -87,7 +97,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 						if reply := s.answer(callCtx, msg); reply != nil && callCtx.Err() == nil {
 							write(reply)
 						}
-					}()
+					}(msg)
 				}
 			}
 		}

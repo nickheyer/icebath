@@ -594,8 +594,11 @@ func (Audio) Playback() (*Stream, error) {
 }
 
 func stopPlayback() {
-	if playing != nil {
-		playing.stream.Stop()
-		playing.stream.Close()
+	if playing == nil {
+		return
 	}
+	p := playing
+	playing = nil
+	p.stream.Stop()
+	p.stream.Close()
 }

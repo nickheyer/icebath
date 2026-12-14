@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -25,6 +27,20 @@ const platformTitle = "macOS"
 // sharedKinds maps statfs filesystem types that lack reliable cross-host SQLite locking.
 var sharedKinds = map[string]string{"nfs": "network (NFS)", "smbfs": "network (SMB)", "afpfs": "network (AFP)", "webdav": "network (WebDAV)",
 	"macfuse": "FUSE (such as sshfs)", "osxfuse": "FUSE (such as sshfs)"}
+
+// volumeID returns a stable identifier for the mounted filesystem hosting path.
+func volumeID(path string) string {
+	resolved := fsx.Resolved(path)
+	var st unix.Stat_t
+	if unix.Stat(resolved, &st) == nil {
+		return "dev:" + strconv.FormatUint(uint64(st.Dev), 10)
+	}
+	var stat unix.Statfs_t
+	if unix.Statfs(resolved, &stat) == nil && (stat.Fsid.Val[0] != 0 || stat.Fsid.Val[1] != 0) {
+		return "fsid:" + strconv.FormatInt(int64(stat.Fsid.Val[0]), 10) + ":" + strconv.FormatInt(int64(stat.Fsid.Val[1]), 10)
+	}
+	return ""
+}
 
 // Shared returns a description if path is on a network or FUSE filesystem, or "" otherwise.
 func Shared(path string) string {

@@ -247,6 +247,11 @@ func Parts(key string) []string {
 	return splitKey(key)
 }
 
+// Cut splits a dotted key path at the first unescaped dot, unescaping "\." in the head segment while keeping the remainder escaped.
+func Cut(key string) (string, string, bool) {
+	return cutKey(key)
+}
+
 // Escape escapes literal dots in name as "\." so it stays a single segment in a key path.
 func Escape(name string) string {
 	return escaped(name)

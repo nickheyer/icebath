@@ -125,6 +125,7 @@ func (b *Batches) Start(ctx context.Context, _ *runner.Runner) error {
 	b.ctx = ctx
 	b.mu.Unlock()
 	for b.takeUp(ctx); ctx.Err() == nil; {
+		shifted := b.host.Shifted()
 		// Only schedule a timer while at least one batch is pending recovery.
 		var timer *time.Timer
 		var tick <-chan time.Time
@@ -135,6 +136,8 @@ func (b *Batches) Start(ctx context.Context, _ *runner.Runner) error {
 		select {
 		case <-ctx.Done():
 		case <-b.wake:
+		case <-shifted:
+			b.takeUp(ctx)
 		case <-tick:
 			b.takeUp(ctx)
 		}
@@ -474,6 +477,9 @@ func (b *Batches) Unused(cfg *config.Config, stem string) string {
 
 // Begin validates options, creates the batch directory, and starts executing the dataset.
 func (b *Batches) Begin(cfg *config.Config, given Options) (*Record, error) {
+	if why := b.host.Held(cfg.Profile()); why != "" {
+		return nil, errors.New(why)
+	}
 	o, err := b.checked(cfg, given)
 	if err != nil {
 		return nil, err
@@ -494,7 +500,57 @@ func (b *Batches) Begin(cfg *config.Config, given Options) (*Record, error) {
 
 // Continue resumes a stopped, failed, or interrupted batch, skipping completed rows and retrying failed rows.
 func (b *Batches) Continue(cfg *config.Config, name string) (*Record, error) {
+	if why := b.host.Held(cfg.Profile()); why != "" {
+		return nil, errors.New(why)
+	}
 	return b.resume(cfg, name, "")
+}
+
+// Holds reports why profile has active batch work in progress, or empty when idle.
+func (b *Batches) Holds(profile string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range b.live {
+		if r.cfg.Profile() == profile {
+			return "The profile has an active batch run. Stop it on the Batches screen (/batch), or wait for it to finish."
+		}
+	}
+	return ""
+}
+
+// StopProfile halts all active batches belonging to profile for automatic resume and waits for them to finish.
+func (b *Batches) StopProfile(profile string) error {
+	b.mu.Lock()
+	var live []*running
+	for _, r := range b.live {
+		if r.cfg.Profile() == profile {
+			live = append(live, r)
+		}
+	}
+	b.mu.Unlock()
+	for _, r := range live {
+		r.halt("The profile stopped, pausing the batch. It will resume automatically when the profile runs again.")
+	}
+	for _, r := range live {
+		<-r.over
+	}
+	return nil
+}
+
+// waitUnpaused blocks while profile is paused until resumed or ctx is canceled.
+func (b *Batches) waitUnpaused(ctx context.Context, profile string) bool {
+	for b.host.Held(profile) != "" {
+		shifted := b.host.Shifted()
+		if b.host.Held(profile) == "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-shifted:
+		}
+	}
+	return ctx.Err() == nil
 }
 
 // resume reloads and restarts an inactive batch, logging why if resumed automatically.
@@ -841,6 +897,13 @@ func (b *Batches) run(ctx context.Context, r *running, resume bool) {
 		return
 	}
 	if o.Compress {
+		if !b.waitUnpaused(ctx, r.cfg.Profile()) {
+			r.mu.Lock()
+			why := cmp.Or(r.why, "Batch stopped before trajectory compression.")
+			r.mu.Unlock()
+			b.end(r, Stopped, why)
+			return
+		}
 		b.compress(ctx, r)
 		if ctx.Err() != nil {
 			r.mu.Lock()
@@ -991,6 +1054,12 @@ func (b *Batches) row(ctx context.Context, r *running, number int, e entry, rng 
 	attempts := 1 + r.record.Retries
 	r.mu.Unlock()
 	for attempt := 1; ; attempt++ {
+		if !b.waitUnpaused(ctx, r.cfg.Profile()) {
+			r.mu.Lock()
+			row.State, row.Error = rowStopped, "Batch stopped while paused."
+			r.mu.Unlock()
+			break
+		}
 		r.mu.Lock()
 		if row.Session != "" {
 			row.Tried, row.Session = append(row.Tried, row.Session), ""

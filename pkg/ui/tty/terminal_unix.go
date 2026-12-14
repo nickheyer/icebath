@@ -165,13 +165,16 @@ func (p *Program) suspend(line string) bool {
 	p.mu.Lock()
 	p.conts++
 	p.mu.Unlock()
+	p.suspended.Store(true)
 	if err := stopGroup(); err != nil {
+		p.suspended.Store(false)
 		p.mu.Lock()
 		p.conts--
 		p.failLocked(fmt.Errorf("tty: stop process group: %w", err))
 		p.mu.Unlock()
 		return true
 	}
+	p.suspended.Store(false)
 	p.reclaim()
 	return true
 }

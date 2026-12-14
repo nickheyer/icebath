@@ -20,7 +20,7 @@ func voicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, sp *s
 		{Title: wake, About: "Say a phrase to start talking, hands-free", Argument: AtWake, Keys: []string{speechconfig.Wake + "."}},
 	}
 	// Cache service discovery because checking local installations can take a moment.
-	pages = append(pages, tui.Remembered("voice:"+name, func() []tui.Page { return servicePages(kit, service, name) })...)
+	pages = append(pages, kit.Remembered("voice:"+name, func() []tui.Page { return servicePages(kit, service, name) })...)
 	for _, e := range sp.Engines(voice.Here(sp, name)) {
 		pages = append(pages, tui.Page{Title: e.Title, Trail: []string{wake, "Listener"}, About: e.About, Words: e.Name, Argument: AtWake + ":" + e.Name})
 	}

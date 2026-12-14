@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
@@ -357,7 +358,16 @@ func ghRun(ctx context.Context, cfg *config.Config, args ...string) (stdout, std
 	defer cancel()
 	cmd := exec.CommandContext(ctx, gh, args...)
 	cmd.Env = proc.Environ(ghEnv(cfg))
-	proc.HideWindow(cmd)
+	terminal.NewSession(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := terminal.SignalGroup(cmd.Process.Pid, true); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
 	var out, errs strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	err := cmd.Run()

@@ -9,6 +9,7 @@ import (
 	"math"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,6 +221,20 @@ func (d *detector) start() error {
 	if d.closed {
 		return errStopped
 	}
+	d.mu.Lock()
+	prevStop, prevDone := d.stop, d.done
+	d.mu.Unlock()
+	if prevStop != nil && prevDone != nil {
+		select {
+		case <-prevStop:
+			select {
+			case <-prevDone:
+			case <-time.After(startTimeout):
+				return errors.New("Previous wake word microphone stream is still shutting down.")
+			}
+		default:
+		}
+	}
 	if d.running() {
 		return nil
 	}
@@ -259,14 +274,40 @@ func (d *detector) halt() {
 // close stops the reader loop for good and closes the engine. The engine closes only once the loop has let go of it: a loop still
 // inside the audio library after its stream was aborted keeps the engine until it returns.
 func (d *detector) close() {
+	d.closeAnd(nil)
+}
+
+// closeAnd stops the reader loop for good, closes the engine, and runs after only once the reader loop and engine teardown complete.
+func (d *detector) closeAnd(after func()) {
 	d.life.Lock()
 	defer d.life.Unlock()
 	if d.closed {
+		if after != nil {
+			d.mu.Lock()
+			done := d.done
+			d.mu.Unlock()
+			if done == nil {
+				after()
+			} else {
+				select {
+				case <-done:
+					after()
+				default:
+					go func() {
+						<-done
+						after()
+					}()
+				}
+			}
+		}
 		return
 	}
 	d.closed = true
 	if d.end() {
 		d.engine.Close()
+		if after != nil {
+			after()
+		}
 		return
 	}
 	d.mu.Lock()
@@ -275,6 +316,9 @@ func (d *detector) close() {
 	go func() {
 		<-done
 		d.engine.Close()
+		if after != nil {
+			after()
+		}
 	}()
 }
 
@@ -609,12 +653,54 @@ func (d *detector) run(stop chan struct{}, ready chan error) (failed bool) {
 }
 
 // listener wraps an active wake-word detector and its machine-wide file lock.
+// wakeSpec fingerprints an armed wake-word configuration so changes to profile, engine, phrase, sensitivity, device, or routing rebuild the detector.
+type wakeSpec struct {
+	profile     string
+	engine      string
+	phrase      string
+	sensitivity float64
+	frames      int32
+	device      string
+	surface     string
+	capture     string
+	routing     bool
+	routes      string
+	extra       string
+}
+
+func makeWakeSpec(settings *speechv1.VoiceReply, engineName, surface, capture string) wakeSpec {
+	w := settings.GetWake()
+	var routes []string
+	for _, p := range w.GetProfiles() {
+		routes = append(routes, p.GetProfile()+"="+strings.TrimSpace(p.GetPhrase()))
+	}
+	var extra []string
+	for k, v := range w.GetSettings() {
+		extra = append(extra, k+"="+v)
+	}
+	slices.Sort(extra)
+	return wakeSpec{
+		profile:     settings.GetProfile(),
+		engine:      engineName,
+		phrase:      strings.TrimSpace(w.GetPhrase()),
+		sensitivity: w.GetSensitivity(),
+		frames:      w.GetFrames(),
+		device:      strings.TrimSpace(w.GetInputDevice()),
+		surface:     strings.ToLower(strings.TrimSpace(surface)),
+		capture:     capture,
+		routing:     w.GetRouting(),
+		routes:      strings.Join(routes, "\x00"),
+		extra:       strings.Join(extra, "\x00"),
+	}
+}
+
 type listener struct {
 	detector *detector
 	release  func()
 	phrase   string
 	engine   string
 	surface  string
+	spec     wakeSpec
 	// gone closes when the listener stops or fails, ending any resume retry.
 	gone chan struct{}
 	// retrying is true while a resume retries a busy microphone in the background.
@@ -861,15 +947,22 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 		log.Info().Msgf("wake.start(%s): %s (enabled=%t, surface=%q)", surface, reason, enabled, w.GetSurface())
 		return WakeStart{Reason: reason}
 	}
+	e, _ := m.engine(settings)
+	currentSpec := makeWakeSpec(settings, e.Name, surface, speechconfig.CaptureLocal)
 	m.mu.Lock()
 	if l := m.wake; l != nil {
-		m.mu.Unlock()
-		if err := l.detector.start(); err != nil {
-			return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
+		if l.spec == currentSpec {
+			m.mu.Unlock()
+			if err := l.detector.start(); err != nil {
+				return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
+			}
+			return WakeStart{Started: true, Phrase: l.phrase, Engine: l.engine}
 		}
-		return WakeStart{Started: true, Phrase: l.phrase, Engine: l.engine}
+		m.mu.Unlock()
+		m.StopWake()
+	} else {
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 	release, ok, err := fsx.TryLock(filepath.Join(m.speech.Dir(), "runtime", "wake-word.lock"))
 	if err != nil {
 		return WakeStart{Reason: WakeUnavailable, Hint: err.Error()}
@@ -877,7 +970,6 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 	if !ok {
 		return WakeStart{Reason: WakeOwned, Hint: ErrOwned.Error()}
 	}
-	e, _ := m.engine(settings)
 	hotword, err := e.New(context.WithoutCancel(ctx), wakeFor(m.speech, settings))
 	if err != nil {
 		release()
@@ -886,7 +978,8 @@ func (m *Mode) StartWake(ctx context.Context, surface string, enabled bool) Wake
 	}
 	routed := w.GetRouting()
 	d := newDetector(hotword, inputSelector(w.GetInputDevice()), m.wakeFailed, false)
-	l := &listener{detector: d, release: release, phrase: w.GetPhrase(), engine: e.Title, surface: surface, gone: make(chan struct{})}
+	l := &listener{detector: d, release: release, phrase: w.GetPhrase(), engine: e.Title, surface: surface, spec: currentSpec,
+		gone: make(chan struct{})}
 	d.onWake = func() {
 		if !m.pauseWake() {
 			return
@@ -926,8 +1019,7 @@ func (m *Mode) wakeFailed(d *detector) {
 	m.wake = nil
 	m.mu.Unlock()
 	close(l.gone)
-	d.close()
-	l.release()
+	d.closeAnd(l.release)
 }
 
 // StopWake stops wake-word listening and releases the file lock.
@@ -940,8 +1032,7 @@ func (m *Mode) StopWake() (string, string, bool) {
 		return "", "", false
 	}
 	close(l.gone)
-	l.detector.close()
-	l.release()
+	l.detector.closeAnd(l.release)
 	return l.phrase, l.engine, true
 }
 

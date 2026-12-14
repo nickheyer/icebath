@@ -162,6 +162,21 @@ func (r *Runtimes) Python() (string, bool) {
 	return pm.ExtraPython(nemorelayconfig.Extra)
 }
 
+// StopProfile shuts down the runtime host for profile and removes its cached host entry.
+func (r *Runtimes) StopProfile(profile string) error {
+	if profile == "" {
+		return nil
+	}
+	r.mu.Lock()
+	h := r.hosts[profile]
+	delete(r.hosts, profile)
+	r.mu.Unlock()
+	if h != nil {
+		h.Stop(context.Background(), "profile stopped")
+	}
+	return nil
+}
+
 // Close stops all profile runtimes concurrently during shutdown.
 func (r *Runtimes) Close(ctx context.Context) {
 	r.mu.Lock()
@@ -564,6 +579,7 @@ func (h *Host) Stop(ctx context.Context, why string) {
 	h.mu.Lock()
 	child := h.child
 	h.child = nil
+	starting := h.starting
 	h.stops++
 	if h.restart != nil {
 		h.restart.Stop()
@@ -577,6 +593,13 @@ func (h *Host) Stop(ctx context.Context, why string) {
 		}
 		cancel()
 		child.Close()
+	}
+	if starting != nil {
+		select {
+		case <-starting:
+		case <-ctx.Done():
+		case <-time.After(shutdownWait):
+		}
 	}
 	h.phased(Stopped, why)
 }

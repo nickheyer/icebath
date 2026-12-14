@@ -33,7 +33,7 @@ const (
 
 // registerJobKeys registers the job page keys with the app's keymap.
 func registerJobKeys(km *keys.Map) error {
-	if keys.ContextDocs[JobContext] == "" {
+	if keys.ContextDoc(JobContext) == "" {
 		if err := keys.AddContext(JobContext, "job page"); err != nil {
 			return err
 		}

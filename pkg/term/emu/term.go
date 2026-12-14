@@ -1,4 +1,4 @@
-package term
+package emu
 
 import (
 	"image/color"
@@ -54,9 +54,6 @@ type Options struct {
 	// Version sets the name and version returned for XTVERSION queries.
 	Version string
 }
-
-// DefaultScrollback is the default scrollback capacity in rows.
-const DefaultScrollback = 10000
 
 // syncLimit is the maximum duration a synchronized update can pause rendering.
 const syncLimit = time.Second
@@ -250,6 +247,20 @@ func (e *Emulator) ScrollbackLen() int {
 	return e.back.n
 }
 
+// First returns the absolute row index of the oldest retained scrollback row.
+func (e *Emulator) First() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.first
+}
+
+// TotalRows returns the total count of retained scrollback and active screen rows.
+func (e *Emulator) TotalRows() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.back.n + len(e.scr.lines)
+}
+
 // Base returns the absolute row index of the top visible screen row.
 func (e *Emulator) Base() uint64 {
 	e.mu.Lock()
@@ -421,6 +432,7 @@ func (e *Emulator) reset() {
 	e.shape = CursorBlock
 	e.joiner = false
 	e.protect = false
+	e.running = false
 	e.progress.state, e.progress.value = 0, 0
 	e.emit(Event{Kind: EventTitle})
 	e.emit(Event{Kind: EventProgress})

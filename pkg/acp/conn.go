@@ -291,14 +291,33 @@ func (c *Conn) take(line []byte) {
 	}
 }
 
+// requestKey normalizes a raw JSON-RPC request ID so answer and cancelled match identical logical IDs.
+func requestKey(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return "s:" + s
+		}
+	}
+	return "n:" + string(trimmed)
+}
+
 // answer handles an inbound request concurrently.
 func (c *Conn) answer(got frame) {
-	key := string(got.ID)
+	key := requestKey(got.ID)
 	ctx, cancel := context.WithCancel(context.WithValue(c.ctx, idKey{}, got.ID))
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		cancel()
+		return
+	}
+	if _, exists := c.serving[key]; exists {
+		c.mu.Unlock()
+		cancel()
+		c.write(frame{ID: got.ID, Error: &Error{Code: CodeInvalidRequest, Message: "Invalid request",
+			Data: map[string]any{"details": "duplicate in-flight request id"}}})
 		return
 	}
 	c.serving[key] = cancel
@@ -395,7 +414,7 @@ func (c *Conn) cancelled(params json.RawMessage) {
 		return
 	}
 	c.mu.Lock()
-	cancel := c.serving[string(bytes.TrimSpace(named.ID))]
+	cancel := c.serving[requestKey(named.ID)]
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()

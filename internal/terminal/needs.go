@@ -74,9 +74,15 @@ func SyncFiles(cfg *config.Config, base string, needs Skills) []SyncFile {
 	}
 	cutoff := time.Now().Add(-generatedRecent)
 	for _, folder := range folders {
-		cache := strings.TrimPrefix(folder.Sandbox, base+"/")
-		cached := slices.Contains(CacheDirs, cache)
+		relFolder := strings.TrimPrefix(folder.Sandbox, base+"/")
+		cached := slices.Contains(CacheDirs, relFolder)
+		allowNew := relFolder == "skills" || strings.HasPrefix(relFolder, "skills/") ||
+			relFolder == "memories" || strings.HasPrefix(relFolder, "memories/")
 		root := fsx.Resolved(folder.Host)
+		if allowNew && root != "" {
+			out = append(out, SyncFile{Host: root, Remote: folder.Sandbox, AllowNewInDir: true, HostDir: root,
+				RemoteDir: folder.Sandbox, DirOnly: true})
+		}
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -88,11 +94,12 @@ func SyncFiles(cfg *config.Config, base string, needs Skills) []SyncFile {
 				return nil
 			}
 			info, err := d.Info()
-			if err != nil || !info.Mode().IsRegular() || cache == "cache/generated" && info.ModTime().Before(cutoff) {
+			if err != nil || !info.Mode().IsRegular() || relFolder == "cache/generated" && info.ModTime().Before(cutoff) {
 				return nil
 			}
 			if rel, err := filepath.Rel(root, p); err == nil {
-				out = append(out, SyncFile{Host: p, Remote: folder.Sandbox + "/" + filepath.ToSlash(rel)})
+				out = append(out, SyncFile{Host: p, Remote: folder.Sandbox + "/" + filepath.ToSlash(rel),
+					AllowNewInDir: allowNew, HostDir: root, RemoteDir: folder.Sandbox})
 			}
 			return nil
 		})

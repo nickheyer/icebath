@@ -45,9 +45,9 @@ func State(tree Tree) string {
 func (w *Worktrees) discard(tree Tree, say func(string)) {
 	w.Hooks().Release(tree.Path)
 	quiet(tree.Repo, nil, 10*time.Second, "git worktree unlock failed (non-fatal)", "worktree", "unlock", tree.Path)
-	quiet(tree.Repo, nil, time.Minute, "Failed to remove worktree", "worktree", "remove", tree.Path, "--force")
+	quiet(tree.Repo, nil, time.Minute, "Failed to remove worktree", "worktree", "remove", "--force", "--", tree.Path)
 	if tree.Branch != "" && !fsx.IsDir(tree.Path) {
-		quiet(tree.Repo, plain(), 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", tree.Branch)
+		quiet(tree.Repo, plain(), 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", "--", tree.Branch)
 	}
 	say("✓ Removed worktree " + tree.Path + " and discarded its changes.")
 }
@@ -100,8 +100,8 @@ func (w *Worktrees) Settle(cfg *config.Config, tree Tree, choice string, say fun
 	}
 	w.Hooks().Release(tree.Path)
 	quiet(tree.Repo, nil, 10*time.Second, "git worktree unlock failed (non-fatal)", "worktree", "unlock", tree.Path)
-	quiet(tree.Repo, nil, 15*time.Second, "Failed to remove worktree", "worktree", "remove", tree.Path, "--force")
-	quiet(tree.Repo, nil, 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", tree.Branch)
+	quiet(tree.Repo, nil, 15*time.Second, "Failed to remove worktree", "worktree", "remove", "--force", "--", tree.Path)
+	quiet(tree.Repo, nil, 10*time.Second, "Failed to delete branch "+tree.Branch, "branch", "-D", "--", tree.Branch)
 	say("✓ Removed worktree " + tree.Path + ".")
 }
 
@@ -345,7 +345,7 @@ func rebuild(ctx context.Context, tree Tree, env map[string]string) string {
 		prefix := rebuildStaging(tree.Path)
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.Name(), prefix) {
-				quiet(tree.Repo, env, time.Minute, "", "worktree", "remove", "--force", filepath.Join(filepath.Dir(tree.Path), entry.Name()))
+				quiet(tree.Repo, env, time.Minute, "", "worktree", "remove", "--force", "--", filepath.Join(filepath.Dir(tree.Path), entry.Name()))
 			}
 		}
 	}
@@ -395,7 +395,7 @@ func addTree(ctx context.Context, tree Tree, env map[string]string) string {
 	if err != nil {
 		// The folder may have appeared meanwhile: it is left alone, and the staging checkout (not its branch) is dropped.
 		log.Warn().Err(err).Msg("could not move recreated worktree into " + tree.Path)
-		quiet(tree.Repo, env, time.Minute, "", "worktree", "remove", "--force", staging)
+		quiet(tree.Repo, env, time.Minute, "", "worktree", "remove", "--force", "--", staging)
 		return ""
 	}
 	return used

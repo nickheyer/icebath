@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -649,12 +650,18 @@ func (s *settings) visible(setting *configv1.Setting) bool {
 
 // fields splits declared fields for one table entry (or nested group path) into standard and advanced rows.
 func (s *settings) fields(table, name string, group ...string) (everyday, rare []row) {
-	start := strings.Join(append([]string{table, name}, group...), ".") + "."
+	parts := make([]string, 0, 2+len(group))
+	parts = append(parts, table, config.Escape(name))
+	for _, g := range group {
+		parts = append(parts, config.Escape(g))
+	}
+	start := strings.Join(parts, ".") + "."
 	for _, setting := range s.entryFields[start] {
+		_, _, grouped := config.Cut(strings.TrimPrefix(setting.GetKey(), start))
 		switch {
 		// Covered picker fields share a row with their covering picker; grouped fields appear on their own group page.
 		case setting.GetEntryOf() != table || setting.GetInternal() || setting.GetCustom() || s.covered[setting.GetKey()] != "":
-		case strings.Contains(strings.TrimPrefix(setting.GetKey(), start), "."):
+		case grouped:
 		case setting.GetAdvanced():
 			rare = append(rare, row{setting: setting})
 		default:
@@ -666,13 +673,18 @@ func (s *settings) fields(table, name string, group ...string) (everyday, rare [
 
 // entryGroups returns field group names for a table entry (or subgroups under group) in declaration order.
 func (s *settings) entryGroups(table, name string, group ...string) []string {
-	start := strings.Join(append([]string{table, name}, group...), ".") + "."
+	parts := make([]string, 0, 2+len(group))
+	parts = append(parts, table, config.Escape(name))
+	for _, g := range group {
+		parts = append(parts, config.Escape(g))
+	}
+	start := strings.Join(parts, ".") + "."
 	var out []string
 	for _, setting := range s.entryFields[start] {
 		if setting.GetEntryOf() != table || setting.GetInternal() {
 			continue
 		}
-		if head, _, grouped := strings.Cut(strings.TrimPrefix(setting.GetKey(), start), "."); grouped && !slices.Contains(out, head) {
+		if head, _, grouped := config.Cut(strings.TrimPrefix(setting.GetKey(), start)); grouped && !slices.Contains(out, head) {
 			out = append(out, head)
 		}
 	}
@@ -682,7 +694,7 @@ func (s *settings) entryGroups(table, name string, group ...string) []string {
 // allFields returns a row for every declared field in one table entry, including grouped fields.
 func (s *settings) allFields(table, name string) []row {
 	var out []row
-	for _, setting := range s.entryFields[table+"."+name+"."] {
+	for _, setting := range s.entryFields[table+"."+config.Escape(name)+"."] {
 		if setting.GetEntryOf() == table && !setting.GetInternal() && !setting.GetCustom() && s.covered[setting.GetKey()] == "" {
 			out = append(out, row{setting: setting})
 		}

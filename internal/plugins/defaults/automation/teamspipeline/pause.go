@@ -23,6 +23,11 @@ func (h held) Holds(cfg *config.Config) []pause.Hold {
 		Resume: "Meetings reported while paused are queued and summarized when pause is lifted. Subscriptions continue to renew."}}
 }
 
+// Halt interrupts active meeting jobs matching the pause scope and re-queues them for resume.
+func (h held) Halt(_ context.Context, stop pause.Stop) int {
+	return h.teams.Halt(stop.Profile)
+}
+
 // Resume wakes the pipeline to process any meetings queued during pause.
 func (h held) Resume(context.Context, pause.Stop) {
 	h.teams.Wake()

@@ -26,8 +26,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -382,6 +385,13 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	if err != nil {
 		return err
 	}
+	host := c.runner.Host()
+	name := cfg.Profile()
+	if host != nil {
+		if why := host.Held(name); why != "" {
+			return errors.New(why)
+		}
+	}
 	release, err := c.hold(cfg)
 	if err != nil {
 		return err
@@ -389,8 +399,6 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	if emit == nil {
 		emit = func(Event) {}
 	}
-	host := c.runner.Host()
-	name := cfg.Profile()
 	ctx, stop := context.WithCancelCause(host.Context())
 	g := &going{stop: stop, done: make(chan struct{})}
 	c.mu.Lock()
@@ -399,8 +407,37 @@ func (c *Curator) Begin(cfg *config.Config, preview bool, emit func(Event), ende
 	}
 	c.going[name] = g
 	c.mu.Unlock()
+	if why := host.Held(name); why != "" {
+		c.mu.Lock()
+		if c.going[name] == g {
+			delete(c.going, name)
+		}
+		c.mu.Unlock()
+		stop(nil)
+		release()
+		close(g.done)
+		return errors.New(why)
+	}
 	host.Go(name, func(context.Context) {
+		watchDone := make(chan struct{})
+		go func() {
+			for {
+				shifted := host.Shifted()
+				if why := host.Held(name); why != "" {
+					stop(errors.New(why))
+					return
+				}
+				select {
+				case <-watchDone:
+					return
+				case <-ctx.Done():
+					return
+				case <-shifted:
+				}
+			}
+		}()
 		run, err := c.run(ctx, cfg, preview, emit)
+		close(watchDone)
 		// Skip notifications for runs stopped by icebath, the user, or a profile move.
 		interrupted := ctx.Err() != nil
 		c.mu.Lock()
@@ -442,6 +479,23 @@ func (c *Curator) tell(cfg *config.Config, run Run) {
 	}
 }
 
+// HaltPaused cancels active curator runs matching profile (or all profiles when profile is empty) due to emergency stop.
+func (c *Curator) HaltPaused(profile, why string) int {
+	cause := errors.New(cmp.Or(strings.TrimSpace(why), "Profile is paused."))
+	c.mu.Lock()
+	var targets []*going
+	for name, g := range c.going {
+		if profile == "" || name == profile {
+			targets = append(targets, g)
+		}
+	}
+	c.mu.Unlock()
+	for _, g := range targets {
+		g.stop(cause)
+	}
+	return len(targets)
+}
+
 // Halt stops an active run in this process or cancels a remote merge pass, returning a status message or ErrIdle.
 func (c *Curator) Halt(cfg *config.Config) (string, error) {
 	name := cfg.Profile()
@@ -481,6 +535,13 @@ func stopped(ctx context.Context) string {
 func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emit func(Event)) (Run, error) {
 	scope := c.scope(cfg)
 	run := Run{ID: strs.Random(6), Started: time.Now().UTC(), Preview: preview}
+	if host := c.runner.Host(); host != nil {
+		if why := host.Held(cfg.Profile()); why != "" {
+			run.Failure = why
+			run.Ended = time.Now().UTC()
+			return run, nil
+		}
+	}
 	if c.before(cfg, scope, &run, emit) {
 		emit(Event{Status: "Checking skill usage..."})
 		needed := c.needs(ctx, cfg, scope)
@@ -489,6 +550,13 @@ func (c *Curator) run(ctx context.Context, cfg *config.Config, preview bool, emi
 			run.Failure = stopped(ctx)
 		case err != nil:
 			run.Failure = "Failed to read skills. " + strs.Sentence(err.Error())
+		}
+		if run.Failure == "" {
+			if host := c.runner.Host(); host != nil {
+				if why := host.Held(cfg.Profile()); why != "" {
+					run.Failure = why
+				}
+			}
 		}
 		if run.Failure == "" && cfg.GetBool(curatorconfig.Consolidate) {
 			if candidates := c.candidates(scope, needed); len(candidates) > 1 {
@@ -600,6 +668,11 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if host := c.runner.Host(); host != nil {
+			if why := host.Held(cfg.Profile()); why != "" {
+				return errors.New(why)
+			}
+		}
 		name, record := entry.Name, usage[entry.Name]
 		if needed.of(entry) {
 			continue
@@ -673,6 +746,11 @@ func (c *Curator) transitions(ctx context.Context, cfg *config.Config, scope *sk
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if host := c.runner.Host(); host != nil {
+			if why := host.Held(cfg.Profile()); why != "" {
+				return errors.New(why)
+			}
 		}
 		if !run.Preview {
 			if err := scope.Purge(ctx, name); err != nil {
@@ -790,9 +868,12 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 			}
 			if session := cmp.Or(reply.Session, finished.Current()); session != "" {
 				if store, err := c.sessions.Of(cfg); err == nil {
-					if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
-						log.Debug().Str("profile", cfg.Profile()).Str("session", session).Err(err).
-							Msg("failed to delete temporary merge pass session")
+					cleanCtx := context.WithoutCancel(ctx)
+					if preserveMergeSpend(cleanCtx, store, cfg.Profile(), session) {
+						if _, err := store.Delete(cleanCtx, session); err != nil {
+							log.Debug().Str("profile", cfg.Profile()).Str("session", session).Err(err).
+								Msg("failed to delete temporary merge pass session")
+						}
 					}
 				}
 			}
@@ -805,6 +886,162 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 			emit(Event{Status: "Merging overlapping skills, " + strs.Rounded(time.Since(began)) + " elapsed..."})
 		}
 	}
+}
+
+// preserveMergeSpend attributes all model and auxiliary usage across the temporary merge session lineage to a persistent hidden curator
+// ledger session before the temporary transcript session is deleted. Returns false if attribution failed so deletion is skipped.
+func preserveMergeSpend(ctx context.Context, store sessions.Store, profileName, fork string) bool {
+	chain, err := store.Lineage(ctx, fork)
+	if err != nil || len(chain) == 0 {
+		chain = []string{fork}
+	}
+	type taskCall struct {
+		task string
+		call sessions.AuxiliaryCall
+	}
+	var entries []taskCall
+	for _, seg := range chain {
+		segSession, err := store.Get(ctx, seg)
+		if err != nil {
+			if errors.Is(err, sessions.ErrNotFound) {
+				continue
+			}
+			log.Debug().Str("profile", profileName).Str("session", seg).Err(err).Msg("failed to read merge session usage before delete")
+			return false
+		}
+		rows, err := store.Usages(ctx, []string{seg})
+		if err != nil {
+			log.Debug().Str("profile", profileName).Str("session", seg).Err(err).Msg("failed to read merge session usage rows before delete")
+			return false
+		}
+		var counted insights.Usage
+		for _, row := range rows {
+			if curatorOwnRow(row) {
+				counted = curatorSumUsage(counted, row.Usage)
+			}
+			task := curatorconfig.Task
+			if sub := strings.ToLower(strings.TrimSpace(row.Task)); sub != "" && sub != curatorconfig.Task {
+				task = "curator_" + strings.TrimPrefix(sub, "curator_")
+			}
+			for _, call := range curatorCarryRow(row, profileName) {
+				entries = append(entries, taskCall{task: task, call: call})
+			}
+		}
+		usage := segSession.GetUsage()
+		rest := sessions.AuxiliaryCall{Model: segSession.GetModel(), Provider: segSession.GetProvider(), BaseURL: segSession.GetBaseUrl(),
+			Tokens: sessions.TokenCounts{Input: max(usage.GetInput()-counted.Input, 0), Output: max(usage.GetOutput()-counted.Output, 0),
+				CacheRead: max(usage.GetCacheRead()-counted.CacheRead, 0), CacheWrite: max(usage.GetCacheWrite()-counted.CacheWrite, 0),
+				Reasoning: max(usage.GetReasoning()-counted.Reasoning, 0)},
+			Calls: max(usage.GetApiCalls()-counted.Calls, 0), Estimated: curatorBeyond(usage.GetEstimatedCost(), counted.Cost),
+			Actual: curatorBeyond(usage.GetActualCost(), counted.Actual), CostStatus: usage.GetCostStatus(), CostSource: usage.GetCostSource(),
+			Profile: profileName}
+		if rest.Calls > 0 || rest.Tokens.Any() || rest.Estimated != 0 || rest.Actual != 0 {
+			entries = append(entries, taskCall{task: curatorconfig.Task, call: rest})
+		}
+	}
+	if len(entries) == 0 {
+		return true
+	}
+	target := ""
+	if existing, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: profileName, Source: Source, Limit: 8,
+		IncludeHidden: true, IncludeArchived: true}); err == nil {
+		for _, cand := range existing {
+			if id := cand.GetId(); id != "" && !slices.Contains(chain, id) {
+				target = id
+				break
+			}
+		}
+	}
+	makeLedger := func() (string, error) {
+		holder, createErr := store.Create(ctx, &sessionsv1.Session{Profile: profileName, Source: Source, Title: "Skill curator",
+			Hidden: true})
+		if createErr != nil {
+			return "", createErr
+		}
+		_ = store.End(ctx, holder.GetId(), "curator_ledger")
+		return holder.GetId(), nil
+	}
+	if target == "" {
+		created, createErr := makeLedger()
+		if createErr != nil {
+			log.Debug().Str("profile", profileName).Err(createErr).Msg("failed to create curator usage ledger session")
+			return false
+		}
+		target = created
+	}
+	fresh := false
+	for _, entry := range entries {
+		err := store.AuxiliaryUsage(ctx, target, entry.task, entry.call)
+		if _, retired := errors.AsType[*fault.Retired](err); retired && !fresh {
+			created, createErr := makeLedger()
+			if createErr != nil {
+				log.Debug().Str("profile", profileName).Err(createErr).Msg("failed to recreate curator usage ledger session")
+				return false
+			}
+			target, fresh = created, true
+			err = store.AuxiliaryUsage(ctx, target, entry.task, entry.call)
+		}
+		if err != nil {
+			log.Debug().Str("profile", profileName).Err(err).Msg("failed to record curator merge usage")
+			return false
+		}
+	}
+	return true
+}
+
+func curatorOwnRow(row insights.Row) bool {
+	return row.Task == "" || row.Task == speechconfig.VoiceChat || row.Calls == 0 && row.Tokens() == 0 && row.Reasoning == 0
+}
+
+func curatorCarryRow(row insights.Row, profileName string) []sessions.AuxiliaryCall {
+	route := sessions.AuxiliaryCall{Model: row.Model, Provider: row.Provider, BaseURL: row.BaseURL, Profile: profileName}
+	unpriced := min(row.Unpriced, row.Calls)
+	included := min(row.Included, row.Calls-unpriced)
+	var out []sessions.AuxiliaryCall
+	for _, part := range []struct {
+		calls  int64
+		status string
+	}{{unpriced, insights.Unpriced}, {included, insights.Included}} {
+		if part.calls > 0 {
+			split := route
+			split.Calls, split.CostStatus = part.calls, part.status
+			out = append(out, split)
+		}
+	}
+	whole := route
+	whole.Tokens = sessions.TokenCounts{Input: row.Input, Output: row.Output, CacheRead: row.CacheRead, CacheWrite: row.CacheWrite,
+		Reasoning: row.Reasoning}
+	whole.Calls, whole.Estimated, whole.Actual, whole.CostSource = row.Calls-unpriced-included, row.Cost, row.Actual, row.CostSource
+	switch {
+	case whole.Calls > 0 && row.CostStatus != "" && row.CostStatus != insights.Unpriced && row.CostStatus != insights.Included:
+		whole.CostStatus = row.CostStatus
+	case whole.Calls > 0:
+		whole.CostStatus = insights.Estimated
+	case row.Calls > 0:
+	case row.Unpriced > 0:
+		whole.CostStatus = insights.Unpriced
+	case row.Included > 0:
+		whole.CostStatus = insights.Included
+	case row.CostStatus != "":
+		whole.CostStatus = row.CostStatus
+	}
+	if whole.Calls > 0 || whole.Tokens.Any() || whole.Estimated != 0 || whole.Actual != 0 {
+		out = append(out, whole)
+	}
+	return out
+}
+
+func curatorSumUsage(a, b insights.Usage) insights.Usage {
+	return insights.Usage{Calls: a.Calls + b.Calls, Input: a.Input + b.Input, Output: a.Output + b.Output,
+		CacheRead: a.CacheRead + b.CacheRead, CacheWrite: a.CacheWrite + b.CacheWrite, Reasoning: a.Reasoning + b.Reasoning,
+		Cost: a.Cost + b.Cost, Actual: a.Actual + b.Actual, Unpriced: a.Unpriced + b.Unpriced, Included: a.Included + b.Included}
+}
+
+func curatorBeyond(total, rows float64) float64 {
+	if rest := total - rows; rest > 1e-12 {
+		return rest
+	}
+	return 0
 }
 
 // collect scans the skill change log for curator actions since began and emits events for new entries.

@@ -87,19 +87,32 @@ func (l ledger) MarkUnknown(ctx context.Context, fence authority.Fence, admissio
 	return status, nil
 }
 
-// ledgerSnapshot runs fn inside a read-only transaction so all queries share one snapshot.
-func (s *store) ledgerSnapshot(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return err
+// ledgerSnapshot runs fn across a consistent read view, reusing any active OneRead view and avoiding multi-statement read transactions
+// under rollback journals unless retries remain inconsistent.
+func (s *store) ledgerSnapshot(ctx context.Context, fn func(q querier) error) error {
+	if v := viewIn(ctx, s); v != nil {
+		if v.db != nil {
+			return translate(v.path, fn(v.db))
+		}
+		return s.readRetrying(ctx, func(db *sql.DB) error { return fn(db) })
 	}
-	defer done()
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
+	for range 3 {
+		consistent, err := s.snapshot(ctx, fn)
+		if err != nil {
+			return err
+		}
+		if consistent {
+			return nil
+		}
 	}
-	defer tx.Rollback()
-	return fn(tx)
+	return s.readRetrying(ctx, func(db *sql.DB) error {
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		return fn(tx)
+	})
 }
 
 // ledgerAdmissions scans rows selected by ledgerColumns or tombstoneColumns into Admission values.
@@ -121,16 +134,16 @@ func ledgerAdmissions(rows *sql.Rows) ([]authority.Admission, error) {
 
 // ledgerQuery executes a query selecting ledgerColumns and decodes the resulting admissions.
 func (s *store) ledgerQuery(ctx context.Context, query string, args ...any) ([]authority.Admission, error) {
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return ledgerAdmissions(rows)
+	var out []authority.Admission
+	err := s.readRetrying(ctx, func(db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		out, err = ledgerAdmissions(rows)
+		return err
+	})
+	return out, err
 }
 
 // Find returns the live admission matching principal, session, and request ID, or nil if absent.
@@ -162,9 +175,9 @@ func (l ledger) Match(ctx context.Context, filter authority.AdmissionFilter) ([]
 	given("request_id", filter.Request)
 	given("admission_id", filter.Admission)
 	var out []authority.Admission
-	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := l.s.ledgerSnapshot(ctx, func(q querier) error {
 		out = nil
-		rows, err := tx.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions`+whereSQL(where)+` ORDER BY seq`, args...)
+		rows, err := q.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions`+whereSQL(where)+` ORDER BY seq`, args...)
 		if err != nil {
 			return err
 		}
@@ -177,7 +190,7 @@ func (l ledger) Match(ctx context.Context, filter authority.AdmissionFilter) ([]
 		api := authority.PrincipalAPI.Prefix()
 		retiredWhere := append([]string{"substr(principal_id, 1, ?) = ?"}, where...)
 		retiredArgs := append([]any{len(api), api}, args...)
-		rows, err = tx.QueryContext(ctx, `SELECT `+tombstoneColumns+` FROM retired_admissions`+whereSQL(retiredWhere)+` ORDER BY seq`, retiredArgs...)
+		rows, err = q.QueryContext(ctx, `SELECT `+tombstoneColumns+` FROM retired_admissions`+whereSQL(retiredWhere)+` ORDER BY seq`, retiredArgs...)
 		if err != nil {
 			return err
 		}
@@ -225,11 +238,11 @@ func (l ledger) Get(ctx context.Context, admission string) (*authority.Admission
 // Latest returns the newest admission for session with the top-level key marker in its payload, or nil.
 func (l ledger) Latest(ctx context.Context, session, marker string) (*authority.Admission, error) {
 	var newest *authority.Admission
-	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := l.s.ledgerSnapshot(ctx, func(q querier) error {
 		newest = nil
 		// Probing each status index in descending sequence order avoids sorting the full session history.
 		for _, status := range authority.Statuses() {
-			rows, err := tx.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? AND status = ?
+			rows, err := q.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? AND status = ?
 				AND json_type(payload_json) = 'object' AND EXISTS (SELECT 1 FROM json_each(admissions.payload_json) WHERE key = ?)
 				ORDER BY seq DESC LIMIT 1`, session, string(status), marker)
 			if err != nil {
@@ -255,14 +268,14 @@ func (l ledger) Latest(ctx context.Context, session, marker string) (*authority.
 func (l ledger) SettledResult(ctx context.Context, admission string, fence *authority.Fence) (*authority.AdmissionResult, error) {
 	var answer *authority.AdmissionResult
 	var session string
-	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := l.s.ledgerSnapshot(ctx, func(q querier) error {
 		answer = nil
 		if fence != nil {
-			if err := l.s.fence(ctx, tx, fence.Epoch); err != nil {
+			if err := l.s.fence(ctx, q, fence.Epoch); err != nil {
 				return err
 			}
 		}
-		row, err := admissionRow(ctx, tx, admission)
+		row, err := admissionRow(ctx, q, admission)
 		if err != nil {
 			return err
 		}
@@ -438,7 +451,7 @@ func (l ledger) UnfinalizedWebhooks(ctx context.Context) ([]string, error) {
 // TerminalIDs returns the subset of admissions that are terminal in live or retired tables.
 func (l ledger) TerminalIDs(ctx context.Context, admissions []string) (map[string]bool, error) {
 	out := map[string]bool{}
-	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := l.s.ledgerSnapshot(ctx, func(q querier) error {
 		clear(out)
 		for start := 0; start < len(admissions); start += ledgerBatch {
 			chunk := admissions[start:min(start+ledgerBatch, len(admissions))]
@@ -446,7 +459,7 @@ func (l ledger) TerminalIDs(ctx context.Context, admissions []string) (map[strin
 				`SELECT admission_id FROM admissions WHERE status = 'terminal' AND admission_id IN (` + marks(len(chunk)) + `)`,
 				`SELECT admission_id FROM retired_admissions WHERE admission_id IN (` + marks(len(chunk)) + `)`,
 			} {
-				rows, err := tx.QueryContext(ctx, query, strings2any(chunk)...)
+				rows, err := q.QueryContext(ctx, query, strings2any(chunk)...)
 				if err != nil {
 					return err
 				}

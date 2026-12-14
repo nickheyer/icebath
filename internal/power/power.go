@@ -119,13 +119,20 @@ func Release(kind, what string) {
 func note(cfg *config.Config, kind, what, why string) {
 	held.mu.Lock()
 	defer held.mu.Unlock()
-	if cfg != nil && held.folder == "" {
-		held.folder = folder(cfg)
+	changed := false
+	if cfg != nil {
+		next := folder(cfg)
+		if held.folder != next {
+			if held.folder != "" {
+				os.Remove(filepath.Join(held.folder, strconv.Itoa(os.Getpid())+".json"))
+			}
+			held.folder = next
+			changed = len(held.by) > 0
+		}
 	}
 	key := kind + "\x00" + what
-	changed := false
 	if w, ok := held.by[key]; why == "" {
-		changed = ok
+		changed = changed || ok
 		delete(held.by, key)
 	} else {
 		if held.by == nil {
@@ -136,7 +143,7 @@ func note(cfg *config.Config, kind, what, why string) {
 			w = &Waiter{Kind: kind, What: what, Since: now, Process: os.Getpid()}
 			held.by[key] = w
 		}
-		changed = !ok || w.Why != why || now.Sub(w.Asked) > forgotten/4
+		changed = changed || !ok || w.Why != why || now.Sub(w.Asked) > forgotten/4
 		w.Why, w.Asked = why, now
 	}
 	if changed {
@@ -163,16 +170,31 @@ func tell() {
 	}
 }
 
-// Waiting returns all active waiters across live icebath processes, oldest first, pruning dead PIDs.
+// Waiting returns all active waiters across live icebath processes, oldest first, pruning dead PIDs and expired entries.
 func Waiting(cfg *config.Config) []Waiter {
 	held.mu.Lock()
+	pruned := false
+	if cfg != nil {
+		next := folder(cfg)
+		if held.folder != next {
+			if held.folder != "" {
+				os.Remove(filepath.Join(held.folder, strconv.Itoa(os.Getpid())+".json"))
+			}
+			held.folder = next
+			pruned = len(held.by) > 0
+		}
+	}
 	var out []Waiter
 	for key, w := range held.by {
 		if time.Since(w.Asked) > forgotten {
 			delete(held.by, key)
+			pruned = true
 			continue
 		}
 		out = append(out, *w)
+	}
+	if pruned {
+		tell()
 	}
 	held.mu.Unlock()
 	dir := folder(cfg)
@@ -192,9 +214,16 @@ func Waiting(cfg *config.Config) []Waiter {
 		if err != nil || json.Unmarshal(data, &theirs) != nil {
 			continue
 		}
+		alive := 0
 		for _, w := range theirs {
 			if time.Since(w.Asked) <= forgotten {
 				out = append(out, w)
+				alive++
+			}
+		}
+		if alive == 0 {
+			if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > forgotten {
+				os.Remove(path)
 			}
 		}
 	}

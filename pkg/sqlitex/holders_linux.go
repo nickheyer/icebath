@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -162,7 +163,7 @@ func WriteLocks(path string) ([]string, bool) {
 			files[[2]uint64{dev, ino}] = filepath.Base(name)
 		}
 	}
-	data, err := os.ReadFile("/proc/locks")
+	data, err := readProcLocks()
 	if err != nil {
 		return nil, false
 	}
@@ -198,6 +199,31 @@ func WriteLocks(path string) ([]string, bool) {
 		out = append(out, fmt.Sprintf("%s has the %s lock on %s", owner, foreignLockKind(file, start, fields[7]), file))
 	}
 	return out, true
+}
+
+// readProcLocks snapshots /proc/locks using a large initial buffer so Linux seq_file renders active locks in one read syscall when possible.
+func readProcLocks() ([]byte, error) {
+	f, err := os.Open("/proc/locks")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	buf := make([]byte, 0, 256<<10)
+	for {
+		if len(buf) == cap(buf) {
+			next := make([]byte, len(buf), cap(buf)*2)
+			copy(next, buf)
+			buf = next
+		}
+		n, err := f.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return buf, nil
+			}
+			return nil, err
+		}
+	}
 }
 
 // foreignLockKind maps a SQLite byte-range offset in file to its lock name.

@@ -80,9 +80,13 @@ func (p Progress) Chosen() string {
 	return Quick
 }
 
-// Choose records the selected setup mode and marks the flow as started.
+// Choose records the selected setup mode, clearing completion if the mode changed, and marks the flow as started.
 func (p *Progress) Choose(way string, now time.Time) {
+	prev := p.Chosen()
 	p.Way = strings.ToLower(strings.TrimSpace(way))
+	if p.Chosen() != prev {
+		p.Finished = time.Time{}
+	}
 	p.start(now)
 }
 
@@ -99,9 +103,10 @@ func (p *Progress) Skip(id string, now time.Time) {
 	p.start(now)
 }
 
-// Unskip clears a step's skipped status so it becomes Due again.
+// Unskip clears a step's skipped status and finished timestamp so it becomes Due again.
 func (p *Progress) Unskip(id string, now time.Time) {
 	p.Skipped = without(p.Skipped, id)
+	p.Finished = time.Time{}
 	p.start(now)
 }
 
@@ -181,20 +186,25 @@ func Make(steps []Step, progress Progress) Plan {
 		}
 		return cmp.Or(cmp.Compare(a.Order, b.Order), strings.Compare(a.ID, b.ID))
 	})
-	plan := Plan{Way: way, Finished: !progress.Finished.IsZero()}
+	plan := Plan{Way: way}
+	incompleteShown := false
 	for _, step := range ordered {
 		row := Row{Step: step, State: state(step, way, progress), Proved: slices.Contains(progress.Proved, step.ID)}
-		if step.Needed && !step.Found.Absent && !step.Found.Done {
+		if step.Needed && !step.Found.Absent && (!step.Found.Done || step.Found.Lacks) {
 			plan.Needs = append(plan.Needs, step)
+		}
+		if rowPending(row) {
+			incompleteShown = true
 		}
 		plan.Rows = append(plan.Rows, row)
 	}
+	plan.Finished = !progress.Finished.IsZero() && len(plan.Needs) == 0 && !incompleteShown
 	if at, ok := plan.Row(progress.At); ok && at.State == Due {
 		plan.Current = at.Step.ID
 	} else {
 		plan.Current = plan.Next("")
 	}
-	plan.Due = !plan.Finished && plan.Current != "" && (!progress.Started.IsZero() || len(plan.Needs) > 0)
+	plan.Due = progress.Finished.IsZero() && plan.Current != "" && (!progress.Started.IsZero() || len(plan.Needs) > 0)
 	return plan
 }
 
@@ -239,8 +249,11 @@ func (p Plan) Shown() []Row {
 	return slices.DeleteFunc(slices.Clone(p.Rows), func(r Row) bool { return r.State == Hidden })
 }
 
-// Next returns the next Due step ID after the given ID, wrapping around to the start.
+// Next returns the next Due step ID after the given ID (or the next visible unproved Proves step when no Due steps remain), wrapping around.
 func (p Plan) Next(after string) string {
+	if len(p.Rows) == 0 {
+		return ""
+	}
 	from := slices.IndexFunc(p.Rows, func(r Row) bool { return r.Step.ID == after }) + 1
 	for i := range p.Rows {
 		row := p.Rows[(from+i)%len(p.Rows)]
@@ -248,7 +261,21 @@ func (p Plan) Next(after string) string {
 			return row.Step.ID
 		}
 	}
+	for i := range p.Rows {
+		row := p.Rows[(from+i)%len(p.Rows)]
+		if rowUnproved(row) && row.Step.ID != after {
+			return row.Step.ID
+		}
+	}
 	return ""
+}
+
+func rowUnproved(row Row) bool {
+	return (row.State == Done || row.State == Gone) && row.Step.Proves && !row.Proved
+}
+
+func rowPending(row Row) bool {
+	return row.State == Due || rowUnproved(row)
 }
 
 // Left returns all visible rows with State Due.

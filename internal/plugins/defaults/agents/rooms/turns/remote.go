@@ -428,7 +428,7 @@ func unreachable(err error) bool {
 // ambiguous reports whether an HTTP request was sent and may have been accepted despite no clear response.
 func ambiguous(err error) bool {
 	failure, ok := errors.AsType[*peers.Failure](err)
-	return ok && failure.Sent && (failure.Status == 0 || failure.Status >= 500)
+	return ok && failure.Code != "busy" && failure.Sent && (failure.Status == 0 || failure.Status >= 500)
 }
 
 // dispatch constructs a remote task dispatch payload along with any attached file bytes.

@@ -94,8 +94,9 @@ func decode(data []byte) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if config.Width*config.Height > bombPixels {
-		return nil, fmt.Errorf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.", config.Width*config.Height, bombPixels)
+	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > int64(bombPixels) {
+		return nil, fmt.Errorf("Image size (%d pixels) exceeds limit of %d pixels, could be decompression bomb DOS attack.",
+			int64(config.Width)*int64(config.Height), bombPixels)
 	}
 	return decoded()
 }
@@ -192,26 +193,32 @@ func orientation(data []byte) int {
 			off += 2 + n
 		}
 	case "image/png":
-		for off := 8; off+12 <= len(data); {
-			n := int(binary.BigEndian.Uint32(data[off:]))
-			if n < 0 || off+12+n > len(data) {
+		for off := 8; off <= len(data)-12; {
+			rawN := uint64(binary.BigEndian.Uint32(data[off:]))
+			if rawN > uint64(len(data)-off-12) {
 				break
 			}
+			n := int(rawN)
 			if string(data[off+4:off+8]) == "eXIf" {
 				return exif(data[off+8 : off+8+n])
 			}
 			off += 12 + n
 		}
 	case "image/webp":
-		for off := 12; off+8 <= len(data); {
-			n := int(binary.LittleEndian.Uint32(data[off+4:]))
-			if n < 0 || off+8+n > len(data) {
+		for off := 12; off <= len(data)-8; {
+			rawN := uint64(binary.LittleEndian.Uint32(data[off+4:]))
+			if rawN > uint64(len(data)-off-8) {
 				break
 			}
+			n := int(rawN)
 			if string(data[off:off+4]) == "EXIF" {
 				return exif(bytes.TrimPrefix(data[off+8:off+8+n], []byte("Exif\x00\x00")))
 			}
-			off += 8 + n + n%2
+			step := rawN + rawN%2
+			if step > uint64(len(data)-off-8) {
+				break
+			}
+			off += 8 + int(step)
 		}
 	case "image/tiff":
 		return exif(data)
@@ -233,15 +240,16 @@ func exif(t []byte) int {
 	default:
 		return 1
 	}
-	off := int(order.Uint32(t[4:8]))
-	if off < 0 || off+2 > len(t) {
+	rawOff := uint64(order.Uint32(t[4:8]))
+	if rawOff > uint64(len(t)-2) {
 		return 1
 	}
+	off := int(rawOff)
 	for i := range int(order.Uint16(t[off:])) {
-		entry := off + 2 + 12*i
-		if entry+12 > len(t) {
+		if 12*i > len(t)-off-2-12 {
 			break
 		}
+		entry := off + 2 + 12*i
 		if order.Uint16(t[entry:]) != 0x0112 {
 			continue
 		}

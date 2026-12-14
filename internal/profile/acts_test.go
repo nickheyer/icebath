@@ -177,8 +177,8 @@ func TestFollowingHoldsTheFilesUntilTheActIsDone(t *testing.T) {
 	if !p.Halted("work") || !p.Halted("spare") {
 		t.Fatal("follower did not halt profiles during pending operation")
 	}
-	if !sameHolds(h.holds, [][]string{{"work"}}) || h.released != 0 {
-		t.Fatalf("while pending, follower recorded freezes=%v, releases=%d, want 1 active freeze", h.holds, h.released)
+	if !sameHolds(h.holds, [][]string{{"work", "spare"}}) || h.released != 0 {
+		t.Fatalf("while pending, follower recorded freezes=%v, releases=%d, want 1 active freeze for [work spare]", h.holds, h.released)
 	}
 	// Re-reading the journal while still pending keeps the existing freeze.
 	follow()

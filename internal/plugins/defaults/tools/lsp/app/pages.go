@@ -11,7 +11,7 @@ import (
 
 // Returns searchable subpages for each language server, using cached status while refreshing.
 func serverPages(kit *tui.Kit, service lspv1connect.LspServiceClient, name string) []tui.Page {
-	return tui.Remembered(Screen+":"+name, func() []tui.Page {
+	return kit.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.Status(kit.Env.Ctx, &lspv1.StatusRequest{Profile: name})
 		if err != nil {
 			return nil

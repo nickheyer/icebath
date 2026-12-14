@@ -109,11 +109,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			// Switch the connection watcher when the active window profile changes.
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{profileconfig.Active: watcher.switched},
 			Open: func(kit *tui.Kit, _ string) tea.Cmd {
-				watcher.kit = kit
-				if watcher.stop == nil {
-					return watcher.watch()
-				}
-				return nil
+				return watcher.open(kit)
 			},
 		},
 		{

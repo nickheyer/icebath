@@ -364,7 +364,7 @@ func TestSimpleCommandsStaySimple(t *testing.T) {
 	for _, command := range []string{
 		"git status",
 		"cargo bench --manifest-path layers/layer3/Cargo.toml --bench standardized_criterion -- '^layer3/write/file-wal/batch-(10|1000|10000)$'",
-		`grep -r "a|b;c" src`, "grep foo\\;bar file.txt", "echo $HOME", "pytest -k (a and b)", "python -c 'import sys'",
+		`grep -r "a|b;c" src`, "grep foo\\;bar file.txt", "echo $HOME", "pytest -k '(a and b)'", "python -c 'import sys'",
 		// Literal operands on builtins that evaluate subscripts.
 		"test -f foo", "test -v SHELL", "test -v 'a[x]'", "[[ -v 'a[1]' ]]", "test -n '" + sub + "'", "printf '%s' '" + sub + "'",
 		"cargo bench -- '^a(b|c)$'",
@@ -382,7 +382,7 @@ func TestCompoundCommandsAreRefused(t *testing.T) {
 	for _, command := range []string{
 		// Unquoted shell operators.
 		"git status; rm -rf /tmp/x", "git status && make", "git status || make", "cat foo | grep bar", "echo hi > /etc/passwd", "cat < seed",
-		"echo `rm x`", "echo $(rm x)", "git status\nrm x", "git status & disown",
+		"echo `rm x`", "echo $(rm x)", "git status\nrm x", "git status & disown", "(rm -rf /important --help)",
 		// Active expansions inside double quotes and unclosed quotes.
 		`echo "$(rm x)"`, "echo \"`rm x`\"", `echo "$HOME"`, "echo 'unterminated",
 		// Quoted payloads passed to another interpreter via flags.

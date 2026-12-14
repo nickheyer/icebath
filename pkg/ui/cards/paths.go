@@ -83,15 +83,19 @@ func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit i
 	}
 	// Expand home-relative prefixes (~/ or ~\ on Windows).
 	target := fsx.ExpandHome(word)
-	if target == word && !filepath.IsAbs(word) {
+	if target == word && !filepath.IsAbs(word) && base != "" {
 		target = base + string(filepath.Separator) + word
 	}
 	directory, prefix := filepath.Split(target)
-	listed, ready, read := f.list(card, []string{directory})
+	scanDir := directory
+	if scanDir == "" {
+		scanDir = "."
+	}
+	listed, ready, read := f.list(card, []string{scanDir})
 	if !ready {
 		return nil, false, read
 	}
-	entries := listed[directory]
+	entries := listed[scanDir]
 	for _, entry := range entries[startOf(entries, prefix):] {
 		name := entry.name
 		if !strings.HasPrefix(name, prefix) {
@@ -197,7 +201,19 @@ func readFolder(dir string) []pathEntry {
 	for len(out) < folderMost {
 		entries, err := d.ReadDir(min(folderBatch, folderMost-len(out)))
 		for _, entry := range entries {
-			e := pathEntry{name: entry.Name(), dir: entry.IsDir()}
+			name := entry.Name()
+			if entry.Type()&os.ModeSymlink != 0 {
+				targetInfo, statErr := os.Stat(filepath.Join(dir, name))
+				if statErr != nil {
+					out = append(out, pathEntry{name: name})
+					continue
+				}
+				isDir := targetInfo.IsDir()
+				isExec := !isDir && (runtime.GOOS == "windows" || targetInfo.Mode().Perm()&0o111 != 0)
+				out = append(out, pathEntry{name: name, dir: isDir, exec: isExec})
+				continue
+			}
+			e := pathEntry{name: name, dir: entry.IsDir()}
 			if !e.dir {
 				info, err := entry.Info()
 				e.exec = err == nil && (runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0)

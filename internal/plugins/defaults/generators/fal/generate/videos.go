@@ -143,7 +143,11 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	extra := map[string]any{"endpoint": target.ID, "upscaled": false}
 	keys := []string{"file_size", "content_type"}
 	if request.Upscale != nil && *request.Upscale {
-		if up, upscaler, factor := enlargeVideo(ctx, job, address); up != "" {
+		up, upscaler, factor, err := enlargeVideo(ctx, job, address)
+		if errors.Is(err, errInterrupted) || ctx.Err() != nil {
+			return call.Fail("Video generation was canceled by the user, and the in-flight FAL job was abandoned.", "interrupted")
+		}
+		if up != "" {
 			address, keys = up, []string{"content_type"}
 			extra["upscaled"], extra["upscale_factor"], extra["upscale_endpoint"] = true, factor, upscaler
 		} else {

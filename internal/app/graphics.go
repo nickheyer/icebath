@@ -54,7 +54,7 @@ func Drawn(dir string) map[string]Graphics {
 // rememberGraphics persists detected terminal graphics capabilities under a file lock.
 func (a *App) rememberGraphics(report gfx.Report) {
 	record := Graphics{Report: report, At: time.Now()}
-	err := fsx.UpdateJSON(graphicsPath(a.config.Dir()), 0o600, func(kept *map[string]Graphics) error {
+	err := fsx.UpdateJSON(graphicsPath(a.hostDir()), 0o600, func(kept *map[string]Graphics) error {
 		if *kept == nil {
 			*kept = map[string]Graphics{}
 		}

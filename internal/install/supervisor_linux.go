@@ -17,14 +17,14 @@ func supervisor() Supervisor {
 	}
 	if started := os.Getenv("SYSTEMD_EXEC_PID"); started != "" {
 		if started != strconv.Itoa(os.Getpid()) {
-			return Supervisor{}
+			return runsv()
 		}
 	} else if comm(os.Getppid()) != "systemd" {
-		return Supervisor{}
+		return runsv()
 	}
 	data, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
-		return Supervisor{}
+		return runsv()
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		parts := strings.SplitN(line, ":", 3)
@@ -45,7 +45,7 @@ func supervisor() Supervisor {
 			return Supervisor{Kind: Systemd, Name: unit, Scope: scope}
 		}
 	}
-	return Supervisor{}
+	return runsv()
 }
 
 // runsv inspects parent processes up to depth 2 to detect a supervising runsv or s6-supervise process and its service directory.

@@ -135,6 +135,16 @@ func Register(registry *app.Registry, views *toolsapp.Registry, asked *agentlaun
 }
 
 func (d *desk) Screens(conn *connect.Client) []tui.Screen {
+	d.kit, d.front, d.chats = nil, nil, nil
+	d.opened, d.windows, d.restated, d.nextFamily = 0, 0, 0, 0
+	d.booted = false
+	d.home, d.here, d.visited = "", "", nil
+	d.tipped = nil
+	d.pagesRead.mu.Lock()
+	d.pagesRead.known = nil
+	d.pagesRead.mu.Unlock()
+	d.display.ticks, d.display.clocking, d.display.polls = 0, 0, 0
+	d.display.powered = false
 	d.sessions = sessionsv1connect.NewSessionServiceClient(conn)
 	d.agents = agentv1connect.NewAgentServiceClient(conn)
 	d.slash = slashv1connect.NewSlashServiceClient(conn)
@@ -241,7 +251,14 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 					return nil
 				}
 				d.at(kit)
-				return d.start(&sessionsv1.Session{Id: st.Session, Profile: st.Profile, ConversationId: st.Conversation}, "")
+				return d.start(&sessionsv1.Session{
+					Id:             st.Session,
+					Profile:        st.Profile,
+					ConversationId: st.Conversation,
+					Title:          st.Title,
+					Preview:        st.Preview,
+					Source:         st.Source,
+				}, "")
 			},
 		},
 		// Voice configuration screen.
@@ -320,7 +337,7 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 }
 
 func (d *desk) at(kit *tui.Kit) *desk {
-	if d.kit == nil {
+	if kit != nil && d.kit != kit {
 		d.kit = kit
 		kit.Report(d.report)
 	}
@@ -353,6 +370,9 @@ func (d *desk) hold(c *chat) {
 		d.chats = append(d.chats, c)
 		d.windows++
 		d.restatus()
+		if d.kit != nil && d.kit.Env != nil && d.kit.Env.Send != nil && d.registry != nil {
+			d.kit.ApplyBehind(d.registry.notify)
+		}
 	}
 }
 
@@ -386,15 +406,27 @@ func (d *desk) closed(c *chat) tea.Cmd {
 	d.restatus()
 	// Record the visit for the quit summary if the user sent a message in this window.
 	d.remembered(c)
-	// Release voice input resources without persisting setting changes.
-	return d.voice.closed(c)
+	// Release voice input resources without persisting setting changes and notify session watchers.
+	return tea.Batch(d.voice.closed(c), d.registry.notify())
 }
 
-// Close releases audio devices and wake-word resources on exit.
+// Close releases open session streams, liner runs, audio devices, and wake-word resources on exit.
 func (d *desk) Close() error {
+	if d.registry != nil {
+		d.registry.close()
+	}
+	for _, c := range d.chats {
+		if c.stop != nil {
+			c.stop()
+			c.stop = nil
+		}
+		c.stopLine()
+		c.box.close()
+	}
 	if d.voice != nil {
 		d.voice.close()
 	}
+	d.chats, d.front, d.kit = nil, nil, nil
 	return nil
 }
 
@@ -498,13 +530,27 @@ func (d *desk) cloneSession(name, id string) tea.Cmd {
 	})
 }
 
+// kanbanRunBy and kanbanRunner describe automated Kanban worker sessions, which are read-only in interactive terminals.
+const (
+	kanbanRunBy  = "Managed by a Kanban board task. Clone it to continue interactively."
+	kanbanRunner = "managed by kanban"
+)
+
 // runByOf returns a description of the remote owner if id is read-only to this terminal.
 func (d *desk) runByOf(id string, owner *sessionsv1.Owner) string {
+	return d.sessionRunBy(id, "", owner)
+}
+
+// sessionRunBy returns a description of the owner or automation controller if id is read-only to this terminal.
+func (d *desk) sessionRunBy(id, source string, owner *sessionsv1.Owner) string {
+	if source == sessions.SourceKanban {
+		return kanbanRunBy
+	}
 	live := d.registry.of(id)
 	switch {
 	case owner.GetProcess() != "" && !owner.GetHere():
 		return runBy(owner, live.GetHolder(), d.host)
-	case live != nil && !live.GetMine():
+	case live != nil && !live.GetMine() && !live.GetShared():
 		return runBy(owner, live.GetHolder(), d.host)
 	}
 	if c := d.showing(id); c != nil && c.readOnly() {
@@ -515,20 +561,37 @@ func (d *desk) runByOf(id string, owner *sessionsv1.Owner) string {
 
 // runnerOf returns a short owner label for list columns if id is read-only, or "" if writable.
 func (d *desk) runnerOf(id string, owner *sessionsv1.Owner) string {
+	return d.sessionRunner(id, "", owner)
+}
+
+// sessionRunner returns a short owner or automation label for list columns if id is read-only, or "" if writable.
+func (d *desk) sessionRunner(id, source string, owner *sessionsv1.Owner) string {
+	if source == sessions.SourceKanban {
+		return kanbanRunner
+	}
 	live := d.registry.of(id)
 	switch {
 	case owner.GetProcess() != "" && !owner.GetHere():
 		return runner(owner, "")
-	case live != nil && !live.GetMine():
+	case live != nil && !live.GetMine() && !live.GetShared():
 		return runner(owner, live.GetHolder())
 	}
 	if c := d.showing(id); c != nil && c.readOnly() {
+		if c.kanban {
+			return kanbanRunner
+		}
 		if c.log.state == nil && c.foreign {
 			return runner(c.foreignOwner, c.foreignHolder)
 		}
 		return runner(c.log.state.GetOwner(), c.log.state.GetHolder())
 	}
 	return ""
+}
+
+// heldElsewhere reports whether another terminal currently holds id as its active session.
+func (d *desk) heldElsewhere(id string) bool {
+	live := d.registry.of(id)
+	return live != nil && !live.GetMine() && live.GetHolder() != ""
 }
 
 // deskSessions implements the kit's session desk interface.
@@ -546,8 +609,7 @@ func (s deskSessions) Runner(id string, owner *tui.Owner) string {
 }
 
 func (s deskSessions) HeldElsewhere(id string) bool {
-	live := s.d.registry.of(id)
-	return live != nil && !live.GetMine() && live.GetHolder() != ""
+	return s.d.heldElsewhere(id)
 }
 
 func (s deskSessions) Watch(tell func() tea.Cmd) func() { return s.d.registry.watch(tell) }
@@ -555,7 +617,7 @@ func (s deskSessions) Version() uint64                  { return s.d.sessionsVer
 
 func (s deskSessions) Name(id, title, first string) string { return s.d.nameFor(id, title, first) }
 
-// nameFor returns the sanitized display name for a session from its window, title, preview, or number.
+// nameFor returns the sanitized display name for a session from its window, title, preview, or assigned number.
 func (d *desk) nameFor(id, title, first string) string {
 	title, first = safeLine(title), safeLine(first)
 	if c := d.showing(id); c != nil {
@@ -567,7 +629,12 @@ func (d *desk) nameFor(id, title, first string) string {
 			first = cmp.Or(first, safeLine(live.GetGoal()))
 		}
 	}
-	return sessionTitle(title, cmp.Or(first, d.registry.previews[id]), d.numberOf(id))
+	return sessionTitle(title, cmp.Or(first, d.registry.previews[id]), func() string {
+		if n, ok := d.numbers[id]; ok {
+			return "Session " + strconv.Itoa(n)
+		}
+		return "Untitled session"
+	})
 }
 
 // stored converts a tui.Owner to a sessionsv1.Owner.

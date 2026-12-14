@@ -242,10 +242,14 @@ func (w *Watch) Headers(cancel context.CancelFunc) func() {
 	first := w.Timeouts.firstWait()
 	log.Debug().Msgf("stream watchdog armed: stale=%s first=%s cap=%s model=%s", window(w.Timeouts.Stale), window(first),
 		window(w.Timeouts.Lifetime), w.model())
-	read := time.AfterFunc(w.Timeouts.Read, func() {
-		defer Recovered("cutting a provider request that sent nothing")
-		w.fire("read", w.Timeouts.Read.Seconds())
-	})
+	readStop := func() {}
+	if w.Timeouts.Read > 0 && w.Timeouts.Read < Forever {
+		read := time.AfterFunc(w.Timeouts.Read, func() {
+			defer Recovered("cutting a provider request that sent nothing")
+			w.fire("read", w.Timeouts.Read.Seconds())
+		})
+		readStop = func() { read.Stop() }
+	}
 	stale := func() {}
 	if first > 0 && first != Forever {
 		// Synchronize timer callbacks with stop() so stale notices cannot fire after headers arrive.
@@ -275,7 +279,7 @@ func (w *Watch) Headers(cancel context.CancelFunc) func() {
 		}
 	}
 	return func() {
-		read.Stop()
+		readStop()
 		stale()
 	}
 }
@@ -358,15 +362,25 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 		}
 	}()
 	firstWait := w.Timeouts.firstWait()
-	stale := time.NewTimer(firstWait)
-	defer stale.Stop()
-	readTimer := time.NewTimer(w.Timeouts.Read)
-	defer readTimer.Stop()
 	w.mu.Lock()
 	started := w.started
 	w.mu.Unlock()
 	if started.IsZero() {
 		started = time.Now()
+	}
+	var staleCh <-chan time.Time
+	var stale *time.Timer
+	if firstWait > 0 && firstWait < Forever {
+		stale = time.NewTimer(max(firstWait-time.Since(started), time.Nanosecond))
+		defer stale.Stop()
+		staleCh = stale.C
+	}
+	var readCh <-chan time.Time
+	var readTimer *time.Timer
+	if w.Timeouts.Read > 0 && w.Timeouts.Read < Forever {
+		readTimer = time.NewTimer(w.Timeouts.Read)
+		defer readTimer.Stop()
+		readCh = readTimer.C
 	}
 	var life <-chan time.Time
 	var lifeTimer *time.Timer
@@ -375,7 +389,6 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 		defer lifeTimer.Stop()
 		life = lifeTimer.C
 	}
-	stale.Reset(firstWait - time.Since(started))
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	last, beat, first := started, time.Now(), time.Time{}
@@ -423,7 +436,7 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			}
 			noticeAt = beat
 			w.emit(provider.EventWait, WaitText(w.model(), silence, phase, deadline))
-		case <-stale.C:
+		case <-staleCh:
 			silence := time.Since(last)
 			w.stalled(silence)
 			if first.IsZero() {
@@ -433,7 +446,7 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 			}
 			w.fire("stale", silence.Seconds())
 			return w.Failed(ctx, nil)
-		case <-readTimer.C:
+		case <-readCh:
 			w.fire("read", w.Timeouts.Read.Seconds())
 			return w.Failed(ctx, nil)
 		case now := <-life:
@@ -473,7 +486,14 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 					gap = max(gap, now.Sub(last))
 				}
 				last = now
-				reset(stale, w.Timeouts.Stale)
+				if stale != nil {
+					if w.Timeouts.Stale > 0 && w.Timeouts.Stale < Forever {
+						reset(stale, w.Timeouts.Stale)
+					} else {
+						stale.Stop()
+						staleCh = nil
+					}
+				}
 			}
 			if err != nil || stop {
 				w.fire("", 0)
@@ -487,6 +507,9 @@ func (w *Watch) Run(ctx context.Context, next func() (*Frame, error), handle fun
 }
 
 func reset(t *time.Timer, d time.Duration) {
+	if t == nil || d <= 0 || d >= Forever {
+		return
+	}
 	if !t.Stop() {
 		select {
 		case <-t.C:

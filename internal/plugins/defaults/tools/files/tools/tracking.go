@@ -3,30 +3,33 @@ package tools
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // Per-session tracking limits and repeat thresholds.
 const (
-	dedupCap     = 1000
-	stampsCap    = 1000
-	baselineCap  = 1000
-	missingCap   = 500
-	missingTTL   = 60 * time.Second
-	failuresCap  = 64
-	coverageCap  = 256
-	readsCap     = 4096
-	writersCap   = 4096
-	repeatsBlock = 4
-	repeatsWarn  = 3
+	dedupCap       = 1000
+	stampsCap      = 1000
+	baselineCap    = 1000
+	missingCap     = 500
+	missingTTL     = 60 * time.Second
+	failuresCap    = 64
+	coverageCap    = 256
+	readsCap       = 4096
+	writersCap     = 4096
+	writersPerPath = 16
+	writerTTL      = time.Hour
+	repeatsBlock   = 4
+	repeatsWarn    = 3
 )
 
 // ordered is an insertion-ordered bounded map that evicts oldest entries first.
@@ -126,27 +129,17 @@ func versionOf(path string) (string, bool) {
 	return version, version != ""
 }
 
-// openRegular opens a regular file non-blockingly, returning (nil, nil) if missing.
-func openRegular(path string) (*os.File, error) {
-	flags := os.O_RDONLY
-	if !windows {
-		flags |= syscall.O_NONBLOCK
-	}
-	f, err := os.OpenFile(path, flags, 0)
+// openRegular opens a regular file non-blockingly without dropping in-process SQLite POSIX fcntl locks, returning (nil, nil) if missing.
+func openRegular(path string) (*sqlitex.RegularFile, error) {
+	f, _, err := sqlitex.OpenRegular(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
+		if errors.Is(err, sqlitex.ErrNotRegular) {
+			return nil, errNotRegular
+		}
 		return nil, err
-	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		f.Close()
-		return nil, errNotRegular
 	}
 	return f, nil
 }
@@ -277,11 +270,17 @@ func makeTrackKey(cfg *config.Config, session, lease string) trackKey {
 	return trackKey{profile: cfg.Profile(), session: session, lease: lease}
 }
 
+// writerKey scopes cross-session write attribution to a single profile and resolved path.
+type writerKey struct {
+	profile string
+	path    string
+}
+
 // memory coordinates per-session file trackers, cross-session writers, and path locks.
 type memory struct {
 	mu       sync.Mutex
 	sessions map[trackKey]*track
-	writers  map[string]*writer
+	writers  map[writerKey][]writer
 	seq      uint64
 	lockMu   sync.Mutex
 	locks    map[string]*pathLock
@@ -293,7 +292,7 @@ type pathLock struct {
 }
 
 func newMemory() *memory {
-	return &memory{sessions: map[trackKey]*track{}, writers: map[string]*writer{}, locks: map[string]*pathLock{}}
+	return &memory{sessions: map[trackKey]*track{}, writers: map[writerKey][]writer{}, locks: map[string]*pathLock{}}
 }
 
 // track returns or creates the tracker for cfg, session, and lease. Caller must hold m.mu.
@@ -324,27 +323,14 @@ func (m *memory) tracksFor(cfg *config.Config, session string) []*track {
 	return out
 }
 
-// forget removes a session tracker and drops its recorded writer entries once no tracker for the session remains.
+// forget removes a session tracker while retaining recent writer history for concurrent sibling attribution.
 func (m *memory) forget(key trackKey) {
-	t := m.sessions[key]
 	delete(m.sessions, key)
-	if t == nil {
-		return
-	}
-	for _, other := range m.sessions {
-		if other.session == t.session {
-			return
-		}
-	}
-	for path, w := range m.writers {
-		if w.session == t.session {
-			delete(m.writers, path)
-		}
-	}
 }
 
-// sweep removes trackers whose leased terminal environments have closed.
+// sweep removes trackers whose leased terminal environments have closed and prunes expired writer records.
 func (m *memory) sweep(kept func(t *track) bool) {
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, t := range m.sessions {
@@ -352,15 +338,38 @@ func (m *memory) sweep(kept func(t *track) bool) {
 			m.forget(key)
 		}
 	}
+	m.pruneWritersLocked(now)
 }
 
-// drop removes all session trackers belonging to profile.
+// drop removes all session trackers and writer records belonging to profile.
 func (m *memory) drop(profile string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key := range m.sessions {
 		if key.profile == profile {
 			m.forget(key)
+		}
+	}
+	for key := range m.writers {
+		if key.profile == profile {
+			delete(m.writers, key)
+		}
+	}
+}
+
+// pruneWritersLocked drops writer records older than writerTTL. Caller must hold m.mu.
+func (m *memory) pruneWritersLocked(now time.Time) {
+	for key, list := range m.writers {
+		kept := list[:0]
+		for _, w := range list {
+			if now.Sub(w.at) <= writerTTL {
+				kept = append(kept, w)
+			}
+		}
+		if len(kept) == 0 {
+			delete(m.writers, key)
+		} else {
+			m.writers[key] = kept
 		}
 	}
 }
@@ -700,28 +709,44 @@ func (m *memory) recordRead(t *track, path, version string, partial bool) {
 	t.reads.cap(readsCap)
 }
 
-// noteWrite records this session as the latest writer of path and updates its read stamp.
+// noteWrite records this session in the bounded writer history for path and updates its read stamp.
 func (m *memory) noteWrite(t *track, path string) {
-	at, ok := versionOf(path)
-	if !ok {
+	if t == nil || path == "" {
 		return
 	}
+	at, exists := versionOf(path)
 	now := time.Now()
+	profile := ""
+	if t.cfg != nil {
+		profile = t.cfg.Profile()
+	}
+	key := writerKey{profile: profile, path: path}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneWritersLocked(now)
 	m.seq++
-	m.writers[path] = &writer{t.session, now, m.seq}
+	list := slices.DeleteFunc(m.writers[key], func(w writer) bool { return w.session == t.session })
+	list = append(list, writer{session: t.session, at: now, seq: m.seq})
+	if len(list) > writersPerPath {
+		list = slices.Clone(list[len(list)-writersPerPath:])
+	}
+	m.writers[key] = list
 	for len(m.writers) > writersCap {
-		oldest, seq := "", ^uint64(0)
-		for p, w := range m.writers {
-			if w.seq < seq {
-				oldest, seq = p, w.seq
+		var oldest writerKey
+		seq := ^uint64(0)
+		for k, entries := range m.writers {
+			if n := len(entries); n > 0 && entries[n-1].seq < seq {
+				oldest, seq = k, entries[n-1].seq
 			}
 		}
 		delete(m.writers, oldest)
 	}
-	t.reads.set(path, stamp{at, now, false})
-	t.reads.cap(readsCap)
+	if exists {
+		t.reads.set(path, stamp{at, now, false})
+		t.reads.cap(readsCap)
+	} else {
+		t.reads.del(path)
+	}
 }
 
 // knownReads returns sorted paths read or written by the session across leased environments.
@@ -745,19 +770,29 @@ func (m *memory) knownReads(cfg *config.Config, session string) []string {
 	return slices.Compact(paths)
 }
 
-// writesSince returns paths written since the given time by sessions other than exclude, grouped by session.
-func (m *memory) writesSince(exclude string, since time.Time, paths []string) map[string][]string {
+// writesSince returns paths in cfg's profile written since the given time by sessions other than exclude, grouped by session.
+func (m *memory) writesSince(cfg *config.Config, exclude string, since time.Time, paths []string) map[string][]string {
+	profile := ""
+	if cfg != nil {
+		profile = cfg.Profile()
+	}
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneWritersLocked(now)
 	if paths == nil {
-		for path := range m.writers {
-			paths = append(paths, path)
+		for key := range m.writers {
+			if key.profile == profile {
+				paths = append(paths, key.path)
+			}
 		}
 	}
 	out := map[string][]string{}
 	for _, path := range paths {
-		if w := m.writers[path]; w != nil && w.session != exclude && !w.at.Before(since) && !slices.Contains(out[w.session], path) {
-			out[w.session] = append(out[w.session], path)
+		for _, w := range m.writers[writerKey{profile: profile, path: path}] {
+			if w.session != exclude && !w.at.Before(since) && !slices.Contains(out[w.session], path) {
+				out[w.session] = append(out[w.session], path)
+			}
 		}
 	}
 	for session := range out {
@@ -768,12 +803,32 @@ func (m *memory) writesSince(exclude string, since time.Time, paths []string) ma
 
 // stale returns an error message if writing path would overwrite concurrent or external edits, or "" if safe.
 func (m *memory) stale(t *track, path string) string {
+	return m.staleCheck(t, path, true)
+}
+
+// staleEntry returns an error message if deleting or moving path would destroy concurrent sibling or external edits, or "" if safe.
+func (m *memory) staleEntry(t *track, path string) string {
+	return m.staleCheck(t, path, false)
+}
+
+func (m *memory) staleCheck(t *track, path string, fullRead bool) string {
+	if t == nil || path == "" {
+		return ""
+	}
+	profile := ""
+	if t.cfg != nil {
+		profile = t.cfg.Profile()
+	}
+	now := time.Now()
 	m.mu.Lock()
+	m.pruneWritersLocked(now)
 	seen, read := t.reads.get(path)
 	var last *writer
-	if w := m.writers[path]; w != nil {
-		copied := *w
-		last = &copied
+	for _, w := range m.writers[writerKey{profile: profile, path: path}] {
+		if w.session != t.session {
+			copied := w
+			last = &copied
+		}
 	}
 	m.mu.Unlock()
 	if !read && last == nil {
@@ -783,7 +838,7 @@ func (m *memory) stale(t *track, path string) string {
 	if !ok {
 		return ""
 	}
-	if last != nil && last.session != t.session {
+	if last != nil {
 		if !read {
 			return path + " was modified by sibling subagent '" + last.session + "' but this agent never read it. Read the file before writing to " +
 				"avoid overwriting the sibling's changes."
@@ -797,7 +852,7 @@ func (m *memory) stale(t *track, path string) string {
 		if current != seen.version {
 			return path + " was modified since you last read it on disk (external edit or unrecorded writer). Re-read the file before writing."
 		}
-		if seen.partial {
+		if fullRead && seen.partial {
 			return path + " was last read with offset/limit pagination (partial view). Read the remaining pages, or use patch, before overwriting it."
 		}
 		return ""

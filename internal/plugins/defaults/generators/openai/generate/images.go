@@ -20,17 +20,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// endpoint resolves the OpenAI API route from the Provider setting or the profile's API-key OpenAI provider.
-func (s *Services) endpoint(ctx context.Context, cfg *config.Config) provider.Route {
+// resolveEndpoint resolves the OpenAI API route from the Provider setting or the profile's API-key OpenAI provider.
+// When an explicit Provider is configured, missing or unauthenticated providers return an error instead of falling back to public OpenAI.
+func (s *Services) resolveEndpoint(ctx context.Context, cfg *config.Config) (provider.Route, error) {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
-		if instance, ok := s.providers.Instance(cfg, name); ok {
-			if route, err := s.creds.Route(ctx, instance, "", nil); err == nil {
-				return openAIRoute(route)
-			}
+		instance, ok := s.providers.Instance(cfg, name)
+		if !ok {
+			return provider.Route{}, fmt.Errorf("Configured image generation provider %q does not match any profile provider. "+
+				"Configure %q in /providers or clear Provider under OpenAI in /images.", name, name)
 		}
+		route, err := s.creds.Route(ctx, instance, "", nil)
+		if err != nil || strings.TrimSpace(route.APIKey) == "" {
+			return provider.Route{}, fmt.Errorf("Configured image generation provider %q has no ready credentials. "+
+				"Connect %q in /providers or clear Provider under OpenAI in /images.", name, name)
+		}
+		return openAIRoute(route), nil
 	}
 	route, _ := s.creds.KindAuth(ctx, s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
-	return openAIRoute(route)
+	return openAIRoute(route), nil
 }
 
 // view reads the stored OpenAI provider route for pickers without refreshing credentials.
@@ -41,6 +48,7 @@ func (s *Services) view(cfg *config.Config) provider.Route {
 				return openAIRoute(viewed.Route)
 			}
 		}
+		return provider.Route{}
 	}
 	route, _ := s.creds.KindViewAuth(s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
 	return openAIRoute(route)
@@ -54,12 +62,16 @@ func (s *Services) ready(cfg *config.Config) bool {
 				return true
 			}
 		}
+		return false
 	}
 	return s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
 }
 
 // anyReady reports whether OpenAI image generation is available via API key or ChatGPT OAuth.
 func (s *Services) anyReady(cfg *config.Config) bool {
+	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
+		return s.ready(cfg) || s.usingOAuth(cfg)
+	}
 	return s.ready(cfg) || s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
 }
 
@@ -73,7 +85,9 @@ func (s *Services) generate(ctx context.Context, job *generation.Job, request ge
 
 // openAIRoute normalizes an OpenAI route and applies the OpenAI provider's base URL if empty.
 func openAIRoute(route provider.Route) provider.Route {
-	route.Spec = openaiprovider.Name
+	if route.Spec == "" {
+		route.Spec = openaiprovider.Name
+	}
 	route.BaseURL = strings.TrimRight(cmp.Or(route.BaseURL, openaiprovider.BaseURL), "/")
 	return route
 }
@@ -95,12 +109,10 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	if prompt == "" {
 		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
 	}
-	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
-		if _, ok := s.providers.Instance(cfg, name); !ok {
-			log.Warn().Msgf("Configured image_gen.openai.provider %q does not match any profile provider", name)
-		}
+	route, err := s.resolveEndpoint(ctx, cfg)
+	if err != nil {
+		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail(err.Error(), "auth_required")
 	}
-	route := s.endpoint(ctx, cfg)
 	if route.APIKey == "" {
 		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("No OpenAI API key is set. Connect OpenAI in /providers "+
 			"or select another image service with /images.", "auth_required")
@@ -116,16 +128,26 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		}
 	}
 	call := generation.Call{Provider: openaiconfig.Name, Model: model, Prompt: prompt, Aspect: aspect}
-	// Apply provider org, project, and custom headers matching chat model requests.
+	// Apply provider org, project, custom route headers, and key header formatting matching chat model requests.
 	spec := provider.Spec{HeaderSources: openaiprovider.Headers}
-	if found, ok := s.providers.Spec(openaiprovider.Name); ok {
+	if found, ok := s.providers.Spec(cmp.Or(route.Spec, openaiprovider.Name)); ok {
 		spec = found
 	}
 	additions, failed := spec.Additional(cfg.View(providerconfig.Key).View(cmp.Or(route.Provider, openaiprovider.Name)), route.BaseURL, true, false)
 	if failed != nil {
 		return call.Fail(failed.Error(), "invalid_headers")
 	}
-	client := generation.OpenAI{BaseURL: route.BaseURL, Key: route.APIKey, Headers: additions.Header(), Env: cfg.Getenv}
+	headers := map[string]string{}
+	for name, value := range additions.Header() {
+		headers[name] = value
+	}
+	for name, value := range route.Headers {
+		headers[name] = value
+	}
+	for name, value := range route.KeyForm().Headers(route.APIKey) {
+		headers[name] = value
+	}
+	client := generation.OpenAI{BaseURL: route.BaseURL, Headers: headers, Env: cfg.Getenv}
 	var uploads []generation.Upload
 	for _, source := range request.Sources(-1) {
 		data, name, err := job.Read(ctx, source)

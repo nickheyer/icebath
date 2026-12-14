@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -206,6 +207,9 @@ func (r *clockRun) fire(ctx context.Context, f JobFire) (JobFired, error) {
 	case fired := <-pending.reply:
 		return fired, nil
 	case <-ctx.Done():
+		r.mu.Lock()
+		r.queued = slices.DeleteFunc(r.queued, func(p *pendingFire) bool { return p == pending })
+		r.mu.Unlock()
 		return JobFired{}, ctx.Err()
 	}
 }

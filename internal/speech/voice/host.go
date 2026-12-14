@@ -54,6 +54,7 @@ type hold struct {
 	phrase   string
 	engine   string
 	external bool
+	spec     wakeSpec
 	// The stream that hears the listener's detections, guarded by Host.mu: the same client arming again replaces it.
 	watch *Watch
 	// ending runs the teardown once, whoever asks for it first.
@@ -199,25 +200,47 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 		log.Info().Msgf("wake.start(%s): %s (enabled=%t, surface=%q)", surface, reason, enabled, w.GetSurface())
 		return Armed{Reason: reason}, nil
 	}
+	e, _ := Listener(h.speech, Here(h.speech, in.Settings.GetProfile()), w)
+	currentSpec := makeWakeSpec(in.Settings, e.Name, surface, capture)
 	h.mu.Lock()
 	if held := h.held; held != nil {
 		if in.Holder == "" || held.id != in.Holder {
 			h.mu.Unlock()
 			return Armed{Reason: WakeOwned, Surface: held.surface}, nil
 		}
-		// The same client re-arms: the new stream takes over and the listener resumes.
-		watch := h.watch()
+		if held.spec == currentSpec {
+			// The same client re-arms with identical settings: the new stream takes over and the listener resumes.
+			watch := h.watch()
+			previous := held.watch
+			held.watch, held.session = watch, in.Session
+			h.mu.Unlock()
+			previous.end(EndReplaced)
+			if err := held.detector.start(); err != nil {
+				watch.Leave()
+				return Armed{}, err
+			}
+			return h.armed(held, watch, persisted), nil
+		}
+		// Settings changed for the same holder: tear down the stale detector before opening the updated one.
+		h.held = nil
 		previous := held.watch
-		held.watch, held.session = watch, in.Session
 		h.mu.Unlock()
 		previous.end(EndReplaced)
-		if err := held.detector.start(); err != nil {
-			watch.Leave()
-			return Armed{}, err
+		done := make(chan struct{})
+		held.ending.Do(func() {
+			held.detector.closeAnd(func() {
+				held.release()
+				close(done)
+			})
+		})
+		select {
+		case <-done:
+		case <-time.After(startTimeout):
+			return Armed{}, errors.New("Previous wake word listener is still shutting down.")
 		}
-		return h.armed(held, watch, persisted), nil
+	} else {
+		h.mu.Unlock()
 	}
-	h.mu.Unlock()
 	release, ok, err := fsx.TryLock(filepath.Join(h.speech.Dir(), "runtime", "wake-word.lock"))
 	if err != nil {
 		return Armed{}, err
@@ -225,15 +248,15 @@ func (h *Host) Arm(ctx context.Context, in Arm) (Armed, error) {
 	if !ok {
 		return Armed{Reason: WakeOwned, Hint: ErrOwned.Error()}, nil
 	}
-	e, _ := Listener(h.speech, Here(h.speech, in.Settings.GetProfile()), w)
 	hotword, err := e.New(context.WithoutCancel(ctx), wakeFor(h.speech, in.Settings))
 	if err != nil {
 		release()
 		log.Warn().Msgf("wake.start(%s): failed to start listener: %s", surface, err)
 		return Armed{}, err
 	}
-	held := &hold{id: strs.Random(16), surface: surface, session: in.Session, profile: in.Settings.GetProfile(), release: release,
-		phrase: w.GetPhrase(), engine: e.Title, external: capture == speechconfig.CaptureClient}
+	holderID := cmp.Or(strings.TrimSpace(in.Holder), strs.Random(16))
+	held := &hold{id: holderID, surface: surface, session: in.Session, profile: in.Settings.GetProfile(), release: release,
+		phrase: w.GetPhrase(), engine: e.Title, external: capture == speechconfig.CaptureClient, spec: currentSpec}
 	watch := h.watch()
 	held.watch = watch
 	d := newDetector(hotword, inputSelector(w.GetInputDevice()), h.failed, held.external)
@@ -330,8 +353,7 @@ func (h *Host) failed(d *detector) {
 // detector that was closed never starts again, so nothing runs on a closed engine.
 func (held *hold) end(watch *Watch, reason string) {
 	held.ending.Do(func() {
-		held.detector.close()
-		held.release()
+		held.detector.closeAnd(held.release)
 		watch.end(reason)
 	})
 }

@@ -599,7 +599,9 @@ type ListResponse struct {
 	// Active override taking precedence over the configured mode, or empty if none.
 	Winning string `protobuf:"bytes,5,opt,name=winning,proto3" json:"winning,omitempty"`
 	// True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
-	Launched      bool `protobuf:"varint,6,opt,name=launched,proto3" json:"launched,omitempty"`
+	Launched bool `protobuf:"varint,6,opt,name=launched,proto3" json:"launched,omitempty"`
+	// Active per-session approval mode override ("manual", "smart", or "off"), or empty when inheriting the profile mode.
+	SessionMode   string `protobuf:"bytes,7,opt,name=session_mode,json=sessionMode,proto3" json:"session_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -674,6 +676,13 @@ func (x *ListResponse) GetLaunched() bool {
 		return x.Launched
 	}
 	return false
+}
+
+func (x *ListResponse) GetSessionMode() string {
+	if x != nil {
+		return x.SessionMode
+	}
+	return ""
 }
 
 type AllowRequest struct {
@@ -1069,7 +1078,9 @@ type SkipRequest struct {
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	On      bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
 	// Session profile. Defaults to the terminal profile or active profile when empty.
-	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	// Explicit per-session approval mode ("manual", "smart", or "off"). Overrides `on` when non-empty.
+	Mode          string `protobuf:"bytes,4,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1121,6 +1132,13 @@ func (x *SkipRequest) GetOn() bool {
 func (x *SkipRequest) GetProfile() string {
 	if x != nil {
 		return x.Profile
+	}
+	return ""
+}
+
+func (x *SkipRequest) GetMode() string {
+	if x != nil {
+		return x.Mode
 	}
 	return ""
 }
@@ -1214,14 +1232,15 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05title\x18\x03 \x01(\tR\x05title\x12\x18\n" +
 	"\athrough\x18\x04 \x01(\tR\athrough\x12\x14\n" +
-	"\x05about\x18\x05 \x01(\tR\x05about\"\xe1\x01\n" +
+	"\x05about\x18\x05 \x01(\tR\x05about\"\x84\x02\n" +
 	"\fListResponse\x12\x18\n" +
 	"\aallowed\x18\x01 \x03(\tR\aallowed\x120\n" +
 	"\x05kinds\x18\x02 \x03(\v2\x1a.icebath.approvals.v1.KindR\x05kinds\x125\n" +
 	"\aentries\x18\x03 \x03(\v2\x1b.icebath.approvals.v1.EntryR\aentries\x12\x18\n" +
 	"\askipped\x18\x04 \x01(\bR\askipped\x12\x18\n" +
 	"\awinning\x18\x05 \x01(\tR\awinning\x12\x1a\n" +
-	"\blaunched\x18\x06 \x01(\bR\blaunched\"D\n" +
+	"\blaunched\x18\x06 \x01(\bR\blaunched\x12!\n" +
+	"\fsession_mode\x18\a \x01(\tR\vsessionMode\"D\n" +
 	"\fAllowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1a\n" +
 	"\bpatterns\x18\x02 \x03(\tR\bpatterns\"9\n" +
@@ -1241,11 +1260,12 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\"\"\n" +
 	"\fModeResponse\x12\x12\n" +
-	"\x04note\x18\x01 \x01(\tR\x04note\"Q\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note\"e\n" +
 	"\vSkipRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"\"\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12\x12\n" +
+	"\x04mode\x18\x04 \x01(\tR\x04mode\"\"\n" +
 	"\fSkipResponse\x12\x12\n" +
 	"\x04note\x18\x01 \x01(\tR\x04note2\xa8\x05\n" +
 	"\x10ApprovalsService\x12M\n" +

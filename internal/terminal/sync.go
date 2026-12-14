@@ -2,7 +2,10 @@ package terminal
 
 import (
 	"archive/tar"
+	"cmp"
+	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -45,6 +48,12 @@ type SyncFile struct {
 	Remote string
 	// Credential files are uploaded only and never synced back.
 	UploadOnly bool
+	// Permits new files created under RemoteDir (or path.Dir(Remote)) to sync back under HostDir (or filepath.Dir(Host)).
+	AllowNewInDir bool
+	HostDir       string
+	RemoteDir     string
+	// Directory-root rule used only for sync-back path inference when a writable synced folder starts with no files.
+	DirOnly bool
 }
 
 // Transport defines file transfer callbacks for a remote backend.
@@ -154,6 +163,9 @@ func (s *FileSync) plan(current []SyncFile) ([]SyncFile, map[string]string, []st
 	var upload []SyncFile
 	synced := maps.Clone(s.synced)
 	for _, f := range current {
+		if f.DirOnly {
+			continue
+		}
 		key, ok := fileKey(f.Host)
 		if !ok || key != racyKey && s.synced[f.Remote] == key {
 			continue
@@ -172,7 +184,9 @@ func (s *FileSync) plan(current []SyncFile) ([]SyncFile, map[string]string, []st
 	}
 	present := map[string]bool{}
 	for _, f := range current {
-		present[f.Remote] = true
+		if !f.DirOnly {
+			present[f.Remote] = true
+		}
 	}
 	var deleted []string
 	for remote := range s.synced {
@@ -216,6 +230,9 @@ func MkdirCommand(dirs []string) string     { return "mkdir -p " + strs.Quote(di
 func Parents(files []SyncFile) []string {
 	var dirs []string
 	for _, f := range files {
+		if f.DirOnly {
+			continue
+		}
 		if dir := path.Dir(f.Remote); !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}
@@ -273,6 +290,9 @@ func (s *FileSync) syncBackOnce(lock string) error {
 			Str("override", terminalconfig.SyncBackMax).Msg("sync_back: remote tar exceeds the extraction cap, skipping extraction")
 		return nil
 	}
+	if err := validateSyncArchive(archive.Name()); err != nil {
+		return err
+	}
 	staging, err := os.MkdirTemp("", fmt.Sprintf("%s%d-", syncBackPrefix, os.Getpid()))
 	if err != nil {
 		return err
@@ -296,6 +316,9 @@ func (s *FileSync) syncBackOnce(lock string) error {
 	err = filepath.WalkDir(tree, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("sync_back: refusing non-regular file %s", p)
 		}
 		rel, err := filepath.Rel(tree, p)
 		if err != nil {
@@ -337,6 +360,44 @@ func removeStaleSyncTemp() {
 	}
 }
 
+// validateSyncArchive rejects sync-back tar archives containing symlinks, hardlinks, or special device/FIFO entries.
+func validateSyncArchive(archivePath string) error {
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var magic [2]byte
+	n, _ := io.ReadFull(f, magic[:])
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	var reader io.Reader = f
+	if n == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer gz.Close()
+		reader = gz
+	}
+	tr := tar.NewReader(reader)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch h.Typeflag {
+		case tar.TypeReg, tar.TypeRegA, tar.TypeGNUSparse, tar.TypeDir, tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName:
+		default:
+			return fmt.Errorf("sync_back: refusing non-regular tar entry %q (type %d)", h.Name, h.Typeflag)
+		}
+	}
+}
+
 // apply copies a single modified remote file back to its host path, returning 1 if updated.
 func (s *FileSync) apply(staged, remote string, mapping []SyncFile, uploadOnly map[string]bool) (int, error) {
 	pushed, hasPushed := s.pushed[remote]
@@ -349,14 +410,16 @@ func (s *FileSync) apply(staged, remote string, mapping []SyncFile, uploadOnly m
 			return 0, nil
 		}
 	}
-	host := ""
+	host, allowedDir := "", ""
 	for _, f := range mapping {
-		if f.Remote == remote {
+		if !f.DirOnly && f.Remote == remote {
 			host = f.Host
+			allowedDir = cmp.Or(f.HostDir, filepath.Dir(f.Host))
+			break
 		}
 	}
 	if host == "" {
-		host = inferHost(remote, mapping, uploadOnly)
+		host, allowedDir = inferHostDir(remote, mapping, uploadOnly)
 	}
 	if host == "" {
 		log.Debug().Str("remote", remote).Msg("sync_back: skipping remote file with no host mapping")
@@ -372,26 +435,150 @@ func (s *FileSync) apply(staged, remote string, mapping []SyncFile, uploadOnly m
 				Msg("sync_back: conflict, host modified since push and remote also changed, applying the remote version")
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(host), 0o755); err != nil {
-		return 0, err
-	}
-	if err := fsx.Copy(staged, host); err != nil {
+	if err := writeSyncedFile(staged, host, allowedDir); err != nil {
 		return 0, err
 	}
 	return 1, nil
 }
 
-// inferHost maps a new remote file to a host path alongside a sibling file in the same remote directory.
+// inferHost maps a new remote file to a host path inside an opted-in directory mapping.
 func inferHost(remote string, mapping []SyncFile, uploadOnly map[string]bool) string {
+	host, _ := inferHostDir(remote, mapping, uploadOnly)
+	return host
+}
+
+func inferHostDir(remote string, mapping []SyncFile, uploadOnly map[string]bool) (string, string) {
 	for _, f := range mapping {
-		if uploadOnly[fsx.Written(f.Host)] {
+		if !f.AllowNewInDir || f.UploadOnly || uploadOnly[fsx.Written(f.Host)] {
 			continue
 		}
-		if dir := path.Dir(f.Remote); strings.HasPrefix(remote, dir+"/") {
-			return filepath.Join(filepath.Dir(f.Host), filepath.FromSlash(remote[len(dir)+1:]))
+		dir := strings.TrimRight(cmp.Or(f.RemoteDir, path.Dir(f.Remote)), "/")
+		if dir == "" || !strings.HasPrefix(remote, dir+"/") {
+			continue
+		}
+		rel := remote[len(dir)+1:]
+		clean := path.Clean(rel)
+		if rel == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+			continue
+		}
+		hostDir := cmp.Or(f.HostDir, filepath.Dir(f.Host))
+		return filepath.Join(hostDir, filepath.FromSlash(clean)), hostDir
+	}
+	return "", ""
+}
+
+// writeSyncedFile atomically writes staged into host with mode 0600 after verifying no symlink traversal escapes allowedDir.
+func writeSyncedFile(staged, host, allowedDir string) error {
+	absAllowed, err := filepath.Abs(allowedDir)
+	if err != nil {
+		return err
+	}
+	absHost, err := filepath.Abs(host)
+	if err != nil {
+		return err
+	}
+	if !fsx.Within(absHost, absAllowed) {
+		return fmt.Errorf("sync_back: refusing host target %q outside allowed directory %q", host, allowedDir)
+	}
+	if st, err := os.Lstat(absAllowed); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return fmt.Errorf("sync_back: refusing non-directory or symlink root %q", absAllowed)
+		}
+	} else if os.IsNotExist(err) {
+		if err := os.MkdirAll(absAllowed, 0o700); err != nil {
+			return err
+		}
+	} else {
+		return err
+	}
+	relParent, err := filepath.Rel(absAllowed, filepath.Dir(absHost))
+	if err != nil {
+		return err
+	}
+	cur := absAllowed
+	if relParent != "." {
+		for _, part := range strings.Split(relParent, string(filepath.Separator)) {
+			if part == "" || part == "." {
+				continue
+			}
+			if part == ".." {
+				return fmt.Errorf("sync_back: refusing traversal segment in %q", host)
+			}
+			cur = filepath.Join(cur, part)
+			st, err := os.Lstat(cur)
+			switch {
+			case err == nil && (st.Mode()&os.ModeSymlink != 0 || !st.IsDir()):
+				return fmt.Errorf("sync_back: refusing symlink or non-directory ancestor %q", cur)
+			case os.IsNotExist(err):
+				if err := os.Mkdir(cur, 0o700); err != nil && !os.IsExist(err) {
+					return err
+				}
+				if st, err := os.Lstat(cur); err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+					return fmt.Errorf("sync_back: ancestor %q is not a regular directory", cur)
+				}
+			case err != nil:
+				return err
+			}
 		}
 	}
-	return ""
+	resolvedAllowed := fsx.Resolved(absAllowed)
+	resolvedParent := fsx.Resolved(cur)
+	if resolvedAllowed == "" || resolvedParent == "" || !fsx.Within(resolvedParent, resolvedAllowed) {
+		return fmt.Errorf("sync_back: resolved parent %q escapes allowed directory %q", resolvedParent, resolvedAllowed)
+	}
+	target := filepath.Join(resolvedParent, filepath.Base(absHost))
+	if !fsx.Within(target, resolvedAllowed) {
+		return fmt.Errorf("sync_back: resolved target %q escapes allowed directory %q", target, resolvedAllowed)
+	}
+	if st, err := os.Lstat(target); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return fmt.Errorf("sync_back: refusing to overwrite non-regular target %q", target)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	src, err := os.Open(staged)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if st, err := src.Stat(); err != nil || !st.Mode().IsRegular() {
+		return fmt.Errorf("sync_back: staged source %q is not a regular file", staged)
+	}
+	tmp, err := os.CreateTemp(resolvedParent, ".icebath-sync-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := io.Copy(tmp, src); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if st, err := os.Lstat(target); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return fmt.Errorf("sync_back: refusing to replace non-regular target %q", target)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // TarFile writes host to tw under name, preserving mode and modification time.

@@ -87,13 +87,13 @@ func upscaleImage(ctx context.Context, job *generation.Job, request generation.U
 	return call.Made(saved, "image", extra)
 }
 
-// enlargeVideo upscales a generated video via FAL's video upscaler, returning the new URL, upscaler ID, and factor.
-func enlargeVideo(ctx context.Context, job *generation.Job, address string) (string, string, int) {
+// enlargeVideo upscales a generated video via FAL's video upscaler, returning the new URL, upscaler ID, factor, and any error.
+func enlargeVideo(ctx context.Context, job *generation.Job, address string) (string, string, int, error) {
 	cfg := job.Config
 	upscaler, in, ok := upscalerOf(ctx, cfg, generation.Video)
 	if !ok {
 		log.Warn().Msg("FAL lists no matching video upscaler, keeping original resolution")
-		return "", "", 0
+		return "", "", 0, nil
 	}
 	ask := shape.Ask{Video: address}
 	factor := 0
@@ -107,13 +107,13 @@ func enlargeVideo(ctx context.Context, job *generation.Job, address string) (str
 	result, _, err := submitted(ctx, cfg, upscaler, in, ask, nil)
 	if err != nil {
 		log.Warn().Msgf("Video upscale failed: %v", err)
-		return "", "", 0
+		return "", "", 0, err
 	}
 	_, found := videoOf(result)
 	if found == "" {
 		log.Warn().Msg("A video upscale result did not include a URL")
-		return "", "", 0
+		return "", "", 0, nil
 	}
 	generation.Timed(cfg, falconfig.Name, upscaler.ID, time.Since(started))
-	return found, upscaler.ID, factor
+	return found, upscaler.ID, factor, nil
 }

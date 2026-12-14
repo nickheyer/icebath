@@ -1,4 +1,4 @@
-package term
+package emu
 
 import (
 	"unicode"
@@ -80,7 +80,11 @@ func (e *Emulator) print(r rune) {
 	if c.wrap && e.modes.autowrap {
 		e.wrapLine()
 	}
-	if w == 2 && c.x+1 > s.right {
+	cell := uv.Cell{Content: string(r), Width: w, Style: c.pen, Link: c.link}
+	if w == 2 && s.right-s.left < 1 {
+		w = 1
+		cell = uv.Cell{Content: " ", Width: 1, Style: c.pen, Link: c.link}
+	} else if w == 2 && c.x+1 > s.right {
 		if e.modes.autowrap {
 			s.line(c.y).set(c.x, blank(c.pen))
 			e.wrapLine()
@@ -91,7 +95,6 @@ func (e *Emulator) print(r rune) {
 	if e.modes.insert {
 		e.insertCells(w)
 	}
-	cell := uv.Cell{Content: string(r), Width: w, Style: c.pen, Link: c.link}
 	l := s.line(c.y)
 	l.set(c.x, cell)
 	if e.protect || l.guard != nil {

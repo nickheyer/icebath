@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +94,11 @@ func ownerScope(cfg *config.Config, ctx context.Context) string {
 func draining() *failure {
 	return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "gateway_draining",
 		Message: "The server is shutting down and takes no new requests. Retry shortly.", Headers: map[string]string{"Retry-After": "1"}}
+}
+
+// pausedProfile refuses new agent work while Emergency Stop holds the profile.
+func pausedProfile(why string) *failure {
+	return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "profile_paused", Message: why}
 }
 
 // steps buffers runner steps in order for concurrent consumers without blocking the runner.
@@ -192,6 +199,9 @@ func (a *API) refusing(cfg *config.Config) error {
 	if a.runner.Context().Err() != nil {
 		return draining()
 	}
+	if why := a.runner.Held(cfg.Profile()); why != "" {
+		return pausedProfile(why)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if over := a.full(cfg); over != nil {
@@ -214,6 +224,7 @@ func (a *API) admit(cfg *config.Config) (release func(), err error) {
 		once.Do(func() {
 			a.mu.Lock()
 			a.answering[profile]--
+			a.lastDone = time.Now()
 			a.mu.Unlock()
 		})
 	}, nil
@@ -223,6 +234,9 @@ func (a *API) admit(cfg *config.Config) (release func(), err error) {
 func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn, error) {
 	if a.runner.Context().Err() != nil {
 		return nil, draining()
+	}
+	if why := a.runner.Held(cfg.Profile()); why != "" {
+		return nil, pausedProfile(why)
 	}
 	release, err := a.admit(cfg)
 	if err != nil {
@@ -317,23 +331,50 @@ func (t *turn) thought() string {
 	}
 }
 
-// used computes token usage delta for the turn, or total session usage if compaction moved to a new session.
+// used computes token usage delta summed across all sessions entered by the turn across mid-turn compactions.
 func (t *turn) used(ctx context.Context) usage {
 	store, err := t.api.runner.Store(t.cfg)
 	if err != nil {
 		return usage{}
 	}
-	session, err := store.Get(ctx, t.run.Reply.Session)
-	if err != nil {
+	tip := cmp.Or(t.run.Reply.Session, t.run.Current(), t.began)
+	if tip == "" {
 		return usage{}
 	}
-	after := session.GetUsage()
-	out := usage{Input: after.GetInput() + after.GetCacheRead() + after.GetCacheWrite(), Output: after.GetOutput() + after.GetReasoning()}
-	if t.run.Reply.Session == t.began && t.before != nil {
-		out.Input -= t.before.GetInput() + t.before.GetCacheRead() + t.before.GetCacheWrite()
-		out.Output -= t.before.GetOutput() + t.before.GetReasoning()
+	ids := []string{tip}
+	if chain, err := store.Lineage(ctx, tip); err == nil && len(chain) > 0 {
+		start := 0
+		if t.began != "" {
+			if idx := slices.Index(chain, t.began); idx >= 0 {
+				start = idx
+			} else {
+				start = len(chain)
+			}
+		}
+		if start < len(chain) {
+			ids = chain[start:]
+		}
 	}
-	return usage{Input: max(out.Input, 0), Output: max(out.Output, 0)}
+	var out usage
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		session, err := store.Get(ctx, id)
+		if err != nil {
+			continue
+		}
+		after := session.GetUsage()
+		inTok := after.GetInput() + after.GetCacheRead() + after.GetCacheWrite()
+		outTok := after.GetOutput() + after.GetReasoning()
+		if id == t.began && t.before != nil {
+			inTok -= t.before.GetInput() + t.before.GetCacheRead() + t.before.GetCacheWrite()
+			outTok -= t.before.GetOutput() + t.before.GetReasoning()
+		}
+		out.Input += max(inTok, 0)
+		out.Output += max(outTok, 0)
+	}
+	return out
 }
 
 // finished maps a runner.Reply to an OpenAI finish_reason and completion flag.

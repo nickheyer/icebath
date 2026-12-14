@@ -491,9 +491,14 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		}
 		return nil, s.delivered, p.refused.Transport(ctx, sent(err))
 	}
-	// Reject streams ending before messageStop unless complete tool calls arrived and no tool call is in progress.
-	if !s.stopped && (s.tool != nil || len(s.parts.calls) == 0) {
+	if !s.stopped {
 		return nil, s.delivered, p.refused.Closed()
+	}
+	if err := s.finalizeTools(); err != nil {
+		if failure, ok := errors.AsType[*transport.StreamError](err); ok {
+			return nil, s.delivered, p.refused.Stream(failure)
+		}
+		return nil, s.delivered, err
 	}
 	reply := s.parts.build(p, s.ordered(), s.usage, s.reason)
 	identify(p, reply, response.Header, response.StatusCode, s.metadata)
@@ -739,6 +744,14 @@ func tierOf(answer map[string]any) string {
 	return strings.ToLower(strings.TrimSpace(transport.Text(shape["type"])))
 }
 
+// bedrockToolBlock buffers streamed JSON input for one ConverseStream toolUse content block.
+type bedrockToolBlock struct {
+	index int
+	id    string
+	name  string
+	input strings.Builder
+}
+
 // stream tracks state for an active ConverseStream response.
 type stream struct {
 	p      *prepared
@@ -747,10 +760,11 @@ type stream struct {
 	parts  *parts
 	blocks map[int]map[string]any
 	// Active block index when a delta omits contentBlockIndex.
-	current int
-	open    bool
-	tool    map[string]string
-	text    []string
+	current   int
+	open      bool
+	tools     map[int]*bedrockToolBlock
+	doneTools []*bedrockToolBlock
+	text      []string
 	// Suppress streaming text deltas once a tool call begins.
 	calling   bool
 	stopped   bool
@@ -762,7 +776,7 @@ type stream struct {
 }
 
 func newStream(p *prepared, fn provider.StreamFunc, header http.Header) *stream {
-	return &stream{p: p, fn: fn, header: header, parts: &parts{}, blocks: map[int]map[string]any{}}
+	return &stream{p: p, fn: fn, header: header, parts: &parts{}, blocks: map[int]map[string]any{}, tools: map[int]*bedrockToolBlock{}}
 }
 
 // stopped wraps an error returned by the stream consumer.
@@ -817,13 +831,14 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 		if tu, ok := start["toolUse"].(map[string]any); ok {
 			s.calling = true
 			s.flush()
-			s.tool = map[string]string{"id": transport.Text(tu["toolUseId"]), "name": transport.Text(tu["name"])}
-			s.blocks[i] = toolUse(s.tool["id"], s.tool["name"], map[string]any{})
-			name := s.tool["name"]
-			if original, ok := s.p.aliases[name]; ok {
-				name = original
+			id, name := transport.Text(tu["toolUseId"]), transport.Text(tu["name"])
+			s.tools[i] = &bedrockToolBlock{index: i, id: id, name: name}
+			s.blocks[i] = toolUse(id, name, map[string]any{})
+			shown := name
+			if original, ok := s.p.aliases[shown]; ok {
+				shown = original
 			}
-			if err := s.emit(provider.EventToolStart, name); err != nil {
+			if err := s.emit(provider.EventToolStart, shown); err != nil {
 				return true, true, err
 			}
 		}
@@ -847,9 +862,11 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 					return true, true, err
 				}
 			}
-		case delta["toolUse"] != nil && s.tool != nil:
-			tu, _ := delta["toolUse"].(map[string]any)
-			s.tool["input"] += transport.Text(tu["input"])
+		case delta["toolUse"] != nil:
+			if tb := s.tools[i]; tb != nil {
+				tu, _ := delta["toolUse"].(map[string]any)
+				tb.input.WriteString(transport.Text(tu["input"]))
+			}
 		case delta["reasoningContent"] != nil:
 			b := s.blocks[i]
 			if b == nil {
@@ -867,18 +884,9 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	case "contentBlockStop":
 		i := s.index(payload, false)
 		s.open = false
-		if s.tool != nil {
-			input := arguments(s.tool["input"])
-			if strings.TrimSpace(s.tool["input"]) == "" {
-				input = map[string]any{}
-			}
-			s.parts.call(s.tool["id"], s.tool["name"], input)
-			if b, ok := s.blocks[i]; ok {
-				if tu, ok := b["toolUse"].(map[string]any); ok {
-					tu["input"] = input
-				}
-			}
-			s.tool = nil
+		if tb, ok := s.tools[i]; ok {
+			delete(s.tools, i)
+			s.doneTools = append(s.doneTools, tb)
 		} else {
 			s.flush()
 		}
@@ -897,6 +905,42 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 		}
 	}
 	return true, false, nil
+}
+
+// finalizeTools validates or repairs streamed toolUse JSON inputs after messageStop establishes the stop reason.
+func (s *stream) finalizeTools() error {
+	truncated := s.reason == "max_tokens"
+	for _, i := range slices.Sorted(maps.Keys(s.tools)) {
+		tb := s.tools[i]
+		delete(s.blocks, i)
+		if !truncated {
+			return transport.FrameError(tb.input.String(), s.header)
+		}
+	}
+	for _, tb := range s.doneTools {
+		raw := tb.input.String()
+		var input any = map[string]any{}
+		if strings.TrimSpace(raw) != "" {
+			if !exact([]byte(raw), &input) {
+				repaired := transport.RepairArguments(raw, tb.name)
+				if repaired != "{}" && exact([]byte(repaired), &input) {
+					// Keep repaired JSON arguments.
+				} else if truncated {
+					delete(s.blocks, tb.index)
+					continue
+				} else {
+					return transport.FrameError(raw, s.header)
+				}
+			}
+		}
+		s.parts.call(tb.id, tb.name, input)
+		if b, ok := s.blocks[tb.index]; ok {
+			if tu, ok := b["toolUse"].(map[string]any); ok {
+				tu["input"] = input
+			}
+		}
+	}
+	return nil
 }
 
 // ordered flushes pending text and returns content blocks in block index order.

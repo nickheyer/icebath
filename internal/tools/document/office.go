@@ -232,11 +232,16 @@ func richText(item *element) string {
 	return b.String()
 }
 
+// Maximum cumulative decompressed XML bytes read across an Office zip archive.
+const officeMaxBytes = 64 << 20
+
 // officePackage indexes zip entries by name for a DOCX or XLSX archive.
 type officePackage struct {
 	files map[string]*zip.File
 	// Archive format label used in error messages ("DOCX" or "XLSX").
 	kind string
+	// Cumulative decompressed XML bytes read so far across archive parts.
+	read int64
 }
 
 func openPackage(data []byte, kind string) (*officePackage, error) {
@@ -269,22 +274,36 @@ func (p *officePackage) decode(name string, read func(*xml.Decoder) error) error
 		return packageFailure(p.kind, err)
 	}
 	defer rc.Close()
-	entry := &entryReader{reader: rc}
+	remaining := officeMaxBytes - p.read
+	if remaining < 0 {
+		remaining = 0
+	}
+	entry := &entryReader{reader: io.LimitReader(rc, remaining+1), pkg: p}
 	err = read(xmlDecoder(entry))
+	if p.read > officeMaxBytes {
+		return fail("Not a valid %s: Decompressed XML exceeds %d MiB limit", p.kind, officeMaxBytes>>20)
+	}
 	if entry.err != nil {
 		return packageFailure(p.kind, entry.err)
 	}
 	return err
 }
 
-// entryReader wraps an archive entry reader to capture underlying I/O or decompression errors.
+// entryReader wraps an archive entry reader to capture underlying I/O or decompression errors and count decompressed bytes.
 type entryReader struct {
 	reader io.Reader
+	pkg    *officePackage
 	err    error
 }
 
 func (r *entryReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
+	if n > 0 && r.pkg != nil {
+		r.pkg.read += int64(n)
+		if r.pkg.read > officeMaxBytes {
+			return n, io.EOF
+		}
+	}
 	if err != nil && err != io.EOF {
 		r.err = err
 	}

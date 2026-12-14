@@ -266,8 +266,12 @@ func (ws *socket) took(ctx context.Context, f frame) error {
 		}
 		beat := newBeat(ws, min(time.Duration(every)*time.Millisecond, 5*time.Second))
 		ws.mu.Lock()
+		old := ws.beat
 		ws.beat = beat
 		ws.mu.Unlock()
+		if old != nil {
+			old.stop()
+		}
 		go beat.run()
 	case f.Op == opClientsConnect:
 		var ids []string

@@ -81,13 +81,14 @@ import (
 
 // RunOptions captures resolved startup flags and profile selection for a process run.
 type RunOptions struct {
-	Args     []string
-	Dir      string
-	Serving  bool
-	Boot     profile.Boot
-	Picked   string
-	PickedBy string
-	Yolo     bool
+	Args        []string
+	Dir         string
+	Serving     bool
+	Boot        profile.Boot
+	Picked      string
+	PickedBy    string
+	Yolo        bool
+	ResumeToken string
 }
 
 // Module registers optional or plugin features with the headless registries and may also expose frontend facets.
@@ -104,9 +105,10 @@ type Program struct {
 	Server     *server.Server
 	Registries *plugins.Registries
 
-	stopFn func() error
-	self   *running.Self
-	mods   []Module
+	stopFn     func() error
+	stopStatus func()
+	self       *running.Self
+	mods       []Module
 
 	// front is the attached frontend, or nil when running headless.
 	front Frontend
@@ -119,9 +121,10 @@ type Program struct {
 	// reachMu protects the current frontend connection state.
 	reachMu sync.Mutex
 	reach   Reach
-	// runMu guards ending, which cancels the active frontend run.
-	runMu  sync.Mutex
-	ending context.CancelCauseFunc
+	// runMu guards ending and pendingMove, which cancel or short-circuit the active frontend run.
+	runMu       sync.Mutex
+	ending      context.CancelCauseFunc
+	pendingMove *Rejoin
 
 	storing atomic.Bool
 	// attached is set while the terminal uses the server of this settings folder on this machine rather than its built-in server
@@ -213,21 +216,6 @@ type Program struct {
 // Stop releases every constructed host in shutdown order.
 func (p *Program) Stop() error {
 	return p.stopFn()
-}
-
-// State returns the server state host for frontend server settings.
-func (p *Program) State() *state.State {
-	return p.st
-}
-
-// CLI returns the CLI host so frontends can configure output rendering.
-func (p *Program) CLI() *cli.CLI {
-	return p.c
-}
-
-// SessionCommands returns session CLI commands so frontends can attach an interactive picker.
-func (p *Program) SessionCommands() *sessionscli.Commands {
-	return p.ssc
 }
 
 // Modules returns the registered kernel modules.

@@ -19,7 +19,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
-	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
@@ -30,6 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/registry"
@@ -67,10 +67,8 @@ func (r *Registry) Close() error {
 
 type App struct {
 	Registry
-	// Process-level configuration.
-	config *config.Config
-	// Client window for active-profile requests, or nil when headless.
-	window *client.Window
+	// Harness host providing window, profile, device, and environment helpers, or nil before Seat.
+	host *harness.Host
 	// True when running against an in-process server rather than a remote server URL.
 	own    bool
 	remote string
@@ -84,10 +82,11 @@ type App struct {
 	consenting chan struct{}
 	// Reports whether switching to profile requires connecting to a different server.
 	connecting func(profile string) bool
-	// Active TUI kit and cancel cause while running, guarded by mu.
-	mu  sync.Mutex
-	kit *tui.Kit
-	end context.CancelCauseFunc
+	// Active TUI kit, cancel cause, and queued pre-kit reconnect while running, guarded by mu.
+	mu               sync.Mutex
+	kit              *tui.Kit
+	end              context.CancelCauseFunc
+	pendingReconnect *Reconnect
 	// Pending timed-out RPC calls awaiting user retry confirmation (see unanswered.go).
 	asking sync.Mutex
 	asked  []chan bool
@@ -226,15 +225,23 @@ func (a *App) Connecting(connecting func(profile string) bool) {
 
 // Reconnect stops the running app with a *Reconnect cause while preserving the current window layout.
 func (a *App) Reconnect(profile string) {
+	r := &Reconnect{Profile: profile}
 	a.mu.Lock()
 	kit, end := a.kit, a.end
-	a.mu.Unlock()
-	if kit == nil || end == nil {
+	if kit == nil {
+		a.pendingReconnect = r
+		a.mu.Unlock()
+		if end != nil {
+			end(r)
+		}
 		return
 	}
+	a.mu.Unlock()
 	kit.Apply(func() tea.Cmd {
 		a.carry(kit.WM.Layout())
-		end(&Reconnect{Profile: profile})
+		if end != nil {
+			end(r)
+		}
 		return nil
 	})
 }
@@ -249,40 +256,91 @@ func (a *App) Shed(all bool) {
 	}
 }
 
-// Window attaches a client window and wires RPC timeout and retry prompts.
-func (a *App) Window(w *client.Window) {
-	a.window = w
-	w.Waits(a.RequestWait, a.Unanswered)
+// Seat attaches the harness host and wires RPC timeout, server-restart, refusal, reconnect, and device-offering hooks.
+func (a *App) Seat(host *harness.Host) {
+	a.host = host
+	if host == nil {
+		return
+	}
+	if a.resume == "" {
+		a.resume = host.ResumeToken()
+	}
+	host.Waits(a.RequestWait, a.Unanswered)
 	// A session open the server refused because it restarts waits for the server that takes over, and the person hears it once.
-	w.Restarting(func() { a.Say("icebath is restarting. The session opens once it is back.") })
+	host.Restarting(func() { a.Say("icebath is restarting. The session opens once it is back.") })
+	a.Offering(host)
+	a.Refusing(host.Refuses)
+	a.Connecting(host.Connects)
+}
+
+func (a *App) hostDir() string {
+	if a.host == nil {
+		return ""
+	}
+	return a.host.Dir()
+}
+
+func (a *App) hostProfile() string {
+	if a.host == nil {
+		return ""
+	}
+	return a.host.Profile()
+}
+
+func (a *App) hostDefaultProfile() string {
+	if a.host == nil {
+		return ""
+	}
+	return a.host.DefaultProfile()
 }
 
 // Speak sets the UI/response language for subsequent window requests.
 func (a *App) Speak(id string) {
-	if a.window != nil {
-		a.window.Speak(id)
+	if a.host != nil {
+		a.host.SetLanguage(id)
 	}
 }
 
 // Getenv resolves an environment variable for terminal-side helpers from the profile when local, or host env when remote.
 func (a *App) Getenv(profile, name string) string {
-	if !a.own {
-		return a.config.Computer(name)
+	if a.host == nil {
+		return ""
 	}
-	return a.config.EnvOf(cmp.Or(profile, a.window.Profile()), name)
+	return a.host.Getenv(profile, name)
 }
 
-// New creates an App using the given config. It claims the terminal's resume token before the program starts any child process.
-func New(cfg *config.Config) *App {
-	return &App{config: cfg, resume: tty.ClaimResumeToken()}
+// New creates an App. It claims the terminal's resume token before the program starts any child process.
+func New() *App {
+	return &App{resume: tty.ClaimResumeToken()}
+}
+
+// NewWithResumeToken creates an App seeded with a previously claimed OSC 7577 resume token.
+func NewWithResumeToken(token string) *App {
+	return &App{resume: cmp.Or(token, tty.ClaimResumeToken())}
+}
+
+// ResumeToken returns the OSC 7577 resume token claimed for this terminal pane.
+func (a *App) ResumeToken() string {
+	return a.resume
 }
 
 // Run runs the TUI until quit or reconnect, then closes all registrants.
 func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
+	defer func() {
+		if again, ok := context.Cause(ctx).(*Reconnect); ok {
+			if _, already := errors.AsType[*Reconnect](err); !already {
+				err = again
+			}
+		}
+	}()
 	a.mu.Lock()
 	a.end = end
+	if pending := a.pendingReconnect; pending != nil {
+		a.pendingReconnect = nil
+		end(pending)
+	}
 	a.mu.Unlock()
 	settings := configv1connect.NewConfigServiceClient(conn)
 	// Read resolved values rather than display strings with unexpanded variable references.
@@ -327,8 +385,8 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 		a.kit, a.end = nil, nil
 		a.mu.Unlock()
 	}()
-	if a.window != nil {
-		window := a.window
+	if a.host != nil {
+		host := a.host
 		profiles := profilev1connect.NewProfileServiceClient(conn)
 		// Cancellation handles for the active profile's attendance and settings-watch streams.
 		var leave, unwatch context.CancelFunc
@@ -336,7 +394,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 			// Handle profile switches by reconnecting if on a remote server, or updating attendance, settings watch, and styles.
 			profileconfig.Active: func(kit *tui.Kit, value string) tea.Cmd {
 				name := text(value)
-				switched := name != window.Profile()
+				switched := name != host.Profile()
 				if name == "" || !switched && leave != nil {
 					return nil
 				}
@@ -352,12 +410,12 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 				if unwatch != nil {
 					unwatch()
 				}
-				leave = attend(kit, profiles, window, name)
+				leave = attend(kit, profiles, host.Profile, name)
 				unwatch = watchSettings(kit, settings, tui.Followed(kit.Screens()), name)
 				if !switched {
 					return nil
 				}
-				window.Use(name)
+				host.UseProfile(name)
 				// Update the OS process title to reflect the active profile.
 				proc.Retitle(proc.Title{Profile: name})
 				// Follow the new profile's styles, and tell the terminal the command that reopens this profile.
@@ -387,7 +445,7 @@ func (a *App) Run(ctx context.Context, conn *connect.Client) (err error) {
 	// Tell suspend handlers whether replies stay attached to this process's local server.
 	options.Own = a.own
 	// Provide the active window profile to screens; this is transient runtime state rather than a stored setting.
-	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.window.Profile(), a.home, a.config.Profile()))
+	options.Settings[profileconfig.Active] = strconv.Quote(cmp.Or(a.hostProfile(), a.home, a.hostDefaultProfile()))
 	if err := started(get, &options); err != nil {
 		return err
 	}
@@ -486,11 +544,14 @@ func started(get func(key string) (string, error), options *tui.Options) error {
 
 // frameLog returns a new frame log path under the start profile's logs directory and prunes older frame logs.
 func (a *App) frameLog() string {
-	profile := a.config.Profile()
+	if a.host == nil {
+		return ""
+	}
+	profile := a.hostDefaultProfile()
 	if a.own && a.home != "" {
 		profile = a.home
 	}
-	dir := filepath.Join(a.config.ProfileDir(profile), "logs")
+	dir := filepath.Join(a.host.ProfileDir(profile), "logs")
 	logx.Prune(dir, "frames_*.jsonl", frameLogsKept-1)
 	return filepath.Join(dir, fmt.Sprintf("frames_%s_%d.jsonl", time.Now().Format("20060102-150405"), os.Getpid()))
 }
@@ -500,14 +561,10 @@ const frameLogsKept = 10
 
 // shellEnv returns environment variables for terminal shells so child icebath processes target the same config and active profile.
 func (a *App) shellEnv() []string {
-	if a.own {
-		return proc.Environ(a.config.In(cmp.Or(a.window.Profile(), a.config.Profile())).Carried())
+	if a.host == nil {
+		return nil
 	}
-	carried := a.config.Carried()
-	if profile := a.window.Profile(); profile != "" {
-		carried[config.WindowVariable] = profile
-	}
-	return proc.Environ(carried)
+	return a.host.ShellEnv("")
 }
 
 // Theme source identifier for custom profile styles.
@@ -524,12 +581,12 @@ const (
 )
 
 // attend keeps the window registered on the active profile and switches the window on profile rename or deletion.
-func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, window *client.Window, name string) context.CancelFunc {
+func attend(kit *tui.Kit, profiles profilev1connect.ProfileServiceClient, activeProfile func() string, name string) context.CancelFunc {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
 	// Switch the active profile on the TUI loop if the window is still on name.
 	follow := func(to, said string, level wm.Level) {
 		kit.Apply(func() tea.Cmd {
-			if ctx.Err() != nil || window.Profile() != name {
+			if ctx.Err() != nil || activeProfile() != name {
 				return nil
 			}
 			return tea.Batch(kit.Changed(profileconfig.Active, strconv.Quote(to)), kit.WM.Toast(said, level, wm.DefaultToastTTL))

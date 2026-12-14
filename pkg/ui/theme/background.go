@@ -87,9 +87,9 @@ func Answered(reply string) (light, ok bool) {
 
 // ColorAnswered parses the color from a full or body-only OSC 10 or OSC 11 reply.
 func ColorAnswered(reply string) (color.Color, bool) {
-	body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(reply, "\a"), "\x1b\\"), "\x9c")
+	body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(reply, "\a"), "\x1b\\"), "\u009c"), "\x9c")
 	body = strings.TrimPrefix(body, "\x1b]")
-	body = strings.TrimPrefix(body, "\x9d")
+	body = strings.TrimPrefix(strings.TrimPrefix(body, "\u009d"), "\x9d")
 	if code, rest, found := strings.Cut(body, ";"); found && (code == "10" || code == "11") {
 		body = rest
 	}

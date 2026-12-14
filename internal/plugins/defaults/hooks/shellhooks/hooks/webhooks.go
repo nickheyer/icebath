@@ -331,10 +331,40 @@ func (q *queue) client(cfg *config.Config) *http.Client {
 	defer q.mu.Unlock()
 	kept, ok := q.clients[cfg.Profile()]
 	if !ok || kept.network != network {
+		if ok && kept.client != nil {
+			kept.client.CloseIdleConnections()
+		}
 		kept = profileClient{network: network, client: web.Client(cfg, 0, false)}
 		q.clients[cfg.Profile()] = kept
 	}
 	return kept.client
+}
+
+// evict removes and closes idle connections on the cached HTTP client for profile.
+func (q *queue) evict(profile string) {
+	q.mu.Lock()
+	kept, ok := q.clients[profile]
+	delete(q.clients, profile)
+	q.mu.Unlock()
+	if ok && kept.client != nil {
+		kept.client.CloseIdleConnections()
+	}
+}
+
+// closeClients closes idle connections across all cached per-profile HTTP clients.
+func (q *queue) closeClients() {
+	q.mu.Lock()
+	clients := make([]*http.Client, 0, len(q.clients))
+	for _, kept := range q.clients {
+		if kept.client != nil {
+			clients = append(clients, kept.client)
+		}
+	}
+	clear(q.clients)
+	q.mu.Unlock()
+	for _, client := range clients {
+		client.CloseIdleConnections()
+	}
 }
 
 // put enqueues s for background delivery, starting the worker on first use and dropping events if full.

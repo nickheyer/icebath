@@ -235,16 +235,21 @@ func (d *Diagnostics) Stopping(cause error, kill func()) (disarm func()) {
 		}
 	}
 	if leash := d.Leash(); leash > 0 {
-		w.timer = time.AfterFunc(leash, func() { d.fire(w, leash, snapshot, kill) })
+		w.mu.Lock()
+		if !w.stopped {
+			w.timer = time.AfterFunc(leash, func() { d.fire(w, leash, snapshot, kill) })
+		}
+		w.mu.Unlock()
 	}
 	return w.disarm
 }
 
 // watchdog is the shutdown watchdog armed by Stopping.
 type watchdog struct {
-	timer *time.Timer
-	done  chan struct{}
-	once  sync.Once
+	mu      sync.Mutex
+	timer   *time.Timer
+	stopped bool
+	done    chan struct{}
 	// signaled is set when a signal began the stop, which launchd times with the exit timeout of its job
 	signaled bool
 	// began is when the stop began and the watchdog was armed
@@ -253,12 +258,16 @@ type watchdog struct {
 
 // disarm stops the watchdog once teardown finished.
 func (w *watchdog) disarm() {
-	w.once.Do(func() {
-		close(w.done)
-		if w.timer != nil {
-			w.timer.Stop()
-		}
-	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	w.stopped = true
+	close(w.done)
+	if w.timer != nil {
+		w.timer.Stop()
+	}
 }
 
 // appendTo opens path for appending, first moving a file past most bytes to path.1.

@@ -518,11 +518,9 @@ const (
 )
 
 var (
-	shellValueFlags  = strs.Set("-O", "+O", "-o", "+o")
-	shellCommandFlag = strs.Set("-c", "--command")
-	cloudMarkers     = strs.Set("Mobile Documents", "CloudStorage")
-	stringCommands   = map[string][]string{"env": {"-S", "--split-string"}, "su": {"-c", "--command"}, "runuser": {"-c", "--command"}}
-	binaryMagics     = [][]byte{[]byte("\x7fELF"), {0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe},
+	cloudMarkers   = strs.Set("Mobile Documents", "CloudStorage")
+	stringCommands = map[string][]string{"env": {"-S", "--split-string"}, "su": {"-c", "--command"}, "runuser": {"-c", "--command"}}
+	binaryMagics   = [][]byte{[]byte("\x7fELF"), {0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe},
 		{0xcf, 0xfa, 0xed, 0xfe}, {0xca, 0xfe, 0xba, 0xbe}, []byte("MZ"), []byte("!<arch>"), {0x1f, 0x8b}, []byte("PK\x03\x04")}
 )
 
@@ -637,27 +635,9 @@ func scriptsAt(segment []string, index int, cwd string) []string {
 		return nil
 	case shell.Shells[name]:
 		args := segment[index+1:]
-		i := 0
-		for i < len(args) {
-			arg := args[i]
-			if arg == "--" {
-				i++
-				break
-			}
-			if shellCommandFlag[arg] {
-				break
-			}
-			if shellValueFlags[arg] {
-				i += 2
-				continue
-			}
-			if !strings.HasPrefix(arg, "-") {
-				break
-			}
-			i++
-		}
-		if i < len(args) && !shellCommandFlag[args[i]] {
-			return add(args[i])
+		commandFlag, _, _, pos := bashOptionCursor(args)
+		if !commandFlag && pos < len(args) {
+			return add(args[pos])
 		}
 		return nil
 	case strings.Trim(executable, "/") != "" && (strings.Contains(executable, "/") || strings.HasSuffix(executable, ".sh") ||
@@ -703,12 +683,8 @@ func shellPayloads(command string) []string {
 		if index, ok = executedIndex(segment); !ok || !shell.Shells[executableName(segment[index])] {
 			continue
 		}
-		args := segment[index+1:]
-		for i := 0; i+1 < len(args); i++ {
-			if shellCommandFlag[args[i]] {
-				out = append(out, args[i+1])
-				break
-			}
+		if _, payload, has := bashExecPayload(segment[index+1:]); has {
+			out = append(out, payload)
 		}
 	}
 	return out

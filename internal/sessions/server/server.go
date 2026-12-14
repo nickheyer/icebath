@@ -85,9 +85,21 @@ func failure(err error) error {
 	return server.Refuse(connect.CodeFailedPrecondition, err)
 }
 
+// profileConfig resolves name to the active profile if empty and enforces ticket profile scope confinement.
+func (s *service) profileConfig(ctx context.Context, name string) (*config.Config, error) {
+	cfg, err := server.Profile(ctx, s.config, name)
+	if err != nil {
+		return nil, err
+	}
+	if !server.Reaches(ctx, cfg.Profile()) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "This ticket cannot access profile "+cfg.Profile()+".")
+	}
+	return cfg, nil
+}
+
 // profile resolves name to the active profile if empty, returning NotFound for unknown profiles.
 func (s *service) profile(ctx context.Context, name string) (string, error) {
-	cfg, err := server.Profile(ctx, s.config, name)
+	cfg, err := s.profileConfig(ctx, name)
 	if err != nil {
 		return "", err
 	}
@@ -137,6 +149,109 @@ func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessi
 	return copied, nil
 }
 
+// guardConversation runs registered write guards across session id, its compression chain and tip, and its local conversation members.
+func (s *service) guardConversation(ctx context.Context, store sessions.Store, id string) error {
+	if !s.sessions.Guarded() {
+		return nil
+	}
+	return s.guardConversationWith(ctx, store, id, map[string]bool{})
+}
+
+func (s *service) guardConversationWith(ctx context.Context, store sessions.Store, id string, seen map[string]bool) error {
+	check := func(target string) error {
+		if target == "" || seen[target] {
+			return nil
+		}
+		seen[target] = true
+		return s.sessions.Guard(ctx, target)
+	}
+	if err := check(id); err != nil {
+		return err
+	}
+	if tip, err := store.Tip(ctx, id); err == nil {
+		if err := check(tip); err != nil {
+			return err
+		}
+	}
+	if chain, err := store.Lineage(ctx, id); err == nil {
+		for _, member := range chain {
+			if err := check(member); err != nil {
+				return err
+			}
+		}
+	}
+	if bindings := store.Bindings(); bindings != nil {
+		if members, err := bindings.ConversationIDs(ctx, id); err == nil {
+			for _, member := range members {
+				if err := check(member); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// guardOwnedProfile runs conversation write guards against every currently owned session in profile.
+func (s *service) guardOwnedProfile(ctx context.Context, store sessions.Store, profile string) error {
+	if !s.sessions.Guarded() {
+		return nil
+	}
+	owned, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: profile, OnlyOwned: true, IncludeOwned: true,
+		IncludeArchived: true, IncludeHidden: true, IncludeEmpty: true, IncludeChildren: true})
+	if err != nil {
+		return failure(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range owned {
+		if err := s.guardConversationWith(ctx, store, item.GetId(), seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// guardDelete runs ending write guards across session id, its conversation, its delete footprint, and any subagent delegates.
+func (s *service) guardDelete(ctx context.Context, store sessions.Store, id string) error {
+	if !s.sessions.Guarded() {
+		return nil
+	}
+	ctx = sessions.WithEnd(ctx)
+	seen := map[string]bool{}
+	if err := s.guardConversationWith(ctx, store, id, seen); err != nil {
+		return err
+	}
+	check := func(target string) error {
+		if target == "" || seen[target] {
+			return nil
+		}
+		seen[target] = true
+		return s.sessions.Guard(ctx, target)
+	}
+	if runtime := store.Runtime(); runtime != nil {
+		if footprint, err := runtime.DeleteFootprint(ctx, id, ownerRule()); err == nil {
+			for _, member := range footprint.Targets {
+				if err := check(member); err != nil {
+					return err
+				}
+			}
+			for _, child := range footprint.Children {
+				if err := check(child); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if delegates, err := store.Delegates(ctx, id); err == nil {
+		for _, delegate := range delegates {
+			if err := check(delegate); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // tone maps a store line tone to its protobuf enum.
 func tone(said sessions.Tone) sessionsv1.Tone {
 	switch said {
@@ -161,7 +276,7 @@ func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesReques
 
 // Insights aggregates session usage and activity for the requested profile, day window, and optional source.
 func (s *service) Insights(ctx context.Context, request *sessionsv1.InsightsRequest) (*sessionsv1.InsightsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

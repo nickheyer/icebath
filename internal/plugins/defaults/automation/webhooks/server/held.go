@@ -35,6 +35,7 @@ type heldEvent struct {
 	Entry  string      `json:"entry"`
 	Header http.Header `json:"header"`
 	Body   []byte      `json:"body"`
+	Count  int         `json:"count,omitempty"`
 	At     time.Time   `json:"at"`
 }
 
@@ -60,7 +61,13 @@ func heldFolder(cfg *config.Config) string {
 
 // hold writes a raw webhook event to disk while the profile is paused.
 func (s *Service) hold(cfg *config.Config, hook *Hook, header http.Header, body []byte, id, entry string) error {
-	data, err := json.Marshal(heldEvent{Hook: hook.Name, ID: id, Entry: entry, Header: header, Body: body, At: time.Now()})
+	return s.holdCount(cfg, hook, header, body, id, entry, 1)
+}
+
+// holdCount writes a raw or coalesced webhook event to disk while the profile is paused.
+func (s *Service) holdCount(cfg *config.Config, hook *Hook, header http.Header, body []byte, id, entry string, count int) error {
+	data, err := json.Marshal(heldEvent{Hook: hook.Name, ID: id, Entry: entry, Header: header, Body: body, Count: max(count, 1),
+		At: time.Now()})
 	if err != nil {
 		return err
 	}
@@ -75,7 +82,8 @@ func (s *Service) Held(cfg *config.Config) int {
 	}
 	held := 0
 	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".json") {
+		name := entry.Name()
+		if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".json"+takingExt) {
 			held++
 		}
 	}
@@ -89,6 +97,9 @@ func (s *Service) RunHeld(ctx context.Context, profile string) {
 		profiles = s.host.Scheduled()
 	}
 	for _, name := range profiles {
+		if ctx.Err() != nil {
+			return
+		}
 		if name == "" || !s.host.Scheduling(name) || s.paused(name) {
 			continue
 		}
@@ -106,39 +117,68 @@ func (s *Service) runHeldOf(ctx context.Context, cfg *config.Config) {
 		}
 		return
 	}
-	var events []heldEvent
-	var paths []string
+	// Recover any orphaned .taking files left by an earlier interrupted replay before listing queued events.
 	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json"+takingExt) {
+			continue
+		}
+		taking := filepath.Join(dir, entry.Name())
+		restored := strings.TrimSuffix(taking, takingExt)
+		if !fsx.Exists(restored) {
+			_ = os.Rename(taking, restored)
+		}
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type queued struct {
+		event heldEvent
+		path  string
+	}
+	var items []queued
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
 		path := filepath.Join(dir, entry.Name())
-		if !strings.HasSuffix(entry.Name(), ".json") || os.Rename(path, path+takingExt) != nil {
-			continue
-		}
-		data, err := os.ReadFile(path + takingExt)
-		var event heldEvent
-		if err == nil {
-			err = json.Unmarshal(data, &event)
-		}
+		data, err := os.ReadFile(path)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			log.Warn().Str("path", path).Err(err).Msg("Dropping unreadable held webhook event")
-			os.Remove(path + takingExt)
+			os.Remove(path)
 			continue
 		}
-		events, paths = append(events, event), append(paths, path+takingExt)
+		var event heldEvent
+		if err := json.Unmarshal(data, &event); err != nil {
+			log.Warn().Str("path", path).Err(err).Msg("Dropping unreadable held webhook event")
+			os.Remove(path)
+			continue
+		}
+		items = append(items, queued{event: event, path: path})
 	}
-	order := make([]int, len(events))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return events[a].At.Compare(events[b].At) })
+	slices.SortStableFunc(items, func(a, b queued) int { return a.event.At.Compare(b.event.At) })
 	journal := journalOf(cfg)
-	for _, i := range order {
-		event := events[i]
-		result := s.retake(ctx, cfg, event)
-		journal.update(ctx, event.Entry, func(r *Received) {
+	for _, item := range items {
+		if ctx.Err() != nil || !s.host.Scheduling(cfg.Profile()) || s.paused(cfg.Profile()) {
+			return
+		}
+		taking := item.path + takingExt
+		if os.Rename(item.path, taking) != nil {
+			continue
+		}
+		if ctx.Err() != nil || s.paused(cfg.Profile()) {
+			_ = os.Rename(taking, item.path)
+			return
+		}
+		result := s.retake(ctx, cfg, item.event)
+		journal.update(ctx, item.event.Entry, func(r *Received) {
 			r.Status, r.Reason, r.Code, r.Run = result.status, result.reason, result.code, result.run
 		})
-		if err := os.Remove(paths[i]); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Str("path", paths[i]).Err(err).Msg("Failed to remove replayed held webhook event")
+		if err := os.Remove(taking); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Warn().Str("path", taking).Err(err).Msg("Failed to remove replayed held webhook event")
 		}
 	}
 }
@@ -170,5 +210,6 @@ func (s *Service) retake(ctx context.Context, cfg *config.Config, event heldEven
 		}
 		return s.takeOwned(cfg, hook, taken, eventType(event.Header, payload), event.ID, event.Entry)
 	}
-	return s.take(ctx, cfg, hook, event.Header, payload, eventType(event.Header, payload), event.ID, event.Entry)
+	return s.take(ctx, cfg, hook, event.Header, event.Body, payload, eventType(event.Header, payload), event.ID, event.Entry,
+		max(event.Count, 1))
 }

@@ -224,8 +224,9 @@ func Copy(cfg *config.Config, path, name string, limit int64) (Kept, error) {
 	case limit > 0 && size > limit:
 		return Kept{}, &TooLargeError{Limit: limit}
 	}
-	name = filepath.Base(name)
-	if name == "." || name == string(filepath.Separator) || strings.TrimSpace(name) == "" {
+	name = filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	if name == "." || name == ".." || name == "/" || name == string(filepath.Separator) || strings.TrimSpace(name) == "" ||
+		strings.ContainsAny(name, "/\\\x00") {
 		name = "file"
 	}
 	folder := filepath.Join(dir, hex.EncodeToString(sum.Sum(nil))[:16])

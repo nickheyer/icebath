@@ -557,14 +557,30 @@ func (s *Store) apply(working *[]string, op Op, out *Result, at int) Result {
 		out.Removed = append(out.Removed, entry)
 		return Result{}
 	}
-	if !strings.Contains(entry, old) {
-		return Result{Problem: NoMatch, Old: old, Closest: []string{entry}}
+	var patched string
+	if strings.Contains(entry, old) {
+		if n := occurrences(entry, old); n > 1 {
+			return Result{Problem: Repeated, Old: old, Count: n}
+		}
+		// Trim whitespace on the patched entry to match the canonical format parsed from disk.
+		patched = strings.TrimSpace(strings.Replace(entry, old, content, 1))
+	} else {
+		start, end, n := foldedSpan(entry, old)
+		if n == 0 {
+			return Result{Problem: NoMatch, Old: old, Closest: []string{entry}}
+		}
+		if n > 1 {
+			return Result{Problem: Repeated, Old: old, Count: n}
+		}
+		replacement := content
+		if trimFoldSpaceLeft(old) != old {
+			replacement = trimFoldSpaceLeft(replacement)
+		}
+		if trimFoldSpaceRight(old) != old {
+			replacement = trimFoldSpaceRight(replacement)
+		}
+		patched = strings.TrimSpace(entry[:start] + replacement + entry[end:])
 	}
-	if n := occurrences(entry, old); n > 1 {
-		return Result{Problem: Repeated, Old: old, Count: n}
-	}
-	// Trim whitespace on the patched entry to match the canonical format parsed from disk.
-	patched := strings.TrimSpace(strings.Replace(entry, old, content, 1))
 	if patched == entry {
 		return Result{Problem: Unchanged, Old: old}
 	}
@@ -610,6 +626,103 @@ func fold(text string) string {
 		}
 		return r
 	}, text))
+}
+
+// foldSpans returns fold(text) alongside original byte start and end offsets in text for each byte of the folded string.
+func foldSpans(text string) (string, []int, []int) {
+	var (
+		buf                   []byte
+		starts, ends          []int
+		tmp                   [utf8.UTFMax]byte
+		hasWord, pendingSpace bool
+		spaceStart, spaceEnd  int
+	)
+	for i := 0; i < len(text); {
+		if i+2 <= len(text) && text[i] == '\\' && text[i+1] == 'n' {
+			if hasWord {
+				if !pendingSpace {
+					spaceStart = i
+				}
+				spaceEnd, pendingSpace = i+2, true
+			}
+			i += 2
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(text[i:])
+		if unicode.IsSpace(r) {
+			if hasWord {
+				if !pendingSpace {
+					spaceStart = i
+				}
+				spaceEnd, pendingSpace = i+w, true
+			}
+			i += w
+			continue
+		}
+		if pendingSpace {
+			buf = append(buf, ' ')
+			starts = append(starts, spaceStart)
+			ends = append(ends, spaceEnd)
+			pendingSpace = false
+		}
+		if f, ok := folds[r]; ok {
+			r = f
+		}
+		n := utf8.EncodeRune(tmp[:], r)
+		buf = append(buf, tmp[:n]...)
+		for range n {
+			starts = append(starts, i)
+			ends = append(ends, i+w)
+		}
+		hasWord = true
+		i += w
+	}
+	return string(buf), starts, ends
+}
+
+// foldedSpan maps old onto entry under fold normalization, returning the original byte span in entry and match count.
+func foldedSpan(entry, old string) (start, end, count int) {
+	needle := fold(old)
+	if needle == "" || !strings.ContainsFunc(needle, alnum) {
+		return 0, 0, 0
+	}
+	folded, starts, ends := foldSpans(entry)
+	count = occurrences(folded, needle)
+	if count != 1 {
+		return 0, 0, count
+	}
+	at := strings.Index(folded, needle)
+	return starts[at], ends[at+len(needle)-1], 1
+}
+
+func trimFoldSpaceLeft(s string) string {
+	for len(s) > 0 {
+		if strings.HasPrefix(s, `\n`) {
+			s = s[2:]
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s)
+		if !unicode.IsSpace(r) {
+			break
+		}
+		s = s[w:]
+	}
+	return s
+}
+
+func trimFoldSpaceRight(s string) string {
+	for len(s) > 0 {
+		if strings.HasSuffix(s, `\n`) {
+			s = s[:len(s)-2]
+			continue
+		}
+		r, w := utf8.DecodeLastRuneInString(s)
+		if !unicode.IsSpace(r) {
+			break
+		}
+		s = s[:len(s)-w]
+	}
+	return s
 }
 
 func alnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

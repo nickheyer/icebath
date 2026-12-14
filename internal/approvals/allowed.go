@@ -511,8 +511,49 @@ func (a *Approvals) Skip(id string, on bool) (string, error) {
 	case !on && a.launch:
 		return "", errors.New(launched)
 	}
+	prev := a.SessionMode(id)
 	a.SetYolo(id, on)
+	if !on && prev != "" && prev != approvalsconfig.Off {
+		return "This session now follows the profile approval mode.", nil
+	}
 	return SkipNote(on), nil
+}
+
+// SetSessionMode sets or clears an explicit per-session approval mode ("manual", "smart", "off", or "") and returns a confirmation note.
+func (a *Approvals) SetSessionMode(id, mode string) (string, error) {
+	if id == "" {
+		return "", errors.New(approvalsconfig.NoSession)
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "" && !moded(mode) {
+		return "", errModes
+	}
+	if a.launch && mode != approvalsconfig.Off {
+		return "", errors.New(launched)
+	}
+	wantYolo := mode == approvalsconfig.Off
+	a.mu.Lock()
+	s := a.session(id)
+	changed := s.yolo != wantYolo
+	s.mode = mode
+	s.yolo = wantYolo
+	hooks := a.yoloed
+	a.mu.Unlock()
+	if changed {
+		for _, hook := range hooks {
+			hook(id)
+		}
+	}
+	switch mode {
+	case approvalsconfig.Off:
+		return "This session now runs commands without asking.", nil
+	case approvalsconfig.Smart:
+		return "This session now uses smart approvals.", nil
+	case approvalsconfig.Manual:
+		return "This session now asks manually before risky commands.", nil
+	default:
+		return "This session now follows the profile approval mode.", nil
+	}
 }
 
 const launched = "icebath started with ICEBATH_YOLO_MODE set, so no session asks for approval until restart."
@@ -538,6 +579,8 @@ func (a *Approvals) Standing(cfg *config.Config, id string) string {
 		return said + " " + winning
 	case id != "" && a.Yolo(id):
 		return said + " " + approvalsconfig.SkipTitle + " is On."
+	case id != "" && a.SessionMode(id) != "":
+		return said + " This session uses " + ModeTitle(cfg, a.SessionMode(id)) + "."
 	}
 	return said
 }

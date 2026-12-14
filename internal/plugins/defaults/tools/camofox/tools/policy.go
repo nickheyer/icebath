@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -19,6 +21,7 @@ import (
 
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -129,7 +132,9 @@ func (s *scope) secretURL(raw string) map[string]any {
 	return nil
 }
 
-// navigationPolicy normalizes raw and blocks URLs containing secrets, cloud metadata endpoints, or policy-denied hosts.
+var camofoxPrivateSuffixes = []string{".localhost", ".local", ".lan", ".internal"}
+
+// navigationPolicy normalizes raw and blocks URLs with non-HTTP(S) schemes, secrets, cloud metadata endpoints, private addresses, or policy-denied hosts.
 func (s *scope) navigationPolicy(raw string) (string, map[string]any) {
 	if refused := s.secretURL(raw); refused != nil {
 		return raw, refused
@@ -138,8 +143,33 @@ func (s *scope) navigationPolicy(raw string) (string, map[string]any) {
 	if refused := s.secretURL(raw); refused != nil {
 		return raw, refused
 	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "about:blank" || strings.HasPrefix(trimmed, "about:blank#") {
+		return trimmed, nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" {
+		return raw, policyErr("Blocked: URL must use http:// or https://")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return raw, policyErr(fmt.Sprintf("Blocked: unsupported URL scheme %q (only http:// and https:// are allowed)", scheme))
+	}
+	if parsed.Host == "" {
+		return raw, policyErr("Blocked: URL is missing a host")
+	}
 	if web.AlwaysBlocked(raw) {
 		return raw, policyErr("Blocked: URL targets a cloud metadata endpoint")
+	}
+	if !s.cfg.GetBool(browserconfig.PrivateURLs) {
+		hostname := strings.TrimRight(strings.ToLower(parsed.Hostname()), ".")
+		rewrittenLoopback := s.flag(camofoxconfig.RewriteLoopbackEnv, camofoxconfig.RewriteLoopback) && loopbackHost(hostname)
+		if !rewrittenLoopback {
+			if hostname == "localhost" || slices.ContainsFunc(camofoxPrivateSuffixes, func(suffix string) bool { return strings.HasSuffix(hostname, suffix) }) ||
+				!web.SafeRemote(s.cfg, raw, false) {
+				return raw, policyErr("Blocked: URL targets a private or internal address")
+			}
+		}
 	}
 	if blocked := web.Blocked(s.cfg, raw); blocked != nil {
 		return raw, policyErr(blocked.Message, "blocked_by_policy", map[string]any{"host": blocked.Host, "rule": blocked.Rule, "source": blocked.Source})

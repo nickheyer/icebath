@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -380,6 +381,39 @@ func exposed(cfg *config.Config) bool {
 		}
 	}
 	return false
+}
+
+// HostMounts returns all writable host directories mounted into the container.
+func (e *environment) HostMounts() []terminal.Mount {
+	var out []terminal.Mount
+	if host, target := e.Mount(); host != "" && target != "" {
+		out = append(out, terminal.Mount{Host: host, Sandbox: target})
+	}
+	if e.box == nil || e.box.spec == nil || e.box.spec.Config == nil {
+		return out
+	}
+	volumes, _ := list(e.box.spec.Config, dockerconfig.Volumes, nil)
+	for _, raw := range volumes {
+		if !hostVolume(raw) {
+			continue
+		}
+		trimmed := strings.TrimSpace(raw)
+		m := volumeSpec.FindStringSubmatch(trimmed)
+		if m == nil {
+			continue
+		}
+		if idx := strings.LastIndex(trimmed, ":"); idx > len(m[1]) {
+			opts := strings.Split(trimmed[idx+1:], ",")
+			if slices.Contains(opts, "ro") {
+				continue
+			}
+		}
+		host := absHost(m[1])
+		if host != "" && !slices.ContainsFunc(out, func(item terminal.Mount) bool { return item.Sandbox == m[2] }) {
+			out = append(out, terminal.Mount{Host: host, Sandbox: m[2]})
+		}
+	}
+	return out
 }
 
 // hostVolume reports whether a volume spec references a host path rather than a named volume.

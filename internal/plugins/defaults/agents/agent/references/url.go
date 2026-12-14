@@ -25,6 +25,9 @@ func (b *builtin) reading(cfg *config.Config) string {
 
 // Expands @url: using the web reader with blocklist and private-IP checks, wrapped as untrusted data.
 func (b *builtin) page(ctx context.Context, ask references.Ask, ref references.Reference) (string, error) {
+	if b.pages == nil {
+		return "", errors.New(strs.Full(web.ErrNoReader.Error()))
+	}
 	pages, err := b.pages.Fetch(ctx, ask.Config, ask.Session, []string{ref.Target})
 	switch {
 	case err != nil:

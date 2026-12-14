@@ -101,11 +101,21 @@ func localAddress(listening string) string {
 // hello declares this terminal to the server behind conn, so the server lists it among the viewers of the sessions it shows and, for a
 // window, sends it the requests a window answers, such as approvals. It returns the features the server named, or none when it did not
 // answer.
-func hello(ctx context.Context, conn *connect.Client, window bool) []string {
-	declare := &serverv1.DeclareRequest{Client: &serverv1.Client{Name: "icebath", Version: cmp.Or(install.Running().Version, "unknown")}}
+func hello(ctx context.Context, conn *connect.Client, window bool, info ClientInfo) []string {
+	declare := &serverv1.DeclareRequest{
+		Client: &serverv1.Client{
+			Name:    cmp.Or(info.Name, "icebath"),
+			Version: cmp.Or(install.Running().Version, "unknown"),
+		},
+	}
 	if window {
 		declare.ServerRequests = proto.Bool(true)
-		declare.Client.Kind = "tui"
+		declare.Client.Kind = cmp.Or(info.Kind, "tui")
+		if info.DesktopLocal {
+			declare.DesktopLocal = proto.Bool(true)
+		}
+	} else if info.Kind != "" {
+		declare.Client.Kind = info.Kind
 	}
 	asked, cancel := context.WithTimeout(ctx, helloWait)
 	defer cancel()

@@ -53,17 +53,17 @@ func (s *store) Descendants(ctx context.Context, id string) ([]sessions.Edge, er
 
 func (s *store) Targets(ctx context.Context, id string) ([]string, error) {
 	var out []string
-	err := s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := s.ledgerSnapshot(ctx, func(q querier) error {
 		out = nil
-		if stored, err := sessionStored(ctx, tx, id); err != nil || !stored {
+		if stored, err := sessionStored(ctx, q, id); err != nil || !stored {
 			return err
 		}
 		// Collect sessions matching the cascading delete scope.
-		targets, err := deleteTargets(ctx, tx, id, nil)
+		targets, err := deleteTargets(ctx, q, id, nil)
 		if err != nil {
 			return err
 		}
-		own, err := ownConversation(ctx, tx, id, targets)
+		own, err := ownConversation(ctx, q, id, targets)
 		if err != nil {
 			return err
 		}
@@ -334,7 +334,7 @@ const rosterPreviewLimit = 80
 
 func (s *store) Roster(ctx context.Context, ask sessions.RosterAsk) (sessions.Roster, error) {
 	var out sessions.Roster
-	err := s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := s.ledgerSnapshot(ctx, func(q querier) error {
 		out = sessions.Roster{}
 		// Operators (empty User) see sessions across all owners, while other users see only matching owned sessions (never unstamped sessions).
 		operator := ask.User == ""
@@ -350,13 +350,13 @@ func (s *store) Roster(ctx context.Context, ask sessions.RosterAsk) (sessions.Ro
 			workers[i] = strings.ToLower(strings.TrimSpace(source))
 		}
 		recency := ` ORDER BY COALESCE(s.last_activity_at, s.started_at) DESC, s.started_at DESC, s.id DESC`
-		bot, err := rosterPick(ctx, tx, `SELECT s.id, COALESCE(s.user_id, '') FROM sessions s WHERE s.title = ? AND s.archived = 0`+scope+recency,
+		bot, err := rosterPick(ctx, q, `SELECT s.id, COALESCE(s.user_id, '') FROM sessions s WHERE s.title = ? AND s.archived = 0`+scope+recency,
 			append([]any{sessions.BotChat}, scoped...), belongs)
 		if err != nil {
 			return err
 		}
 		if bot != "" {
-			if out.Bot, err = rosterSession(ctx, tx, bot); err != nil {
+			if out.Bot, err = rosterSession(ctx, q, bot); err != nil {
 				return err
 			}
 		}
@@ -372,7 +372,7 @@ func (s *store) Roster(ctx context.Context, ask sessions.RosterAsk) (sessions.Ro
 			where += ` AND LOWER(s.source) NOT IN (` + marks(len(workers)) + `)`
 			args = append(args, workers...)
 		}
-		last, err := rosterPick(ctx, tx, `SELECT s.id, COALESCE(s.user_id, '') FROM sessions s WHERE `+where+recency, args, belongs)
+		last, err := rosterPick(ctx, q, `SELECT s.id, COALESCE(s.user_id, '') FROM sessions s WHERE `+where+recency, args, belongs)
 		if err != nil {
 			return err
 		}
@@ -381,14 +381,14 @@ func (s *store) Roster(ctx context.Context, ask sessions.RosterAsk) (sessions.Ro
 			same := *out.Bot
 			out.Last = &same
 		case last != "":
-			if out.Last, err = rosterSession(ctx, tx, last); err != nil {
+			if out.Last, err = rosterSession(ctx, q, last); err != nil {
 				return err
 			}
 		}
 		if len(workers) == 0 {
 			return nil
 		}
-		found, err := listRows(ctx, tx, false, `SELECT `+columns+` FROM sessions s WHERE LOWER(s.source) IN (`+marks(len(workers))+`)
+		found, err := listRows(ctx, q, false, `SELECT `+columns+` FROM sessions s WHERE LOWER(s.source) IN (`+marks(len(workers))+`)
 			AND s.archived = 0 AND s.hidden = 0`+scope+recency+` LIMIT 1`, append(workers, scoped...)...)
 		if err != nil {
 			return err
@@ -413,8 +413,8 @@ func (s *store) Roster(ctx context.Context, ask sessions.RosterAsk) (sessions.Ro
 }
 
 // rosterPick iterates candidate (session_id, owner) rows and returns the first ID matching user ownership after draining rows.
-func rosterPick(ctx context.Context, tx *sql.Tx, query string, args []any, belongs func(user string) bool) (string, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+func rosterPick(ctx context.Context, q querier, query string, args []any, belongs func(user string) bool) (string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return "", err
 	}
@@ -483,18 +483,21 @@ func (s *store) LiveFacts(ctx context.Context, ids []string) (sessions.LiveFacts
 	if err != nil {
 		return sessions.LiveFacts{}, err
 	}
-	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
-		found, err := listRows(ctx, tx, false, `SELECT `+columns+` FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))`, asked)
+	err = s.ledgerSnapshot(ctx, func(q querier) error {
+		clear(facts.Rows)
+		clear(facts.Ended)
+		clear(facts.Pending)
+		found, err := listRows(ctx, q, false, `SELECT `+columns+` FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))`, asked)
 		if err != nil {
 			return err
 		}
 		for _, session := range found {
 			facts.Rows[session.GetId()] = session
 		}
-		if err := liveEnded(ctx, tx, asked, facts.Ended); err != nil {
+		if err := liveEnded(ctx, q, asked, facts.Ended); err != nil {
 			return err
 		}
-		return livePending(ctx, tx, asked, facts.Pending)
+		return livePending(ctx, q, asked, facts.Pending)
 	})
 	if err != nil {
 		return sessions.LiveFacts{}, err

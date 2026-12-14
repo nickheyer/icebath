@@ -119,19 +119,20 @@ func (p *page) open(target string) tea.Cmd {
 		Status:  p.status,
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
+			now := p.kit.Env.Theme
 			rows := p.rows()
 			cells := make([][]string, len(rows))
 			for i, r := range rows {
 				switch {
 				case r.job != nil:
-					cells[i] = []string{r.job.title, render.Dim(r.job.value, t), r.job.about}
+					cells[i] = []string{r.job.title, render.Dim(r.job.value, now), r.job.about}
 				case r.setting != nil:
 					cells[i] = p.options.Cells(r.setting)
 				default:
 					cells[i], _, _ = p.options.OwnAdvanced(curatorconfig.Key)
 				}
 			}
-			if look := p.kit.Env.Theme.ID(); !made.ok || made.gen != p.gen || made.look != look || !slices.EqualFunc(cells, made.cells, same) {
+			if look := now.ID(); !made.ok || made.gen != p.gen || made.look != look || !slices.EqualFunc(cells, made.cells, same) {
 				made.ok, made.gen, made.look, made.rows, made.cells = true, p.gen, look, rows, cells
 			}
 			shown = made.rows
@@ -575,7 +576,7 @@ func (p *page) runs() tea.Cmd {
 		},
 		Empty:   func() string { return "No runs yet." },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
-		Rows:    func() [][]string { return runRows(p.state.GetHistory(), t) },
+		Rows:    func() [][]string { return runRows(p.state.GetHistory(), p.kit.Env.Theme) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.state.GetHistory()) {
 				return []wm.Hint{}
@@ -627,8 +628,8 @@ func (p *page) runPage(id string) tea.Cmd {
 
 // runView builds the detail page for run id, sanitizing summary, failure, snapshot ID, and merge output.
 func (p *page) runView(id string) *cards.Page {
-	t := p.kit.Env.Theme
 	width, rendered, words := 0, []string(nil), ""
+	var look theme.ID
 	title := "Run, "
 	if p.find(id).GetPreview() {
 		title = "Preview, "
@@ -638,6 +639,7 @@ func (p *page) runView(id string) *cards.Page {
 		Key:     Screen + ":run",
 		Context: cards.HubContext,
 		Lines: func(w int) []string {
+			t := p.kit.Env.Theme
 			run := p.find(id)
 			if run == nil {
 				return []string{render.Warm("Run not found in history.", t)}
@@ -658,8 +660,8 @@ func (p *page) runView(id string) *cards.Page {
 			}
 			var said []string
 			if text := strings.TrimSpace(drawable(run.GetWords())); text != "" {
-				if w != width || text != words || rendered == nil {
-					width, words = w, text
+				if w != width || text != words || look != t.ID() || rendered == nil {
+					width, words, look = w, text, t.ID()
 					rendered = p.markdown.Lines(text, w, t)
 				}
 				said = render.Section(mergeSaid, rendered, t)
@@ -728,15 +730,15 @@ func (p *page) skills() tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
-			now := time.Now()
-			if look := p.kit.Env.Theme.ID(); !made.ok || made.gen != p.gen || made.look != look {
+			now, cur := time.Now(), p.kit.Env.Theme
+			if look := cur.ID(); !made.ok || made.gen != p.gen || made.look != look {
 				shown = slices.Clone(p.state.GetSkills())
 				slices.SortStableFunc(shown, func(a, b *curatorv1.Skill) int {
 					return cmp.Or(cmp.Compare(order[a.GetState()], order[b.GetState()]), cmp.Compare(a.GetName(), b.GetName()))
 				})
 				rows, words, details, moving = make([][]string, len(shown)), make([]string, len(shown)), make([][]string, len(shown)), nil
 				for i, s := range shown {
-					rows[i], details[i] = skillRow(s, t)
+					rows[i], details[i] = skillRow(s, cur)
 					words[i] = s.GetDescription() + " " + s.GetProvenance()
 					// Timestamps older than 24h display fixed dates and do not need per-second refreshes.
 					if last := s.GetLastActive(); last != nil && now.Sub(last.AsTime()) < 24*time.Hour {
@@ -814,12 +816,13 @@ func (p *page) skillView(name string) *cards.List {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
+			cur := p.kit.Env.Theme
 			acts = p.skillActs(name)
 			rows := make([][]string, len(acts))
 			for i, a := range acts {
 				rows[i] = []string{a.title, a.about}
 				if a.run == nil {
-					rows[i][1] = render.Dim(a.about, t)
+					rows[i][1] = render.Dim(a.about, cur)
 				}
 			}
 			return rows
@@ -1214,7 +1217,7 @@ func curatorPages(kit *tui.Kit, service curatorv1connect.CuratorServiceClient, n
 		{Title: "Snapshots", About: "Restore skill snapshots created before runs", Words: "backup rollback restore",
 			Argument: snapshotsArg},
 	}
-	return append(pages, tui.Remembered("curator:"+name, func() []tui.Page { return skillPages(kit, service, name) })...)
+	return append(pages, kit.Remembered("curator:"+name, func() []tui.Page { return skillPages(kit, service, name) })...)
 }
 
 // skillPages loads curator state and builds search pages for each skill, or nil on error.

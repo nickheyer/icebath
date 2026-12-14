@@ -100,6 +100,19 @@ func BearerNames() []string {
 	return names
 }
 
+// ProviderKeyNames returns sorted environment variable names for all supported bearer and headered providers.
+func ProviderKeyNames() []string {
+	names := make([]string, 0, len(bearers)+len(headered))
+	for _, p := range bearers {
+		names = append(names, p.env)
+	}
+	for _, p := range headered {
+		names = append(names, p.env)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Status reports the proxy state for a profile.
 type Status struct {
 	Binary, Version string
@@ -794,6 +807,16 @@ func (e *Egress) persistedNonce(cfg *config.Config) string {
 	return strings.TrimSpace(strings.ToValidUTF8(string(buf[:n]), ""))
 }
 
+// hasEnvEntry reports whether raw (a NUL-delimited /proc/<pid>/environ payload) contains exact key=value entry want.
+func hasEnvEntry(raw []byte, want string) bool {
+	for entry := range bytes.SplitSeq(raw, []byte{0}) {
+		if string(entry) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // alive reports whether pid is a running iron-proxy process using nonce verification or process inspection.
 func (e *Egress) alive(cfg *config.Config, pid int) bool {
 	if pid <= 0 || !exists(pid) {
@@ -803,25 +826,37 @@ func (e *Egress) alive(cfg *config.Config, pid int) bool {
 	candidates := []string{e.nonces[e.Dir(cfg)]}
 	e.mu.Unlock()
 	candidates = append(candidates, e.persistedNonce(cfg))
+	hasNonce := slices.ContainsFunc(candidates, func(s string) bool { return s != "" })
 	if env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid)); err == nil {
 		for _, nonce := range candidates {
-			if nonce != "" && bytes.Contains(env, []byte(NonceEnv+"="+nonce)) {
+			if nonce != "" && hasEnvEntry(env, NonceEnv+"="+nonce) {
 				return true
 			}
 		}
+		if hasNonce && len(env) > 0 {
+			return false
+		}
+	} else if errors.Is(err, os.ErrPermission) {
+		return false
 	}
 	if fsx.IsFile("/proc/self/cmdline") {
 		cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 		if err != nil {
-			return !errors.Is(err, os.ErrNotExist)
+			return false
 		}
 		argv0, _, _ := bytes.Cut(cmdline, []byte{0})
 		return strings.HasPrefix(filepath.Base(string(argv0)), "iron-proxy")
 	}
+	if runtime.GOOS == "windows" {
+		if out, err := quick(context.Background(), 2*time.Second, "tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH"); err == nil && out.Code == 0 {
+			return strings.Contains(strings.ToLower(out.Stdout), "iron-proxy")
+		}
+		return false
+	}
 	if out, err := quick(context.Background(), 2*time.Second, "ps", "-p", strconv.Itoa(pid), "-o", "comm="); err == nil && out.Code == 0 {
 		return strings.HasPrefix(filepath.Base(strings.TrimSpace(out.Stdout)), "iron-proxy")
 	}
-	return true
+	return false
 }
 
 // listening reports whether host:port accepts TCP connections.

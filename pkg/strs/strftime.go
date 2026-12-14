@@ -38,7 +38,11 @@ func Strftime(t time.Time, format string) string {
 		case 'd':
 			b.WriteString(num(t.Day(), 2))
 		case 'e':
-			b.WriteString(fmt.Sprintf("%2d", t.Day()))
+			if pad {
+				b.WriteString(fmt.Sprintf("%2d", t.Day()))
+			} else {
+				b.WriteString(strconv.Itoa(t.Day()))
+			}
 		case 'H':
 			b.WriteString(num(t.Hour(), 2))
 		case 'I':

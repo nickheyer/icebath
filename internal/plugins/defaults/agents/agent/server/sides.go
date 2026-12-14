@@ -112,10 +112,11 @@ func (s *service) Btw(ctx context.Context, request *agentv1.BtwRequest) (*agentv
 	if text == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Type the side question to ask, such as which file was that?")
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	_, task, err := s.agent.askSide(ctx, request.GetSessionId(), text)
+	_, task, err := s.agent.askSide(ctx, r.sessionID(), text)
 	switch {
 	case err != nil && s.agent.ctx.Err() != nil:
 		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
@@ -132,10 +133,11 @@ func (s *service) Background(ctx context.Context, request *agentv1.BackgroundReq
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Type what the background task should do, such as run the tests and fix "+
 			"what fails.")
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	_, task, err := s.agent.startBackground(ctx, request.GetSessionId(), text)
+	_, task, err := s.agent.startBackground(ctx, r.sessionID(), text)
 	if err != nil {
 		return nil, err
 	}

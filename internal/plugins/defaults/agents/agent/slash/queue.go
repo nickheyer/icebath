@@ -60,10 +60,11 @@ func (c commands) queue(ctx context.Context, call *slash.Call) (string, error) {
 		return c.agent.MoveQueued(ctx, call.SessionID, place(words[0]), place(words[1]))
 	case verb == "move" && rest == "":
 		return usage("move A B")
-	case verb == "steer" && numberedFirst && len(words) == 1:
+	case verb == "steer":
+		if len(words) != 1 || !numberedFirst || place(words[0]) <= 0 {
+			return usage("steer N")
+		}
 		return c.agent.SteerQueued(ctx, call.SessionID, place(words[0]))
-	case verb == "steer" && rest == "":
-		return usage("steer N")
 	default:
 		return c.agent.QueueMessage(ctx, call.SessionID, argument)
 	}

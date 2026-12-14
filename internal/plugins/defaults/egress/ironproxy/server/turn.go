@@ -153,8 +153,8 @@ func (t *turn) on(request *egressv1.TurnRequest) {
 func (t *turn) setup(request *egressv1.TurnRequest) bool {
 	cfg := t.cfg
 	port := int(request.GetTunnelPort())
-	if port != 0 && (port < 1 || port > 65534) {
-		t.done(false, "Port must be between 1 and 65,534 because the proxy also listens for plain HTTP on port+1.")
+	if port != 0 && (port < 1 || port > 65533) {
+		t.done(false, "Port must be between 1 and 65,533 because the proxy also listens on port+1 and port+2.")
 		return false
 	}
 	t.say("Find your provider keys", egressv1.Tone_TONE_STEP)
@@ -170,7 +170,7 @@ func (t *turn) setup(request *egressv1.TurnRequest) bool {
 	existing := t.egress.Mappings(cfg)
 	minted := ironterminal.Merge(existing, ironterminal.Discover(cfg, names), request.GetRotate())
 	if len(minted) == 0 {
-		t.done(false, "No supported provider API keys are configured. Set one of "+strs.Or(ironterminal.BearerNames())+
+		t.done(false, "No supported provider API keys are configured. Set one of "+strs.Or(ironterminal.ProviderKeyNames())+
 			", then enable again.")
 		return false
 	}

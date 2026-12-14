@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term/emu"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/field"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -50,7 +51,7 @@ const (
 type Terminal struct {
 	env   *Env
 	id    int
-	sess  *term.Session
+	sess  *emu.Session
 	err   error
 	dir   string
 	title string
@@ -64,7 +65,7 @@ type Terminal struct {
 	turns *wheel.Wheel
 	// Total scrolled-out line count at the last frame to preserve scroll offset during live output.
 	scrolled uint64
-	sel      *term.Selection
+	sel      *emu.Selection
 	drag     bool
 	// grip tracks scrollbar hover/drag state; bars caches rendered scrollbar cells along with scrollbar config and theme look.
 	grip Grip
@@ -81,7 +82,7 @@ type Terminal struct {
 	notes     noticeShot
 	clicks    int
 	clickAt   time.Time
-	clickPos  term.Pos
+	clickPos  emu.Pos
 	focused   bool
 	hostFocus bool
 	locked    bool
@@ -93,7 +94,7 @@ type Terminal struct {
 	// Active search query text, using shared field editing bindings.
 	query *field.Field
 	// Sorted match rows, active match index, and top screen row at search time (rows above remain fixed).
-	matches  []term.Match
+	matches  []emu.Match
 	current  int
 	found    uint64
 	exit     *term.Exit
@@ -159,7 +160,7 @@ type TerminalEnd struct {
 // termOutputMsg delivers PTY output and asynchronously read working directory to the UI loop.
 type termWakeMsg struct {
 	t *Terminal
-	s *term.Session
+	s *emu.Session
 	// Shell working directory sampled asynchronously when output arrived.
 	cwd string
 }
@@ -169,7 +170,7 @@ func (m termWakeMsg) Addressee() wm.Card { return m.t }
 // termExitMsg reports process exit status.
 type termExitMsg struct {
 	t    *Terminal
-	s    *term.Session
+	s    *emu.Session
 	exit term.Exit
 }
 
@@ -178,7 +179,7 @@ func (m termExitMsg) Addressee() wm.Card { return m.t }
 // termStartMsg delivers the launched PTY session or startup error.
 type termStartMsg struct {
 	t   *Terminal
-	s   *term.Session
+	s   *emu.Session
 	err error
 	// Selected startup directory from a saved layout, or empty.
 	dir string
@@ -198,7 +199,7 @@ func (m termFitMsg) Addressee() wm.Card { return m.t }
 // termBusyMsg reports whether the window ran more than an idle shell on restart.
 type termBusyMsg struct {
 	t    *Terminal
-	s    *term.Session
+	s    *emu.Session
 	busy bool
 }
 
@@ -474,14 +475,14 @@ func (t *Terminal) start() tea.Cmd {
 	l := t.plan()
 	t.starting, t.startAt, t.spun, t.program, t.saved = true, time.Now(), 0, l.name(), ""
 	th := t.env.Theme
-	opts := term.Options{Scrollback: t.scrollback(), Fg: th.Text, Bg: th.Surface, Cursor: th.Ice, Version: "icebath(" + t.env.Version + ")"}
+	opts := emu.Options{Scrollback: t.scrollback(), Fg: th.Text, Bg: th.Surface, Cursor: th.Ice, Version: "icebath(" + t.env.Version + ")"}
 	cols, rows := t.w, t.h
 	if cols <= 0 || rows <= 0 {
 		cols, rows = termCols, termRows
 	}
 	return func() tea.Msg {
 		cmd := l.command()
-		s, err := term.Open(cmd, cols, rows, opts)
+		s, err := emu.Open(cmd, cols, rows, opts)
 		msg := termStartMsg{t: t, s: s, err: err, cols: cols, rows: rows}
 		if l.fallback != "" {
 			msg.dir = cmd.Dir
@@ -512,7 +513,7 @@ func (t *Terminal) restart() tea.Cmd {
 }
 
 // waitOutput reads PTY output off the UI loop, coalescing bursts into one frame and rate-limiting sustained streams.
-func (t *Terminal) wait(s *term.Session, last time.Time) tea.Cmd {
+func (t *Terminal) wait(s *emu.Session, last time.Time) tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case <-s.Wake():
@@ -525,7 +526,7 @@ func (t *Terminal) wait(s *term.Session, last time.Time) tea.Cmd {
 }
 
 // waitExit waits for process termination off the UI loop even while the terminal is hidden.
-func (t *Terminal) finish(s *term.Session) tea.Cmd {
+func (t *Terminal) finish(s *emu.Session) tea.Cmd {
 	return func() tea.Msg {
 		<-s.Done()
 		return termExitMsg{t: t, s: s, exit: s.Exit()}
@@ -549,9 +550,9 @@ func (t *Terminal) Output() string {
 	}
 	e := t.sess.Emu
 	w, h := e.Size()
-	first := e.Base() - uint64(e.ScrollbackLen())
+	first := e.First()
 	last := e.Base() + uint64(max(h-1, 0))
-	text := e.Text(term.Selection{Anchor: term.Pos{Row: first}, Head: term.Pos{Row: last, Col: max(w-1, 0)}, Mode: term.SelLines})
+	text := e.Text(emu.Selection{Anchor: emu.Pos{Row: first}, Head: emu.Pos{Row: last, Col: max(w-1, 0)}, Mode: emu.SelLines})
 	return strings.TrimRight(text, " \n")
 }
 
@@ -683,6 +684,9 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		return t, nil
 	case wm.ClosedMsg:
 		t.closed = true
+		if t.starting {
+			return t, nil
+		}
 		ended := t.end(TerminalEnd{Exit: t.exit, Err: t.err, Closed: t.exit == nil})
 		if s := t.sess; s != nil {
 			go s.Close()
@@ -712,7 +716,7 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return t, t.key(msg)
 	case tea.KeyReleaseMsg:
-		if t.live() && !t.searching {
+		if t.ask == nil && !t.reading() && !t.searching && t.live() {
 			t.sess.Input(t.sess.Emu.Key(keyOf(tea.Key(msg), true)))
 		}
 		return t, nil
@@ -756,6 +760,17 @@ func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 	if msg.dir != "" {
 		t.dir = msg.dir
 	}
+	if t.closed {
+		t.err = msg.err
+		ended := t.end(TerminalEnd{Err: msg.err, Closed: true})
+		if s := msg.s; s != nil {
+			return tea.Sequence(func() tea.Msg {
+				s.Close()
+				return nil
+			}, ended)
+		}
+		return ended
+	}
 	if msg.err != nil {
 		t.err = msg.err
 		// Direct program cards report start errors via onExit instead of displaying a notice.
@@ -763,10 +778,6 @@ func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 			return t.end(TerminalEnd{Err: msg.err})
 		}
 		return tea.Batch(t.end(TerminalEnd{Err: msg.err}), wm.Notify(lang.T("The shell did not start: %s", lang.Error(msg.err)), wm.Error))
-	}
-	if t.closed {
-		go msg.s.Close()
-		return nil
 	}
 	t.sess, t.exit, t.err = msg.s, nil, nil
 	t.cols, t.rows = msg.cols, msg.rows
@@ -801,20 +812,20 @@ func (t *Terminal) drain() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, ev := range c.Events {
 		switch ev.Kind {
-		case term.EventBell:
+		case emu.EventBell:
 			if !t.focused || !t.hostFocus {
 				cmds = append(cmds, wm.RequestAttention(t, wm.Pulse))
 			}
-		case term.EventTitle:
+		case emu.EventTitle:
 			t.title = ev.Text
-		case term.EventClipboard:
+		case emu.EventClipboard:
 			if strings.ContainsAny(ev.Body, "cs") || ev.Body == "" {
 				cmds = append(cmds, clip.Copy(ev.Text))
 			}
 			if strings.Contains(ev.Body, "p") {
 				cmds = append(cmds, tea.SetPrimaryClipboard(ev.Text))
 			}
-		case term.EventNotify:
+		case emu.EventNotify:
 			text := ev.Text
 			if ev.Body != "" {
 				text += ": " + ev.Body
@@ -829,8 +840,8 @@ func (t *Terminal) drain() tea.Cmd {
 }
 
 // encodeKey converts a Bubble Tea key event into a terminal emulator key input.
-func keyOf(k tea.Key, release bool) term.Key {
-	return term.Key{Code: k.Code, Shifted: k.ShiftedCode, Base: k.BaseCode, Text: k.Text, Mod: uv.KeyMod(k.Mod), Repeat: k.IsRepeat, Release: release}
+func keyOf(k tea.Key, release bool) emu.Key {
+	return emu.Key{Code: k.Code, Shifted: k.ShiftedCode, Base: k.BaseCode, Text: k.Text, Mod: uv.KeyMod(k.Mod), Repeat: k.IsRepeat, Release: release}
 }
 
 // handleKey routes key presses to the active search bar, running shell, or exited restart handler.
@@ -1021,25 +1032,25 @@ func (t *Terminal) jumpPrompt(d int) tea.Cmd {
 
 // selectAll selects the entire scrollback and screen.
 func (t *Terminal) selectAll() {
-	if t.sess == nil {
+	if t.sess == nil || t.h <= 0 || t.w <= 0 {
 		return
 	}
 	e := t.sess.Emu
-	first := e.Base() - uint64(e.ScrollbackLen())
+	first := e.First()
 	last := e.Base() + uint64(t.h-1)
-	t.sel = &term.Selection{Anchor: term.Pos{Row: first, Col: 0}, Head: term.Pos{Row: last, Col: max(t.w-1, 0)}, Mode: term.SelLines}
+	t.sel = &emu.Selection{Anchor: emu.Pos{Row: first, Col: 0}, Head: emu.Pos{Row: last, Col: t.w - 1}, Mode: emu.SelLines}
 }
 
 // copySelection copies the current selection, or the full screen if nothing is selected.
 func (t *Terminal) copy() tea.Cmd {
-	if t.sess == nil {
+	if t.sess == nil || t.h <= 0 || t.w <= 0 {
 		return nil
 	}
 	e := t.sess.Emu
 	sel := t.sel
 	if sel == nil {
 		base := e.Base()
-		sel = &term.Selection{Anchor: term.Pos{Row: base}, Head: term.Pos{Row: base + uint64(t.h-1), Col: max(t.w-1, 0)}, Mode: term.SelLines}
+		sel = &emu.Selection{Anchor: emu.Pos{Row: base}, Head: emu.Pos{Row: base + uint64(t.h-1), Col: t.w - 1}, Mode: emu.SelLines}
 	}
 	text := e.Text(*sel)
 	if strings.TrimSpace(text) == "" {
@@ -1050,17 +1061,17 @@ func (t *Terminal) copy() tea.Cmd {
 }
 
 // posAt maps a viewport coordinate to an absolute cell position, clamping rail and footer cells inside the program area.
-func (t *Terminal) posAt(x, y int) term.Pos {
-	return term.Pos{Row: t.top() + uint64(min(max(y, 0), max(t.h-1, 0))), Col: min(max(x, 0), max(t.w-1, 0))}
+func (t *Terminal) posAt(x, y int) emu.Pos {
+	return emu.Pos{Row: t.top() + uint64(min(max(y, 0), max(t.h-1, 0))), Col: min(max(x, 0), max(t.w-1, 0))}
 }
 
 // encodeMouse converts a Bubble Tea mouse event for the terminal emulator.
-func mouseOf(mo tea.Mouse, kind term.MouseKind) term.Mouse {
-	return term.Mouse{X: mo.X, Y: mo.Y, Button: mo.Button, Mod: uv.KeyMod(mo.Mod), Kind: kind}
+func mouseOf(mo tea.Mouse, kind emu.MouseKind) emu.Mouse {
+	return emu.Mouse{X: mo.X, Y: mo.Y, Button: mo.Button, Mod: uv.KeyMod(mo.Mod), Kind: kind}
 }
 
 // forwardMouse forwards a mouse event to the program when mouse tracking is active.
-func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
+func (t *Terminal) track(mo tea.Mouse, kind emu.MouseKind) bool {
 	if !t.live() || t.scroll > 0 {
 		return false
 	}
@@ -1083,7 +1094,7 @@ func (t *Terminal) click(msg tea.MouseClickMsg) tea.Cmd {
 		t.pressBar(mo.Y)
 		return nil
 	}
-	if t.track(mo, term.MousePress) {
+	if t.track(mo, emu.MousePress) {
 		return nil
 	}
 	switch msg.Button {
@@ -1102,23 +1113,23 @@ func (t *Terminal) click(msg tea.MouseClickMsg) tea.Cmd {
 		t.clicks = 1
 	}
 	t.clickAt, t.clickPos = now, pos
-	mode := term.SelChars
+	mode := emu.SelChars
 	switch {
 	case mo.Mod&tea.ModAlt != 0:
-		mode = term.SelBlock
+		mode = emu.SelBlock
 	case t.clicks == 2:
-		mode = term.SelWords
+		mode = emu.SelWords
 	case t.clicks >= 3:
-		mode = term.SelLines
+		mode = emu.SelLines
 	}
-	t.sel = &term.Selection{Anchor: pos, Head: pos, Mode: mode}
+	t.sel = &emu.Selection{Anchor: pos, Head: pos, Mode: mode}
 	t.drag = true
 	t.extend(pos)
 	return nil
 }
 
 // dragSelection updates the selection endpoint, snapping both ends in word and line selection modes.
-func (t *Terminal) extend(pos term.Pos) {
+func (t *Terminal) extend(pos emu.Pos) {
 	if t.sel == nil {
 		return
 	}
@@ -1126,7 +1137,7 @@ func (t *Terminal) extend(pos term.Pos) {
 	s := t.sel
 	s.Head = pos
 	switch s.Mode {
-	case term.SelWords:
+	case emu.SelWords:
 		af, at := e.WordAt(t.clickPos)
 		hf, ht := e.WordAt(pos)
 		if pos.Row < t.clickPos.Row || (pos.Row == t.clickPos.Row && pos.Col < t.clickPos.Col) {
@@ -1134,7 +1145,7 @@ func (t *Terminal) extend(pos term.Pos) {
 		} else {
 			s.Anchor, s.Head = af, ht
 		}
-	case term.SelLines:
+	case emu.SelLines:
 		af, at := e.LineAt(t.clickPos)
 		hf, ht := e.LineAt(pos)
 		if pos.Row < t.clickPos.Row {
@@ -1159,7 +1170,7 @@ func (t *Terminal) motion(msg tea.MouseMotionMsg) tea.Cmd {
 		t.dirty = true
 		return nil
 	}
-	t.track(mo, term.MouseMotion)
+	t.track(mo, emu.MouseMotion)
 	return nil
 }
 
@@ -1171,11 +1182,11 @@ func (t *Terminal) release(msg tea.MouseReleaseMsg) tea.Cmd {
 		return nil
 	}
 	if !t.drag {
-		t.track(mo, term.MouseRelease)
+		t.track(mo, emu.MouseRelease)
 		return nil
 	}
 	t.drag = false
-	if t.sel != nil && t.sel.Anchor == t.sel.Head && t.sel.Mode == term.SelChars {
+	if t.sel != nil && t.sel.Anchor == t.sel.Head && t.sel.Mode == emu.SelChars {
 		t.sel = nil
 		return nil
 	}
@@ -1194,7 +1205,7 @@ func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 		return nil
 	}
 	// Wheel events over the scrollbar always scroll the viewport even when the program tracks the mouse.
-	if !t.onBar(mo.X, mo.Y) && t.track(mo, term.MouseWheel) {
+	if !t.onBar(mo.X, mo.Y) && t.track(mo, emu.MouseWheel) {
 		return nil
 	}
 	up := msg.Button == tea.MouseWheelUp
@@ -1220,7 +1231,7 @@ func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 		}
 		var b []byte
 		for range rows {
-			b = append(b, t.sess.Emu.Key(term.Key{Code: code})...)
+			b = append(b, t.sess.Emu.Key(emu.Key{Code: code})...)
 		}
 		t.sess.Input(b)
 		return nil
@@ -1263,7 +1274,7 @@ func (t *Terminal) searched() string {
 
 // runSearch scans all rows for the query and optionally jumps to the match nearest the viewport.
 func (t *Terminal) find(move bool) {
-	if t.sess == nil || t.searched() == "" {
+	if t.sess == nil || t.h <= 0 || t.w <= 0 || t.searched() == "" {
 		t.matches = nil
 		return
 	}
@@ -1305,7 +1316,7 @@ func (t *Terminal) step(d int) {
 
 // revealMatch scrolls by the minimum amount needed to bring the current match into view.
 func (t *Terminal) reveal() {
-	if t.current >= len(t.matches) {
+	if t.sess == nil || t.h <= 0 || t.current >= len(t.matches) {
 		return
 	}
 	row := t.matches[t.current].Row
@@ -1313,7 +1324,11 @@ func (t *Terminal) reveal() {
 	if row >= top && row < top+uint64(t.h) {
 		return
 	}
-	t.show(row - uint64(min(int(row-(t.sess.Emu.Base()-uint64(t.sess.Emu.ScrollbackLen()))), t.h/2)))
+	first := t.firstRow()
+	if row < first {
+		row = first
+	}
+	t.show(row - min(row-first, uint64(t.h/2)))
 }
 
 // Resize updates terminal dimensions, applying immediately after an idle window or debouncing during active drags to coalesce scrollback reflow.
@@ -1397,12 +1412,12 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 		copyBuffer(buf, t.frame)
 		return
 	}
-	var current *term.Match
+	var current *emu.Match
 	if t.searched() != "" && t.current < len(t.matches) {
 		m := t.matches[t.current]
 		current = &m
 	}
-	e.Draw(buf, term.View{
+	e.Draw(buf, emu.View{
 		Scroll: t.scroll, Colors: th.Terminal, Fg: th.Text, Bg: th.Surface,
 		SelFg: th.Bg, SelBg: th.Ice, Selection: t.sel,
 		Matches: t.matches, MatchFg: th.On(th.SteelBright), MatchBg: th.SteelBright, Current: current, CurFg: th.Bg, CurBg: th.Accent,
@@ -1796,9 +1811,9 @@ func (t *Terminal) Cursor() *tea.Cursor {
 		out.Color = c.Color
 	}
 	switch c.Shape {
-	case term.CursorUnderline:
+	case emu.CursorUnderline:
 		out.Shape = tea.CursorUnderline
-	case term.CursorBar:
+	case emu.CursorBar:
 		out.Shape = tea.CursorBar
 	}
 	return out
@@ -1850,14 +1865,16 @@ func (t *Terminal) Hints() []wm.Hint {
 
 // ScrollBase returns the absolute index of the oldest retained scrollback line.
 func (t *Terminal) firstRow() uint64 {
-	e := t.sess.Emu
-	return e.Base() - uint64(e.ScrollbackLen())
+	return t.sess.Emu.First()
 }
 
 // ScrollLines returns the total number of scrollback and screen rows.
 func (t *Terminal) ReadRows() int {
 	if t.sess == nil {
 		return 0
+	}
+	if t.h <= 0 {
+		return t.sess.Emu.TotalRows()
 	}
 	return t.sess.Emu.ScrollbackLen() + t.h
 }
@@ -1868,7 +1885,7 @@ func (t *Terminal) ReadRow(i int) string {
 		return ""
 	}
 	row := t.firstRow() + uint64(i)
-	return t.sess.Emu.Text(term.Selection{Anchor: term.Pos{Row: row}, Head: term.Pos{Row: row, Col: max(t.w-1, 0)}, Mode: term.SelLines})
+	return t.sess.Emu.Text(emu.Selection{Anchor: emu.Pos{Row: row}, Head: emu.Pos{Row: row, Col: max(t.w-1, 0)}, Mode: emu.SelLines})
 }
 
 // ScrollSnapshot atomically captures total row count and an emulator-locked row reader for off-UI search.
@@ -1876,10 +1893,12 @@ func (t *Terminal) ReadAll() (int, func(i int) string) {
 	if t.sess == nil {
 		return 0, func(int) string { return "" }
 	}
-	e, first, last := t.sess.Emu, t.firstRow(), max(t.w-1, 0)
-	return t.ReadRows(), func(i int) string {
-		row := first + uint64(i)
-		return e.Text(term.Selection{Anchor: term.Pos{Row: row}, Head: term.Pos{Row: row, Col: last}, Mode: term.SelLines})
+	lines := t.sess.Emu.PlainLines()
+	return len(lines), func(i int) string {
+		if i < 0 || i >= len(lines) {
+			return ""
+		}
+		return lines[i]
 	}
 }
 

@@ -538,11 +538,6 @@ func (p *Projects) after(ctx context.Context, was, now Project) {
 
 // refresh rebuilds prompts for sessions affected by the project change.
 func (p *Projects) refresh(ctx context.Context, was, now Project) {
-	store, err := p.sessions.Current()
-	if err != nil {
-		log.Debug().Err(err).Msg("Failed to refresh session prompts after project update")
-		return
-	}
 	names, err := profile.Names(p.config)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to refresh session prompts after project update")
@@ -567,6 +562,11 @@ func (p *Projects) refresh(ctx context.Context, was, now Project) {
 	// Cache resolved symlink paths by stored directory string.
 	real := map[string]string{}
 	for _, name := range names {
+		store, err := p.sessions.Of(p.config.In(name))
+		if err != nil {
+			log.Debug().Str("profile", name).Err(err).Msg("Failed to refresh session prompts after project update")
+			continue
+		}
 		kept, err := store.Folders(ctx, name, true)
 		if err != nil {
 			log.Debug().Str("profile", name).Err(err).Msg("Failed to refresh session prompts after project update")

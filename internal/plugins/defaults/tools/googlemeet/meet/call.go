@@ -190,14 +190,17 @@ func writeJSON(path string, value any) error {
 // Reads the active call request, returning false if none is active.
 func active(cfg *config.Config) (Ask, bool) {
 	var ask Ask
-	ok := readJSON(activePath(cfg), &ask) && ask.ID != ""
+	ok := readJSON(activePath(cfg), &ask) && ValidID(ask.ID)
 	return ask, ok
 }
 
 // Reads the saved status for call id, returning false if unavailable.
 func status(cfg *config.Config, id string) (Status, bool) {
+	if !ValidID(id) {
+		return Status{}, false
+	}
 	var st Status
-	ok := readJSON(statusPath(cfg, id), &st) && st.ID != ""
+	ok := readJSON(statusPath(cfg, id), &st) && ValidID(st.ID)
 	return st, ok
 }
 
@@ -213,7 +216,7 @@ func calls(cfg *config.Config) []string {
 	}
 	var all []kept
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || !ValidID(entry.Name()) {
 			continue
 		}
 		at := time.Time{}

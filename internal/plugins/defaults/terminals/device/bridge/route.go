@@ -54,12 +54,16 @@ func (r *Route) withdrawLocked() {
 }
 
 // redeclareLocked takes the same device declared again: a mode change, a window that came back, or on after off. Caller holds b.mu.
-func (r *Route) redeclareLocked(device server.Device, window string) {
+func (r *Route) redeclareLocked(device server.Device, window string, rebind bool) {
 	if r.withdrawn {
 		r.withdrawn = false
 		r.grants.drop("")
+		rebind = true
 	}
-	r.device, r.window = device, window
+	r.device = device
+	if rebind {
+		r.window = window
+	}
 }
 
 // Device returns the device as its window declared it.
@@ -83,20 +87,20 @@ func (r *Route) Connected() bool {
 	return r.servingLocked() != nil
 }
 
-// servingLocked returns the Serve stream requests reach the device through, or nil when the route is withdrawn, its window serves
-// nothing, or the window declares another device now. Caller holds b.mu.
+// servingLocked returns the Serve stream requests reach the device through, falling back to another connected window serving the same
+// device when r.window stopped serving. Caller holds b.mu.
 func (r *Route) servingLocked() *Serving {
 	if r.withdrawn {
 		return nil
 	}
-	c := r.b.clients[r.window]
-	if c == nil || c.serving == nil || c.device == nil || c.device.Off() || c.device.ID != r.device.ID || c.serving.device != r.device.ID {
-		return nil
+	if s := r.b.clients[r.window].servingFor(r.device.ID); s != nil {
+		return s
 	}
-	if c.serving.closing() {
-		return nil
+	if alt := r.b.fallbackWindowLocked(r.device.ID, r.key); alt != "" {
+		r.window = alt
+		return r.b.clients[alt].servingFor(r.device.ID)
 	}
-	return c.serving
+	return nil
 }
 
 // ask sends one request to the device and waits up to wait for its answer. ctx ending withdraws it.

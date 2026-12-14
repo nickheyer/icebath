@@ -26,7 +26,7 @@ func (p *page) ended(run *hooksv1.Run) string {
 	took := strs.Span(run.GetTook().AsDuration())
 	switch {
 	case run.GetError() != "":
-		return render.Bad("Failed to run. "+strs.Full(run.GetError()), t)
+		return render.Bad("Failed to run. "+strs.Full(render.CleanLine(run.GetError())), t)
 	case run.GetTimedOut():
 		return render.Bad("Timed out after "+took+".", t)
 	case run.GetExited() && run.GetExitCode() != 0:
@@ -45,13 +45,13 @@ func (p *page) runLines(run *hooksv1.Run) []string {
 		blocks = append(blocks, []string{ended})
 	}
 	for _, stream := range []struct{ heading, text string }{{"Output", run.GetStdout()}, {"Errors", run.GetStderr()}} {
-		if text := strings.TrimRight(stream.text, "\n"); strings.TrimSpace(text) != "" {
-			blocks = append(blocks, render.Section(stream.heading, strings.Split(render.Untab(text), "\n"), t))
+		if text := strings.TrimRight(render.Clean(stream.text), "\n"); strings.TrimSpace(text) != "" {
+			blocks = append(blocks, render.Section(stream.heading, strings.Split(text, "\n"), t))
 		}
 	}
 	answer := render.Dim("icebath ignores its output, so it has no effect.", t)
-	if run.GetDirective() != "" {
-		answer = "icebath parsed directive: " + run.GetDirective()
+	if directive := render.CleanLine(run.GetDirective()); directive != "" {
+		answer = "icebath parsed directive: " + directive
 	}
 	return render.Blocks(append(blocks, []string{answer})...)
 }
@@ -146,7 +146,7 @@ func (p *page) runEvent(f *tui.Flow, event, tool, payload string) tea.Cmd {
 			blocks = append(blocks, []string{"No hooks configured for " + title + "."})
 		}
 		for _, tested := range response.GetRuns() {
-			blocks = append(blocks, append([]string{render.Heading(tested.GetCommand(), t)}, p.runLines(tested.GetRun())...))
+			blocks = append(blocks, append([]string{render.Heading(render.CleanLine(tested.GetCommand()), t)}, p.runLines(tested.GetRun())...))
 		}
 		return f.Show(p.linesPage("Test an event", Screen+":test-event", render.Blocks(blocks...)))
 	})
@@ -194,7 +194,7 @@ func (p *page) checkLines(c *hooksv1.Checked) []string {
 		case "json":
 			lines = append(lines, render.Good("Ran and returned valid JSON.", t))
 		case "invalid":
-			lines = append(lines, render.Bad("Invalid JSON output: "+strings.TrimSpace(run.GetStdout()), t))
+			lines = append(lines, render.Bad("Invalid JSON output: "+render.CleanLine(run.GetStdout()), t))
 		default:
 			if ended := p.ended(run); ended != "" {
 				lines = append(lines, ended)

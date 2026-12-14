@@ -15,6 +15,7 @@ import (
 type List[V any] struct {
 	mu     sync.RWMutex
 	frozen bool
+	closed bool
 	items  []V
 }
 
@@ -57,11 +58,17 @@ func (l *List[V]) All() []V {
 	return slices.Clone(l.items)
 }
 
-// Close closes every item implementing io.Closer in reverse registration order.
+// Close freezes the list and closes every item implementing io.Closer in reverse registration order at most once.
 func (l *List[V]) Close() error {
-	l.mu.RLock()
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	l.closed = true
+	l.frozen = true
 	items := slices.Clone(l.items)
-	l.mu.RUnlock()
+	l.mu.Unlock()
 	var errs []error
 	for _, item := range slices.Backward(items) {
 		if closer, ok := any(item).(io.Closer); ok {
@@ -76,6 +83,7 @@ func (l *List[V]) Close() error {
 type Keyed[K comparable, V any] struct {
 	mu      sync.RWMutex
 	frozen  bool
+	closed  bool
 	keyOf   func(V) K
 	items   []V
 	index   map[K]int
@@ -100,11 +108,19 @@ func (r *Keyed[K, V]) Register(items ...V) error {
 	if r.index == nil {
 		r.index = make(map[K]int)
 	}
+	seen := make(map[K]struct{}, len(items))
 	for _, item := range items {
 		k := r.keyOf(item)
 		if _, exists := r.index[k]; exists {
 			return fmt.Errorf("registry: duplicate key %v", k)
 		}
+		if _, exists := seen[k]; exists {
+			return fmt.Errorf("registry: duplicate key %v", k)
+		}
+		seen[k] = struct{}{}
+	}
+	for _, item := range items {
+		k := r.keyOf(item)
 		r.index[k] = len(r.items)
 		r.items = append(r.items, item)
 	}
@@ -192,11 +208,17 @@ func (r *Keyed[K, V]) All() []V {
 	return out
 }
 
-// Close closes every static item implementing io.Closer in reverse registration order.
+// Close freezes the registry and closes every static item implementing io.Closer in reverse registration order at most once.
 func (r *Keyed[K, V]) Close() error {
-	r.mu.RLock()
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	r.frozen = true
 	items := slices.Clone(r.items)
-	r.mu.RUnlock()
+	r.mu.Unlock()
 	var errs []error
 	for _, item := range slices.Backward(items) {
 		if closer, ok := any(item).(io.Closer); ok {

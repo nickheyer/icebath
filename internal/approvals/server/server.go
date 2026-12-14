@@ -39,7 +39,13 @@ func Register(host *server.Server, a *approvals.Approvals, cfg *config.Config, s
 
 // keepYolo persists a session's yolo setting so it is restored on reopen.
 func (s *service) keepYolo(id string) {
-	store, err := s.sessions.Current()
+	var store sessions.Store
+	var err error
+	if prof, pErr := s.sessions.Profile(context.Background(), s.config, id); pErr == nil {
+		store, err = s.sessions.Of(prof)
+	} else {
+		store, err = s.sessions.Current()
+	}
 	if err != nil {
 		log.Warn().Str("session", id).Err(err).Msg("Failed to open session store to persist yolo setting")
 		return
@@ -120,6 +126,7 @@ func (s *service) List(ctx context.Context, request *approvalsv1.ListRequest) (*
 	}
 	if id := request.GetSession(); id != "" && s.owned(ctx, request.GetProfile(), id) == nil {
 		response.Skipped = s.approvals.Skips(id)
+		response.SessionMode = s.approvals.SessionMode(id)
 	}
 	return response, nil
 }
@@ -193,12 +200,27 @@ func (s *service) Mode(ctx context.Context, request *approvalsv1.ModeRequest) (*
 }
 
 func (s *service) Skip(ctx context.Context, request *approvalsv1.SkipRequest) (*approvalsv1.SkipResponse, error) {
-	if id := request.GetSession(); id != "" {
+	id := request.GetSession()
+	if id != "" {
 		if err := s.owned(ctx, request.GetProfile(), id); err != nil {
 			return nil, err
 		}
+		if err := s.sessions.Guard(ctx, id); err != nil {
+			return nil, err
+		}
 	}
-	note, err := s.approvals.Skip(request.GetSession(), request.GetOn())
+	if mode := strings.TrimSpace(request.GetMode()); mode != "" {
+		note, err := s.approvals.SetSessionMode(id, mode)
+		if err != nil {
+			code := connect.CodeFailedPrecondition
+			if id != "" && !s.approvals.Launched() {
+				code = connect.CodeInvalidArgument
+			}
+			return nil, connect.NewError(code, err.Error())
+		}
+		return &approvalsv1.SkipResponse{Note: note}, nil
+	}
+	note, err := s.approvals.Skip(id, request.GetOn())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

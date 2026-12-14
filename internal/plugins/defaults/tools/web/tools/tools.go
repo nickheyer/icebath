@@ -214,6 +214,10 @@ func (r *registrant) extract(ctx context.Context, call *tools.Call) string {
 	var safe []string
 	var positions []int
 	for i, url := range asked.urls {
+		if block := web.Blocked(cfg, url); block != nil {
+			fixed[asked.positions[i]] = &web.Page{URL: url, Error: block.Message, Blocked: block}
+			continue
+		}
 		if web.SafeURL(cfg, url) {
 			safe = append(safe, url)
 			positions = append(positions, asked.positions[i])

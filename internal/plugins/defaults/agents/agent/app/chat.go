@@ -31,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
@@ -118,7 +119,8 @@ type chat struct {
 	first   string
 	scanned int
 	// Session working directory from the latest state, or empty before the first state arrives.
-	folder string
+	folder  string
+	keptCwd bool
 	// Previous session ID replaced by /clear, sent with the first message for reset hooks.
 	left string
 	// Window open timestamp used for quit summary duration.
@@ -132,11 +134,16 @@ type chat struct {
 	swapping bool
 	entering bool
 	replying bool
-	// True when opened on a session owned by another process or terminal so readOnly() is true before WatchResponse_State arrives.
+	// True when opened on a session owned by another process, terminal, or Kanban worker so readOnly() holds before state arrives.
+	kanban        bool
 	foreign       bool
 	foreignOwner  *sessionsv1.Owner
 	foreignHolder string
 	foreignBy     string
+	// Last Watch stream cursor epoch and sequence number for incremental resume across reconnects.
+	streamEpoch string
+	lastSeq     uint64
+	hasSeq      bool
 	// Approval request ID being denied via composer reply, and the last approval outcome.
 	replyTo string
 	outcome string
@@ -392,6 +399,41 @@ func (b *inbox) take() ([]watched, bool, error) {
 	return events, ended, err
 }
 
+// resume exits opening-batch mode immediately when a Watch stream resumes incrementally from a retained sequence cursor.
+func (b *inbox) resume(send func()) {
+	b.mu.Lock()
+	if !b.opening {
+		b.mu.Unlock()
+		return
+	}
+	b.opening = false
+	if b.settle != nil {
+		b.settle.Stop()
+	}
+	queue := len(b.events) > 0 && !b.queued
+	if queue {
+		b.queued = true
+	}
+	b.mu.Unlock()
+	if queue {
+		send()
+	}
+}
+
+// close cancels any pending opening timer and clears the stream spinner when the desk closes.
+func (b *inbox) close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.opening = false
+	if b.settle != nil {
+		b.settle.Stop()
+	}
+	b.mu.Unlock()
+	b.answered()
+}
+
 // answered clears the stream opening spinner once on the UI loop.
 func (b *inbox) answered() {
 	if b != nil && b.reading != nil {
@@ -415,6 +457,7 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 		conversation: cmp.Or(session.GetConversationId(), session.GetId()),
 		profile:      cmp.Or(session.GetProfile(), profile),
 		title:        session.GetTitle(),
+		first:        safeLine(session.GetPreview()),
 		folds:        map[string]bool{},
 		follow:       true,
 		poke:         make(chan struct{}, 1),
@@ -424,10 +467,13 @@ func newChat(desk *desk, key string, session *sessionsv1.Session, profile string
 		owner := session.GetOwner()
 		live := desk.registry.of(session.GetId())
 		switch {
+		case session.GetSource() == sessions.SourceKanban:
+			c.kanban = true
+			c.foreign, c.foreignBy = true, kanbanRunBy
 		case owner != nil && owner.GetProcess() != "" && !owner.GetHere():
 			c.foreign, c.foreignOwner, c.foreignHolder = true, owner, live.GetHolder()
 			c.foreignBy = runBy(owner, c.foreignHolder, desk.host)
-		case live != nil && !live.GetMine():
+		case live != nil && !live.GetMine() && !live.GetShared():
 			c.foreign, c.foreignOwner, c.foreignHolder = true, owner, live.GetHolder()
 			c.foreignBy = runBy(owner, c.foreignHolder, desk.host)
 		}
@@ -504,7 +550,9 @@ func (c *chat) Titles() []string {
 
 // nameWith resolves the sanitized session title from window title, pending name, server title, first message, or window number.
 func (c *chat) nameWith(title string) string {
-	return sessionTitle(cmp.Or(safeLine(c.title), safeLine(c.named), safeLine(title)), c.opening(), c.number)
+	return sessionTitle(cmp.Or(safeLine(c.title), safeLine(c.named), safeLine(title)), c.opening(), func() string {
+		return "Session " + strconv.Itoa(c.number)
+	})
 }
 
 // opening returns and caches the first visible user message text in the transcript.
@@ -592,8 +640,11 @@ func (c *chat) SpaceLabel() string {
 	return safeLine(base)
 }
 
-// readOnly reports whether the session is owned by another process, terminal, or the server.
+// readOnly reports whether the session is owned by another process, terminal, Kanban task, or the server.
 func (c *chat) readOnly() bool {
+	if c.kanban {
+		return true
+	}
 	if c.log.state != nil {
 		return !c.log.state.GetMine()
 	}
@@ -610,6 +661,9 @@ type chatState struct {
 	Session      string `json:"session,omitempty"`
 	Profile      string `json:"profile,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Preview      string `json:"preview,omitempty"`
+	Source       string `json:"source,omitempty"`
 	Process      string `json:"process,omitempty"`
 	PID          int    `json:"pid,omitempty"`
 	Start        int64  `json:"start,omitempty"`
@@ -647,11 +701,25 @@ func (c *chat) State() any {
 	if c.id == "" {
 		return nil
 	}
-	return chatState{Session: c.id, Profile: c.on(), Conversation: c.conversation, Process: c.desk.processID, PID: os.Getpid(),
-		Start: c.desk.processStart, Host: c.desk.host}
+	source := ""
+	if c.kanban {
+		source = sessions.SourceKanban
+	}
+	return chatState{
+		Session:      c.id,
+		Profile:      c.on(),
+		Conversation: c.conversation,
+		Title:        c.title,
+		Preview:      c.opening(),
+		Source:       source,
+		Process:      c.desk.processID,
+		PID:          os.Getpid(),
+		Start:        c.desk.processStart,
+		Host:         c.desk.host,
+	}
 }
 
-// SetState restores session identifiers from saved state before initialization.
+// SetState restores session identifiers and cached title/preview from saved state before initialization.
 func (c *chat) SetState(raw json.RawMessage) error {
 	var st chatState
 	if err := json.Unmarshal(raw, &st); err != nil {
@@ -659,15 +727,23 @@ func (c *chat) SetState(raw json.RawMessage) error {
 	}
 	if st.Session != "" {
 		c.id, c.profile, c.conversation = st.Session, cmp.Or(st.Profile, c.profile), cmp.Or(st.Conversation, st.Session)
+		c.title = cmp.Or(st.Title, c.title)
+		c.first = cmp.Or(safeLine(st.Preview), c.first)
+		if st.Source == sessions.SourceKanban {
+			c.kanban, c.foreign, c.foreignBy = true, true, kanbanRunBy
+		}
 	}
 	return nil
 }
 
-// rekeyed updates the composer history key and marks the layout dirty.
+// rekeyed updates the composer history key, marks the layout dirty, and notifies session watchers.
 func (c *chat) rekeyed() {
 	c.composer.SessionID = c.Key()
 	c.kit.WM.LayoutChanged()
 	c.desk.windows++
+	if c.kit != nil && c.kit.Env != nil && c.kit.Env.Send != nil && c.desk.registry != nil {
+		c.kit.ApplyBehind(c.desk.registry.notify)
+	}
 }
 
 // SweepArea returns the transcript row bounds [top, bottom) for drag-scroll.
@@ -824,9 +900,38 @@ func (c *chat) relocated() tea.Cmd {
 	case folder == "":
 		return nil
 	case was == "":
+		if !c.keptCwd && c.id != "" && sessions.KeepCwd(c.kit.Env.Ctx) && c.id == sessions.Resumed(c.kit.Env.Ctx) {
+			c.keptCwd = true
+			here := c.kit.Env.WorkDir()
+			if here != "" && filepath.Clean(folder) != filepath.Clean(here) && !c.readOnly() {
+				c.folder = here
+				id, on, epoch := c.id, c.on(), c.epoch
+				keep := tui.Async(func() func() tea.Cmd {
+					_, err := c.desk.agents.Send(c.kit.Env.Ctx, &agentv1.SendRequest{
+						SessionId: id,
+						Profile:   on,
+						Text:      "/cd " + here,
+						Surface:   "tui",
+					})
+					return func() tea.Cmd {
+						if epoch != c.epoch {
+							return nil
+						}
+						if err != nil {
+							c.log.note("Could not update session directory to " + here + ". " + strs.Full(err.Error()))
+						}
+						return c.reload()
+					}
+				})
+				return tea.Batch(c.reload(), keep)
+			}
+		}
 		c.folder = folder
-		// Reload commands when the initial session directory differs from the terminal's working directory.
+		// Reload commands and sync the front terminal working directory when the initial session directory differs.
 		if filepath.Clean(folder) != filepath.Clean(c.kit.Env.WorkDir()) {
+			if c.desk.front == nil || c.desk.front == c {
+				return tea.Batch(c.reload(), c.moveTo(folder))
+			}
 			return c.reload()
 		}
 		return nil
@@ -839,6 +944,10 @@ func (c *chat) relocated() tea.Cmd {
 	if filepath.Clean(folder) == filepath.Clean(was) || filepath.Clean(here) != filepath.Clean(was) {
 		return nil
 	}
+	return c.moveTo(folder)
+}
+
+func (c *chat) moveTo(folder string) tea.Cmd {
 	c.toward = folder
 	epoch := c.epoch
 	return tui.Async(func() func() tea.Cmd {
@@ -1962,12 +2071,12 @@ func (c *chat) offerSignIn(event *agentv1.SignIn) tea.Cmd {
 	if c.readOnly() || at == "" {
 		return nil
 	}
-	title := cmp.Or(strs.Line(event.GetProviderTitle()), at)
+	title := cmp.Or(safeLine(event.GetProviderTitle()), safeLine(at))
 	intro := title + " needs you to sign in again."
-	if why := strs.Line(event.GetWhy()); why != "" {
+	if why := safeLine(event.GetWhy()); why != "" {
 		intro += " Sign-in failed: " + strs.Sentence(why)
 	}
-	if fallback := strs.Line(event.GetFallback()); fallback != "" {
+	if fallback := safeLine(event.GetFallback()); fallback != "" {
 		intro += " Fallback " + fallback + " also failed."
 	}
 	q := &signInSheet{limitSheet: limitSheet{chat: c, intro: intro}, provider: at}
@@ -2026,9 +2135,9 @@ func (c *chat) showFailure(event *agentv1.Failure) tea.Cmd {
 		return c.dropFailure()
 	}
 	kit, now := c.kit, time.Now()
-	title := cmp.Or(strs.Line(event.GetProviderTitle()), at)
+	title := cmp.Or(safeLine(event.GetProviderTitle()), safeLine(at))
 	who := cmp.Or(title, "The provider")
-	model := strs.Line(event.GetModel())
+	model := safeLine(event.GetModel())
 	intro := "The reply failed."
 	switch {
 	case model != "" && title != "":
@@ -2041,7 +2150,7 @@ func (c *chat) showFailure(event *agentv1.Failure) tea.Cmd {
 	label, labeled := agentfailure.Label(provider.Reason(code))
 	session := "the session"
 	gloss := agentfailure.Gloss(code, session, session+"'s")
-	switch said := strs.Line(event.GetMessage()); {
+	switch said := safeLine(event.GetMessage()); {
 	case said != "":
 		intro += " " + strs.Full(said)
 	case labeled:
@@ -2051,12 +2160,14 @@ func (c *chat) showFailure(event *agentv1.Failure) tea.Cmd {
 	default:
 		intro += " " + layerWords(layer, title)
 	}
-	reset, resets := knownTime(event.GetResets())
-	resets = resets && reset.After(now)
-	if resets {
+	reset, hasReset := knownTime(event.GetResets())
+	future := hasReset && reset.After(now)
+	if future {
 		intro += " " + who + " takes requests again at " + clockAt(reset, now) + "."
+	} else if hasReset && limited {
+		intro += " The limit at " + who + " reset at " + clockAt(reset, now) + "."
 	}
-	if env := strs.Line(event.GetKeyEnv()); env != "" && event.GetAuth() == fixKey {
+	if env := safeLine(event.GetKeyEnv()); env != "" && event.GetAuth() == fixKey {
 		intro += " The key is read from " + env + "."
 	}
 	if !event.GetRetryable() {
@@ -2069,24 +2180,32 @@ func (c *chat) showFailure(event *agentv1.Failure) tea.Cmd {
 	}
 	line := func(text string) func() tea.Cmd { return func() tea.Cmd { return c.commandLine(text) } }
 	accounts := func() tea.Cmd { return c.providersAt(at) }
-	// Offer scheduled retry first when a reset time is known.
-	if resets && limited && at != "" && event.GetRetryable() {
+	// Offer scheduled retry first when a future reset time is known.
+	if future && limited && at != "" && event.GetRetryable() {
 		when := clockAt(reset, now)
 		id, on := c.id, c.on()
 		q.acts = append(q.acts, loginAction{"Send it again at " + when, "Retry your last message once " + who + " takes requests again", "wait",
 			func() tea.Cmd {
+				due := !time.Now().Before(reset)
 				return tui.Async(func() func() tea.Cmd {
-					response, err := c.desk.agents.WaitAccount(kit.Env.Ctx, &agentv1.WaitAccountRequest{SessionId: id, Provider: at, Profile: on})
+					response, err := c.desk.agents.WaitAccount(kit.Env.Ctx, &agentv1.WaitAccountRequest{SessionId: id, Provider: at, Now: due, Profile: on})
 					return func() tea.Cmd {
 						switch {
 						case err != nil:
 							q.running, q.note = false, lang.Reason(err)
 							return nil
+						case response.GetState() == "retried":
+							c.log.note("Retrying last message.")
+							return c.dropFailure()
 						case response.GetState() != "armed":
 							q.running, q.note = false, who+" no longer reports a reset time. Retry your message now or pick another model."
 							return nil
 						}
-						c.log.note("Retrying last message at " + clockAt(response.GetRetryAt().AsTime(), time.Now()) + ".")
+						if retryAt, ok := knownTime(response.GetRetryAt()); ok {
+							c.log.note("Retrying last message at " + clockAt(retryAt, time.Now()) + ".")
+						} else {
+							c.log.note("Retrying last message at " + when + ".")
+						}
 						return c.dropFailure()
 					}
 				})
@@ -2216,6 +2335,9 @@ func failed(what string, err error) string {
 
 // runBy returns the owner description for a read-only window.
 func (c *chat) runBy() string {
+	if c.kanban {
+		return kanbanRunBy
+	}
 	if c.log.state == nil && c.foreignBy != "" {
 		return c.foreignBy
 	}
@@ -2278,6 +2400,7 @@ func (c *chat) watch(reading string) tea.Cmd {
 	c.stop = stop
 	c.dialing++
 	id, epoch, on := c.id, c.epoch, c.on()
+	afterSeq, hasSeq, streamEpoch := c.lastSeq, c.hasSeq, c.streamEpoch
 	c.followed(id)
 	go c.docking(ctx, on, epoch)
 	c.box.answered()
@@ -2286,16 +2409,38 @@ func (c *chat) watch(reading string) tea.Cmd {
 	// Refresh only this chat window for incoming stream events.
 	send := func() { c.kit.ApplyTo(c, func() tea.Cmd { return c.intake(epoch, box) }) }
 	return tea.Batch(c.desk.remember(c), func() tea.Msg {
-		stream, err := c.desk.agents.Watch(ctx, &agentv1.WatchRequest{SessionId: id, Profile: on})
+		req := &agentv1.WatchRequest{SessionId: id, Profile: on}
+		if hasSeq && streamEpoch != "" {
+			req.AfterSequence = afterSeq
+			req.Epoch = streamEpoch
+		}
+		stream, err := c.desk.agents.Watch(ctx, req)
 		if err == nil {
 			defer stream.Close()
 		}
-		first := true
+		seenStart := false
 		for err == nil {
 			var response *agentv1.WatchResponse
 			if response, err = stream.Receive(); err == nil {
-				box.keep(watched{response: response, replay: first}, send)
-				first = false
+				switch cursor := response.GetCursor(); {
+				case response.GetContinued() != "" && !seenStart:
+					box.keep(watched{response: response}, send)
+				case cursor != nil && !seenStart:
+					seenStart = true
+					if cursor.GetResumed() {
+						box.keep(watched{response: response}, send)
+						box.resume(send)
+					} else {
+						box.keep(watched{response: response, replay: true}, send)
+					}
+				case cursor != nil:
+					box.keep(watched{response: response, replay: !cursor.GetResumed()}, send)
+				case !seenStart:
+					seenStart = true
+					box.keep(watched{response: response, replay: true}, send)
+				default:
+					box.keep(watched{response: response}, send)
+				}
 			}
 		}
 		// Deliver stream termination unless canceled intentionally by the window.
@@ -2317,7 +2462,7 @@ func (c *chat) intake(epoch int, box *inbox) tea.Cmd {
 	}
 	cmds := make([]tea.Cmd, 0, len(events)+2)
 	inward := true
-	opening := len(events) > 0 && events[0].replay
+	opening := slices.ContainsFunc(events, func(e watched) bool { return e.replay })
 	heardBusy := false
 	for _, event := range events {
 		cmds = append(cmds, c.received(epoch, event.response, event.replay, opening))
@@ -2378,6 +2523,23 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	if epoch != c.epoch {
 		return nil
 	}
+	if cursor := response.GetCursor(); cursor != nil {
+		prevEpoch := c.streamEpoch
+		c.streamEpoch = cursor.GetEpoch()
+		switch {
+		case cursor.GetEpoch() == "":
+			c.lastSeq, c.hasSeq = 0, false
+		case !cursor.GetResumed() || prevEpoch != cursor.GetEpoch() || !c.hasSeq:
+			c.lastSeq, c.hasSeq = cursor.GetSequence(), true
+		}
+	} else if seq := response.GetSequence(); seq > 0 {
+		if !replay && !opening && c.hasSeq && seq <= c.lastSeq {
+			return nil
+		}
+		c.lastSeq, c.hasSeq = seq, true
+	} else if !c.hasSeq {
+		c.lastSeq, c.hasSeq = 0, true
+	}
 	var kept tea.Cmd
 	if replay {
 		c.log.replay()
@@ -2426,6 +2588,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	// Follow context compression continuations to the new session ID.
 	if next := response.GetContinued(); next != "" && next != c.id {
 		c.id = next
+		c.streamEpoch, c.lastSeq, c.hasSeq = "", 0, false
 		c.followed(next)
 		c.rekeyed()
 		cmds = append(cmds, c.desk.remember(c))
@@ -2472,10 +2635,10 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	if taken != "" && c.composer.Empty() {
 		cmds = append(cmds, c.composer.SetValue(safe(taken)))
 	}
-	// Clear stale failure cards when a new reply starts.
+	// Clear stale recovery cards when a new reply starts.
 	if !busy && c.log.busy {
 		c.spawn.closing = false
-		cmds = append(cmds, c.dropFailure())
+		cmds = append(cmds, c.dropFailure(), c.dropLimit(), c.dropSignIn())
 	}
 	if busy != c.log.busy {
 		c.working.Store(c.log.busy)
@@ -2522,6 +2685,7 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 			c.unedit()
 			c.typing, c.replying, c.replyTo, c.requeue = nil, false, "", ""
 			c.composer.Hint = c.hint()
+			cmds = append(cmds, c.dropFailure(), c.dropLimit(), c.dropSignIn())
 		}
 	}
 	return tea.Batch(append(cmds, kept, c.ask(), c.inquire(), c.moved(), c.relocated())...)

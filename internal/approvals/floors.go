@@ -255,7 +255,7 @@ func compound(command string) bool {
 			}
 		case ch == '{':
 			expansion = true
-		case strings.IndexByte(shellControls, ch) >= 0 && ch != '(' && ch != ')':
+		case strings.IndexByte(shellControls, ch) >= 0:
 			return true
 		}
 	}

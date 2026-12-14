@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"strings"
@@ -56,7 +57,11 @@ func ParseKeys(data []byte) (Keys, error) {
 		for _, b := range e {
 			exponent = exponent<<8 | int(b)
 		}
-		keys[key.ID] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: exponent}
+		modulus := new(big.Int).SetBytes(n)
+		if modulus.Sign() <= 0 || modulus.BitLen() < 2048 || exponent < 3 || exponent%2 == 0 {
+			continue
+		}
+		keys[key.ID] = &rsa.PublicKey{N: modulus, E: exponent}
 	}
 	if len(keys) == 0 {
 		return nil, errors.New("no RSA signing keys found in Microsoft JWKS")
@@ -127,6 +132,12 @@ func CheckToken(token string, keys Keys, apps, tenants []string, now time.Time) 
 	raw, err = base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || json.Unmarshal(raw, &c) != nil {
 		return "", errors.New("validation token claims are invalid")
+	}
+	if math.IsNaN(c.Expires) || math.IsInf(c.Expires, 0) || c.Expires < 0 || c.Expires > 1e12 {
+		return "", errors.New("validation token has invalid exp claim")
+	}
+	if math.IsNaN(c.NotBefore) || math.IsInf(c.NotBefore, 0) || c.NotBefore < 0 || c.NotBefore > 1e12 {
+		return "", errors.New("validation token has invalid nbf claim")
 	}
 	switch {
 	case c.Expires == 0 || now.After(time.Unix(int64(c.Expires), 0).Add(skew)):

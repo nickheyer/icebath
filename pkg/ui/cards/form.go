@@ -35,7 +35,7 @@ const (
 // registerFormKeys registers the form and hub keys.
 func registerFormKeys(km *keys.Map) {
 	for name, doc := range map[string]string{FormContext: "forms", FormTextContext: "form text fields", FormPickContext: "form choice fields"} {
-		if keys.ContextDocs[name] == "" {
+		if keys.ContextDoc(name) == "" {
 			if err := keys.AddContext(name, doc); err != nil {
 				panic(err)
 			}

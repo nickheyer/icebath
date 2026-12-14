@@ -51,10 +51,16 @@ type LocalePack struct {
 	RTL      []string
 }
 
+// hasDrivePrefix reports whether s starts with an ASCII Windows drive prefix like "C:".
+func hasDrivePrefix(s string) bool {
+	return len(s) >= 2 && s[1] == ':' && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z'))
+}
+
 func (l LocalePack) bind() (*binding, error) {
 	given := strings.TrimSpace(l.Dir)
 	dir := path.Clean(filepath.ToSlash(given))
-	if !filepath.IsAbs(given) && (given == "" || dir == "." || dir == ".." || strings.HasPrefix(dir, "../") || path.IsAbs(dir)) {
+	if !filepath.IsAbs(given) && (given == "" || dir == "." || dir == ".." || strings.HasPrefix(dir, "../") || path.IsAbs(dir) ||
+		filepath.VolumeName(given) != "" || hasDrivePrefix(given)) {
 		return nil, fmt.Errorf("language pack directory %q must be inside the extension or data directory", l.Dir)
 	}
 	if filepath.IsAbs(given) {

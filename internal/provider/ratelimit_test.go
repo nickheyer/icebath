@@ -53,6 +53,9 @@ func TestResetsOfEveryVendor(t *testing.T) {
 		!ok {
 		t.Errorf("OpenRouter reset Wait = %v, %v", wait, ok)
 	}
+	if wait, ok := provider.Wait(header("X-RateLimit-Limit", "20", "X-RateLimit-Remaining", "5", "X-RateLimit-Reset", reset), now); ok {
+		t.Errorf("unexhausted x-ratelimit-reset triggered Wait = %v", wait)
+	}
 	spendCap := header("anthropic-ratelimit-tokens-remaining", "0", "anthropic-ratelimit-tokens-reset", now.Add(time.Minute).Format(time.RFC3339))
 	if wait, ok := provider.Wait(spendCap, now); ok {
 		t.Errorf("informational window headers unexpectedly triggered Wait = %v", wait)
@@ -61,13 +64,17 @@ func TestResetsOfEveryVendor(t *testing.T) {
 		t.Errorf("spent window RetryWait = %v", wait)
 	}
 
-	// Exhausted windows take priority; otherwise Refill picks the earliest reset.
+	// Exhausted windows take priority; unexhausted windows with remaining > 0 are skipped; omitted remaining counts fall back to earliest reset.
 	openai := header("x-ratelimit-remaining-requests", "0", "x-ratelimit-reset-requests", "1s", "x-ratelimit-remaining-tokens", "149984",
 		"x-ratelimit-reset-tokens", "6m0s")
 	if wait, ok := provider.Refill(openai, now); wait != time.Second || !ok {
 		t.Errorf("OpenAI exhausted request Refill = %v, %v", wait, ok)
 	}
 	openai.Set("x-ratelimit-remaining-requests", "59")
+	if wait, ok := provider.Refill(openai, now); wait != 0 || ok {
+		t.Errorf("unexhausted Refill = %v, %v; want 0, false", wait, ok)
+	}
+	openai.Del("x-ratelimit-remaining-requests")
 	if wait, ok := provider.Refill(openai, now); wait != time.Second || !ok {
 		t.Errorf("earliest Refill = %v, %v", wait, ok)
 	}

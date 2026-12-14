@@ -94,10 +94,13 @@ func storeSlot(slot unsafe.Pointer, v uintptr) (ok bool) {
 }
 
 func drain(r *os.File) {
+	defer r.Close()
 	lines := bufio.NewReader(r)
 	for {
 		line, err := lines.ReadString('\n')
-		logNative("stderr", strings.TrimRight(line, "\r\n"))
+		if line != "" {
+			logNative("stderr", strings.TrimRight(line, "\r\n"))
+		}
 		if err != nil {
 			return
 		}

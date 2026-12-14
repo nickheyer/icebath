@@ -525,6 +525,48 @@ func (o *ops) shellRemove(target string) run {
 	return o.exec(script, "", 0)
 }
 
+// entryExists reports whether path exists as a non-directory entry (including symlinks and binary files), returning an error description on directories or probe failures.
+func (o *ops) entryExists(path string) (bool, string) {
+	expanded := o.expand(path)
+	if o.trial != nil {
+		if after, reached := o.trial.after[expanded]; reached {
+			return after != nil, ""
+		}
+	}
+	if o.host {
+		st, err := os.Lstat(o.full(expanded))
+		switch {
+		case err == nil && st.IsDir():
+			return false, "is a directory"
+		case err == nil:
+			return true, ""
+		case os.IsNotExist(err), errors.Is(err, syscall.ENOTDIR):
+			return false, ""
+		default:
+			return false, err.Error()
+		}
+	}
+	arg := o.path(expanded)
+	probe := o.exec("if [ -d "+arg+" ] && [ ! -L "+arg+" ]; then echo dir; elif [ -e "+arg+" ] || [ -L "+arg+" ]; then echo yes; else echo no; fi", "", 0)
+	if probe.code != 0 {
+		msg := strings.TrimSpace(probe.output)
+		if msg == "" {
+			msg = "environment probe failed"
+		}
+		return false, msg
+	}
+	switch strings.TrimSpace(clean(probe.output)) {
+	case "dir":
+		return false, "is a directory"
+	case "yes":
+		return true, ""
+	case "no":
+		return false, ""
+	default:
+		return false, "could not inspect path"
+	}
+}
+
 // move renames or moves from to to after checking write guards on both paths.
 func (o *ops) move(from, to string) string {
 	from, to = o.expand(from), o.expand(to)
@@ -555,8 +597,38 @@ func (o *ops) move(from, to string) string {
 	if fromNotes || toNotes {
 		return o.moveNotes(from, to, fromTarget, fromNotes, toTarget, toNotes)
 	}
-	if result := o.exec("mv "+o.path(from)+" "+o.path(to), "", 0); result.code != 0 {
-		return "Failed to move " + from + " -> " + to + ": " + result.output
+	if o.host {
+		src, dst := o.full(from), o.full(to)
+		if _, err := os.Lstat(dst); err == nil {
+			return "Failed to move " + from + " -> " + to + ": destination already exists"
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "Failed to move " + from + " -> " + to + ": " + err.Error()
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			return "Failed to move " + from + " -> " + to + ": destination already exists"
+		}
+		if err := os.Rename(src, dst); err != nil {
+			if errors.Is(err, syscall.EXDEV) {
+				if st, lerr := os.Lstat(src); lerr == nil && st.Mode().IsRegular() {
+					if cerr := fsx.Copy(src, dst); cerr == nil {
+						if rerr := os.Remove(src); rerr == nil {
+							return ""
+						}
+					}
+				}
+			}
+			return "Failed to move " + from + " -> " + to + ": " + err.Error()
+		}
+		return ""
+	}
+	script := "src=" + o.path(from) + "; dst=" + o.path(to) + "; " +
+		`if [ -e "$dst" ] || [ -L "$dst" ]; then printf 'destination already exists\n' >&2; exit 1; fi; ` +
+		`dir=${dst%/*}; if [ -n "$dir" ] && [ "$dir" != "$dst" ]; then mkdir -p -- "$dir" || exit 1; fi; ` +
+		`if [ -e "$dst" ] || [ -L "$dst" ]; then printf 'destination already exists\n' >&2; exit 1; fi; ` +
+		`mv -- "$src" "$dst"`
+	if result := o.exec(script, "", 0); result.code != 0 {
+		return "Failed to move " + from + " -> " + to + ": " + strings.TrimSpace(result.output)
 	}
 	return ""
 }

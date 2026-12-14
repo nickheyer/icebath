@@ -41,14 +41,14 @@ func verifyLine(call toolsapp.Call) string {
 	if call.Decode(&r) && r.Root != "" {
 		folder = r.Root
 	}
-	parts := []string{fsx.Tilde(strs.Filled(folder, "this folder"))}
+	parts := []string{render.CleanLine(fsx.Tilde(strs.Filled(folder, "this folder")))}
 	switch {
 	case args.DetectOnly:
 		parts = append(parts, "recipe")
 	case len(args.Phases) > 0:
 		words := make([]string, len(args.Phases))
 		for i, phase := range args.Phases {
-			words[i] = strings.ToLower(verifytools.Word(phase))
+			words[i] = render.CleanLine(strings.ToLower(verifytools.Word(phase)))
 		}
 		parts = append(parts, strs.And(words))
 	case args.SkipStart:
@@ -99,7 +99,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 			Summary string `json:"user_summary"`
 		}
 		if call.Decode(&refused) && refused.Summary != "" {
-			return &toolsapp.Shown{Head: render.Warm(refused.Summary, look)}
+			return &toolsapp.Shown{Head: render.Warm(render.CleanLine(refused.Summary), look)}
 		}
 		return toolsapp.Failure(call, look)
 	}
@@ -108,7 +108,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 		return nil
 	}
 	// Omit the directory because verifyLine already displays it.
-	about := verifytools.Described(r.Recipe.Name, "", r.Source == "manifest")
+	about := render.CleanLine(verifytools.Described(r.Recipe.Name, "", r.Source == "manifest"))
 	if r.Saved != "" {
 		about += " · saved"
 	}
@@ -121,7 +121,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 		}
 		evidence := make([]string, len(r.Recipe.Evidence))
 		for i, line := range r.Recipe.Evidence {
-			evidence[i] = render.Dim(line, look)
+			evidence[i] = render.Dim(render.CleanLine(line), look)
 		}
 		shown.Rows = render.Blocks(steps, render.Section("Found", evidence, look))
 		return shown
@@ -151,7 +151,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 		if ready.Error != nil {
 			failure = *ready.Error
 		}
-		answered := verifytools.Answered(ready.URL, ready.Ready, int32(status), failure)
+		answered := render.CleanLine(verifytools.Answered(ready.URL, ready.Ready, int32(status), failure))
 		if ready.Ready {
 			blocks = append(blocks, []string{render.Good(answered, look)})
 		} else {
@@ -160,7 +160,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	}
 	for _, p := range r.Result.Phases {
 		if !p.OK {
-			blocks = append(blocks, printed("Last lines of "+strings.ToLower(verifytools.Word(p.Phase))+", "+p.Command, p.Tail, look))
+			blocks = append(blocks, printed("Last lines of "+render.CleanLine(strings.ToLower(verifytools.Word(p.Phase)))+", "+render.CleanLine(p.Command), p.Tail, look))
 		}
 	}
 	if ready != nil && !ready.Ready {
@@ -178,16 +178,16 @@ func recipeTable(bootstrap, build, test []string, start string, port int, path s
 		commands []string
 	}{{"bootstrap", bootstrap}, {"build", build}, {"test", test}} {
 		for _, command := range step.commands {
-			rows = append(rows, []string{verifytools.Word(step.name), command})
+			rows = append(rows, []string{verifytools.Word(step.name), render.CleanLine(command)})
 		}
 	}
-	if start != "" {
+	if start = render.CleanLine(start); start != "" {
 		rows = append(rows, []string{verifytools.Word("start"), start})
 	}
 	if port != 0 {
 		rows = append(rows, []string{"Port", strconv.Itoa(port)})
 	}
-	if path != "" {
+	if path = render.CleanLine(path); path != "" {
 		rows = append(rows, []string{"Path", path})
 	}
 	return rows
@@ -195,7 +195,7 @@ func recipeTable(bootstrap, build, test []string, start string, port int, path s
 
 // stepCells formats a single phase result row.
 func stepCells(step string, ok, timedOut bool, seconds float64, command string) []string {
-	return []string{verifytools.Word(step), verifytools.Outcome(ok, timedOut), verifytools.Took(seconds), command}
+	return []string{render.CleanLine(verifytools.Word(step)), verifytools.Outcome(ok, timedOut), verifytools.Took(seconds), render.CleanLine(command)}
 }
 
 // printed formats non-empty output tail lines under heading, or returns nil if empty.
@@ -204,7 +204,7 @@ func printed(heading, text string, look theme.Theme) []string {
 	if len(lines) == 0 {
 		return nil
 	}
-	rows := []string{render.Heading(heading, look)}
+	rows := []string{render.Heading(render.CleanLine(heading), look)}
 	for _, line := range lines {
 		rows = append(rows, render.Dim(line, look))
 	}

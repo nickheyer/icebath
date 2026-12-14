@@ -135,18 +135,19 @@ func (in *installing) result() *cards.List {
 		Primary: "hub.use",
 		// Show installed binary paths and missing prerequisites in the intro header.
 		Intro: func() []string {
+			cur := p.kit.Env.Theme
 			var intro []string
 			for _, done := range told.GetInstalled() {
 				if !done.GetAlready() && done.GetPath() != "" {
-					intro = append(intro, render.Dim(done.GetServer()+" runs from "+done.GetPath()+".", t))
+					intro = append(intro, render.Dim(render.CleanLine(done.GetServer())+" runs from "+render.CleanLine(done.GetPath())+".", cur))
 				}
 			}
 			for _, need := range told.GetNeeds() {
 				if need.GetByHand() {
-					intro = append(intro, need.GetText())
+					intro = append(intro, render.CleanLine(need.GetText()))
 					continue
 				}
-				intro = append(intro, render.Warm(need.GetText(), t))
+				intro = append(intro, render.Warm(render.CleanLine(need.GetText()), cur))
 			}
 			return intro
 		},

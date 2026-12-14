@@ -45,9 +45,9 @@ func (s *store) Generations(ctx context.Context, id string, lineage []string) ([
 		return nil, err
 	}
 	var out []sessions.Paged
-	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err = s.ledgerSnapshot(ctx, func(q querier) error {
 		var err error
-		out, err = storedGenerations(ctx, tx, segments)
+		out, err = storedGenerations(ctx, q, segments)
 		return err
 	})
 	if err != nil {
@@ -110,10 +110,11 @@ func unshownRows(ctx context.Context, q querier, segments string) ([]placedRow, 
 
 func (s *store) SegmentPage(ctx context.Context, id string, latest bool, after *sessions.PageKey, count int, inclusive bool) (sessions.SegmentPage, error) {
 	var page sessions.SegmentPage
-	err := s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err := s.ledgerSnapshot(ctx, func(q querier) error {
+		page = sessions.SegmentPage{}
 		var from *int64
 		if after != nil {
-			place, found, err := cursorPlace(ctx, tx, id, after.Durable)
+			place, found, err := cursorPlace(ctx, q, id, after.Durable)
 			if err != nil {
 				return err
 			}
@@ -129,7 +130,7 @@ func (s *store) SegmentPage(ctx context.Context, id string, latest bool, after *
 			}
 			from = &place
 		}
-		rows, err := segmentRows(ctx, tx, id, latest, from, count)
+		rows, err := segmentRows(ctx, q, id, latest, from, count)
 		if err != nil {
 			return err
 		}
@@ -137,7 +138,7 @@ func (s *store) SegmentPage(ctx context.Context, id string, latest bool, after *
 		if len(rows) == 0 {
 			return nil
 		}
-		firsts, err := pageDurables(ctx, tx, id, rows)
+		firsts, err := pageDurables(ctx, q, id, rows)
 		if err != nil {
 			return err
 		}
@@ -157,7 +158,7 @@ func (s *store) SegmentPage(ctx context.Context, id string, latest bool, after *
 		}
 		page.Edge, page.Start = &edge, rows[0].Slot
 		unmarked(messages)
-		return reacted(ctx, tx, messages)
+		return reacted(ctx, q, messages)
 	})
 	if err != nil {
 		return sessions.SegmentPage{}, err
@@ -261,9 +262,9 @@ func (s *store) HandoffRows(ctx context.Context, shown []int64, segments []strin
 	if err != nil {
 		return nil, err
 	}
-	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err = s.ledgerSnapshot(ctx, func(q querier) error {
 		var err error
-		found, err = handoffRows(ctx, tx, asked, lineage)
+		found, err = handoffRows(ctx, q, asked, lineage)
 		return err
 	})
 	if err != nil {
@@ -493,12 +494,13 @@ func (s *store) HandoffsBefore(ctx context.Context, id string, before int64, han
 		return nil, err
 	}
 	var out []*sessionsv1.Message
-	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err = s.ledgerSnapshot(ctx, func(q querier) error {
+		out = nil
 		// Assign handoff copy g to the shown message corresponding to g itself, a subsequent row of g's message, or (for standalone
 		// summaries) the next visible message at a slot below before. Handoffs without a uid match only stored copies without one by text.
 		within := `v.session_id = ?1`
 		var err error
-		if out, err = query(ctx, tx, `SELECT `+messageColumns+` FROM messages g WHERE g.session_id = ?1 AND `+handoffHolder("g", "?2")+`
+		if out, err = query(ctx, q, `SELECT `+messageColumns+` FROM messages g WHERE g.session_id = ?1 AND `+handoffHolder("g", "?2")+`
 			AND (g.message_uid IN (SELECT value FROM json_each(?3)) OR (g.message_uid = '' AND g.content IN (SELECT value FROM json_each(?4))))
 			AND EXISTS (SELECT 1 FROM messages w WHERE w.session_id = g.session_id
 				AND (w.id = g.id OR (g.message_uid <> '' AND w.message_uid = g.message_uid AND w.id > g.id) OR (`+loneHandoff("g", within, "?2", "?6")+`
@@ -508,7 +510,7 @@ func (s *store) HandoffsBefore(ctx context.Context, id string, before int64, han
 			ORDER BY g.id`, id, sessions.SummaryPrefix, named, stored, before, rollingOpening); err != nil {
 			return err
 		}
-		return reacted(ctx, tx, out)
+		return reacted(ctx, q, out)
 	})
 	if err != nil {
 		return nil, err

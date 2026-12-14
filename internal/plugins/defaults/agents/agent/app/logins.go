@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -182,6 +183,7 @@ func (q *limitSheet) draw(w int, look theme.Theme) []string {
 
 // dropLimit dismisses the active account-limit sheet.
 func (c *chat) dropLimit() tea.Cmd {
+	c.limitFor = ""
 	if c.limit == nil {
 		return nil
 	}
@@ -195,14 +197,16 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	if c.readOnly() {
 		return nil
 	}
-	kit := c.kit
+	kit, now := c.kit, time.Now()
 	id, on := cmp.Or(event.GetSessionId(), c.id), c.on()
 	// Use provider ID for RPCs and display title for user-facing text.
-	name, at, title := event.GetAccount().GetName(), event.GetProvider(), cmp.Or(event.GetProviderTitle(), event.GetProvider())
+	name, at, title := safeLine(event.GetAccount().GetName()), event.GetProvider(), safeLine(cmp.Or(event.GetProviderTitle(), event.GetProvider()))
+	reset, hasReset := knownTime(event.GetResets())
 	when := ""
-	if event.GetResets() != nil {
-		when = event.GetResets().AsTime().Local().Format("15:04")
+	if hasReset {
+		when = clockAt(reset, now)
 	}
+	future := hasReset && reset.After(now)
 	q := &limitSheet{chat: c}
 	// settle logs the result and closes the sheet. refuse displays an error while keeping it open.
 	settle := func(done string) tea.Cmd {
@@ -237,27 +241,32 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 				switch {
 				case err != nil:
 					return refuse(lang.Reason(err))
+				case response.GetState() == "retried":
+					return settle("Retrying last message.")
 				case response.GetState() == "idle":
 					return refuse("The provider did not report a reset time. Retry now or switch to another account.")
 				}
 				// Report the server's scheduled retry time, which may differ from the nominal reset time.
-				if at := response.GetRetryAt(); !now && at != nil {
-					return settle("Retrying last message at " + at.AsTime().Local().Format("15:04") + ".")
+				if retryAt, ok := knownTime(response.GetRetryAt()); !now && ok {
+					return settle("Retrying last message at " + clockAt(retryAt, time.Now()) + ".")
 				}
 				return settle(done)
 			}
 		})
 	}
 	for _, ready := range event.GetReady() {
-		account, other := ready.GetId(), cmp.Or(ready.GetName(), ready.GetId())
+		account, other := ready.GetId(), safeLine(cmp.Or(ready.GetName(), ready.GetId()))
 		q.acts = append(q.acts, loginAction{"Switch to " + other, "Use this account for this session and retry your last message", "switch",
 			func() tea.Cmd {
 				return setAccount(&agentv1.SetAccountRequest{SessionId: id, Provider: at, Account: account, Retry: true, Profile: on},
 					"Retrying last message.")
 			}})
 	}
-	if when != "" {
+	if future {
 		q.acts = append(q.acts, loginAction{"Wait until " + when, "Retry your last message once the account resets", "wait", func() tea.Cmd {
+			if !time.Now().Before(reset) {
+				return wait(true, "Retrying last message.")
+			}
 			return wait(false, "Retrying last message at "+when+".")
 		}})
 	}
@@ -293,14 +302,17 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 		shownName = shownName[8:]
 	}
 	intro := "Your account " + shownName + " at " + title + " reached its limit."
-	if reason := strings.TrimSpace(event.GetReason()); reason != "" {
+	if reason := safeLine(event.GetReason()); reason != "" {
 		intro += " " + reason
 	}
-	if when != "" {
+	if future {
 		intro += " It resets at " + when + "."
+	} else if hasReset {
+		intro += " The limit reset at " + when + "."
 	}
 	q.intro = intro
 	before := c.dropLimit()
+	c.limitFor = at
 	c.limit = q
 	return tea.Batch(before, kit.WM.Attach(c, q))
 }

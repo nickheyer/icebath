@@ -135,6 +135,25 @@ func (r *Receipt) finish(outcome, reason string) {
 	r.Outcome, r.Reason, r.Finished = outcome, cmp.Or(reason, r.Reason), time.Now()
 }
 
+// clone returns an independent deep copy of r.
+func (r *Receipt) clone() Receipt {
+	out := *r
+	if r.To != nil {
+		to := *r.To
+		out.To = &to
+	}
+	if r.Backup != nil {
+		backed := *r.Backup
+		backed.Problems = slices.Clone(r.Backup.Problems)
+		out.Backup = &backed
+	}
+	out.Steps = slices.Clone(r.Steps)
+	out.Followups = slices.Clone(r.Followups)
+	out.Actions = slices.Clone(r.Actions)
+	out.Processes = slices.Clone(r.Processes)
+	return out
+}
+
 // file returns the receipt file path in dir.
 func (r *Receipt) file(dir string) string {
 	return filepath.Join(dir, "update-"+r.Started.UTC().Format("20060102-150405")+"-"+r.ID+".json")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -109,29 +110,42 @@ func (c checks) live(ctx context.Context, cfg *config.Config) ([]doctor.Finding,
 		Fix: strs.Full(missing) + " Set it up in /voice.", Key: "missing"}}, nil
 }
 
-// wake checks whether the configured wake word engine is supported and configured.
+// wake checks whether the configured wake word engine is supported, keyed, and installed.
 func (c checks) wake(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(speechconfig.WakeEnabled) {
 		return nil, nil
 	}
-	provider := cfg.GetString(speechconfig.WakeProvider)
-	engine, ok := c.speech.WakeEngine(cfg, provider, false)
-	switch {
-	case !ok:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown wake word engine " + provider, Key: "unknown",
+	rawProvider := strings.TrimSpace(cfg.GetString(speechconfig.WakeProvider))
+	provider := speech.Normal(rawProvider)
+	standings := c.speech.EngineStandings(cfg)
+	hasModel := slices.ContainsFunc(standings, func(s speech.EngineStanding) bool { return s.ModelNeeded && s.Model })
+	engine, ok := c.speech.WakeEngine(cfg, provider, hasModel)
+	if !ok {
+		if provider == "" || provider == speechconfig.AutoWake {
+			return []doctor.Finding{{Status: doctor.Fail, Text: "No wake word engine is available", Key: "none",
+				Fix: "Set up a wake word engine in /wake."}}, nil
+		}
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown wake word engine " + cmp.Or(rawProvider, provider), Key: "unknown",
 			Fix: "Pick a wake word engine in /wake.", Repair: func(context.Context) (string, error) {
 				return "Reset wake word engine to automatic selection", cfg.Set(speechconfig.WakeProvider, speechconfig.AutoWake)
 			}}}, nil
-	case engine.Supported != nil && !engine.Supported(c.speech):
+	}
+	st, _ := c.speech.EngineStanding(cfg, engine.Name)
+	switch {
+	case !st.Supported:
 		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " has no build for this computer, so wake word detection is unavailable",
 			Key: "unsupported", Fix: "Pick another wake word engine in /wake."}}, nil
-	case engine.KeyEnv != "" && strings.TrimSpace(cfg.Getenv(engine.KeyEnv)) == "":
+	case !st.Keyed:
 		fix := "Set " + engine.KeyEnv + " in /wake."
 		if engine.KeyLink != "" {
 			fix += " Get an access key at " + engine.KeyLink + "."
 		}
 		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " is missing an access key, so wake word detection is unavailable", Key: "key",
 			Fix: fix}}, nil
+	case !st.Ready:
+		missing := cmp.Or(st.Missing, engine.Title+" is not installed.")
+		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " is not ready for wake word detection",
+			Detail: strings.TrimSuffix(missing, "."), Key: "missing", Fix: strs.Full(missing) + " Set it up in /wake."}}, nil
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: engine.Title + " is ready for wake word detection"}}, nil
 }

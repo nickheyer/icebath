@@ -262,10 +262,11 @@ func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*
 	if request.GetId() == "" || request.GetQuestionId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "An answer names its question batch and the question it answers.")
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	remaining, err := s.agent.Answer(ctx, request.GetSessionId(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
+	remaining, err := s.agent.Answer(ctx, r.sessionID(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
 	var unknown *unknownQuestion
 	switch {
 	case errors.Is(err, errQuestionsGone):
@@ -279,10 +280,11 @@ func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*
 }
 
 func (s *service) Dismiss(ctx context.Context, request *agentv1.DismissRequest) (*agentv1.DismissResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if err := s.agent.Dismiss(ctx, request.GetSessionId(), request.GetId()); err != nil {
+	if err := s.agent.Dismiss(ctx, r.sessionID(), request.GetId()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	return &agentv1.DismissResponse{}, nil

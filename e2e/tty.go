@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term/emu"
 )
 
 // seatEnv configures the child process to initialize the isolated PTY and provider listener.
@@ -48,7 +49,7 @@ type Seat struct {
 	Rows    int
 
 	mu      sync.Mutex
-	emu     *term.Emulator
+	emu     *emu.Emulator
 	pty     *os.File
 	program *exec.Cmd
 	done    chan struct{}
@@ -477,8 +478,8 @@ func (s *Seat) Run(m *Machine, program ...string) (net.Listener, error) {
 		return fail(err)
 	}
 	s.mu.Lock()
-	s.emu, s.pty, s.program, s.done, s.held = term.New(s.Cols, s.Rows, term.Options{}), os.NewFile(uintptr(fds[0]), "pty"), cmd, make(chan struct{}), nil
-	emu, pty, done := s.emu, s.pty, s.done
+	s.emu, s.pty, s.program, s.done, s.held = emu.New(s.Cols, s.Rows, emu.Options{}), os.NewFile(uintptr(fds[0]), "pty"), cmd, make(chan struct{}), nil
+	em, pty, done := s.emu, s.pty, s.done
 	s.mu.Unlock()
 	s.wrote.Store(time.Now().UnixNano())
 	go func() {
@@ -486,7 +487,7 @@ func (s *Seat) Run(m *Machine, program ...string) (net.Listener, error) {
 		for {
 			n, err := pty.Read(data)
 			if n > 0 {
-				emu.Write(data[:n])
+				em.Write(data[:n])
 				debugTrace(s.dir, "program %.400q", data[:n])
 				s.tty.Write(s.steady(data[:n]))
 				s.wrote.Store(time.Now().UnixNano())
@@ -548,7 +549,7 @@ func (s *Seat) Send(data []byte) {
 }
 
 // Emulator returns the terminal emulator tracking screen state.
-func (s *Seat) Emulator() *term.Emulator {
+func (s *Seat) Emulator() *emu.Emulator {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.emu

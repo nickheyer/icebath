@@ -37,6 +37,7 @@ func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 		service, err := c.generation.Active(cfg, kind.kind)
 		var unregistered *generation.Unregistered
+		var unconfigured *generation.Unconfigured
 		switch {
 		case errors.As(err, &unregistered):
 			setting := kind.setting
@@ -45,6 +46,9 @@ func (c checks) services(_ context.Context, cfg *config.Config) ([]doctor.Findin
 				Repair: func(context.Context) (string, error) {
 					return kind.what + " reset to Automatic", cfg.Set(setting, generationconfig.Auto)
 				}})
+		case errors.As(err, &unconfigured):
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: kind.what + " use " + unconfigured.Service.Title + ", which is not configured",
+				Key: "unset:" + string(kind.kind), Fix: "Configure " + unconfigured.Service.Title + " in " + kind.page + ", or pick another service there."})
 		case err != nil:
 			out = append(out, doctor.Finding{Status: doctor.Note, Text: kind.what + " have no service configured", Key: "none:" + string(kind.kind),
 				Fix: "Configure a service in " + kind.page + "."})

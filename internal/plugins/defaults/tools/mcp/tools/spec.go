@@ -54,6 +54,8 @@ type spec struct {
 	// Per-tool call timeout, or zero to use the shared default.
 	Timeout        time.Duration
 	ConnectTimeout time.Duration
+	// Interactive OAuth wait budget for probes started by user sign-in, separate from network ConnectTimeout.
+	LoginTimeout time.Duration
 	// Session keepalive probe interval, or zero if disabled.
 	Keepalive   time.Duration
 	Lazy        bool

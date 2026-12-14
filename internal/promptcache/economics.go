@@ -2,6 +2,7 @@ package promptcache
 
 import (
 	"math"
+	mathbig "math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -73,8 +74,16 @@ func perToken(rate string) float64 {
 }
 
 func decimal(text string) float64 {
-	value, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+	trimmed := strings.TrimSpace(text)
+	value, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil {
+		r, ok := new(mathbig.Rat).SetString(trimmed)
+		if !ok {
+			return 0
+		}
+		value, _ = r.Float64()
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0
 	}
 	return value

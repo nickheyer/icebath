@@ -128,8 +128,8 @@ func (o *ops) readNative(path string, offset, limit int) *readResult {
 	}
 	clamp := 4*o.lineLimit() + 1
 	end := offset + limit - 1
-	f, err := os.Open(full)
-	if err != nil {
+	f, err := openRegular(full)
+	if err != nil || f == nil {
 		return o.readSequential(path, offset, limit)
 	}
 	defer f.Close()
@@ -329,8 +329,8 @@ func (o *ops) utf16Native(path string, offset, limit int) (string, int, string, 
 	if st, err := os.Stat(full); err != nil || st.Size() > utf16Max {
 		return "", 0, "", false
 	}
-	data, err := os.ReadFile(full)
-	if err != nil {
+	data, ok := nativeRead(full)
+	if !ok {
 		return "", 0, "", false
 	}
 	return utf16Page(data, offset, limit)

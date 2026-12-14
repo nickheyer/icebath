@@ -91,6 +91,9 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 			Type   string `json:"type"`
 			Budget int    `json:"budget_tokens"`
 		} `json:"thinking"`
+		OutputConfig *struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, "", false, invalid("Invalid Anthropic Messages JSON request body.")
@@ -99,10 +102,16 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 		return nil, "", false, invalid("Request requires a non-empty messages array.")
 	}
 	request := &provider.Request{MaxTokens: body.MaxTokens, Temperature: body.Temperature}
+	outputEffort := ""
+	if body.OutputConfig != nil {
+		outputEffort = strings.ToLower(strings.TrimSpace(body.OutputConfig.Effort))
+	}
 	if thinking := body.Thinking; thinking != nil {
 		switch {
 		case thinking.Type == "disabled":
 			request.Reasoning.Effort = "none"
+		case thinking.Type == "adaptive":
+			request.Reasoning.Effort = cmp.Or(outputEffort, "high")
 		case thinking.Budget >= 16_000:
 			request.Reasoning.Effort = "high"
 		case thinking.Budget >= 4_000:
@@ -110,6 +119,8 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 		case thinking.Type == "enabled":
 			request.Reasoning.Effort = "low"
 		}
+	} else if outputEffort != "" {
+		request.Reasoning.Effort = outputEffort
 	}
 	for _, tool := range body.Tools {
 		schema := tool.Schema
@@ -144,8 +155,12 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 					thoughts = append(thoughts, b.Thinking)
 				case "tool_use":
 					names[b.ID] = b.Name
+					rawInput := strings.TrimSpace(string(b.Input))
+					if rawInput == "" || rawInput == "null" {
+						rawInput = "{}"
+					}
 					message.ToolCalls = append(message.ToolCalls, &sessionsv1.ToolCall{Id: b.ID, Name: b.Name,
-						Arguments: cmp.Or(strings.TrimSpace(string(b.Input)), "{}")})
+						Arguments: rawInput})
 				}
 			}
 			message.Text, message.Reasoning = strings.Join(texts, "\n"), strings.Join(thoughts, "\n")
@@ -202,10 +217,10 @@ func anthropicUsage(used *provider.Usage) map[string]any {
 		"cache_creation_input_tokens": used.CacheWrite}
 }
 
-// input decodes JSON tool call arguments for Anthropic tool_use blocks.
-func input(arguments string) any {
-	var value any
-	if json.Unmarshal([]byte(cmp.Or(arguments, "{}")), &value) != nil {
+// input decodes JSON tool call arguments as a non-nil object for Anthropic tool_use blocks.
+func input(arguments string) map[string]any {
+	var value map[string]any
+	if json.Unmarshal([]byte(cmp.Or(strings.TrimSpace(arguments), "{}")), &value) != nil || value == nil {
 		return map[string]any{}
 	}
 	return value
@@ -239,7 +254,9 @@ func (messages) fail(w http.ResponseWriter, f *failure) {
 }
 
 type messagesStream struct {
-	out *httpx.Events
+	w     http.ResponseWriter
+	model string
+	out   *httpx.Events
 	// Next block index and currently open block type.
 	index int
 	open  string
@@ -247,14 +264,25 @@ type messagesStream struct {
 }
 
 func (messages) stream(w http.ResponseWriter, model string) streaming {
-	s := &messagesStream{out: httpx.NewEvents(w)}
+	return &messagesStream{w: w, model: model}
+}
+
+func (s *messagesStream) started() bool {
+	return s.out != nil
+}
+
+func (s *messagesStream) start() {
+	if s.out != nil {
+		return
+	}
+	s.out = httpx.NewEvents(s.w)
 	s.out.Send("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": "msg_" + strs.Random(12), "type": "message",
-		"role": "assistant", "model": model, "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": anthropicUsage(nil)}})
-	return s
+		"role": "assistant", "model": s.model, "content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": anthropicUsage(nil)}})
 }
 
 // begin starts a new content block of kind, closing any open block of a different kind.
 func (s *messagesStream) begin(kind string, start map[string]any) {
+	s.start()
 	if s.open == kind {
 		return
 	}
@@ -273,16 +301,23 @@ func (s *messagesStream) close() {
 }
 
 func (s *messagesStream) delta(delta map[string]any) {
+	s.start()
 	s.out.Send("content_block_delta", map[string]any{"type": "content_block_delta", "index": s.index, "delta": delta})
 }
 
 func (s *messagesStream) event(event provider.StreamEvent) error {
 	switch event.Kind {
 	case provider.EventTextDelta:
+		if event.Text == "" {
+			return nil
+		}
 		s.wrote = true
 		s.begin("text", map[string]any{"type": "text", "text": ""})
 		s.delta(map[string]any{"type": "text_delta", "text": event.Text})
 	case provider.EventReasoningDelta:
+		if event.Text == "" {
+			return nil
+		}
 		s.begin("thinking", map[string]any{"type": "thinking", "thinking": ""})
 		s.delta(map[string]any{"type": "thinking_delta", "thinking": event.Text})
 	}
@@ -290,6 +325,7 @@ func (s *messagesStream) event(event provider.StreamEvent) error {
 }
 
 func (s *messagesStream) end(response *provider.Response) {
+	s.start()
 	if text := response.Message.GetText(); !s.wrote && text != "" {
 		s.begin("text", map[string]any{"type": "text", "text": ""})
 		s.delta(map[string]any{"type": "text_delta", "text": text})
@@ -297,7 +333,11 @@ func (s *messagesStream) end(response *provider.Response) {
 	for _, call := range response.Message.GetToolCalls() {
 		s.close()
 		s.begin("tool_use", map[string]any{"type": "tool_use", "id": call.GetId(), "name": call.GetName(), "input": map[string]any{}})
-		s.delta(map[string]any{"type": "input_json_delta", "partial_json": cmp.Or(call.GetArguments(), "{}")})
+		args := strings.TrimSpace(call.GetArguments())
+		if args == "" || args == "null" {
+			args = "{}"
+		}
+		s.delta(map[string]any{"type": "input_json_delta", "partial_json": args})
 		s.close()
 	}
 	s.close()
@@ -307,5 +347,6 @@ func (s *messagesStream) end(response *provider.Response) {
 }
 
 func (s *messagesStream) fail(f *failure) {
+	s.start()
 	s.out.Send("error", anthropicError(f))
 }

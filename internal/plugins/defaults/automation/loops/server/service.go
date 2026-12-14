@@ -138,11 +138,9 @@ func (s *service) SetLoop(ctx context.Context, request *loopsv1.SetLoopRequest) 
 		return nil, err
 	}
 	said, err := s.loops.SetLoop(ctx, cfg, request.GetSession(), LoopSpec{Interval: interval, Prompt: request.GetPrompt(),
-		Times: int(request.GetTimes()), Until: request.GetUntil(), Later: request.GetLater(), Forever: request.GetForever()})
+		Times: int(request.GetTimes()), Until: request.GetUntil(), Later: request.GetLater(), Forever: request.GetForever(),
+		Writable: request.GetWritable()})
 	if err != nil {
-		return nil, refused(err)
-	}
-	if err := s.loops.Writable(ctx, cfg, request.GetSession(), KindLoop, request.GetWritable()); err != nil {
 		return nil, refused(err)
 	}
 	return &loopsv1.ChangeResponse{Message: said}, nil
@@ -160,11 +158,8 @@ func (s *service) SetHeartbeat(ctx context.Context, request *loopsv1.SetHeartbea
 	if interval == 0 {
 		return nil, refused(errors.New("A heartbeat requires an idle interval, such as 10m."))
 	}
-	msg, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt())
+	msg, err := s.loops.SetHeartbeat(ctx, cfg, request.GetSession(), interval, request.GetPrompt(), request.GetWritable())
 	if err != nil {
-		return nil, refused(err)
-	}
-	if err := s.loops.Writable(ctx, cfg, request.GetSession(), KindHeartbeat, request.GetWritable()); err != nil {
 		return nil, refused(err)
 	}
 	return &loopsv1.ChangeResponse{Message: msg}, nil

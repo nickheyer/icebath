@@ -134,9 +134,9 @@ func (r registrant) Tools() []tools.Def {
 					"usually noise). Pass 'user,assistant,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only."),
 			},
 		),
-		Check: func(*tools.Env) bool { _, err := r.store(); return err == nil },
-		Lacks: func(*tools.Env) string {
-			if _, err := r.store(); err != nil {
+		Check: func(env *tools.Env) bool { _, err := r.store(env); return err == nil },
+		Lacks: func(env *tools.Env) string {
+			if _, err := r.store(env); err != nil {
 				return "The sessions can't be read. " + err.Error()
 			}
 			return ""
@@ -152,8 +152,12 @@ func (r registrant) Tools() []tools.Def {
 	}}
 }
 
-func (r registrant) store() (sessions.Store, error) {
-	return r.sessions.Of(r.config)
+func (r registrant) store(env *tools.Env) (sessions.Store, error) {
+	cfg := r.config
+	if env != nil && env.Config != nil {
+		cfg = env.Config
+	}
+	return r.sessions.Of(cfg)
 }
 
 // Per-call search context scoped to a single profile and timezone
@@ -183,7 +187,7 @@ func (r registrant) handle(ctx context.Context, call *tools.Call) string {
 	if call.Env.Hosted() {
 		return failure("Session search is not available for a hosted profile.", "")
 	}
-	store, err := r.store()
+	store, err := r.store(call.Env)
 	if err != nil {
 		return failure("The session history can't be opened right now.", "Sessions will not be saved until this is fixed. The user can check "+
 			"it with Check in /storage.")

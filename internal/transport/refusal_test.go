@@ -373,3 +373,29 @@ func TestARefusedFlexTierIsRecorded(t *testing.T) {
 		t.Error("model facts still request refused flex tier")
 	}
 }
+
+// Disabled stream_read_timeout resolves to Forever without aborting streams, and bare data: SSE frames remain non-empty.
+func TestZeroStreamReadTimeoutAndBareDataFrames(t *testing.T) {
+	cfg := settings(t)
+	if err := cfg.Set(transportconfig.StreamReadTimeout, time.Duration(0)); err != nil {
+		t.Fatalf("set stream_read_timeout: %v", err)
+	}
+	limits := Limits{Config: cfg, Settings: cfg.View(providerconfig.Key).View("vendor"), Model: "model-a"}
+	resolved := limits.Stream(context.Background())
+	if resolved.Read != Forever {
+		t.Fatalf("StreamReadTimeout=0 resolved Read=%s, want Forever", resolved.Read)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watch := &Watch{Timeouts: resolved, Model: "model-a"}
+	stop := watch.Headers(cancel)
+	time.Sleep(10 * time.Millisecond)
+	stop()
+	if ctx.Err() != nil {
+		t.Fatalf("Headers canceled request when StreamReadTimeout=0: %v", ctx.Err())
+	}
+	frames := ParseEvents(": keepalive\n\ndata:\n\n")
+	if len(frames) != 2 || !frames[0].Empty() || frames[1].Empty() || !frames[1].HasData || frames[1].Data != "" {
+		t.Fatalf("unexpected parsed SSE frames: %+v, %+v", frames[0], frames[1])
+	}
+}

@@ -114,7 +114,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 
 // programPages builds searchable settings entries for each managed program.
 func programPages(kit *tui.Kit, service packagesv1connect.PackageServiceClient) []tui.Page {
-	return tui.Remembered(Screen, func() []tui.Page {
+	return kit.Remembered(Screen, func() []tui.Page {
 		listed, err := service.List(kit.Env.Ctx, &packagesv1.ListRequest{})
 		if err != nil {
 			return nil

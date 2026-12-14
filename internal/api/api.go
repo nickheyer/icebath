@@ -151,8 +151,10 @@ type API struct {
 	// Protects per-profile API state files under state.json.
 	state sync.Mutex
 	mu    sync.Mutex
-	// Active run count per profile.
+	// Active run count per profile, active SSE event stream count, and when an API turn or stream was last active.
 	answering map[string]int
+	streams   int
+	lastDone  time.Time
 	// In-flight idempotency keys, closed when the response is persisted.
 	flights map[string]chan struct{}
 	// Tracked async runs keyed by run ID.
@@ -199,6 +201,29 @@ func (a *API) Listing(providers Providers) {
 // Sources registers the API run source, whose runs finish on their own for a while when icebath stops, because a caller waits for them.
 func (a *API) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "API", Finishes: true}}
+}
+
+// Attached returns the count of active API turns and SSE event streams alongside when one was last active.
+func (a *API) Attached() (int, time.Time) {
+	a.mu.Lock()
+	active := a.streams
+	for _, n := range a.answering {
+		active += n
+	}
+	for _, run := range a.live {
+		run.mu.Lock()
+		running := run.delivery != "" && !run.ended
+		run.mu.Unlock()
+		if running {
+			active++
+		}
+	}
+	last := a.lastDone
+	a.mu.Unlock()
+	if active > 0 {
+		return active, time.Now()
+	}
+	return 0, last
 }
 
 // routes returns built-in and registrant routes deduplicated by method and path, keeping the first match.

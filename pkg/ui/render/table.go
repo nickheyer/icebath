@@ -685,22 +685,14 @@ func layTable(aligns []mdAlign, head []string, rows [][]string, width int, t the
 	if len(rows) == 0 {
 		return out, true
 	}
-	var gap, ruled strings.Builder
+	var ruled strings.Builder
 	for j, w := range widths {
 		if j > 0 {
-			gap.WriteString(between)
 			ruled.WriteString(tinted(strings.Repeat(dash, left)+cross+strings.Repeat(dash, right), t.Steel, false))
 		}
-		gap.WriteString(strings.Repeat(" ", w))
 		ruled.WriteString(tinted(strings.Repeat(dash, w), t.Steel, false))
 	}
-	for range space.Gap {
-		out = append(out, gap.String())
-	}
 	out = append(out, ruled.String())
-	for range space.Gap {
-		out = append(out, gap.String())
-	}
 	for _, r := range rows {
 		out = append(out, lines(r, false)...)
 	}

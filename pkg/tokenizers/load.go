@@ -53,7 +53,7 @@ func Wanted(name string) bool {
 	if slices.Contains(Files, name) {
 		return true
 	}
-	return !strings.ContainsAny(name, `/\`) && strings.HasPrefix(name, "tokenization") && strings.HasSuffix(name, ".py")
+	return !strings.ContainsAny(name, `/\:`) && strings.HasPrefix(name, "tokenization") && strings.HasSuffix(name, ".py")
 }
 
 // Readable reports whether names includes a primary tokenizer file supported by Load.
@@ -160,7 +160,9 @@ func moduleOf(raw json.RawMessage) string {
 			continue
 		}
 		if module, _, ok := strings.Cut(ref, "."); ok && module != "" {
-			return module + ".py"
+			if name := module + ".py"; Wanted(name) {
+				return name
+			}
 		}
 	}
 	return ""

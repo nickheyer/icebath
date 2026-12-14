@@ -51,9 +51,9 @@ func (c checks) stores(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 			working++
 		}
 	}
-	if len(report.Conflicts) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Multiple stores supply " + strs.And(report.Conflicts),
-			Detail: "the first store in order wins", Key: "conflicts:" + strings.Join(report.Conflicts, ","),
+	if names := report.ConflictingVariables(); len(names) > 0 {
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "Multiple stores supply " + strs.And(names),
+			Detail: "the first store in order wins", Key: "conflicts:" + strings.Join(names, ","),
 			Fix: "Reorder the stores in /secrets, or remove the variable from all but one."})
 	}
 	if working > 0 {

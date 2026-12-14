@@ -1748,20 +1748,28 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	}
 	yolo := a.approvals.Yolo(previous)
 	a.mu.Lock()
+	if a.runs == nil {
+		a.runs = map[string]*run{}
+	}
+	life := a.lifeLocked()
 	delete(a.runs, previous)
 	a.runs[next] = r
-	if started, ok := a.life.turns[previous]; ok {
-		delete(a.life.turns, previous)
-		a.life.turns[next] = started
+	if started, ok := life.turns[previous]; ok {
+		delete(life.turns, previous)
+		life.turns[next] = started
 	}
+	a.carryNotesLocked(previous, next)
 	a.mu.Unlock()
 	r.mu.Lock()
 	r.session.Store(&next)
 	r.system, r.kept = nil, nil
 	r.mu.Unlock()
+	profile := r.profileName()
 	a.cacheCarry(previous, next)
 	a.staging.carry(previous, next)
 	a.examples.carry(previous, next)
+	a.carryCloses(previous, next)
+	a.carryWaits(profile, previous, next)
 	// Refresh tool pins for the new session on the next turn.
 	a.refreshPin(ctx, r, store)
 	a.approvals.Restore(next, yolo)
@@ -1771,6 +1779,7 @@ func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	if a.contexts != nil {
 		a.contexts.Move(previous, next)
 	}
+	a.moveViews(ctx, profile, previous, next)
 	a.stir()
 	log.Info().Msgf("Compression continued session %s in %s", previous, next)
 	r.mu.Lock()

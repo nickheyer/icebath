@@ -1,4 +1,4 @@
-package term
+package emu
 
 import (
 	"image/color"

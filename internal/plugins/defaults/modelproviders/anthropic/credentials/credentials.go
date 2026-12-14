@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
@@ -22,6 +23,48 @@ const early = 5 * time.Minute
 
 // claudeCode is the source identifier for borrowed Claude Code credentials.
 const claudeCode = "Claude Code"
+
+type uncommittedRotation struct {
+	access  string
+	refresh string
+	expires int64
+}
+
+var (
+	uncommittedMu        sync.Mutex
+	uncommittedRotations = map[string]uncommittedRotation{}
+)
+
+func lookupUncommitted(refresh string) (uncommittedRotation, bool) {
+	refresh = strings.TrimSpace(refresh)
+	if refresh == "" {
+		return uncommittedRotation{}, false
+	}
+	uncommittedMu.Lock()
+	pending, ok := uncommittedRotations[refresh]
+	uncommittedMu.Unlock()
+	return pending, ok
+}
+
+func saveUncommitted(spent string, next uncommittedRotation) {
+	spent = strings.TrimSpace(spent)
+	if spent == "" || next.access == "" {
+		return
+	}
+	uncommittedMu.Lock()
+	uncommittedRotations[spent] = next
+	uncommittedMu.Unlock()
+}
+
+func clearUncommitted(keys ...string) {
+	uncommittedMu.Lock()
+	for _, key := range keys {
+		if trimmed := strings.TrimSpace(key); trimmed != "" {
+			delete(uncommittedRotations, trimmed)
+		}
+	}
+	uncommittedMu.Unlock()
+}
 
 type source struct{}
 
@@ -43,9 +86,17 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 		return outside(account)
 	}
 	fields := account.Fields
+	configRefresh := strings.TrimSpace(fields.GetString(anthropicconfig.RefreshToken))
+	if pending, ok := lookupUncommitted(configRefresh); ok && credentials.Usable(pending.access) {
+		credential := credentials.Credential{APIKey: pending.access, Auth: provider.AuthOAuth, Origin: credentials.Saved}
+		if pending.expires > 0 && pending.refresh != "" {
+			credential.Expires = time.UnixMilli(pending.expires)
+		}
+		return credential, true
+	}
 	if token := strings.TrimSpace(fields.GetString(anthropicconfig.Token)); credentials.Usable(token) {
 		credential := credentials.Credential{APIKey: token, Auth: provider.AuthOAuth, Origin: credentials.Saved}
-		if ms := int64(fields.GetInt(anthropicconfig.TokenExpires)); ms > 0 && fields.GetString(anthropicconfig.RefreshToken) != "" {
+		if ms := int64(fields.GetInt(anthropicconfig.TokenExpires)); ms > 0 && configRefresh != "" {
 			credential.Expires = time.UnixMilli(ms)
 		}
 		return credential, true
@@ -62,8 +113,14 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 	return borrowedSignIn(Env(account))
 }
 
-// outside resolves a credential without a named account from environment variables or Claude Code.
+// outside resolves a credential without a named account from environment variables, or from Claude Code when the provider is configured.
 func outside(account credentials.Account) (credentials.Credential, bool) {
+	if account.Name == "" && account.Provider.Settings.Prefix() == "" {
+		if found, ok := account.Lookup("", anthropicconfig.TokenEnv, anthropicconfig.OAuthTokenEnv, anthropicconfig.APIKeyEnv); ok {
+			return keyed(found), true
+		}
+		return credentials.Credential{}, false
+	}
 	env := Env(account)
 	token := ResolveAnthropicToken(env)
 	if token == "" {
@@ -150,7 +207,7 @@ func auth(token string) provider.AuthKind {
 
 // Why explains why a Claude Code-backed account is missing a usable credential.
 func (source) Why(account credentials.Account) (string, bool) {
-	if account.Spec() != anthropicconfig.Name || account.Name != "" && account.Program() != claudeCode {
+	if account.Spec() != anthropicconfig.Name || account.Name == "" && account.Provider.Settings.Prefix() == "" || account.Name != "" && account.Program() != claudeCode {
 		return "", false
 	}
 	env := Env(account)
@@ -177,10 +234,18 @@ func (s source) Due(account credentials.Account) bool {
 	if account.Name == "" || account.Program() == claudeCode {
 		return s.borrows(account) && claudeCodeDue(Env(account))
 	}
-	if account.Fields.GetString(anthropicconfig.RefreshToken) == "" {
+	configRefresh := strings.TrimSpace(account.Fields.GetString(anthropicconfig.RefreshToken))
+	if configRefresh == "" {
 		return false
 	}
-	return time.Now().Add(early).UnixMilli() >= int64(account.Fields.GetInt(anthropicconfig.TokenExpires))
+	expires := int64(account.Fields.GetInt(anthropicconfig.TokenExpires))
+	if pending, ok := lookupUncommitted(configRefresh); ok {
+		if pending.refresh == "" {
+			return false
+		}
+		expires = pending.expires
+	}
+	return time.Now().Add(early).UnixMilli() >= expires
 }
 
 // borrows reports whether the account resolves to an external Claude Code credential.
@@ -201,12 +266,13 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 	}
 	env := Env(account)
 	env.Ctx = ctx
-	refresh := account.Fields.GetString(anthropicconfig.RefreshToken)
+	configRefresh := strings.TrimSpace(account.Fields.GetString(anthropicconfig.RefreshToken))
 	if account.Name == "" || account.Program() == claudeCode {
 		// Never refresh static env tokens, and only refresh Claude Code credentials when actively borrowed.
 		if !s.borrows(account) {
 			return false, nil
 		}
+		forgetClaudeCode(env)
 		creds := ReadClaudeCodeCredentials(env)
 		if creds == nil || anyString(creds["refreshToken"]) == "" {
 			return false, nil
@@ -224,8 +290,23 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 		}
 		return true, nil
 	}
-	if refresh == "" {
+	if configRefresh == "" {
 		return false, nil
+	}
+	refresh := configRefresh
+	if pending, ok := lookupUncommitted(configRefresh); ok {
+		if time.Now().Add(early).UnixMilli() < pending.expires {
+			err := account.Rewrite(map[string]any{anthropicconfig.Token: pending.access, anthropicconfig.RefreshToken: pending.refresh,
+				anthropicconfig.TokenExpires: pending.expires})
+			if err == nil {
+				clearUncommitted(configRefresh)
+			}
+			return true, err
+		}
+		if pending.refresh == "" {
+			return false, nil
+		}
+		refresh = pending.refresh
 	}
 	state, err := RefreshAnthropicOAuthPure(env, refresh, true)
 	if err != nil {
@@ -236,8 +317,17 @@ func (s source) Renew(ctx context.Context, account credentials.Account) (bool, e
 		return true, err
 	}
 	expires, _ := state["expires_at_ms"].(float64)
-	return true, account.Rewrite(map[string]any{anthropicconfig.Token: state["access_token"], anthropicconfig.RefreshToken: state["refresh_token"],
-		anthropicconfig.TokenExpires: int64(expires)})
+	next := uncommittedRotation{access: anyString(state["access_token"]), refresh: anyString(state["refresh_token"]), expires: int64(expires)}
+	if err := account.Rewrite(map[string]any{anthropicconfig.Token: next.access, anthropicconfig.RefreshToken: next.refresh,
+		anthropicconfig.TokenExpires: next.expires}); err != nil {
+		saveUncommitted(configRefresh, next)
+		if refresh != configRefresh {
+			saveUncommitted(refresh, next)
+		}
+		return true, err
+	}
+	clearUncommitted(configRefresh, refresh)
+	return true, nil
 }
 
 // errNoToken indicates an incomplete sign-in flow.

@@ -15,7 +15,6 @@ import (
 	approvalsapp "github.com/nickheyer/icebath/v2/internal/approvals/app"
 	backupapp "github.com/nickheyer/icebath/v2/internal/backup/app"
 	botdesktopapp "github.com/nickheyer/icebath/v2/internal/botdesktop/app"
-	"github.com/nickheyer/icebath/v2/internal/client"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	debugapp "github.com/nickheyer/icebath/v2/internal/debug/app"
 	doctorapp "github.com/nickheyer/icebath/v2/internal/doctor/app"
@@ -51,6 +50,8 @@ import (
 	uninstallapp "github.com/nickheyer/icebath/v2/internal/uninstall/app"
 	updateapp "github.com/nickheyer/icebath/v2/internal/update/app"
 	vaultapp "github.com/nickheyer/icebath/v2/internal/vault/app"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	uilang "github.com/nickheyer/icebath/v2/pkg/ui/lang"
@@ -61,22 +62,45 @@ type Module interface {
 	RegisterApp(registries *pluginsapp.Registries) error
 }
 
-// Frontend adapts the terminal app to kernel.Frontend.
+// Frontend adapts the terminal app to harness.Frontend.
 type Frontend struct {
-	app *app.App
-	// mu protects the last server, profile, and fallback state sent to the app so updates apply only changed fields.
+	resumeToken string
+	markdown    *printed.Markdown
+	// mu protects app, the seated handles, and the last server, profile, and fallback state sent to the app so updates apply only changed fields.
 	mu              sync.Mutex
+	app             *app.App
+	state           harness.ConnectionState
+	local           *connect.Client
 	joined          bool
 	profile, server string
 	fell            string
 	answers         bool
 }
 
-// New constructs the terminal app around a headless program, registers plugin, module, and core facets, and attaches markdown rendering
-// and the session picker.
-func New(prog *kernel.Program) *Frontend {
-	cfg, srv := prog.Config, prog.Server
-	a := app.New(cfg)
+// New constructs the terminal app frontend. Call Attach (invoked automatically by the harness before Start) to register facets onto a
+// composed headless program.
+func New() *Frontend {
+	a := app.New()
+	return &Frontend{resumeToken: a.ResumeToken(), app: a, markdown: printed.New()}
+}
+
+func (f *Frontend) currentApp() *app.App {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.app
+}
+
+// ClientInfo declares this frontend as the built-in icebath TUI.
+func (f *Frontend) ClientInfo() harness.ClientInfo {
+	return harness.ClientInfo{Name: "icebath", Kind: "tui"}
+}
+
+// Attach registers plugin, module, and core terminal app facets onto prog before Start runs.
+func (f *Frontend) Attach(prog *kernel.Program) {
+	a := app.NewWithResumeToken(f.resumeToken)
+	if f.resumeToken == "" {
+		f.resumeToken = a.ResumeToken()
+	}
 	cn, tv, pg, ss := providerapp.New(), toolsapp.New(), packagesapp.New(), secretsapp.New()
 
 	registries := pluginsapp.New(prog.Registries, a, cn, tv, ss, pg)
@@ -100,7 +124,7 @@ func New(prog *kernel.Program) *Frontend {
 	logsapp.Register(a)
 	debugapp.Register(a)
 	uninstallapp.Register(a)
-	updateapp.Register(a, client.InProcess(srv.Services, nil))
+	updateapp.Register(a, f.localClient)
 	shellpathapp.Register(a)
 	migrateapp.Register(a)
 	memoryapp.Register(a)
@@ -109,7 +133,7 @@ func New(prog *kernel.Program) *Frontend {
 	gatewayapp.Register(a)
 	peersapp.Register(a)
 	backupapp.Register(a)
-	stateapp.Register(a, prog.State())
+	stateapp.Register(a, f.connectionState)
 	profileapp.Register(a)
 	appapp.Register(a)
 	appdoctor.Register(prog.Registries.Doctor.Host())
@@ -127,80 +151,116 @@ func New(prog *kernel.Program) *Frontend {
 	botdesktopapp.Register(a)
 	extensionsapp.Register(a, tv)
 
-	// Render CLI markdown output using the profile's app theme.
-	prog.CLI().Draw(printed.New())
-	// Attach the interactive full-screen session picker for CLI browse.
-	prog.SessionCommands().Picking(sessionsbrowse.Picker{})
-	return &Frontend{app: a}
+	f.mu.Lock()
+	f.app = a
+	f.state, f.local = nil, nil
+	f.joined, f.profile, f.server, f.fell, f.answers = false, "", "", "", false
+	f.mu.Unlock()
 }
 
-// Run executes the terminal app until exit, converting app.Reconnect into *kernel.Rejoin.
+func (f *Frontend) localClient() *connect.Client {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.local
+}
+
+func (f *Frontend) connectionState() stateapp.ConnectionState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state
+}
+
+// Markdown returns themed markdown rendering for CLI output.
+func (f *Frontend) Markdown(ctx context.Context, conn *connect.Client, profile string) func(markdown string, width int) string {
+	return f.markdown.Styled(ctx, conn, profile)
+}
+
+// PickSession runs the interactive full-screen session picker for CLI browse.
+func (f *Frontend) PickSession(ctx context.Context, attended bool, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool) {
+	return sessionsbrowse.Picker{}.PickSession(ctx, attended, sessions, remove)
+}
+
+// Run executes the terminal app until exit, converting app.Reconnect into *harness.Rejoin.
 func (f *Frontend) Run(ctx context.Context, conn *connect.Client) error {
-	err := f.app.Run(ctx, conn)
+	err := f.currentApp().Run(ctx, conn)
 	if again, ok := errors.AsType[*app.Reconnect](err); ok {
-		return &kernel.Rejoin{Profile: again.Profile}
+		return &harness.Rejoin{Profile: again.Profile}
 	}
 	return err
 }
 
-// Seat wires the kernel's Terminal handle and server-switch checks into the app.
-func (f *Frontend) Seat(terminal *kernel.Terminal) {
-	f.app.Window(terminal.Window())
-	f.app.Refusing(terminal.Refuses)
-	f.app.Connecting(terminal.Connects)
-	f.app.Offering(terminal)
+// Seat wires the harness Host handle and server-switch checks into the app.
+func (f *Frontend) Seat(host *harness.Host) {
+	f.mu.Lock()
+	a := f.app
+	f.state = host.State()
+	f.local = host.Local()
+	f.mu.Unlock()
+	a.Seat(host)
 }
 
 // Consent shows the user one action a server on another machine wants to take on this computer and returns their answer.
-func (f *Frontend) Consent(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
-	return f.app.Consent(ctx, ask)
+func (f *Frontend) Consent(ctx context.Context, ask harness.DeviceConsent) harness.DeviceDecision {
+	return f.currentApp().Consent(ctx, ask)
 }
 
 // Reached updates the app with server and profile connection changes, deduplicating unchanged server/profile pairs and handling fallback
 // recovery.
-func (f *Frontend) Reached(reach kernel.Reach) {
+func (f *Frontend) Reached(reach harness.Reach) {
+	server := reach.Server
+	if reach.Local {
+		server = ""
+	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !f.joined || reach.Profile != f.profile || reach.Server != f.server {
-		f.app.Server(reach.Server, reach.Profile)
-		f.joined, f.profile, f.server = true, reach.Profile, reach.Server
+	a := f.app
+	setServer := !f.joined || reach.Profile != f.profile || server != f.server
+	if setServer {
+		f.joined, f.profile, f.server = true, reach.Profile, server
 	}
 	if reach.Fell != "" && reach.Fell == f.fell && reach.Answers && !f.answers {
-		f.app.Answers()
 		f.answers = true
+		f.mu.Unlock()
+		if setServer {
+			a.Server(server, reach.Profile)
+		}
+		a.Answers()
 		return
+	}
+	f.fell, f.answers = reach.Fell, reach.Answers
+	f.mu.Unlock()
+
+	if setServer {
+		a.Server(server, reach.Profile)
 	}
 	var move func(shown []tui.Shown) error
 	if reach.Move != nil {
 		move = func(shown []tui.Shown) error {
-			open := make([]kernel.Open, 0, len(shown))
+			open := make([]harness.Open, 0, len(shown))
 			for _, session := range shown {
-				open = append(open, kernel.Open{Profile: session.Profile, ID: session.ID})
+				open = append(open, harness.Open{Profile: session.Profile, ID: session.ID})
 			}
 			return reach.Move(open)
 		}
 	}
-	f.app.FellBack(reach.Fell, move)
-	f.fell, f.answers = reach.Fell, false
+	a.FellBack(reach.Fell, move)
 	if reach.Answers {
-		f.app.Answers()
-		f.answers = true
+		a.Answers()
 	}
 }
 
 // Say displays a line in the app immediately or on startup.
 func (f *Frontend) Say(text string) {
-	f.app.Say(text)
+	f.currentApp().Say(text)
 }
 
 // Shed instructs the app's cards to drop cached rendered output.
 func (f *Frontend) Shed(all bool) {
-	f.app.Shed(all)
+	f.currentApp().Shed(all)
 }
 
 // Move triggers an app layout save and reconnect for profile.
 func (f *Frontend) Move(profile string) {
-	f.app.Reconnect(profile)
+	f.currentApp().Reconnect(profile)
 }
 
 // Speak sets the UI toolkit language.

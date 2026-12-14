@@ -72,7 +72,7 @@ func (r *Runner) finishWait(runs []*Run) {
 	for _, run := range runs {
 		for waiting := true; waiting; {
 			select {
-			case <-run.over:
+			case <-run.driven:
 				waiting = false
 			case <-deadline.C:
 				log.Info().Msg("Scheduled jobs and API runs still running when the finish time ran out are stopped")

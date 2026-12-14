@@ -89,11 +89,11 @@ func TestModelGuards(t *testing.T) {
 	if !both.Confirmed("t") || both.Confirmed("") || both.Confirmed("u") {
 		t.Fatal("confirmation token validation failed")
 	}
-	if stopping := both.Stopping(); len(stopping) != 1 || stopping[0].Kind != Expensive {
+	if stopping := both.Stopping(); len(stopping) != 1 || stopping[0].Kind != Deprecated {
 		t.Fatalf("unexpected stopping warnings: %+v", stopping)
 	}
 	policy.Never = true
-	if never := (Guarded{Warnings: []Warning{cost, policy}}); len(never.Never()) != 1 || never.Lasting() || len(never.Stopping()) != 2 {
+	if never := (Guarded{Warnings: []Warning{cost, policy}}); len(never.Never()) != 1 || never.Lasting() || len(never.Stopping()) != 0 {
 		t.Fatal("unexpected Never/Lasting/Stopping behavior")
 	}
 

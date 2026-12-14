@@ -113,7 +113,7 @@ type exifReader struct {
 }
 
 func (r *exifReader) uint16(offset int) uint16 {
-	if offset+1 >= len(r.data) {
+	if offset < 0 || offset+1 >= len(r.data) {
 		return 0
 	}
 	if r.littleEndian {
@@ -123,7 +123,7 @@ func (r *exifReader) uint16(offset int) uint16 {
 }
 
 func (r *exifReader) uint32(offset int) uint32 {
-	if offset+3 >= len(r.data) {
+	if offset < 0 || offset+3 >= len(r.data) {
 		return 0
 	}
 	if r.littleEndian {
@@ -134,19 +134,19 @@ func (r *exifReader) uint32(offset int) uint32 {
 		(uint32(r.data[offset+2]) << 8) | uint32(r.data[offset+3])
 }
 
-func (r *exifReader) readString(offset, maxLen int) string {
-	if offset >= len(r.data) {
+func (r *exifReader) readString(offset int, maxLen uint32) string {
+	if offset < 0 || offset >= len(r.data) {
 		return ""
 	}
 	end := offset
-	for end < len(r.data) && end < offset+maxLen && r.data[end] != 0 {
+	for end < len(r.data) && uint64(end-offset) < uint64(maxLen) && r.data[end] != 0 {
 		end++
 	}
 	return string(r.data[offset:end])
 }
 
 func (r *exifReader) readRational(offset int) float64 {
-	if offset+7 >= len(r.data) {
+	if offset < 0 || offset+7 >= len(r.data) {
 		return 0
 	}
 	numerator := r.uint32(offset)
@@ -181,7 +181,7 @@ func parseExifData(data []byte, exif *Exif) error {
 
 	// Get offset to first IFD
 	ifdOffset := reader.uint32(4)
-	if ifdOffset < 8 || int(ifdOffset) >= len(data) {
+	if ifdOffset < 8 || uint64(ifdOffset) >= uint64(len(data)) {
 		return fmt.Errorf("invalid IFD offset")
 	}
 
@@ -203,7 +203,7 @@ func parseExifData(data []byte, exif *Exif) error {
 
 // parseIFD parses an Image File Directory and returns pointers to EXIF and GPS SubIFDs
 func parseIFD(reader *exifReader, offset int, exif *Exif) (exifIFDOffset, gpsIFDOffset int) {
-	if offset+1 >= len(reader.data) {
+	if offset < 0 || offset+1 >= len(reader.data) {
 		return 0, 0
 	}
 
@@ -224,10 +224,11 @@ func parseIFD(reader *exifReader, offset int, exif *Exif) (exifIFDOffset, gpsIFD
 		// For values > 4 bytes, the value field contains an offset
 		dataSize := getDataSize(dataType, count)
 		if dataSize > 4 {
-			valueOffset = int(reader.uint32(valueOffset))
-			if valueOffset >= len(reader.data) {
+			rawOffset := reader.uint32(valueOffset)
+			if uint64(rawOffset) >= uint64(len(reader.data)) {
 				continue
 			}
+			valueOffset = int(rawOffset)
 		}
 
 		switch tag {
@@ -249,35 +250,39 @@ func parseIFD(reader *exifReader, offset int, exif *Exif) (exifIFDOffset, gpsIFD
 			}
 		case tagMake:
 			if dataType == typeASCIIString {
-				exif.Make = reader.readString(valueOffset, int(count))
+				exif.Make = reader.readString(valueOffset, count)
 			}
 		case tagModel:
 			if dataType == typeASCIIString {
-				exif.Model = reader.readString(valueOffset, int(count))
+				exif.Model = reader.readString(valueOffset, count)
 			}
 		case tagSoftware:
 			if dataType == typeASCIIString {
-				exif.Software = reader.readString(valueOffset, int(count))
+				exif.Software = reader.readString(valueOffset, count)
 			}
 		case tagDateTime:
 			if dataType == typeASCIIString {
-				exif.DateTime = reader.readString(valueOffset, int(count))
+				exif.DateTime = reader.readString(valueOffset, count)
 			}
 		case tagArtist:
 			if dataType == typeASCIIString {
-				exif.Artist = reader.readString(valueOffset, int(count))
+				exif.Artist = reader.readString(valueOffset, count)
 			}
 		case tagCopyright:
 			if dataType == typeASCIIString {
-				exif.Copyright = reader.readString(valueOffset, int(count))
+				exif.Copyright = reader.readString(valueOffset, count)
 			}
 		case tagExifIFDPointer:
 			if dataType == typeUnsignedLong {
-				exifIFDOffset = int(reader.uint32(valueOffset))
+				if sub := reader.uint32(valueOffset); uint64(sub) < uint64(len(reader.data)) {
+					exifIFDOffset = int(sub)
+				}
 			}
 		case tagGPSIFDPointer:
 			if dataType == typeUnsignedLong {
-				gpsIFDOffset = int(reader.uint32(valueOffset))
+				if sub := reader.uint32(valueOffset); uint64(sub) < uint64(len(reader.data)) {
+					gpsIFDOffset = int(sub)
+				}
 			}
 		}
 	}
@@ -287,7 +292,7 @@ func parseIFD(reader *exifReader, offset int, exif *Exif) (exifIFDOffset, gpsIFD
 
 // parseExifSubIFD parses the EXIF SubIFD for camera settings
 func parseExifSubIFD(reader *exifReader, offset int, exif *Exif) {
-	if offset+1 >= len(reader.data) {
+	if offset < 0 || offset+1 >= len(reader.data) {
 		return
 	}
 
@@ -307,10 +312,11 @@ func parseExifSubIFD(reader *exifReader, offset int, exif *Exif) {
 
 		dataSize := getDataSize(dataType, count)
 		if dataSize > 4 {
-			valueOffset = int(reader.uint32(valueOffset))
-			if valueOffset >= len(reader.data) {
+			rawOffset := reader.uint32(valueOffset)
+			if uint64(rawOffset) >= uint64(len(reader.data)) {
 				continue
 			}
+			valueOffset = int(rawOffset)
 		}
 
 		switch tag {
@@ -328,7 +334,7 @@ func parseExifSubIFD(reader *exifReader, offset int, exif *Exif) {
 			}
 		case tagDateTimeOriginal:
 			if dataType == typeASCIIString {
-				exif.DateTimeOriginal = reader.readString(valueOffset, int(count))
+				exif.DateTimeOriginal = reader.readString(valueOffset, count)
 			}
 		case tagFlash:
 			if dataType == typeUnsignedShort {
@@ -344,7 +350,7 @@ func parseExifSubIFD(reader *exifReader, offset int, exif *Exif) {
 
 // parseGPSSubIFD parses the GPS SubIFD for location data
 func parseGPSSubIFD(reader *exifReader, offset int, exif *Exif) {
-	if offset+1 >= len(reader.data) {
+	if offset < 0 || offset+1 >= len(reader.data) {
 		return
 	}
 
@@ -353,6 +359,8 @@ func parseGPSSubIFD(reader *exifReader, offset int, exif *Exif) {
 
 	var latRef, lonRef string
 	var latValues, lonValues []float64
+	var altRef byte
+	var hasAlt, hasAltRef bool
 
 	for i := 0; i < int(numEntries); i++ {
 		entryOffset := offset + i*12
@@ -367,10 +375,11 @@ func parseGPSSubIFD(reader *exifReader, offset int, exif *Exif) {
 
 		dataSize := getDataSize(dataType, count)
 		if dataSize > 4 {
-			valueOffset = int(reader.uint32(valueOffset))
-			if valueOffset >= len(reader.data) {
+			rawOffset := reader.uint32(valueOffset)
+			if uint64(rawOffset) >= uint64(len(reader.data)) {
 				continue
 			}
+			valueOffset = int(rawOffset)
 		}
 
 		switch tag {
@@ -398,19 +407,20 @@ func parseGPSSubIFD(reader *exifReader, offset int, exif *Exif) {
 					reader.readRational(valueOffset + 16),
 				}
 			}
+		case tagGPSAltitudeRef:
+			if (dataType == typeUnsignedByte || dataType == typeUndefined) && valueOffset >= 0 && valueOffset < len(reader.data) {
+				altRef, hasAltRef = reader.data[valueOffset], true
+			}
 		case tagGPSAltitude:
 			if dataType == typeUnsignedRational {
-				alt := reader.readRational(valueOffset)
-				// Check altitude reference (0 = above sea level, 1 = below)
-				if entryOffset+12 < len(reader.data) {
-					altRef := reader.data[valueOffset-4] // Previous tag should be altitude ref
-					if altRef == 1 {
-						alt = -alt
-					}
-				}
-				exif.GPSAltitude = alt
+				exif.GPSAltitude = reader.readRational(valueOffset)
+				hasAlt = true
 			}
 		}
+	}
+
+	if hasAlt && hasAltRef && altRef == 1 {
+		exif.GPSAltitude = -exif.GPSAltitude
 	}
 
 	// Convert GPS coordinates from degrees/minutes/seconds to decimal degrees
@@ -428,9 +438,9 @@ func parseGPSSubIFD(reader *exifReader, offset int, exif *Exif) {
 	}
 }
 
-// getDataSize calculates the size in bytes for a given EXIF data type and count
-func getDataSize(dataType uint16, count uint32) int {
-	var componentSize int
+// getDataSize calculates the size in bytes for a given EXIF data type and count without 32-bit overflow.
+func getDataSize(dataType uint16, count uint32) uint64 {
+	var componentSize uint64
 	switch dataType {
 	case typeUnsignedByte, typeSignedByte, typeASCIIString, typeUndefined:
 		componentSize = 1
@@ -443,5 +453,5 @@ func getDataSize(dataType uint16, count uint32) int {
 	default:
 		componentSize = 1
 	}
-	return componentSize * int(count)
+	return componentSize * uint64(count)
 }

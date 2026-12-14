@@ -93,10 +93,11 @@ func (u *Updater) keepOwed(o owed) error {
 
 // owe writes pending post-update tasks for the new binary's first startup.
 func (r *run) owe(built install.Build) {
-	o := owed{Update: r.receipt.ID, Install: r.id, Program: r.plan.Install.Program, From: r.plan.Build, To: built,
+	snap := r.snapshot()
+	o := owed{Update: snap.ID, Install: r.id, Program: r.plan.Install.Program, From: r.plan.Build, To: built,
 		Steps: []string{stepDatabases, stepPrograms}, Page: r.plan.Target.Page, Settings: knownSettings(r.u.config)}
-	if r.receipt.Backup != nil {
-		o.Snapshot = r.receipt.Backup.Snapshot
+	if snap.Backup != nil {
+		o.Snapshot = snap.Backup.Snapshot
 	}
 	o.Digest, _ = fsx.Digest(o.Program)
 	if r.plan.Retired != "" {
@@ -104,10 +105,14 @@ func (r *run) owe(built install.Build) {
 		o.Steps = append(o.Steps, stepChannel)
 	}
 	if err := r.u.keepOwed(o); err != nil {
-		r.receipt.owe("completion", "Failed to save post-update tasks: "+err.Error(), "")
+		r.edit(func(rec *Receipt) {
+			rec.owe("completion", "Failed to save post-update tasks: "+err.Error(), "")
+		})
 		return
 	}
-	r.receipt.step("owed", true, "Post-update tasks will run on first startup of the new version.")
+	r.edit(func(rec *Receipt) {
+		rec.step("owed", true, "Post-update tasks will run on first startup of the new version.")
+	})
 }
 
 // complete runs pending post-update tasks once the new binary starts, retrying failed steps until triesMost.

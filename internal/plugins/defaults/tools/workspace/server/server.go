@@ -201,14 +201,14 @@ func (s *service) open(ctx context.Context, scope *workspacev1.Scope) (*opened, 
 		hostHome, _ := os.UserHomeDir()
 		out.data = dataOff(s.config.Dir(), hostHome, out.files.home())
 	}
-	if out.here && !trusted {
+	if !trusted {
 		if id == "" {
 			out.close()
 			return nil, connect.NewError(connect.CodePermissionDenied, "Files on the computer that runs icebath can be reached from "+
 				"another computer, or for a hosted profile, only inside a session's workspace. Name a session.")
 		}
 		out.root = out.files.folder()
-		if out.real = out.files.resolve(ctx, out.root); out.root == "" || isRoot(out.real, out.files.local()) {
+		if out.real = out.files.resolve(ctx, out.root); out.root == "" || out.real == "" || isRoot(out.real, out.files.local()) {
 			out.close()
 			return nil, connect.NewError(connect.CodePermissionDenied, "The session's workspace is the whole file system, so its files "+
 				"can be reached only from a client on the computer that runs icebath.")
@@ -278,6 +278,9 @@ func (s *service) reach(ctx context.Context, o *opened, files place, raw, resolv
 		// Every caller is judged by where the path leads as well as by its name, so a link never carries a read, write or rename to
 		// credentials, a startup file or an account file.
 		resolved = files.resolve(ctx, raw)
+		if resolved == "" {
+			return failure(codeDenied, "That path could not be resolved safely.")
+		}
 	}
 	if local && o.stagedCopy(resolved) {
 		if write {
@@ -491,14 +494,18 @@ func (s *service) Write(ctx context.Context, request *workspacev1.WriteRequest) 
 	if err != nil {
 		return nil, failed(err)
 	}
-	if err := s.reach(ctx, o, o.files, file, "", true); err != nil {
+	resolved := o.files.resolve(ctx, file)
+	if resolved == "" {
+		return nil, failed(failure(codeDenied, "That path could not be resolved safely."))
+	}
+	if err := s.reach(ctx, o, o.files, file, resolved, true); err != nil {
 		return nil, failed(err)
 	}
-	written, size, err := o.files.write(ctx, file, request.GetText())
-	if err != nil {
+	if _, size, err := o.files.write(ctx, resolved, request.GetText()); err != nil {
 		return nil, failed(err)
+	} else {
+		return &workspacev1.WriteResponse{Path: file, Size: size}, nil
 	}
-	return &workspacev1.WriteResponse{Path: written, Size: size}, nil
 }
 
 // Rename renames a file or folder within its parent folder. Every entry it moves, under its old and new path and where its folder's
@@ -526,6 +533,9 @@ func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest
 	destination := join(dirOf(source), name)
 	parent := dirOf(source)
 	real := o.files.resolve(ctx, parent)
+	if real == "" {
+		return nil, failed(failure(codeDenied, "That path could not be resolved safely."))
+	}
 	for _, protected := range []string{o.files.home(), o.data} {
 		if protected == "" {
 			continue
@@ -537,6 +547,9 @@ func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest
 			}
 		}
 	}
+	if err := s.reach(ctx, o, o.files, source, "", true); err != nil {
+		return nil, failed(err)
+	}
 	if err := s.reach(ctx, o, o.files, source, join(real, base(source)), true); err != nil {
 		return nil, failed(err)
 	}
@@ -545,14 +558,19 @@ func (s *service) Rename(ctx context.Context, request *workspacev1.RenameRequest
 	if err != nil {
 		return nil, failed(err)
 	}
-	// A linked folder above the source moves files under the link's target, so each entry is judged there too.
+	// A linked folder above or inside the source moves files under the link's target, so each entry is judged both ways.
 	for _, entry := range moved {
 		mapped := destination
 		if entry != source {
 			mapped = destination + entry[len(source):]
 		}
-		// Joined, not concatenated, so a parent that leads to the root never yields a doubled separator that no check recognizes.
+		if err := s.reach(ctx, o, o.files, entry, "", true); err != nil {
+			return nil, failed(err)
+		}
 		if err := s.reach(ctx, o, o.files, entry, join(real, entry[len(parent):]), true); err != nil {
+			return nil, failed(err)
+		}
+		if err := s.reach(ctx, o, o.files, mapped, "", true); err != nil {
 			return nil, failed(err)
 		}
 		if err := s.reach(ctx, o, o.files, mapped, join(real, mapped[len(parent):]), true); err != nil {

@@ -401,9 +401,13 @@ func (l *Loops) unstarted(ctx context.Context, cfg *config.Config, w wake) bool 
 	return refunded
 }
 
+func checkWritable(folders []string) ([]string, error) {
+	return filesconfig.JobFolders(folders)
+}
+
 // Writable sets the directories that wakeups for a session's loop or heartbeat can modify without prompting.
 func (l *Loops) Writable(ctx context.Context, cfg *config.Config, session, kind string, folders []string) error {
-	checked, err := filesconfig.JobFolders(folders)
+	checked, err := checkWritable(folders)
 	if err != nil {
 		return err
 	}
@@ -449,16 +453,23 @@ func (l *Loops) ended(cfg *config.Config, w wake, run *runner.Run) {
 	if w.kind == KindHeartbeat {
 		l.change(keep, cfg, w.session, func(set *Set) {
 			if beat := set.Heartbeat; beat.claimed(w.claim) {
+				if run.State == runner.Stopped && (run.Reply.Halt == runner.HaltShutdown || run.Reply.Halt == runner.HaltPaused) {
+					beat.unclaim()
+					return
+				}
 				beat.settle()
 				beat.Last = time.Now()
 			}
 		})
 		return
 	}
-	// Shutdown or pause halts do not count against the loop; settle the claim so it can resume later.
+	// Shutdown or pause halts do not count against the loop; rewind the fired counter and settle the claim so it can resume later.
 	if run.State == runner.Stopped && (run.Reply.Halt == runner.HaltShutdown || run.Reply.Halt == runner.HaltPaused) {
 		l.change(keep, cfg, w.session, func(set *Set) {
 			if loop := set.Loop; loop.claimed(w.claim) {
+				if loop.Fired > 0 {
+					loop.Fired--
+				}
 				loop.settle()
 				loop.Next = time.Now()
 			}

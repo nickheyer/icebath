@@ -48,12 +48,13 @@ func (s *screen) categoryPage(name string) tea.Cmd {
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
-			if look := s.kit.Env.Theme.ID(); !made.ok || made.gen != s.gen || made.look != look {
+			cur := s.kit.Env.Theme
+			if look := cur.ID(); !made.ok || made.gen != s.gen || made.look != look {
 				shown = s.skillsOf(name)
 				every = s.turnEvery(shown)
 				cells := make([][]string, len(shown), len(shown)+len(every))
 				for i, skill := range shown {
-					cells[i] = []string{plain(skill.GetName()), "", skillState(skill.GetShown(), t)}
+					cells[i] = []string{plain(skill.GetName()), "", skillState(skill.GetShown(), cur)}
 				}
 				for _, a := range every {
 					cells = append(cells, []string{a.title, "", ""})
@@ -266,7 +267,8 @@ func (s *screen) skillPage(name string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
-			if look := s.kit.Env.Theme.ID(); !made.ok || made.gen != s.gen || made.look != look {
+			cur := s.kit.Env.Theme
+			if look := cur.ID(); !made.ok || made.gen != s.gen || made.look != look {
 				shown = s.deeds(name)
 				if skill := s.skill(name); skill != nil {
 					// The About row is non-interactive and displays state and metadata in the detail pane.
@@ -276,7 +278,7 @@ func (s *screen) skillPage(name string) tea.Cmd {
 				for i, d := range shown {
 					mark := ""
 					if d.opens {
-						mark = render.Dim(t.Glyphs.Forward, t)
+						mark = render.Dim(cur.Glyphs.Forward, cur)
 					}
 					cells[i] = []string{d.title, mark, ""}
 					if d.run == nil {

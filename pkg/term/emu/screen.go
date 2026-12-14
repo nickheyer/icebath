@@ -1,4 +1,4 @@
-package term
+package emu
 
 import (
 	uv "github.com/charmbracelet/ultraviolet"

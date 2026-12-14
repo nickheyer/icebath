@@ -320,7 +320,8 @@ func longWrite(price provider.Price, listed bool) string {
 	if !ok {
 		return ""
 	}
-	return input.Mul(input, big.NewRat(2, 1)).RatString()
+	doubled := new(big.Rat).Mul(input, big.NewRat(2, 1))
+	return cmp.Or(strings.TrimSuffix(strings.TrimRight(doubled.FloatString(12), "0"), "."), "0")
 }
 
 // CostLabel formats an amount as "$0.00" or "~$..." with 4 decimals below one cent and 2 above.
@@ -372,8 +373,16 @@ func Tokens(n int64) string {
 
 // PerMillion formats a per-million price string as "$...", "free", or "".
 func PerMillion(price string) string {
-	value, err := strconv.ParseFloat(strings.TrimSpace(price), 64)
+	trimmed := strings.TrimSpace(price)
+	value, err := strconv.ParseFloat(trimmed, 64)
 	if err != nil {
+		r, ok := new(big.Rat).SetString(trimmed)
+		if !ok {
+			return ""
+		}
+		value, _ = r.Float64()
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return ""
 	}
 	if value == 0 {

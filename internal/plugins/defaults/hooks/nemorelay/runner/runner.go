@@ -47,3 +47,8 @@ func (s service) Start(ctx context.Context, _ *runner.Runner) error {
 	s.runtimes.Close(ending)
 	return nil
 }
+
+// Stop shuts down and evicts the NeMo Relay runtime host for profile before directory relocation or deletion.
+func (s service) Stop(profile string) error {
+	return s.runtimes.StopProfile(profile)
+}

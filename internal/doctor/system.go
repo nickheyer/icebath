@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,14 +40,24 @@ const (
 // disk checks available space on the volumes hosting config, profile, and temp folders.
 func disk(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	var out []Finding
-	// Track checked volumes by (free, total) to avoid duplicate findings.
-	seen := map[[2]int64]bool{}
+	seen := map[string]bool{}
 	for _, dir := range []string{cfg.Dir(), cfg.ProfileDir(cfg.Profile()), os.TempDir()} {
-		free, total, ok := fsx.Disk(existing(dir))
-		if !ok || seen[[2]int64{free, total}] {
+		target := existing(dir)
+		id := volumeID(target)
+		if id != "" && seen[id] {
 			continue
 		}
-		seen[[2]int64{free, total}] = true
+		free, total, ok := fsx.Disk(target)
+		if !ok {
+			continue
+		}
+		if id == "" {
+			id = fmt.Sprintf("size:%d:%d", free, total)
+			if seen[id] {
+				continue
+			}
+		}
+		seen[id] = true
 		said := strs.Size(float64(free)) + " free of " + strs.Size(float64(total))
 		switch {
 		case free < fullDisk:

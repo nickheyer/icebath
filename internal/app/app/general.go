@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -44,18 +45,25 @@ func generalPage(settings configv1connect.ConfigServiceClient) tui.Screen {
 		Pages: func(kit *tui.Kit, name string) []tui.Page {
 			pages := []tui.Page{{Title: "Shortcuts", About: "Keyboard shortcuts", Words: "keys keybindings record",
 				Argument: atKeys, Keys: []string{appconfig.Keys}}}
+			key := name
+			if key == "" && kit != nil && kit.Env != nil && kit.Env.Settings != nil {
+				key = scalar(kit.Env.Settings()[profileconfig.Active])
+			}
 			// Register sub-sections folded into General as searchable pages.
-			listed, err := settings.List(kit.Env.Ctx, &configv1.ListRequest{Profile: name})
-			if err != nil {
-				return pages
-			}
-			for _, section := range listed.GetSections() {
-				if section.GetInto() == config.GeneralKey && section.GetKey() != appconfig.Key {
-					// Sub-section settings are rows on the main page, so this entry does not need Keys.
-					pages = append(pages, tui.Page{Title: section.GetTitle(), About: section.GetDescription(), Argument: atSection + section.GetKey()})
+			return append(pages, kit.Remembered(generalScreen+":"+key, func() []tui.Page {
+				listed, err := settings.List(kit.Env.Ctx, &configv1.ListRequest{Profile: name})
+				if err != nil {
+					return nil
 				}
-			}
-			return pages
+				folded := []tui.Page{}
+				for _, section := range listed.GetSections() {
+					if section.GetInto() == config.GeneralKey && section.GetKey() != appconfig.Key {
+						// Sub-section settings are rows on the main page, so this entry does not need Keys.
+						folded = append(folded, tui.Page{Title: section.GetTitle(), About: section.GetDescription(), Argument: atSection + section.GetKey()})
+					}
+				}
+				return folded
+			})...)
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, target := profile.Split(argument)

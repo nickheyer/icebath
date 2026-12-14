@@ -27,16 +27,73 @@ const (
 	ReadyTimeout = 60.0
 )
 
-// tailChars caps retained trailing characters per command output.
-const tailChars = 2000
+// tailChars caps retained trailing characters per command output, and tailBytes bounds buffered raw bytes in memory.
+const (
+	tailChars = 2000
+	tailBytes = 64 << 10
+)
+
+type capturedTail struct {
+	data    []byte
+	dropped int
+}
+
+// drainTail drains r while retaining at most tailBytes of trailing output and counting dropped runes.
+func drainTail(r io.Reader) capturedTail {
+	if r == nil {
+		return capturedTail{}
+	}
+	ring := make([]byte, tailBytes)
+	var total, pos int
+	buf := make([]byte, 16<<10)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if len(chunk) >= tailBytes {
+				chunk = chunk[len(chunk)-tailBytes:]
+				copy(ring, chunk)
+				pos = 0
+			} else if pos+len(chunk) <= tailBytes {
+				copy(ring[pos:], chunk)
+				pos = (pos + len(chunk)) % tailBytes
+			} else {
+				first := tailBytes - pos
+				copy(ring[pos:], chunk[:first])
+				copy(ring, chunk[first:])
+				pos = len(chunk) - first
+			}
+			total += n
+		}
+		if err != nil {
+			break
+		}
+	}
+	if total <= tailBytes {
+		return capturedTail{data: ring[:total]}
+	}
+	out := make([]byte, tailBytes)
+	copy(out, ring[pos:])
+	copy(out[tailBytes-pos:], ring[:pos])
+	trim := 0
+	for trim < min(3, len(out)) && (out[trim]&0xc0) == 0x80 {
+		trim++
+	}
+	return capturedTail{data: out[trim:], dropped: total - tailBytes + trim}
+}
 
 // tail returns the trailing tailChars runes of output, prepending a truncation notice when earlier characters were omitted.
 func tail(output string) string {
+	return tailClipped(output, 0)
+}
+
+func tailClipped(output string, dropped int) string {
 	total := utf8.RuneCountInString(output)
-	if total <= tailChars {
+	if dropped == 0 && total <= tailChars {
 		return output
 	}
-	return fmt.Sprintf("[%d earlier characters omitted. Re-run the command to see full output.]\n...", total-tailChars) + strs.Tail(output, tailChars)
+	omitted := dropped + max(0, total-tailChars)
+	return fmt.Sprintf("[%d earlier characters omitted. Re-run the command to see full output.]\n...", omitted) + strs.Tail(output, tailChars)
 }
 
 // Phases defines the ordered verification command phases prior to start.
@@ -203,10 +260,9 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 		child.Own(o.Supervisor)
 		defer child.Release()
 	}
-	collected := make(chan []byte, 1)
+	collected := make(chan capturedTail, 1)
 	go func() {
-		data, _ := io.ReadAll(child.Output())
-		collected <- data
+		collected <- drainTail(child.Output())
 	}()
 	exited := make(chan int, 1)
 	go func() {
@@ -233,7 +289,7 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 		child.Output().Close()
 		return nil, ctx.Err()
 	}
-	var output []byte
+	var output capturedTail
 	select {
 	case output = <-collected:
 	case <-time.After(time.Second):
@@ -243,7 +299,7 @@ func runPhase(ctx context.Context, phase, command, root string, o Options) (*Pha
 	}
 	child.Output().Close()
 	result.Duration = time.Since(started).Seconds()
-	result.Tail = tail(decode(output))
+	result.Tail = tailClipped(decode(output.data), output.dropped)
 	return result, nil
 }
 
@@ -270,16 +326,17 @@ func runStart(ctx context.Context, recipe *Recipe, root string, o Options) (*Rea
 		defer child.Release()
 	}
 	if o.Config != nil {
-		terminal.RegisterChild(o.Config, child.Pid(), "verify-app")
+		pid := child.Pid()
+		terminal.RegisterChild(o.Config, pid, "verify-app")
+		defer terminal.UnregisterChild(pid)
 	}
-	collected := make(chan []byte, 1)
+	collected := make(chan capturedTail, 1)
 	go func() {
-		data, _ := io.ReadAll(child.Output())
-		collected <- data
+		collected <- drainTail(child.Output())
 	}()
 	ready, status, failure := poll(ctx, o.getenv, url, o.ReadyTimeout, time.Second)
 	stop(child)
-	var output []byte
+	var output capturedTail
 	select {
 	case output = <-collected:
 	case <-time.After(time.Second):
@@ -287,11 +344,11 @@ func runStart(ctx context.Context, recipe *Recipe, root string, o Options) (*Rea
 		output = <-collected
 	}
 	child.Output().Close()
-	return &Readiness{URL: url, Ready: ready, Status: status, Duration: time.Since(started).Seconds(), Error: failure, Tail: tail(decode(output))},
-		ctx.Err()
+	return &Readiness{URL: url, Ready: ready, Status: status, Duration: time.Since(started).Seconds(), Error: failure,
+		Tail: tailClipped(decode(output.data), output.dropped)}, ctx.Err()
 }
 
-// stop terminates the app process group with SIGTERM followed by SIGKILL after 10 seconds.
+// stop terminates the app process group with SIGTERM followed by tree kill after 10 seconds.
 func stop(child *terminal.HostProc) {
 	if _, done := child.Poll(); done {
 		return
@@ -302,37 +359,35 @@ func stop(child *terminal.HostProc) {
 	if _, err := child.Wait(10 * time.Second); err == nil {
 		return
 	}
-	if err := terminal.SignalGroup(child.Pid(), true); err != nil && !errors.Is(err, terminal.ErrGone) {
-		child.Kill()
-	}
+	child.KillTree()
 	child.Wait(5 * time.Second)
 }
 
 // composeLive checks whether a Docker Compose project already has running containers, returning a refusal reason or "".
 func composeLive(root string, env map[string]string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, packages.Lookup("docker", env), "compose", "ps", "--status", "running", "--format", "{{.Name}}")
+	cmd := exec.Command(packages.Lookup("docker", env), "compose", "ps", "--status", "running", "--format", "{{.Name}}")
 	cmd.Dir, cmd.Env = root, proc.Environ(env)
 	proc.HideWindow(cmd)
+	terminal.NewSession(cmd)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if err := cmd.Start(); err != nil {
+		// Docker is unavailable, so no compose containers are running.
+		return ""
+	}
+	hp := terminal.Watch(cmd)
+	code, err := hp.Wait(15 * time.Second)
+	if errors.Is(err, context.DeadlineExceeded) {
+		hp.KillTree()
+		hp.Wait(time.Second)
 		return "docker compose ps timed out after 15 seconds, so running containers cannot be ruled out"
 	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		code := proc.ExitCode(exit.ProcessState)
+	if code != 0 {
 		text := cmp.Or(strings.TrimSpace(stderr.String()), strings.TrimSpace(stdout.String()))
 		if parts := strings.Split(text, "\n"); text != "" {
 			return fmt.Sprintf("docker compose ps failed with exit code %d: %q", code, strings.TrimSpace(parts[len(parts)-1]))
 		}
 		return fmt.Sprintf("docker compose ps failed with exit code %d and produced no output", code)
-	}
-	if err != nil {
-		// Docker is unavailable, so no compose containers are running.
-		return ""
 	}
 	var names []string
 	for _, line := range strings.Split(stdout.String(), "\n") {

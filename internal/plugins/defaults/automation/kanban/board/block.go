@@ -221,7 +221,7 @@ func (s *Store) Unblock(ctx context.Context, id, reason, actor string) (Landed, 
 	return landed, err
 }
 
-// Promote manually moves a todo or blocked task to ready once parents finish; dry only validates.
+// Promote manually moves a todo or blocked task to its resume lane once parents finish; dry only validates.
 func (s *Store) Promote(ctx context.Context, id, reason, actor string, dry bool) (Landed, error) {
 	reason = strings.TrimSpace(reason)
 	var landed Landed
@@ -242,18 +242,30 @@ func (s *Store) Promote(ctx context.Context, id, reason, actor string, dry bool)
 		if len(open) > 0 {
 			return waiting(id, open)
 		}
-		landed = Landed{Task: id, Status: Ready}
+		resume, err := t.resume(id)
+		if err != nil {
+			return err
+		}
+		landed = Landed{Task: id, Status: resume}
 		if dry {
 			return nil
 		}
-		result, err := t.Exec(`UPDATE tasks SET status = ? WHERE id = ? AND status = ?`, Ready, id, task.Status)
+		if _, err := t.end(task.Run, OutcomeReclaimed, "Closed because the task was manually promoted while this run was open.", "", nil); err != nil {
+			return err
+		}
+		result, err := t.Exec(`UPDATE tasks SET status = ?, claim = '', current_run = NULL, failures = 0, last_failure = '' `+
+			`WHERE id = ? AND status = ?`, resume, id, task.Status)
 		if err != nil {
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
 			return moved(task, 0, "be promoted")
 		}
-		return t.event(id, 0, EventPromotedManual, map[string]any{"actor": actor, "reason": reason})
+		payload := map[string]any{"actor": actor, "reason": reason}
+		if resume != Ready {
+			payload["status"] = resume
+		}
+		return t.event(id, 0, EventPromotedManual, payload)
 	})
 	return landed, err
 }

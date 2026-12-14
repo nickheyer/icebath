@@ -2,6 +2,7 @@
 package secrets
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -59,7 +60,9 @@ func Missing(pinned string) string {
 
 // Pinned returns the configured op binary path in both expanded and raw written forms.
 func Pinned(cfg *config.Config) (read, written string) {
-	read = strings.TrimSpace(cfg.GetString(onepasswordconfig.Binary))
+	if raw := strings.TrimSpace(cfg.GetString(onepasswordconfig.Binary)); raw != "" {
+		read = cmp.Or(strings.TrimSpace(cfg.GetPath(onepasswordconfig.Binary)), raw)
+	}
 	return read, strings.TrimSpace(cast.ToString(cfg.Written(onepasswordconfig.Binary)))
 }
 

@@ -2,6 +2,8 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +15,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +38,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/browser"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/lines"
@@ -192,11 +196,29 @@ var (
 // helperRun handles browser helper IPC calls for a single browser_exec invocation.
 type helperRun struct {
 	ctx       context.Context
+	reg       *registrant
+	cfg       *config.Config
+	local     bool
 	s         *execSession
 	workspace string
 	shotDir   string
 	activate  bool
 	ownTab    bool
+}
+
+func (r *helperRun) checkURL(target string, allowBlank bool) error {
+	trimmed := strings.TrimSpace(target)
+	if allowBlank && (trimmed == "" || trimmed == "about:blank" || strings.HasPrefix(trimmed, "about:blank#")) {
+		return nil
+	}
+	if r.reg == nil || r.cfg == nil {
+		return nil
+	}
+	if refused := r.reg.urlSafety(r.cfg, target, r.local); refused != nil {
+		msg, _ := refused["error"].(string)
+		return errors.New(cmp.Or(msg, "Blocked: unsafe URL"))
+	}
+	return nil
 }
 
 // helperTimeout represents an IPC CDP call timeout mapped to Python TimeoutError.
@@ -671,6 +693,9 @@ func (r *helperRun) waitNetworkIdle(timeout, idleMS float64) (bool, error) {
 
 // gotoURL navigates the active tab and optionally returns matching domain-skills files from the workspace.
 func (r *helperRun) gotoURL(target string, domainSkills bool) (any, error) {
+	if err := r.checkURL(target, true); err != nil {
+		return nil, err
+	}
 	var out map[string]any
 	if err := r.call("Page.navigate", map[string]any{"url": target}, &out); err != nil {
 		return nil, err
@@ -704,6 +729,9 @@ func (r *helperRun) gotoURL(target string, domainSkills bool) (any, error) {
 
 // newTab opens or reuses a blank tab, navigates to target, and activates it when r.activate is true.
 func (r *helperRun) newTab(target string) (any, error) {
+	if err := r.checkURL(target, true); err != nil {
+		return nil, err
+	}
 	id, err := r.openOrReuse(target)
 	if err != nil {
 		return nil, err
@@ -811,6 +839,25 @@ func (r *helperRun) captureScreenshot(path string, full json.RawMessage, maxDim 
 			return "", err
 		}
 		path = filepath.Join(r.shotDir, "shot.png")
+	} else {
+		if !filepath.IsAbs(path) && r.workspace != "" {
+			path = filepath.Join(r.workspace, path)
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		path = abs
+		if r.reg != nil && r.reg.registry != nil && r.cfg != nil {
+			if reason := r.reg.registry.Unwritable(r.cfg, path); reason != "" {
+				return "", errors.New(reason)
+			}
+			if real := fsx.Resolved(path); real != "" && real != path {
+				if reason := r.reg.registry.Unwritable(r.cfg, real); reason != "" {
+					return "", errors.New(reason)
+				}
+			}
+		}
 	}
 	if r.activate {
 		r.frontIfHidden()
@@ -1003,6 +1050,21 @@ func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 		if string(params) == "null" {
 			params = json.RawMessage("{}")
 		}
+		var decoded map[string]any
+		if json.Unmarshal(params, &decoded) == nil {
+			if method == "Page.navigate" || method == "Target.createTarget" {
+				if target, ok := decoded["url"].(string); ok {
+					if err := r.checkURL(target, true); err != nil {
+						return nil, err
+					}
+				}
+			}
+			for _, u := range fetched(method, decoded) {
+				if err := r.checkURL(u, true); err != nil {
+					return nil, err
+				}
+			}
+		}
 		raw, err := r.send(session, method, params, timeout)
 		if err != nil {
 			return nil, err
@@ -1121,6 +1183,54 @@ func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 			code, code))
 		return nil, err
 	case "upload_file":
+		if r.reg != nil && !r.local && !r.reg.localBackend(r.cfg) {
+			return nil, errors.New("upload_file is only available with a local browser")
+		}
+		rawFiles := a.raw("path")
+		var list []string
+		var single string
+		if json.Unmarshal(rawFiles, &single) == nil {
+			list = []string{single}
+		} else if err := json.Unmarshal(rawFiles, &list); err != nil || len(list) == 0 {
+			return nil, errors.New("upload_file requires a file path or non-empty list of file paths")
+		}
+		validated := make([]string, len(list))
+		for i, item := range list {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				return nil, errors.New("upload_file received an empty file path")
+			}
+			candidate := item
+			if !filepath.IsAbs(candidate) && r.workspace != "" {
+				candidate = filepath.Join(r.workspace, candidate)
+			}
+			abs, err := filepath.Abs(candidate)
+			if err != nil {
+				return nil, err
+			}
+			real := fsx.Resolved(abs)
+			if real == "" {
+				real = abs
+			}
+			st, err := os.Stat(real)
+			if err != nil {
+				return nil, err
+			}
+			if !st.Mode().IsRegular() {
+				return nil, fmt.Errorf("upload_file requires a regular file: %s", item)
+			}
+			if r.reg != nil && r.reg.registry != nil && r.cfg != nil {
+				if reason := r.reg.registry.Unreadable(r.cfg, abs); reason != "" {
+					return nil, errors.New(reason)
+				}
+				if real != abs {
+					if reason := r.reg.registry.Unreadable(r.cfg, real); reason != "" {
+						return nil, errors.New(reason)
+					}
+				}
+			}
+			validated[i] = real
+		}
 		var doc struct {
 			Root struct {
 				NodeID int `json:"nodeId"`
@@ -1138,20 +1248,97 @@ func (r *helperRun) helper(name string, a helperArgs) (any, error) {
 		if node.NodeID == 0 {
 			return nil, fmt.Errorf("no element for %s", a.str("selector"))
 		}
-		files := a.raw("path")
-		var single string
-		if json.Unmarshal(files, &single) == nil {
-			files, _ = json.Marshal([]string{single})
-		}
-		return nil, r.call("DOM.setFileInputFiles", map[string]any{"files": files, "nodeId": node.NodeID}, nil)
+		return nil, r.call("DOM.setFileInputFiles", map[string]any{"files": validated, "nodeId": node.NodeID}, nil)
+	case "http_get":
+		return r.httpGet(a.str("url"), a.raw("headers"), a.num("timeout"))
 	}
 	return nil, fmt.Errorf("%s is not a browser helper", pyQuote(name))
+}
+
+func (r *helperRun) httpGet(target string, rawHeaders json.RawMessage, timeoutSec float64) (string, error) {
+	if err := r.checkURL(target, false); err != nil {
+		return "", err
+	}
+	if timeoutSec <= 0 {
+		timeoutSec = 20.0
+	}
+	timeout := time.Duration(min(max(timeoutSec, 1.0), 300.0) * float64(time.Second))
+	var client *http.Client
+	if r.cfg != nil && !r.local && (r.reg == nil || !r.reg.localBackend(r.cfg)) && !privateURLs(r.cfg) {
+		base := web.Client(r.cfg, timeout, true)
+		prev := base.CheckRedirect
+		base.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if prev != nil {
+				if err := prev(next, via); err != nil {
+					return err
+				}
+			}
+			return r.checkURL(next.URL.String(), false)
+		}
+		client = base
+	} else {
+		var env httpx.Env
+		if r.cfg != nil {
+			env = r.cfg.Getenv
+		}
+		client = &http.Client{
+			Transport: httpx.Transport(env),
+			Timeout:   timeout,
+			CheckRedirect: func(next *http.Request, via []*http.Request) error {
+				if err := web.Redirected(next, via); err != nil {
+					return err
+				}
+				return r.checkURL(next.URL.String(), false)
+			},
+		}
+	}
+	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+	req.Header.Set("Accept-Encoding", "gzip")
+	var hdrs map[string]any
+	if len(rawHeaders) > 0 && string(rawHeaders) != "null" && json.Unmarshal(rawHeaders, &hdrs) == nil {
+		for k, v := range hdrs {
+			req.Header.Set(k, fmt.Sprint(v))
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if err := r.checkURL(resp.Request.URL.String(), false); err != nil {
+		return "", err
+	}
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("HTTP Error %d: %s", resp.StatusCode, resp.Status)
+	}
+	const maxHTTPGetBody = 64 << 20
+	var reader io.Reader = resp.Body
+	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("Content-Encoding")), "gzip") {
+		gz, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return "", err
+		}
+		defer gz.Close()
+		reader = gz
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, maxHTTPGetBody+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxHTTPGetBody {
+		return "", fmt.Errorf("http_get response exceeded %d-byte limit", maxHTTPGetBody)
+	}
+	return strings.ToValidUTF8(string(web.Decoded(resp.Header.Get("Content-Type"), data)), "\uFFFD"), nil
 }
 
 // servedHelpers lists all browser helper names exposed to Python.
 var servedHelpers = []string{"cdp", "drain_events", "goto_url", "page_info", "click_at_xy", "type_text", "fill_input", "press_key", "scroll",
 	"capture_screenshot", "list_tabs", "current_tab", "activate_tab", "switch_tab", "new_tab", "close_tab", "ensure_real_tab", "iframe_target",
-	"wait_for_load", "wait_for_element", "wait_for_network_idle", "js", "dispatch_key", "upload_file"}
+	"wait_for_load", "wait_for_element", "wait_for_network_idle", "js", "dispatch_key", "upload_file", "http_get"}
 
 // answer executes a JSON-RPC helper request and returns the serialized JSON reply.
 func (r *helperRun) answer(line []byte) []byte {

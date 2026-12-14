@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	generatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -28,12 +29,23 @@ const (
 	drawTool = "image_generate"
 )
 
+func here(ctx context.Context) bool {
+	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+		return true
+	}
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
+}
+
 // Generate runs one image request on the active image service, through the same dispatcher image_generate uses, and returns the result
 // as a data URL: a remote client cannot read a server path, and hosted URLs are often unreadable to a renderer canvas.
 func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequest) (*generatev1.GenerateResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
+	}
+	if tools.HostedProfile(cfg) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Media generation is not available for a hosted profile.")
 	}
 	available := s.services.Ready(cfg, generation.Image)
 	if request.GetProbe() {
@@ -72,7 +84,9 @@ func (s *service) Generate(ctx context.Context, request *generatev1.GenerateRequ
 		log.Error().Msg("Error generating image for a client: " + response.Error)
 		return response, nil
 	}
-	response.Image = result.Media
+	if here(ctx) || generation.Remote(result.Media) || strings.HasPrefix(strings.ToLower(result.Media), "data:") {
+		response.Image = result.Media
+	}
 	response.ImageData = inline(ctx, job, cmp.Or(result.Copy, result.Media), limit)
 	log.Info().Msgf("Generated image for a client via %s (%s) in %.1fs", result.Provider, result.Model, time.Since(started).Seconds())
 	return response, nil

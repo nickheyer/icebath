@@ -63,7 +63,7 @@ func (r *registrant) dispatch(ctx context.Context, call *tools.Call, backend web
 		asked[address] = true
 	}
 	for i, page := range pages {
-		if page.URL != "" && !asked[page.URL] && page.Error == "" {
+		if page.URL != "" && page.Error == "" {
 			pages[i] = recheck(cfg, page)
 		}
 		r.document(ctx, call, pages[i])

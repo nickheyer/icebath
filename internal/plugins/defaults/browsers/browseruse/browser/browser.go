@@ -73,6 +73,10 @@ func create(ctx context.Context, cfg *config.Config, task string) (*browser.Sess
 	if s.CDP == "" {
 		s.CDP = data.ConnectURL
 	}
+	if s.CDP == "" {
+		closeSession(ctx, cfg, data.ID)
+		return nil, errors.New(title + " session response missing 'cdpUrl' and 'connectUrl'")
+	}
 	if data.TimeoutAt != "" {
 		if at, err := time.Parse(time.RFC3339Nano, strings.Replace(data.TimeoutAt, "z", "Z", 1)); err == nil {
 			s.Expires = at

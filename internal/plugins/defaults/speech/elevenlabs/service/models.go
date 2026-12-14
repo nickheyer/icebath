@@ -126,6 +126,9 @@ func voices(job *speech.Job) speech.List {
 func lookup(job *speech.Job, id string) speech.List {
 	return speech.List{Service: config.Name, Name: "voice", Source: []string{base(job), key(job), id},
 		Read: func(ctx context.Context) ([]speech.Row, error) {
+			if err := validVoiceID(id); err != nil {
+				return nil, speech.Misconfigured(err.Error())
+			}
 			address := base(job) + "/v1/voices/" + url.PathEscape(id)
 			got, err := reply(ctx, job, address)
 			if failed, ok := errors.AsType[*speech.StatusError](err); ok && (failed.Status == http.StatusNotFound || failed.Status == http.StatusBadRequest) {
@@ -187,9 +190,19 @@ func realtimeModels(job *speech.Job) speech.List {
 // voice resolves the voice ID from picked, the Voice setting, or the first account voice.
 func voice(ctx context.Context, job *speech.Job, picked string) (string, error) {
 	if picked = strings.TrimSpace(picked); picked != "" {
+		if err := validVoiceID(picked); err != nil {
+			return "", speech.Misconfigured(err.Error())
+		}
 		return picked, nil
 	}
-	return job.Choose(ctx, config.VoiceID, voices(job), nil, "ElevenLabs voice")
+	chosen, err := job.Choose(ctx, config.VoiceID, voices(job), nil, "ElevenLabs voice")
+	if err != nil {
+		return "", err
+	}
+	if err := validVoiceID(chosen); err != nil {
+		return "", speech.Misconfigured(err.Error())
+	}
+	return chosen, nil
 }
 
 // model resolves the TTS model from the Model setting, the voice's recommended models, or the first TTS model.

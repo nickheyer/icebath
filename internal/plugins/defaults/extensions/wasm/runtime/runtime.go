@@ -70,12 +70,9 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 	if logs == nil {
 		logs = io.Discard
 	}
-	g := &guest{replies: map[int64]chan *protocolv1.Frame{}, active: map[int64]bool{}, gone: map[int64]bool{}, held: map[uint32][]byte{},
-		ready: make(chan struct{}, 1), done: make(chan struct{})}
+	g := &guest{callLimit: spec.CallLimit, replies: map[int64]chan *protocolv1.Frame{}, active: map[int64]bool{}, gone: map[int64]bool{},
+		held: map[uint32][]byte{}, ready: make(chan struct{}, 1), done: make(chan struct{})}
 	g.ctx, g.cancel = context.WithCancelCause(context.Background())
-	g.budget = budget{limit: spec.CallLimit, expired: func() {
-		g.cancel(fmt.Errorf("exceeded call limit of %s", spec.CallLimit))
-	}}
 	settings := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
 	if spec.MemoryMB > 0 {
 		settings = settings.WithMemoryLimitPages(uint32(min(spec.MemoryMB*16, maxPages)))
@@ -109,11 +106,12 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 				"go build -buildmode=c-shared", spec.Entry[0], name))
 		}
 	}
-	g.budget.begin()
+	initBudget := g.newBudget()
+	initBudget.begin()
 	g.module, err = g.runtime.InstantiateModule(g.ctx, compiled, wazero.NewModuleConfig().WithName(spec.Name).
 		WithStartFunctions("_initialize").WithStdout(logs).WithStderr(logs).
 		WithSysWalltime().WithSysNanotime().WithSysNanosleep().WithRandSource(rand.Reader))
-	g.budget.pause()
+	initBudget.pause()
 	if err != nil {
 		if cause := context.Cause(g.ctx); cause != nil {
 			err = cause
@@ -129,30 +127,38 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 
 // guest manages a running WebAssembly module instance and its single-threaded execution loop.
 type guest struct {
-	runtime  wazero.Runtime
-	module   api.Module
-	levels   []calls
-	depth    int
-	ctx      context.Context
-	cancel   context.CancelCauseFunc
-	budget   budget
-	writeMu  sync.Mutex
-	mu       sync.Mutex
-	queue    []*protocolv1.Frame
-	ready    chan struct{}
-	replies  map[int64]chan *protocolv1.Frame
-	active   map[int64]bool
-	gone     map[int64]bool
-	held     map[uint32][]byte
-	tokens   uint32
-	done     chan struct{}
-	err      error
-	stopping bool
+	runtime   wazero.Runtime
+	module    api.Module
+	levels    []calls
+	depth     int
+	ctx       context.Context
+	cancel    context.CancelCauseFunc
+	callLimit time.Duration
+	budget    *budget
+	frameHeld *[]uint32
+	writeMu   sync.Mutex
+	mu        sync.Mutex
+	queue     []*protocolv1.Frame
+	ready     chan struct{}
+	replies   map[int64]chan *protocolv1.Frame
+	active    map[int64]bool
+	gone      map[int64]bool
+	held      map[uint32][]byte
+	tokens    uint32
+	done      chan struct{}
+	err       error
+	stopping  bool
 	// Bidirectional pipes for protocol frames between host and guest.
 	fromGuest *io.PipeReader
 	toHost    *io.PipeWriter
 	fromHost  *io.PipeReader
 	toGuest   *io.PipeWriter
+}
+
+func (g *guest) newBudget() *budget {
+	return &budget{limit: g.callLimit, expired: func() {
+		g.cancel(fmt.Errorf("exceeded call limit of %s", g.callLimit))
+	}}
 }
 
 // calls caches exported allocator/dispatch/free functions for a given reentrant call depth.
@@ -218,6 +224,10 @@ func (g *guest) accept(frame *protocolv1.Frame) {
 		return
 	}
 	if id != 0 {
+		if g.active[id] {
+			go g.send(wire.Reply(id, nil, errors.New("duplicate in-flight request id")))
+			return
+		}
 		g.active[id] = true
 	}
 	g.queue = append(g.queue, frame)
@@ -242,9 +252,7 @@ func (g *guest) pop() (*protocolv1.Frame, bool) {
 func (g *guest) loop() {
 	for g.ctx.Err() == nil {
 		if frame, ok := g.pop(); ok {
-			g.budget.begin()
 			g.run(frame)
-			g.budget.pause()
 			continue
 		}
 		select {
@@ -266,6 +274,14 @@ func (g *guest) loop() {
 
 // run invokes the module with a single request frame and sends back its reply.
 func (g *guest) run(frame *protocolv1.Frame) {
+	prevBudget := g.budget
+	currentBudget := g.newBudget()
+	g.budget = currentBudget
+	currentBudget.begin()
+	defer func() {
+		currentBudget.pause()
+		g.budget = prevBudget
+	}()
 	id := frame.GetId()
 	data, err := proto.Marshal(frame)
 	var reply []byte
@@ -304,6 +320,19 @@ func (g *guest) send(frame *protocolv1.Frame) error {
 
 // invoke marshals a request into guest memory, calls icebath_call, and reads the reply.
 func (g *guest) invoke(frame []byte) ([]byte, error) {
+	var allocated []uint32
+	prevHeld := g.frameHeld
+	g.frameHeld = &allocated
+	defer func() {
+		g.frameHeld = prevHeld
+		if len(allocated) > 0 {
+			g.mu.Lock()
+			for _, tok := range allocated {
+				delete(g.held, tok)
+			}
+			g.mu.Unlock()
+		}
+	}()
 	if g.depth == len(g.levels) {
 		g.levels = append(g.levels, calls{alloc: g.module.ExportedFunction("icebath_alloc"), call: g.module.ExportedFunction("icebath_call"),
 			free: g.module.ExportedFunction("icebath_free")})
@@ -355,6 +384,10 @@ func (g *guest) hostCall(_ context.Context, mod api.Module, ptr, size uint32) ui
 	}
 	reply := make(chan *protocolv1.Frame, 1)
 	g.mu.Lock()
+	if g.replies[id] != nil {
+		g.mu.Unlock()
+		return g.hold(wire.Reply(id, nil, errors.New("duplicate in-flight request id")))
+	}
 	g.replies[id] = reply
 	g.mu.Unlock()
 	defer func() {
@@ -362,8 +395,11 @@ func (g *guest) hostCall(_ context.Context, mod api.Module, ptr, size uint32) ui
 		delete(g.replies, id)
 		g.mu.Unlock()
 	}()
-	g.budget.pause()
-	defer g.budget.resume()
+	callerBudget := g.budget
+	if callerBudget != nil {
+		callerBudget.pause()
+		defer callerBudget.resume()
+	}
 	if err := g.send(frame); err != nil {
 		return g.hold(wire.Reply(id, nil, err))
 	}
@@ -374,9 +410,7 @@ func (g *guest) hostCall(_ context.Context, mod api.Module, ptr, size uint32) ui
 		default:
 		}
 		if queued, ok := g.pop(); ok {
-			g.budget.resume()
 			g.run(queued)
-			g.budget.pause()
 			continue
 		}
 		select {
@@ -397,9 +431,21 @@ func (g *guest) hold(reply *protocolv1.Frame) uint64 {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.tokens++
-	g.held[g.tokens] = data
-	return uint64(g.tokens)<<32 | uint64(uint32(len(data)))
+	for {
+		g.tokens++
+		if g.tokens == 0 {
+			g.tokens++
+		}
+		if g.held[g.tokens] == nil {
+			break
+		}
+	}
+	tok := g.tokens
+	g.held[tok] = data
+	if g.frameHeld != nil {
+		*g.frameHeld = append(*g.frameHeld, tok)
+	}
+	return uint64(tok)<<32 | uint64(uint32(len(data)))
 }
 
 // hostRead copies a stored reply into guest linear memory and deletes the token.

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
@@ -95,7 +96,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				return out
 			},
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
-				if _, name := profile.Split(argument); name != "" {
+				at, rest := profile.Split(argument)
+				if name := cmp.Or(strings.TrimSpace(rest), at); name != "" {
 					p := &profiles{kit: kit, service: service, settings: settings}
 					return p.use(name)
 				}

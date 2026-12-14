@@ -1,10 +1,12 @@
 package app
 
 import (
+	"slices"
 	"strconv"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/secrets"
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -17,21 +19,36 @@ func (p *page) orderPage() tea.Cmd {
 	t := p.kit.Env.Theme
 	var sources []*secretsv1.Source
 	var view *cards.List
+	selectStore := func(name string) {
+		if at := slices.IndexFunc(p.state.GetSources(), func(s *secretsv1.Source) bool { return s.GetName() == name }); at >= 0 {
+			view.Select(at)
+		}
+	}
 	// move swaps the selected store with its neighbor by step (-1 for up) and preserves selection.
 	move := func(i, step int) tea.Cmd {
+		if view.Filtered() {
+			return nil
+		}
 		to := i + step
 		if !movable(sources, i, to) {
 			return nil
+		}
+		name := sources[i].GetName()
+		if p.state != nil && i < len(p.state.Sources) && to < len(p.state.Sources) {
+			p.state.Sources = slices.Clone(p.state.Sources)
+			p.state.Sources[i], p.state.Sources[to] = p.state.Sources[to], p.state.Sources[i]
+			sources = p.state.Sources
+			p.refresh()
+			selectStore(name)
 		}
 		names := make([]string, len(sources))
 		for at, source := range sources {
 			names[at] = source.GetName()
 		}
-		names[i], names[to] = names[to], names[i]
 		return p.change(func() (*secretsv1.ChangeResponse, error) {
 			return p.service.Reorder(p.kit.Env.Ctx, &secretsv1.ReorderRequest{Profile: p.profile, Names: names})
 		}, func() tea.Cmd {
-			view.Select(to)
+			selectStore(name)
 			return nil
 		})
 	}
@@ -46,24 +63,45 @@ func (p *page) orderPage() tea.Cmd {
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
+			now := p.kit.Env.Theme
 			sources = p.state.GetSources()
 			rows := make([][]string, len(sources))
 			for i, source := range sources {
-				rows[i] = []string{render.Dim(strconv.Itoa(i+1), t), source.GetLabel(), standing(source, t)}
+				rows[i] = []string{render.Dim(strconv.Itoa(i+1), now), source.GetLabel(), standing(source, now)}
 			}
 			return rows
 		},
+		Group: func(i int) string {
+			if sources[i].GetShape() == secrets.Mapped {
+				return "Mapped stores (checked first)"
+			}
+			return "Bulk stores"
+		},
+		Detail: func(i int) []string {
+			if i < 0 || i >= len(sources) {
+				return nil
+			}
+			var lines []string
+			if sources[i].GetShape() == secrets.Mapped {
+				lines = append(lines, "Mapped stores bind individual variables and are always checked before bulk stores.")
+			} else {
+				lines = append(lines, "Bulk stores load whole projects and are checked after mapped stores.")
+			}
+			return append(lines, p.storeAbout(sources[i])...)
+		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "No secret stores yet.") },
-		Hints: func(_ *cards.List, i int) []wm.Hint {
+		Hints: func(l *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(sources) {
 				return nil
 			}
 			hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
-			if movable(sources, i, i-1) {
-				hints = append(hints, wm.Hint{Action: "hub.up", Label: "move up"})
-			}
-			if movable(sources, i, i+1) {
-				hints = append(hints, wm.Hint{Action: "hub.down", Label: "move down"})
+			if !l.Filtered() {
+				if movable(sources, i, i-1) {
+					hints = append(hints, wm.Hint{Action: "hub.up", Label: "move up"})
+				}
+				if movable(sources, i, i+1) {
+					hints = append(hints, wm.Hint{Action: "hub.down", Label: "move down"})
+				}
 			}
 			return hints
 		},

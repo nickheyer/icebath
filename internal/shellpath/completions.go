@@ -33,30 +33,47 @@ func (s *ShellPath) writeCompletions(ctx context.Context, in install.Install, ma
 		if ctx.Err() != nil {
 			return shells, ctx.Err()
 		}
-		if !completes(c, home, login) || may != nil && !may(c.Path) {
+		if !completes(c, home, login) {
 			continue
 		}
-		script, err := cli.Completion(c.Script)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := fsx.Write(c.Path, script, 0o644); err != nil {
-			errs = append(errs, fmt.Errorf("Failed to write %s completions to %s: %v.", c.Shell.Title(), c.Path, err))
-			continue
-		}
-		files = append(files, c.Path)
-		for _, rc := range c.RC {
-			if may != nil && !may(rc) && !slices.Contains(install.ShellLines(rc), c.Line) {
+		changed := false
+		if may == nil || may(c.Path) {
+			script, err := cli.Completion(c.Script)
+			if err != nil {
+				errs = append(errs, err)
 				continue
 			}
-			if _, err := install.AddShellLine(rc, c.Line); err != nil {
+			if err := fsx.Write(c.Path, script, 0o644); err != nil {
+				errs = append(errs, fmt.Errorf("Failed to write %s completions to %s: %v.", c.Shell.Title(), c.Path, err))
+				continue
+			}
+			files = append(files, c.Path)
+			changed = true
+		}
+		if !fsx.IsFile(c.Path) {
+			continue
+		}
+		for _, rc := range c.RC {
+			if slices.Contains(install.ShellLines(rc), c.Line) {
+				rcs = append(rcs, rc)
+				continue
+			}
+			if may != nil && !may(rc) {
+				continue
+			}
+			added, err := install.AddShellLine(rc, c.Line)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("Failed to add %s completion line to %s: %v.", c.Shell.Title(), rc, err))
 				continue
 			}
 			rcs = append(rcs, rc)
+			if added {
+				changed = true
+			}
 		}
-		shells = append(shells, c.Shell.Title())
+		if changed {
+			shells = append(shells, c.Shell.Title())
+		}
 	}
 	record(in, func(stamp *install.Stamp) {
 		stamp.Completions = joined(stamp.Completions, files)

@@ -47,10 +47,12 @@ var rules = []secrets.Rule{
 
 // Find returns the cleaned path to the op executable, returning "" if a pinned path is not executable or op is missing from PATH.
 func Find(pinned, path string) string {
-	found := strings.TrimSpace(pinned)
+	found := fsx.ExpandHome(strings.TrimSpace(pinned))
 	if found == "" {
 		found = secrets.Which("op", path)
-	} else if !fsx.Executable(found) {
+	} else if !strings.ContainsAny(found, `/\`) {
+		found = secrets.Which(found, path)
+	} else if !filepath.IsAbs(found) || !fsx.Executable(found) {
 		return ""
 	}
 	if found == "" {

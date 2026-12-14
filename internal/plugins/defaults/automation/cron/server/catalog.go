@@ -219,7 +219,7 @@ var catalog = []runner.Blueprint{
 		Schedule:    "{minute} {hour} * * *",
 		Prompt:      "Share one interesting {flavor} for today. Keep it concise, surprising, and informative, in one or two sentences.",
 		Slots: []runner.Slot{
-			{Name: "flavor", Kind: runner.SlotChoice, Label: "Kind", Default: "event that happened on this day in history",
+			{Name: "flavor", Kind: runner.SlotChoice, Label: "Kind", Default: "historical event from this date",
 				Options: []string{"historical event from this date", "daily word", "science fact", "daily quote"},
 				Strict:  true},
 			timeSlot("07:30"),

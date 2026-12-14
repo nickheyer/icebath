@@ -85,6 +85,41 @@ func (p *ptyProc) Read(buf []byte) (int, error) {
 	return n, err
 }
 
+// ReadWithin reads from the PTY master, blocking indefinitely when timeout <= 0 or waiting at most timeout before reporting ready=false.
+func (p *ptyProc) ReadWithin(buf []byte, timeout time.Duration) (int, bool, error) {
+	if timeout <= 0 {
+		n, err := p.Read(buf)
+		return n, n > 0, err
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return 0, false, io.EOF
+	}
+	fd := int(p.master.Fd())
+	p.mu.Unlock()
+	deadline := time.Now().Add(timeout)
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, false, nil
+		}
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		ready, err := unix.Poll(fds, max(int(remaining.Milliseconds()), 1))
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		if ready == 0 {
+			return 0, false, nil
+		}
+		n, rerr := p.Read(buf)
+		return n, n > 0, rerr
+	}
+}
+
 // Write sends data to the PTY and replays it through the line discipline, so a later end-of-file knows whether a line is pending.
 func (p *ptyProc) Write(data []byte) error {
 	p.input.mu.Lock()

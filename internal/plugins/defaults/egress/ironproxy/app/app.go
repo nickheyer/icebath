@@ -503,13 +503,14 @@ func (p *page) tokens() tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{Title: "Variable"}, {Title: "Sites", Flex: 1}, {Title: "Token"}},
 		Rows: func() [][]string {
+			now := p.kit.Env.Theme
 			rows := make([][]string, len(mappings))
 			for i, m := range mappings {
 				token := m.GetToken()
 				if !full {
 					token = redact.Ends(token)
 				}
-				rows[i] = []string{m.GetEnv(), render.Dim(strings.Join(m.GetHosts(), ", "), t), token}
+				rows[i] = []string{m.GetEnv(), render.Dim(strings.Join(m.GetHosts(), ", "), now), token}
 			}
 			return rows
 		},

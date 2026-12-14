@@ -36,7 +36,13 @@ func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref refe
 	if err != nil {
 		return "", true, fmt.Errorf("%s could not be read: %s", path, strs.Lower(strs.Full(err.Error())))
 	}
-	using := document.Using{Parse: b.pages.Parse(ask.Config), Scratch: terminal.Scratch(ask.Config.ProfileDir(ask.Config.Profile()))}
+	var using document.Using
+	if ask.Config != nil {
+		using.Scratch = terminal.Scratch(ask.Config.ProfileDir(ask.Config.Profile()))
+	}
+	if b.pages != nil {
+		using.Parse = b.pages.Parse(ask.Config)
+	}
 	var text string
 	last := max(ref.End, ref.Start)
 	if ref.Start > 0 && bytes.Contains(head[:n], []byte("%PDF-")) {

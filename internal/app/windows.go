@@ -15,7 +15,7 @@ const layoutsFile = "layouts.json"
 
 // layoutsPath returns the path to the layouts file.
 func (a *App) layoutsPath() string {
-	return filepath.Join(a.config.Dir(), layoutsFile)
+	return filepath.Join(a.hostDir(), layoutsFile)
 }
 
 // layoutKey returns the layout storage key for the initial profile and server address.

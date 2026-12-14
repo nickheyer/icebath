@@ -11,6 +11,9 @@ import (
 // fileDeleteChild is FILE_DELETE_CHILD, the right to delete any entry of a folder.
 const fileDeleteChild = 0x40
 
+// trustedInstallerSIDString is the deterministic service SID for NT SERVICE\TrustedInstaller across all Windows installations.
+const trustedInstallerSIDString = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
 // writeRights are the access mask bits that let a holder create, change or delete entries, or take control of the object.
 const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | fileDeleteChild | windows.GENERIC_WRITE | windows.GENERIC_ALL |
 	windows.WRITE_DAC | windows.WRITE_OWNER | windows.DELETE
@@ -28,20 +31,41 @@ var broad = []struct {
 	{windows.WinAnonymousSid, "anonymous users"},
 }
 
-// Writers reports who besides this account and the system's administrators can change path: the first broad group its access list
-// lets write, or everyone when it has no access list. It returns "" when nobody else can.
+// Writers reports who besides this account and the system's administrators can change path: the first broad group or non-admin
+// user/group its access list lets write, or everyone when it has no access list. It returns "" when nobody else can.
 func Writers(path string) (string, error) {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if noSecuritySupport(err) {
+		return "everyone", nil
+	}
 	if err != nil {
 		return "", err
 	}
 	dacl, _, err := sd.DACL()
+	if noSecuritySupport(err) {
+		return "everyone", nil
+	}
 	if err != nil {
 		return "", err
 	}
 	if dacl == nil {
 		return "everyone", nil
 	}
+	self, err := tokenUser()
+	if err != nil {
+		return "", err
+	}
+	return daclOtherWriter(dacl, self)
+}
+
+// daclOtherWriter inspects dacl and returns a description of the first non-admin, non-self principal granted writeRights, or "".
+func daclOtherWriter(dacl *windows.ACL, self *windows.SID) (string, error) {
+	if dacl == nil {
+		return "everyone", nil
+	}
+	installer, _ := windows.StringToSid(trustedInstallerSIDString)
+	var sids []*windows.SID
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
@@ -51,12 +75,54 @@ func Writers(path string) (string, error) {
 			ace.Mask&writeRights == 0 {
 			continue
 		}
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		for _, group := range broad {
+		sids = append(sids, (*windows.SID)(unsafe.Pointer(&ace.SidStart)))
+	}
+	for _, group := range broad {
+		for _, sid := range sids {
 			if sid.IsWellKnown(group.kind) {
 				return group.who, nil
 			}
 		}
 	}
+	for _, sid := range sids {
+		if allowedWriter(sid, self, installer) {
+			continue
+		}
+		return describeSID(sid), nil
+	}
 	return "", nil
+}
+
+// allowedWriter reports whether sid represents the current user or a built-in Windows system administrator principal.
+func allowedWriter(sid, self, installer *windows.SID) bool {
+	if sid == nil {
+		return false
+	}
+	if self != nil && sid.Equals(self) {
+		return true
+	}
+	if installer != nil && sid.Equals(installer) {
+		return true
+	}
+	return sid.IsWellKnown(windows.WinLocalSystemSid) ||
+		sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
+		sid.IsWellKnown(windows.WinCreatorOwnerSid)
+}
+
+// describeSID formats a non-admin writer SID as a human-readable user or group label.
+func describeSID(sid *windows.SID) string {
+	account, domain, kind, err := sid.LookupAccount("")
+	if err != nil || account == "" {
+		return "account " + sid.String()
+	}
+	name := account
+	if domain != "" {
+		name = domain + `\` + account
+	}
+	switch kind {
+	case windows.SidTypeGroup, windows.SidTypeAlias, windows.SidTypeWellKnownGroup:
+		return "members of group " + name
+	default:
+		return "user " + name
+	}
 }

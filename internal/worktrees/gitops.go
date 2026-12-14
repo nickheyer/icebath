@@ -148,6 +148,10 @@ func copyTree(src, dst string) error {
 		case d.IsDir():
 			return os.MkdirAll(target, 0o777)
 		}
+		info, err := d.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
 		return fsx.Copy(path, target)
 	})
 }
@@ -277,6 +281,10 @@ func Shallow(ctx context.Context, repo string, timeout time.Duration) bool {
 // Runs uncanceled to avoid leaving git locks.
 func deepen(repo string, env map[string]string, timeout time.Duration) bool {
 	ctx := context.Background()
+	env = git.RepoEnv(ctx, env, repo)
+	if env == nil {
+		return false
+	}
 	if !Shallow(ctx, repo, 5*time.Second) {
 		return true
 	}
@@ -492,6 +500,10 @@ func prMerged(tree string, env map[string]string, timeout time.Duration, cache *
 
 // remoteHeads returns origin's branch-to-SHA map from ls-remote, or nil on error.
 func remoteHeads(ctx context.Context, repo string, env map[string]string, timeout time.Duration) map[string]string {
+	env = git.RepoEnv(ctx, env, repo)
+	if env == nil {
+		return nil
+	}
 	result, err := run(ctx, repo, env, timeout, "ls-remote", "--heads", "origin")
 	if err != nil || result.Code != 0 {
 		return nil

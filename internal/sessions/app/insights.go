@@ -175,7 +175,11 @@ func (p *insightsPage) title() string {
 
 // placeTitle returns the sanitized display title for source name, falling back to sanitized name.
 func (p *insightsPage) placeTitle(name string) string {
-	for _, source := range p.found.GetSources() {
+	return placeTitleFor(p.found, name)
+}
+
+func placeTitleFor(found *sessionsv1.InsightsResponse, name string) string {
+	for _, source := range found.GetSources() {
 		if strings.EqualFold(source.GetName(), name) || strings.EqualFold(source.GetTitle(), name) {
 			return cmp.Or(plain(source.GetTitle()), plain(source.GetName()))
 		}
@@ -267,7 +271,7 @@ func (p *insightsPage) body(found *sessionsv1.InsightsResponse, w int, t theme.T
 	// Sanitize stored text fields (profile, sources, models, tools, skills, folders, titles) for safe terminal rendering.
 	scope := plain(found.GetProfile()) + ", last " + strs.Count(int(found.GetDays()), "day")
 	if found.GetSource() != "" {
-		scope += ", " + p.placeTitle(found.GetSource()) + " only"
+		scope += ", " + placeTitleFor(found, found.GetSource()) + " only"
 	}
 	head := []string{render.Heading(scope, t)}
 	if found.GetSessions() == 0 {
@@ -485,34 +489,41 @@ func (p *insightsPage) export() tea.Cmd {
 	field := cards.Field{ID: "file", Label: "File", Value: name + ".md", Required: true, Select: true, Path: cards.PathFile,
 		Help: "Filename or path. Files ending in .json save as JSON, and other paths save as text. Relative names save in the working folder."}
 	return p.kit.Ask(p.hub, "Save insights", field, "Save", func(text string) tea.Cmd {
-		path := fsx.ExpandHome(strings.TrimSpace(text))
-		if !filepath.IsAbs(path) {
-			base := ""
-			if p.kit.Env.WorkDir != nil {
-				base = p.kit.Env.WorkDir()
-			}
-			if base == "" {
-				base, _ = os.UserHomeDir()
-			}
-			path = filepath.Join(base, path)
+		base := ""
+		if p.kit.Env.WorkDir != nil {
+			base = p.kit.Env.WorkDir()
 		}
-		var data []byte
-		if strings.EqualFold(filepath.Ext(path), ".json") {
-			var err error
-			if data, err = (protojson.MarshalOptions{Multiline: true, Indent: "  "}).Marshal(found); err != nil {
-				return p.hub.Fail(lang.Reason(err))
+		look := p.kit.Env.Theme
+		p.hub.Busy("Saving...")
+		return tui.Call(p.hub, func() (string, error) {
+			path := fsx.ExpandHome(strings.TrimSpace(text))
+			if !filepath.IsAbs(path) {
+				dir := base
+				if dir == "" {
+					dir, _ = os.UserHomeDir()
+				}
+				path = filepath.Join(dir, path)
 			}
-		} else {
-			var written []string
-			for _, line := range p.body(found, insightWidth, p.kit.Env.Theme) {
-				written = append(written, strings.TrimRight(ansi.Strip(line), " "))
+			var data []byte
+			if strings.EqualFold(filepath.Ext(path), ".json") {
+				var err error
+				if data, err = (protojson.MarshalOptions{Multiline: true, Indent: "  "}).Marshal(found); err != nil {
+					return "", err
+				}
+			} else {
+				var written []string
+				for _, line := range p.body(found, insightWidth, look) {
+					written = append(written, strings.TrimRight(ansi.Strip(line), " "))
+				}
+				data = []byte(strings.Join(written, "\n") + "\n")
 			}
-			data = []byte(strings.Join(written, "\n") + "\n")
-		}
-		if err := fsx.Write(path, data, 0o644); err != nil {
-			return p.hub.Fail("Failed to save insights: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
-		}
-		return p.hub.Done("Saved insights to " + fsx.Tilde(path) + ".")
+			if err := fsx.Write(path, data, 0o644); err != nil {
+				return "", fmt.Errorf("Failed to save insights: %s.", strings.TrimSuffix(lang.Reason(err), "."))
+			}
+			return path, nil
+		}, func(saved string) tea.Cmd {
+			return p.hub.Done("Saved insights to " + fsx.Tilde(saved) + ".")
+		})
 	})
 }
 

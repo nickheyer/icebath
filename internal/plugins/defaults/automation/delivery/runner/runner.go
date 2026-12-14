@@ -51,45 +51,58 @@ func (t targets) Targets(*config.Config) []runner.Target {
 	}
 }
 
-// owned verifies that session id exists and belongs to cfg's profile.
-func (t targets) owned(ctx context.Context, cfg *config.Config, id string) error {
+// owned verifies that session id (or its continuation tip) exists and belongs to cfg's profile, returning the resolved tip ID.
+func (t targets) owned(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	store, err := t.host().Store(cfg)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if tip, tipErr := store.Tip(ctx, id); tipErr == nil && tip != "" {
+		id = tip
 	}
 	session, err := store.Get(ctx, id)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		return runner.Permanent(fmt.Errorf("Session %q not found for delivery. Choose another target.", id))
+		return "", runner.Permanent(fmt.Errorf("Session %q not found for delivery. Choose another target.", id))
 	case err != nil:
-		return err
+		return "", err
 	case session.GetProfile() != cfg.Profile():
-		return runner.Permanent(fmt.Errorf("Session %q belongs to another profile; results can only be delivered within the same profile.", id))
+		return "", runner.Permanent(fmt.Errorf("Session %q belongs to another profile; results can only be delivered within the same profile.", id))
 	}
-	return nil
+	return id, nil
 }
 
 // session validates a session delivery target synchronously.
 func (t targets) session(cfg *config.Config, rest string) error {
-	return t.owned(context.Background(), cfg, strings.TrimSpace(rest))
+	_, err := t.owned(context.Background(), cfg, strings.TrimSpace(rest))
+	return err
 }
 
-// note delivers a message to the target session (or the run's own session when rest is empty).
+// note delivers a message to the target session's active continuation tip (or the run's own session when rest is empty).
 func (t targets) note(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	id := cmp.Or(strings.TrimSpace(rest), delivery.Session)
 	if id == "" {
 		return runner.Permanent(errors.New("No target session specified for delivery."))
 	}
-	if id == delivery.Session && !delivery.Failure {
+	resolved, err := t.owned(ctx, cfg, id)
+	if err != nil {
+		return err
+	}
+	own := delivery.Session
+	if own != "" {
+		if store, storeErr := t.host().Store(cfg); storeErr == nil {
+			if tip, tipErr := store.Tip(ctx, own); tipErr == nil && tip != "" {
+				own = tip
+			}
+		}
+	}
+	if resolved == own && !delivery.Failure {
 		// Skip non-failure deliveries back to the run's own session, which already has the reply.
 		return nil
 	}
-	if err := t.owned(ctx, cfg, id); err != nil {
-		return err
-	}
-	err := t.host().Note(ctx, id, headed(delivery, "**%s**\n\n%s"))
+	err = t.host().Note(ctx, resolved, headed(delivery, "**%s**\n\n%s"))
 	if errors.Is(err, sessions.ErrNotFound) {
-		return runner.Permanent(fmt.Errorf("Session %q not found for delivery.", id))
+		return runner.Permanent(fmt.Errorf("Session %q not found for delivery.", resolved))
 	}
 	return err
 }

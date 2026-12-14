@@ -272,9 +272,14 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 		return nil, "", response.StatusCode, fmt.Errorf("Codex images API returned a redirect (HTTP %d). Redirects are blocked to protect "+
 			"ChatGPT credentials.", response.StatusCode)
 	}
-	raw, err := io.ReadAll(response.Body)
+	const maxCodexReplyBytes = 64 << 20
+
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxCodexReplyBytes+1))
 	if err != nil {
 		return nil, "", 0, err
+	}
+	if len(raw) > maxCodexReplyBytes {
+		return nil, "", 0, fmt.Errorf("Codex images API response exceeded %d MiB limit", maxCodexReplyBytes>>20)
 	}
 	if response.StatusCode >= 400 {
 		return nil, "", response.StatusCode, &codexFailure{status: response.StatusCode, body: string(raw)}

@@ -371,20 +371,17 @@ func (p *page) watch() tea.Cmd {
 
 // tick schedules the next poll in chain, stopping if superseded or hidden.
 func (p *page) tick(chain uint64) tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case chain != p.chains:
-				return nil
-			case !p.hub.Shown():
-				p.watching = false
-				return nil
-			case p.hub.Waiting():
-				return p.tick(chain)
-			}
-			return tea.Batch(p.load(), p.tick(chain))
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case chain != p.chains:
+			return nil
+		case !p.hub.Shown():
+			p.watching = false
+			return nil
+		case p.hub.Waiting():
+			return p.tick(chain)
 		}
+		return tea.Batch(p.load(), p.tick(chain))
 	})
 }
 
@@ -649,7 +646,7 @@ func (p *page) install(a *gatewayv1.App) tea.Cmd {
 	})
 }
 
-// turn enables an app immediately, or prompts before disabling it.
+// turn enables a configured app immediately, opens settings when credentials are missing, or prompts before disabling it.
 func (p *page) turn(a *gatewayv1.App) tea.Cmd {
 	set := func(on bool, busy, said string) tea.Cmd {
 		return act(p, busy, func() (*gatewayv1.TurnResponse, error) {
@@ -657,7 +654,29 @@ func (p *page) turn(a *gatewayv1.App) tea.Cmd {
 		}, said)
 	}
 	if a.GetState() == gatewayv1.State_STATE_OFF {
-		return set(true, "Enabling "+a.GetTitle()+"...", a.GetTitle()+" enabled.")
+		p.hub.Busy("Enabling " + a.GetTitle() + "...")
+		return tui.Async(func() func() tea.Cmd {
+			ctx := p.kit.Env.Ctx
+			// Default-enabled platforms without credentials report STATE_OFF while their enabled toggle is already true.
+			if got, err := p.values.Get(ctx, &configv1.GetRequest{Profile: p.profile, Key: gatewayconfig.Enabled(a.GetName())}); err == nil &&
+				strings.TrimSpace(got.GetSetting().GetValue()) == "true" {
+				return func() tea.Cmd {
+					p.hub.Quiet()
+					return p.settings(a)
+				}
+			}
+			_, err := p.service.Turn(ctx, &gatewayv1.TurnRequest{Profile: p.profile, App: a.GetName(), On: true})
+			return func() tea.Cmd {
+				if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+					p.hub.Quiet()
+					return p.settings(a)
+				}
+				if err != nil {
+					return p.hub.Fail(lang.Reason(err))
+				}
+				return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(a.GetTitle()+" enabled."), p.load())
+			}
+		})
 	}
 	p.list.Confirm(cards.Question{Text: "Disable " + a.GetTitle() + "? The agent will stop replying there, but existing settings are preserved.", Verb: "Disable"},
 		func() tea.Cmd { return set(false, "Disabling "+a.GetTitle()+"...", a.GetTitle()+" disabled.") })

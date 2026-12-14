@@ -1055,6 +1055,7 @@ func (a *Agent) watchSession(ctx context.Context, session *sessionsv1.Session, c
 		if store, err := a.store(); err == nil {
 			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
 				if read, err := store.Get(ctx, tip); err == nil {
+					server.RetargetView(ctx, read.GetProfile(), tip)
 					if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
 						return err
 					}
@@ -1120,14 +1121,32 @@ func (a *Agent) watch(ctx context.Context, r *run, client string, after int64, n
 		window = settings.Profile()
 	}
 	own := server.Own(ctx)
+	viewedID := r.sessionID()
+	stopViewing := server.Viewing(ctx, r.profileName(), viewedID)
+	defer func() { stopViewing() }()
+	syncViewing := func(now string) {
+		if now == "" || now == viewedID {
+			return
+		}
+		prev := stopViewing
+		viewedID = now
+		stopViewing = server.Viewing(ctx, r.profileName(), now)
+		prev()
+	}
 	send := func(event *agentv1.WatchResponse) error {
+		if continued := event.GetContinued(); continued != "" {
+			syncViewing(continued)
+		} else {
+			syncViewing(r.sessionID())
+		}
 		if state := event.GetState(); state != nil {
 			event = proto.Clone(event).(*agentv1.WatchResponse)
 			state = event.GetState()
 			state.ProfileInUse = state.GetProfile() == window
+			activeID := r.sessionID()
 			r.mu.Lock()
 			state.Holder = r.holder
-			state.Mine = a.mayWrite(r, client, own) || r.holder != "" && server.Attached(ctx, r.sessionID())
+			state.Mine = a.mayWrite(r, client, own) || r.holder != "" && server.Attached(ctx, activeID)
 			r.mu.Unlock()
 		}
 		return deliver(event)
@@ -1369,6 +1388,16 @@ func (a *Agent) run(id string) (*run, error) {
 	session, err := store.Get(a.ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if session.GetEndReason() == sessions.EndCompression {
+		if tip, err := store.Tip(a.ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
+			if r := a.here(tip); r != nil {
+				return r, nil
+			}
+			if latest, err := store.Get(a.ctx, tip); err == nil {
+				session = latest
+			}
+		}
 	}
 	return a.runOf(store, session)
 }
@@ -1769,6 +1798,9 @@ func (a *Agent) work(r *run) {
 			failed = true
 			r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Failure{Failure: report.card}})
 		}
+		if !failed && !stopped {
+			r.limit, r.exhausted = nil, ""
+		}
 		if was := r.failed; was != failed {
 			r.failed = failed
 			if r.stir != nil {
@@ -1792,9 +1824,7 @@ func (a *Agent) work(r *run) {
 			}
 			if failure, ok := errors.AsType[*provider.APIError](err); ok {
 				end.cause, end.provider = string(failure.Kind), failure.Provider
-				if reset := resetOf(failure); reset > 0 {
-					end.resets = time.Now().Add(reset)
-				}
+				end.resets = limitResetAt(err)
 			}
 			text.ticket.end(end)
 			held.ticket = nil
@@ -1806,8 +1836,8 @@ func (a *Agent) work(r *run) {
 		}
 		r.mu.Unlock()
 		// Report account exhaustion and hold queued messages unless the turn used a per-run routed model.
-		if failed && (text.wants == nil || !text.wants.routed) {
-			a.exhaustedAccount(r)
+		if failed && (text.wants == nil || !text.wants.routed) && accountLimitFailure(err) {
+			a.exhaustedAccount(r, err, before)
 		}
 		if stopped {
 			a.loopStopped(r, severed, cause)
@@ -1854,6 +1884,9 @@ func (a *Agent) reported(r *run, err error, stopped bool, exit string, before *s
 			}
 		}
 		if ok {
+			if ex, hasEx := errors.AsType[*exhausted](err); hasEx {
+				surface.Resets = ex.resets
+			}
 			out.card = surface.Proto()
 		}
 		failure, refused := errors.AsType[*provider.APIError](err)
@@ -2081,7 +2114,7 @@ func (r *run) ownStands() string {
 // openEngine initializes the context engine for a newly claimed session while holding the ownership lock.
 func (a *Agent) openEngine(r *run, settings *config.Config, instance provider.Instance, route provider.Route) {
 	id := r.sessionID()
-	unlock := a.life.owning.lock(id)
+	unlock := a.ensureLife().owning.lock(id)
 	defer unlock()
 	if a.here(id) == r {
 		// Initialize offline from local config to avoid network calls during state inspection.

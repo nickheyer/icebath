@@ -9,7 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/v2/pkg/term"
+	"github.com/nickheyer/icebath/v2/pkg/term/emu"
 )
 
 // drawn describes a single test cell with text and RGB colors (0 means terminal default).
@@ -46,10 +46,10 @@ func viewOf(grid [][]drawn) string {
 	return b.String()
 }
 
-// differs returns a description of the first cell where emu disagrees with grid, or "".
-func differs(emu *term.Emulator, grid [][]drawn) string {
+// differs returns a description of the first cell where em disagrees with grid, or "".
+func differs(em *emu.Emulator, grid [][]drawn) string {
 	for y, row := range grid {
-		line, ok := emu.Row(emu.Base() + uint64(y))
+		line, ok := em.Row(em.Base() + uint64(y))
 		if !ok {
 			return "emulator missing row " + strconv.Itoa(y)
 		}
@@ -94,8 +94,8 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 	for y := range grid {
 		grid[y] = fresh(plain)
 	}
-	emu := term.New(w, h, term.Options{})
-	r := NewRenderer(emu, w, h)
+	em := emu.New(w, h, emu.Options{})
+	r := NewRenderer(em, w, h)
 	// No probe replies arrive here, so frames paint after the handshake timeout expires.
 	now := time.Unix(1000, 0)
 	r.Render(tea.NewView(viewOf(grid)))
@@ -143,7 +143,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 		if err := r.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if at := differs(emu, grid); at != "" {
+		if at := differs(em, grid); at != "" {
 			t.Fatalf("frame %d: %s", step, at)
 		}
 	}
@@ -160,8 +160,8 @@ func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
 			grid[y][x] = drawn{text: "▀", fg: RGB(uint8(rng.IntN(256)), uint8(x), uint8(y)), bg: RGB(uint8(x), uint8(rng.IntN(256)), uint8(y))}
 		}
 	}
-	emu := term.New(w, h, term.Options{})
-	r := NewRenderer(emu, w, h)
+	em := emu.New(w, h, emu.Options{})
+	r := NewRenderer(em, w, h)
 	now := time.Unix(1000, 0)
 	r.Render(tea.NewView(viewOf(grid)))
 	r.Flush(now)
@@ -177,7 +177,7 @@ func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
 		now = now.Add(16 * time.Millisecond)
 		r.Flush(now)
 	}
-	if at := differs(emu, grid); at != "" {
+	if at := differs(em, grid); at != "" {
 		t.Fatal(at)
 	}
 	if took := time.Since(began) / frames; took > 250*time.Millisecond {

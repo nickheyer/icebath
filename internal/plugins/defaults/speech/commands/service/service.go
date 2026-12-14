@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -251,9 +252,9 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 	if err := os.WriteFile(text, []byte(request.Text), 0o666); err != nil {
 		return "", err
 	}
-	command := speech.Render(p.command, map[string]string{"input_path": text, "text_path": text, "output_path": output, "format": p.formatFor(output),
-		"voice": p.voice, "model": p.model, "speed": p.speedText(request)})
-	if _, _, err := job.Shell(ctx, command, p.timeout, p.passthrough, "tts-command"); err != nil {
+	values := map[string]string{"input_path": text, "text_path": text, "output_path": output, "format": p.formatFor(output),
+		"voice": p.voice, "model": p.model, "speed": p.speedText(request)}
+	if _, _, err := job.ShellTemplate(ctx, p.command, values, p.timeout, p.passthrough, "tts-command"); err != nil {
 		if _, ok := errors.AsType[*speech.TimeoutError](err); ok {
 			return "", fmt.Errorf("TTS provider '%s' timed out after %ss", p.name, strconv.FormatFloat(p.timeout.Seconds(), 'g', 6, 64))
 		}
@@ -270,10 +271,11 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 
 // signal runs a lifecycle hook command asynchronously and logs any failure.
 func (p program) signal(ctx context.Context, job *speech.Job, hook, template string, request speech.Request) {
-	command := speech.Render(strings.TrimSpace(template), map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(request)})
+	trimmed := strings.TrimSpace(template)
+	values := map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(request)}
 	bound := context.WithoutCancel(ctx)
 	go func() {
-		if _, _, err := job.Shell(bound, command, p.timeout, p.passthrough, "tts-command"); err != nil {
+		if _, _, err := job.ShellTemplate(bound, trimmed, values, p.timeout, p.passthrough, "tts-command"); err != nil {
 			log.Debug().Msgf("[TTS] %s_command for %s failed: %s", hook, p.name, err)
 		}
 	}()
@@ -306,10 +308,10 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 		input = converted
 	}
 	output := filepath.Join(work, "transcript."+format)
-	command := speech.Render(p.command, map[string]string{"input_path": input, "output_path": output, "output_dir": work, "format": format,
-		"language": language, "model": hints.Model})
+	values := map[string]string{"input_path": input, "output_path": output, "output_dir": work, "format": format,
+		"language": language, "model": hints.Model}
 	log.Info().Msgf("Transcribing %s via command STT provider '%s'...", filepath.Base(audio), p.name)
-	stdout, _, err := job.Shell(ctx, command, p.timeout, p.passthrough, "stt-command")
+	stdout, _, err := job.ShellTemplate(ctx, p.command, values, p.timeout, p.passthrough, "stt-command")
 	if err != nil {
 		if _, ok := errors.AsType[*speech.TimeoutError](err); ok {
 			return r.Failure(fmt.Sprintf("STT command provider '%s' timed out after %ss", p.name, strconv.FormatFloat(p.timeout.Seconds(), 'g', 6, 64)))
@@ -320,15 +322,163 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 		return r.Failure(fmt.Sprintf("STT command provider '%s' failed: %v", p.name, err))
 	}
 	text := ""
-	if data, err := os.ReadFile(output); err == nil {
-		text = speech.Decoded(data)
+	if data, ok := readTranscriptOutput(work, output, input, audio, format); ok {
+		text = parseTranscriptOutput(speech.Decoded(data), format)
 	}
 	if text == "" {
-		text = strings.TrimSpace(stdout)
+		text = parseTranscriptOutput(speech.Decoded([]byte(stdout)), format)
 	}
 	if text == "" {
 		return r.Failure(fmt.Sprintf("Command STT provider wrote neither an output file at %s nor stdout output", output))
 	}
 	log.Info().Msgf("Transcribed %s via command STT provider '%s' (%d chars)", filepath.Base(audio), p.name, utf8.RuneCountInString(text))
 	return r.Heard(text)
+}
+
+// readTranscriptOutput locates the transcript written to work, checking transcript.<format>, <input_stem>.<format>, and any single *.<format>.
+func readTranscriptOutput(work, output, input, audio, format string) ([]byte, bool) {
+	ext := "." + format
+	candidates := []string{
+		output,
+		filepath.Join(work, strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))+ext),
+		filepath.Join(work, strings.TrimSuffix(filepath.Base(audio), filepath.Ext(audio))+ext),
+	}
+	for _, candidate := range candidates {
+		if data, err := os.ReadFile(candidate); err == nil {
+			return data, true
+		}
+	}
+	entries, err := os.ReadDir(work)
+	if err != nil {
+		return nil, false
+	}
+	var matches []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.EqualFold(filepath.Ext(entry.Name()), ext) {
+			matches = append(matches, filepath.Join(work, entry.Name()))
+		}
+	}
+	slices.Sort(matches)
+	if len(matches) == 1 {
+		if data, err := os.ReadFile(matches[0]); err == nil {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+// parseTranscriptOutput extracts plain spoken text from txt, json, srt, or vtt output.
+func parseTranscriptOutput(raw, format string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	switch format {
+	case "json":
+		return parseJSONTranscript(raw)
+	case "srt", "vtt":
+		return parseSubtitleTranscript(raw, format)
+	default:
+		return raw
+	}
+}
+
+func parseJSONTranscript(raw string) string {
+	type segment struct {
+		Text string `json:"text"`
+	}
+	var doc struct {
+		Text          string    `json:"text"`
+		Transcript    string    `json:"transcript"`
+		Segments      []segment `json:"segments"`
+		Transcription []segment `json:"transcription"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err == nil {
+		if t := strings.TrimSpace(doc.Text); t != "" {
+			return t
+		}
+		if t := strings.TrimSpace(doc.Transcript); t != "" {
+			return t
+		}
+		var parts []string
+		for _, seg := range append(doc.Segments, doc.Transcription...) {
+			if t := strings.TrimSpace(seg.Text); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	var arr []segment
+	if err := json.Unmarshal([]byte(raw), &arr); err == nil {
+		var parts []string
+		for _, seg := range arr {
+			if t := strings.TrimSpace(seg.Text); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	return raw
+}
+
+func parseSubtitleTranscript(raw, format string) string {
+	norm := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	if !strings.Contains(norm, "-->") && !strings.HasPrefix(norm, "WEBVTT") {
+		return raw
+	}
+	var cues []string
+	var block []string
+	flush := func() {
+		if len(block) == 0 {
+			return
+		}
+		defer func() { block = block[:0] }()
+		first := strings.TrimSpace(block[0])
+		if format == "vtt" {
+			for _, prefix := range []string{"WEBVTT", "NOTE", "STYLE", "REGION"} {
+				if first == prefix || strings.HasPrefix(first, prefix+" ") || strings.HasPrefix(first, prefix+"\t") {
+					return
+				}
+			}
+		}
+		arrow := slices.IndexFunc(block, func(line string) bool { return strings.Contains(line, "-->") })
+		if arrow < 0 {
+			return
+		}
+		for _, line := range block[arrow+1:] {
+			cleaned := strings.TrimSpace(stripSubtitleTags(line))
+			if cleaned != "" {
+				cues = append(cues, cleaned)
+			}
+		}
+	}
+	for line := range strings.SplitSeq(norm, "\n") {
+		if strings.TrimSpace(line) == "" {
+			flush()
+			continue
+		}
+		block = append(block, line)
+	}
+	flush()
+	return strings.Join(cues, " ")
+}
+
+func stripSubtitleTags(line string) string {
+	var b strings.Builder
+	inTag := false
+	for i := 0; i < len(line); i++ {
+		switch {
+		case !inTag && line[i] == '<':
+			if end := strings.IndexByte(line[i:], '>'); end > 1 {
+				inTag = true
+				continue
+			}
+			b.WriteByte(line[i])
+		case inTag && line[i] == '>':
+			inTag = false
+		case !inTag:
+			b.WriteByte(line[i])
+		}
+	}
+	return b.String()
 }

@@ -93,12 +93,21 @@ func (m *Model) Unseen() int {
 // Silenced reports whether toast popups are suppressed.
 func (m *Model) Silenced() bool { return m.silenced }
 
+func (m *Model) silenceLiveToasts() {
+	for _, t := range m.liveToasts() {
+		m.dismissToast(t, toastTaken)
+	}
+}
+
 // ToggleSilence toggles toast popups while still logging notifications and updating the bell count; persisted with the layout.
 func (m *Model) ToggleSilence() tea.Cmd {
 	m.silenced = !m.silenced
-	m.reshaped = true
+	if m.silenced {
+		m.silenceLiveToasts()
+	}
+	m.reshape()
 	m.owed = true
-	return nil
+	return m.wake()
 }
 
 // silenceTitle returns the localized palette label for the silence toggle.

@@ -18,12 +18,16 @@ func (r *run) giveBack() {
 	switch {
 	case err != nil && !errors.Is(err, fsx.ErrNotElevated):
 		r.step("access", false, "Files created in "+dir+" during the elevated run could not be reassigned to your user: "+err.Error())
-		r.receipt.owe("access", err.Error(), "Run /doctor profile.access to repair it.")
+		r.edit(func(rec *Receipt) {
+			rec.owe("access", err.Error(), "Run /doctor profile.access to repair it.")
+		})
 		return
 	case len(done.Failed) > 0:
 		r.step("access", false, strs.Capital(strs.Count(done.Granted, "entry"))+" in "+dir+" reassigned to your user, and "+
 			strconv.Itoa(len(done.Failed))+" failed (for example "+done.Failed[0].Path+": "+done.Failed[0].Why+")")
-		r.receipt.owe("access", done.Failed[0].Path+": "+done.Failed[0].Why, "Run /doctor profile.access to repair it.")
+		r.edit(func(rec *Receipt) {
+			rec.owe("access", done.Failed[0].Path+": "+done.Failed[0].Why, "Run /doctor profile.access to repair it.")
+		})
 		return
 	}
 	said := "All entries in " + dir + " are owned by your user after the elevated run"

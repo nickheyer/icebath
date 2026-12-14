@@ -60,6 +60,8 @@ type LoopSpec struct {
 	Until string
 	// Later holds the first wakeup for one interval, and Forever lifts the profile's default run limit.
 	Later, Forever bool
+	// Writable lists directories that wakeups may modify without confirmation, besides the session directory.
+	Writable []string
 }
 
 // owned verifies that session exists and belongs to the active profile, and returns it.
@@ -171,7 +173,7 @@ func (l *Loops) Heartbeat(ctx context.Context, cfg *config.Config, session, argu
 	if err != nil {
 		return "", err
 	}
-	return l.SetHeartbeat(ctx, cfg, session, interval, prompt)
+	return l.SetHeartbeat(ctx, cfg, session, interval, prompt, nil)
 }
 
 // SetLoop configures a loop on session, replacing any existing loop. A zero interval selects self-paced mode.
@@ -182,11 +184,15 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 	if strings.TrimSpace(spec.Prompt) == "" {
 		return "", errors.New("The loop requires a prompt.")
 	}
+	checked, err := checkWritable(spec.Writable)
+	if err != nil {
+		return "", err
+	}
 	now := time.Now()
 	// A loop set with both --later and --forever is the fixed-schedule heartbeat form, which delivers as quietly as heartbeats do.
 	loop := &Loop{Prompt: strings.TrimSpace(spec.Prompt), Status: active, Mode: modePaced, Times: max(spec.Times, 0),
 		Until: strings.TrimSpace(spec.Until), Created: now, Next: now, Delay: cfg.GetDuration(loopsconfig.Floor), Quiet: spec.Later && spec.Forever,
-		By: tools.AuthorOf(ctx)}
+		Writable: checked, By: tools.AuthorOf(ctx)}
 	raised := false
 	if spec.Interval > 0 {
 		shortest := cfg.GetDuration(loopsconfig.MinInterval)
@@ -202,7 +208,7 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 	}
 	replacing := false
 	earlier := l.earlier(ctx, cfg, session)
-	err := l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+	err = l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
 		adopt(sets, session, earlier)
 		held := ownersOf(sets, session, earlier).set
 		replacing = held.Loop != nil && held.Loop.Status != done
@@ -245,7 +251,8 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 }
 
 // SetHeartbeat configures a heartbeat on session, replacing any existing heartbeat.
-func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session string, interval time.Duration, prompt string) (string, error) {
+func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session string, interval time.Duration, prompt string,
+	writable []string) (string, error) {
 	if _, err := l.owned(ctx, cfg, session); err != nil {
 		return "", err
 	}
@@ -255,10 +262,15 @@ func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session st
 	if strings.TrimSpace(prompt) == "" {
 		return "", errors.New("The heartbeat requires a prompt.")
 	}
-	beat := &Heartbeat{Prompt: strings.TrimSpace(prompt), Interval: interval, Status: active, Created: time.Now(), By: tools.AuthorOf(ctx)}
+	checked, err := checkWritable(writable)
+	if err != nil {
+		return "", err
+	}
+	beat := &Heartbeat{Prompt: strings.TrimSpace(prompt), Interval: interval, Status: active, Created: time.Now(), Writable: checked,
+		By: tools.AuthorOf(ctx)}
 	replacing := false
 	earlier := l.earlier(ctx, cfg, session)
-	err := l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+	err = l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
 		adopt(sets, session, earlier)
 		held := ownersOf(sets, session, earlier).set
 		replacing = held.Heartbeat != nil && held.Heartbeat.Status != done

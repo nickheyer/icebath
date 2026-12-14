@@ -59,8 +59,25 @@ var errServerArgs = errors.New("icebath server does not accept arguments.\nUsage
 // Start runs icebath as a server, frontend window, or CLI command based on opts and releases resources on exit.
 func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	ctx := p.ctx
+	if opts.Serving && len(opts.Args) > 1 {
+		launch.StartupOf(ctx).Disarm()
+		return errServerArgs
+	}
 	args, dir, serving, boot, picked, by := opts.Args, opts.Dir, opts.Serving, opts.Boot, opts.Picked, opts.PickedBy
 	p.front = front
+	if attacher, ok := front.(Attacher); ok {
+		attacher.Attach(p)
+	}
+	if drawer, ok := front.(MarkdownDrawer); ok {
+		if md := drawer.Markdown(); md != nil {
+			p.c.Draw(md)
+		}
+	}
+	if picker, ok := front.(SessionPicker); ok {
+		if pk := picker.Picker(); pk != nil {
+			p.ssc.Picking(pk)
+		}
+	}
 	// A frontend attached facets of its own since the program was composed, and the threat scanner knows the variables they declare too.
 	p.pm.Naming(prompt.DeclaredEnv(p.Config))
 
@@ -68,21 +85,33 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		p.tm.KillForeground(true)
 		p.lg.Spill()
 	}
-	p.ln.Signaled(ctx, kill)
+	exitStatusFn := func() int {
+		if code := int(p.exitCode.Load()); code != 0 {
+			return code
+		}
+		if err != nil {
+			return 1
+		}
+		return 0
+	}
+	stopSignaled := p.ln.Signaled(ctx, kill, exitStatusFn)
+	defer stopSignaled()
 	completing := cli.Completing(args)
 	watch := &stopWatch{di: p.di, kill: kill}
+	stopWatchAfter := func() bool { return false }
 	if serving {
 		p.lg.Serves()
 		// The launch exit timers never fire before the shutdown watchdog has finished its dump and exit record.
 		p.ln.Backstopped(p.di.Backstop)
 		// Record who asked the server to stop and arm the shutdown watchdog the moment the stop context ends.
-		context.AfterFunc(ctx, func() { watch.arm(context.Cause(ctx)) })
+		stopWatchAfter = context.AfterFunc(ctx, func() { watch.arm(context.Cause(ctx)) })
 	}
 
 	var here *install.Presence
 	var recheck context.CancelFunc
 	stacks := func() {}
 	defer func() {
+		stopWatchAfter()
 		// Disarm the startup watchdog before cleanup so the exit watchdogs govern shutdown.
 		launch.StartupOf(ctx).Disarm()
 		if serving {
@@ -92,7 +121,8 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		if recheck != nil {
 			recheck()
 		}
-		p.ln.Cleaning(kill)
+		stopCleaning := p.ln.Cleaning(kill, exitStatusFn)
+		defer stopCleaning()
 		// Drain attached terminals and stop the shared-session listener while stores, config and logs are open, then close the control
 		// channel after sessions and the process record close, and close the presence entry last.
 		release := p.unhost()
@@ -212,14 +242,35 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		// A sessions-only server claims no schedules, so it connects no chat apps and fires no scheduled jobs; Run now still runs a job.
 		sessionsOnly := p.Config.GetBool(gatewayconfig.SessionsOnly)
 		p.gw.SessionsOnly(sessionsOnly)
+		p.rn.Dedicated(true)
 		p.rn.Schedules(!sessionsOnly)
 		// A termination signal is settled with the service manager as the stop begins, before the chat apps are told about the stop, so
 		// a restart the manager ordered is announced as one.
 		p.rn.Deciding(func() { p.stopOrdered(ctx) })
 		// Suspend this machine, or end a server started by hand, once nothing happens for the time the lifecycle settings give. Only
 		// this long-lived server arms it: a window's built-in server lives as long as its window.
-		p.gw.Sleeping(gateway.Sleep{Busy: p.awake, Clients: p.Server.Windows.Attached, Attaching: p.Server.Attaching,
-			Goodbye: p.reporter, End: p.idleEnd(here)})
+		p.gw.Sleeping(gateway.Sleep{
+			Busy: p.awake,
+			Clients: func() (int, time.Time) {
+				total, last := p.Server.Windows.Attached()
+				if n, at := p.eh.Attached(); n > 0 || at.After(last) {
+					total += n
+					if at.After(last) {
+						last = at
+					}
+				}
+				if n, at := p.ah.Attached(); n > 0 || at.After(last) {
+					total += n
+					if at.After(last) {
+						last = at
+					}
+				}
+				return total, last
+			},
+			Attaching: p.Server.Attaching,
+			Goodbye:   p.reporter,
+			End:       p.idleEnd(here),
+		})
 		p.tm.Outlive()
 		p.ap.Serve()
 		p.rn.Serve()
@@ -256,7 +307,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		return serve(ctx)
 	}
 
-	return p.runWindowOrCommand(ctx, args, by, opts.Yolo, here, router, &recheck)
+	return p.runWindowOrCommand(ctx, args, by, opts.Yolo, opts.ResumeToken, here, router, &recheck)
 }
 
 // answers returns the liveness watchdog's probe: whether this process serves its address now and, when it does, whether its own
@@ -308,6 +359,7 @@ func (p *Program) runWindowOrCommand(
 	args []string,
 	pickedBy string,
 	yolo bool,
+	resumeToken string,
 	here *install.Presence,
 	router *WarningRouter,
 	recheck *context.CancelFunc,
@@ -438,7 +490,26 @@ func (p *Program) runWindowOrCommand(
 		return ""
 	}, consent)
 	seat := &Terminal{
-		window:   window,
+		window:      window,
+		state:       p.st,
+		local:       client.InProcess(p.Server.Services, nil),
+		dir:         cfg.Dir(),
+		resumeToken: resumeToken,
+		profileDir: func(name string) string {
+			return cfg.ProfileDir(cmp.Or(name, window.Profile(), p.st.Profile(), cfg.Profile()))
+		},
+		defaultProfile: cfg.Profile,
+		requestWait:    func() time.Duration { return cfg.GetDuration(appconfig.RequestWait) },
+		shellEnv: func(profileName string) []string {
+			if !p.remote() {
+				return proc.Environ(cfg.In(cmp.Or(profileName, window.Profile(), cfg.Profile())).Carried())
+			}
+			carried := cfg.In(cmp.Or(p.st.Profile(), cfg.Profile())).Carried()
+			if active := cmp.Or(profileName, window.Profile()); active != "" {
+				carried[config.WindowVariable] = active
+			}
+			return proc.Environ(carried)
+		},
 		computer: p.computer,
 		getenv:   p.getenv,
 		refuses: func(profileName, backend, then string) string {
@@ -460,11 +531,17 @@ func (p *Program) runWindowOrCommand(
 			return why
 		},
 		connects: func(name string) bool {
-			if p.st.Running() != "" {
+			if p.remote() {
 				return false
 			}
 			backend, err := p.st.Backend(name)
-			return err == nil && (backend != "" || p.st.Unreached() != "")
+			if err != nil {
+				return false
+			}
+			if p.attached.Load() {
+				return backend != "" || profile.RunsElsewhere(cfg.In(name)) != ""
+			}
+			return backend != "" || p.st.Unreached() != ""
 		},
 	}
 	if seated, ok := p.front.(Seated); ok {
@@ -481,7 +558,13 @@ func (p *Program) runWindowOrCommand(
 			for _, s := range open {
 				byProfile[s.Profile] = append(byProfile[s.Profile], s.ID)
 			}
-			remote := sessionsv1connect.NewSessionServiceClient(dial())
+			conn := dial()
+			if len(byProfile) == 0 {
+				if err := serverserver.Ping(ctx, conn); err != nil {
+					return wrapBackendError(err, backend)
+				}
+			}
+			remote := sessionsv1connect.NewSessionServiceClient(conn)
 			for profileName, ids := range byProfile {
 				listed, err := remote.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{
 					Profile: profileName, Ids: ids,
@@ -557,9 +640,10 @@ func (p *Program) runWindowOrCommand(
 				window.Use(name)
 			}
 		}
-		p.attached.Store(on != "" && on == local)
-		p.st.Connected(name, on, cmp.Or(unreached, held))
-		p.reached(func(reach *Reach) { reach.Profile, reach.Server, reach.Local = name, on, on != "" && on == local })
+		isLocal := on != "" && on == local
+		p.attached.Store(isLocal)
+		p.st.Connected(name, on, cmp.Or(unreached, held), isLocal)
+		p.reached(func(reach *Reach) { reach.Profile, reach.Server, reach.Local = name, on, isLocal })
 		here.SetProfile(name)
 		proc.Retitle(proc.Title{Profile: window.Profile()})
 		// Run schedules in this process only when no server of its own or of this settings folder runs them.
@@ -622,8 +706,8 @@ func (p *Program) runWindowOrCommand(
 		return err
 	}
 	p.joinedMsg = said
-	// Pass resolved language to launch handlers for localized errors.
-	if launched, err := sessionscli.Launch(lang.With(ctx, spoken), conn, cfg.Dir(), args, p.launchSession); launched {
+	// Pass resolved language and window context to launch handlers for localized errors and window profile settlement.
+	if launched, err := sessionscli.Launch(client.WithWindow(lang.With(ctx, spoken), window), conn, cfg.Dir(), args, p.launchSession); launched {
 		if err != nil && p.st.Unreached() != "" {
 			msg := err.Error()
 			if failure, ok := errors.AsType[*connect.Error](err); ok {
@@ -645,7 +729,7 @@ func (p *Program) runWindowOrCommand(
 		}
 		conn = client.Remote(backend, window, cfg.Getenv)
 		p.attached.Store(false)
-		p.st.Connected(cfg.Profile(), backend, "")
+		p.st.Connected(cfg.Profile(), backend, "", false)
 		p.reached(func(reach *Reach) { reach.Profile, reach.Server, reach.Local = cfg.Profile(), backend, false })
 	}
 	if backend == "" {
@@ -659,7 +743,7 @@ func (p *Program) runWindowOrCommand(
 	if backend == "" {
 		command = cli.WithOwnServer(command)
 	}
-	hello(command, conn, false)
+	hello(command, conn, false, p.clientInfo())
 	err = p.c.Run(command, conn, args)
 	sessionscli.Told(context.WithoutCancel(ctx), conn, os.Stderr)
 	return wrapBackendError(err, backend)
@@ -699,10 +783,16 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 			if conn, err = p.host(ctx, conn); err != nil {
 				return err
 			}
-			features := hello(ctx, conn, true)
-			if p.attached.Load() && slices.Contains(features, gateway.SessionsOnlyFeature) {
-				// The server of this settings folder serves sessions only, so this window runs the schedules and chat apps it leaves alone.
-				p.rn.Schedules(true)
+			features := hello(ctx, conn, true, p.clientInfo())
+			sessionsOnly := slices.Contains(features, gateway.SessionsOnlyFeature)
+			switch {
+			case p.attached.Load():
+				// When the local server serves sessions only, an attached window runs the schedules and chat apps it leaves alone.
+				p.rn.Schedules(sessionsOnly)
+			case p.st.Running() != "":
+				p.rn.Schedules(false)
+			default:
+				p.rn.Schedules(p.hosts() || !p.otherLocalHost(ctx))
 			}
 			offered, stopOffer := context.WithCancel(ctx)
 			var offering sync.WaitGroup

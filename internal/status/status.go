@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
@@ -300,7 +301,11 @@ func (s *Status) Report(ctx context.Context, cfg *config.Config, depth Depth, fo
 		answered[i] = true
 	}
 	mu.Unlock()
-	report.Sections = merged(kept, section, form)
+	var secrets []string
+	if cfg != nil {
+		secrets = append(Secrets(cfg), redact.GotOf(cfg.Profile())...)
+	}
+	report.Sections = merged(kept, section, form, secrets)
 	return report
 }
 
@@ -316,7 +321,7 @@ func asked(ctx context.Context, registrant Registrant, ask Ask) (sections []Sect
 }
 
 // merged combines sections by name, applies standard headings, redacts secrets, and sorts by display order.
-func merged(answers [][]Section, only string, form Form) []Section {
+func merged(answers [][]Section, only string, form Form, secrets []string) []Section {
 	var out []Section
 	at := map[string]int{}
 	for _, sections := range answers {
@@ -328,7 +333,7 @@ func merged(answers [][]Section, only string, form Form) []Section {
 				section.Title, section.Order = heading.title, heading.order
 			}
 			section.Title = cmp.Or(section.Title, section.Name)
-			section.Rows = shown(section.Rows, form)
+			section.Rows = shown(section.Rows, form, secrets)
 			if i, ok := at[section.Name]; ok {
 				out[i].Rows = append(out[i].Rows, section.Rows...)
 				continue

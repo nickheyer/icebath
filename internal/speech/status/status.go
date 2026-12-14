@@ -3,6 +3,8 @@ package status
 import (
 	"cmp"
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
@@ -75,11 +77,34 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	wake := status.Row{Label: "Wake word", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.WakeEnabled) {
-		wake = status.Row{Label: "Wake word", Value: "“" + speech.WakePhrase(cfg) + "”",
-			Mark: status.Good}
-		if provider := cfg.GetString(speechconfig.WakeProvider); provider != speechconfig.AutoWake {
-			if engine, ok := r.speech.Engine(cfg, provider); ok {
-				wake.Value += " (" + engine.Title + ")"
+		phrase := "“" + speech.WakePhrase(cfg) + "”"
+		rawProvider := strings.TrimSpace(cfg.GetString(speechconfig.WakeProvider))
+		provider := speech.Normal(rawProvider)
+		standings := r.speech.EngineStandings(cfg)
+		hasModel := slices.ContainsFunc(standings, func(s speech.EngineStanding) bool { return s.ModelNeeded && s.Model })
+		engine, ok := r.speech.WakeEngine(cfg, provider, hasModel)
+		switch {
+		case !ok && provider != "" && provider != speechconfig.AutoWake:
+			wake = status.Row{Label: "Wake word", Value: phrase + " (" + cmp.Or(rawProvider, provider) + ")", Mark: status.Bad,
+				Notes: []string{"Unrecognized wake word engine. Configure it in /wake."}}
+		case !ok:
+			wake = status.Row{Label: "Wake word", Value: phrase, Mark: status.Bad,
+				Notes: []string{"No wake word engine is available. Configure it in /wake."}}
+		default:
+			value := phrase
+			if provider != "" && provider != speechconfig.AutoWake {
+				value += " (" + engine.Title + ")"
+			}
+			st, _ := r.speech.EngineStanding(cfg, engine.Name)
+			switch {
+			case !st.Supported:
+				wake = status.Row{Label: "Wake word", Value: value, Mark: status.Bad,
+					Notes: []string{strs.Full(cmp.Or(st.Missing, engine.Title+" has no build for this computer.")) + " Pick another engine in /wake."}}
+			case !st.Ready:
+				wake = status.Row{Label: "Wake word", Value: value, Mark: status.Warn,
+					Notes: []string{strs.Full(cmp.Or(st.Missing, engine.Title+" is not ready.")) + " Configure it in /wake."}}
+			default:
+				wake = status.Row{Label: "Wake word", Value: value, Mark: status.Good}
 			}
 		}
 	}

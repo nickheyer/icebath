@@ -85,6 +85,13 @@ func TestCodeAssistRefusalsAreReadForWhatToDo(t *testing.T) {
 	if capacity.Kind != provider.ErrServer || capacity.Rotate == nil || *capacity.Rotate {
 		t.Errorf("capacity error = %+v", capacity)
 	}
+	shed := refused(t, 503, `{"error":{"code":503,"message":"model model-a is saturated, retry shortly: request shed: request timed out in queue",
+		"status":"UNAVAILABLE","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED",
+		"metadata":{"quotaResetDelay":"18000s"}}]}}`)
+	if shed.Kind != provider.ErrServer || shed.Reason != provider.ReasonOverloaded || shed.RetryAfter != 0 ||
+		shed.Rotate == nil || *shed.Rotate || strings.Contains(shed.Message, "quota for this model is exhausted") {
+		t.Errorf("saturated 503 error = %+v", shed)
+	}
 	verify := refused(t, 403, `{"error":{"code":403,"message":"Verify your account","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo",
 		"reason":"VALIDATION_REQUIRED","domain":"cloudcode-pa.googleapis.com"},{"@type":"type.googleapis.com/google.rpc.Help",
 		"links":[{"description":"Verify","url":"https://accounts.google.com/verify"}]}]}}`)

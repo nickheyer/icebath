@@ -159,34 +159,38 @@ func (r *Relay) log(cfg *config.Config, line string) {
 	writer.Write([]byte(line + "\n"))
 }
 
-// keep starts listeners for enabled scheduled profiles and closes disabled or readdressed listeners.
+// keep closes disabled or readdressed listeners before starting listeners for enabled scheduled profiles.
 func (r *Relay) keep() {
-	wanted := map[string]bool{}
+	wanted := map[string]string{}
+	var enabled []*config.Config
 	for _, profile := range r.host.Scheduled() {
 		cfg := r.config.In(profile)
 		if !cfg.GetBool(relayconfig.Enabled) {
 			continue
 		}
-		wanted[profile] = true
-		r.open(cfg)
+		address, _ := addresses(cfg)
+		wanted[profile] = address
+		enabled = append(enabled, cfg)
 	}
 	r.mu.Lock()
 	var closing []*listener
 	for profile, held := range r.listening {
-		address, _ := addresses(r.config.In(profile))
-		if !wanted[profile] || held.address != address {
+		if address, ok := wanted[profile]; !ok || held.address != address {
 			closing = append(closing, held)
 			delete(r.listening, profile)
 		}
 	}
 	for profile := range r.problems {
-		if !wanted[profile] {
+		if _, ok := wanted[profile]; !ok {
 			delete(r.problems, profile)
 		}
 	}
 	r.mu.Unlock()
 	for _, held := range closing {
 		held.close()
+	}
+	for _, cfg := range enabled {
+		r.open(cfg)
 	}
 }
 

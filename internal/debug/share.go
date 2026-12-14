@@ -47,7 +47,7 @@ type Shared struct {
 // Share uploads the previously collected bundle identified by token and tracks deletable pastes.
 func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Shared, error) {
 	d.Sweep(ctx)
-	bundle, ok := d.take(token)
+	bundle, ok := d.peek(token)
 	if !ok {
 		return Shared{}, errors.New("That report expired. Reports are kept for 15 minutes. Generate a new one, then share it.")
 	}
@@ -55,10 +55,11 @@ func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Sh
 	if len(services) == 0 {
 		return Shared{}, errors.New("No paste service is configured, so nothing was uploaded.")
 	}
+	secrets := known(cfg)
 	keep := d.config.GetDuration(debugconfig.Retention)
 	out := Shared{Full: bundle.Full}
 	for i, part := range bundle.Parts {
-		address, service, failures := d.upload(ctx, cfg, services, part.Text, keep)
+		address, service, failures := d.upload(ctx, cfg, services, secrets, part.Text, keep)
 		if address == "" {
 			if i == 0 {
 				return Shared{}, fmt.Errorf("All paste services rejected the report, so nothing was uploaded. %s", strings.Join(failures, " "))
@@ -75,6 +76,7 @@ func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Sh
 		}
 		out.Links = append(out.Links, link)
 	}
+	d.drop(token)
 	var kept []pending
 	for _, link := range out.Links {
 		if link.Deletes {
@@ -96,8 +98,8 @@ func (d *Debug) Share(ctx context.Context, cfg *config.Config, token string) (Sh
 			return list
 		})
 		if err != nil {
-			out.Failures = append(out.Failures, "Failed to schedule pastes for automatic deletion; delete them manually when done: "+
-				err.Error())
+			out.Failures = append(out.Failures, "Failed to schedule pastes for automatic deletion. Delete them manually when done: "+
+				redact.Shared(err.Error(), secrets...))
 		}
 	}
 	return out, nil
@@ -114,8 +116,8 @@ func serviceOf(services []Service, link Link) string {
 }
 
 // upload tries each paste service in order until one accepts text, or returns per-service error messages.
-func (d *Debug) upload(ctx context.Context, cfg *config.Config, services []Service, text string, keep time.Duration) (string, Service,
-	[]string) {
+func (d *Debug) upload(ctx context.Context, cfg *config.Config, services []Service, secrets []string, text string, keep time.Duration) (string,
+	Service, []string) {
 	limit := d.config.GetDuration(debugconfig.Timeout)
 	client := httpx.Client(cfg.Getenv, limit)
 	var failures []string
@@ -130,7 +132,7 @@ func (d *Debug) upload(ctx context.Context, cfg *config.Config, services []Servi
 		if err == nil {
 			return strings.TrimSpace(address), service, nil
 		}
-		failures = append(failures, service.Title+": "+strs.Full(redact.Shared(err.Error())))
+		failures = append(failures, service.Title+": "+strs.Full(redact.Shared(err.Error(), secrets...)))
 	}
 	return "", Service{}, failures
 }
@@ -138,6 +140,7 @@ func (d *Debug) upload(ctx context.Context, cfg *config.Config, services []Servi
 // Delete removes each paste URL from its owning service and clears it from the pending deletion list.
 func (d *Debug) Delete(ctx context.Context, cfg *config.Config, addresses []string) []Deleted {
 	d.Sweep(ctx)
+	secrets := known(cfg)
 	limit := d.config.GetDuration(debugconfig.Timeout)
 	client := httpx.Client(cfg.Getenv, limit)
 	var out []Deleted
@@ -157,7 +160,7 @@ func (d *Debug) Delete(ctx context.Context, cfg *config.Config, addresses []stri
 		err := service.Delete(deleting, client, address)
 		cancel()
 		if err != nil {
-			out = append(out, Deleted{Address: address, Said: "Delete failed: " + strs.Full(redact.Shared(err.Error()))})
+			out = append(out, Deleted{Address: address, Said: "Delete failed: " + strs.Full(redact.Shared(err.Error(), secrets...))})
 			continue
 		}
 		gone = append(gone, address)
@@ -199,9 +202,12 @@ func (d *Debug) Sweep(ctx context.Context) {
 	if err != nil || len(list) == 0 {
 		return
 	}
+	now := time.Now()
+	if !slices.ContainsFunc(list, func(p pending) bool { return !p.Due.After(now) }) {
+		return
+	}
 	limit := d.config.GetDuration(debugconfig.Timeout)
 	client := httpx.Client(d.config.Getenv, limit)
-	now := time.Now()
 	var done []string
 	for _, p := range list {
 		if p.Due.After(now) {

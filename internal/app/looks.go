@@ -141,10 +141,7 @@ func (a *App) resumeCommand(session tui.Shown) []string {
 	if err != nil || !filepath.IsAbs(exe) {
 		return nil
 	}
-	profile := cmp.Or(a.home, a.config.Profile())
-	if a.window != nil {
-		profile = cmp.Or(a.window.Profile(), profile)
-	}
+	profile := cmp.Or(a.hostProfile(), a.home, a.hostDefaultProfile())
 	argv := []string{exe}
 	if profile = cmp.Or(session.Profile, profile); profile != "" {
 		argv = append(argv, "-p", profile)

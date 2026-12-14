@@ -466,10 +466,15 @@ func under(at, key string) string {
 	return at + "." + key
 }
 
-// target dereferences YAML alias nodes.
+// target dereferences YAML alias nodes through arbitrarily chained aliases, stopping on cycles.
 func target(node *yaml.Node) *yaml.Node {
-	if node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
-		return node.Alias
+	var seen map[*yaml.Node]bool
+	for node != nil && node.Kind == yaml.AliasNode && node.Alias != nil && !seen[node] {
+		if seen == nil {
+			seen = map[*yaml.Node]bool{}
+		}
+		seen[node] = true
+		node = node.Alias
 	}
 	return node
 }

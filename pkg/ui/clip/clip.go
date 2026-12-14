@@ -29,7 +29,7 @@ var forcedSequence atomic.Pointer[bool]
 func ForceSequence(on *bool) { forcedSequence.Store(on) }
 
 // sequenceCapable lists terminals with reliable OSC 52 support where running a helper tool concurrently causes a race.
-var sequenceCapable = map[string]bool{"ghostty": true, "kitty": true, "WezTerm": true, "windows-terminal": true, "vscode": true}
+var sequenceCapable = map[string]bool{"ghostty": true, "kitty": true, "wezterm": true, "windows-terminal": true, "vscode": true}
 
 // WriteCmd defines a platform clipboard command taking text on stdin or via a PowerShell script.
 type WriteCmd struct {
@@ -121,12 +121,13 @@ func (l Lookup) get(name string) string {
 // terminalName identifies the terminal program from environment variables, falling back to TERM.
 func terminalName(env Lookup) string {
 	term := env.get("TERM")
+	lowTerm := strings.ToLower(term)
 	switch {
 	case env.get("CURSOR_TRACE_ID") != "":
 		return "cursor"
-	case term == "xterm-ghostty":
+	case lowTerm == "xterm-ghostty":
 		return "ghostty"
-	case strings.Contains(term, "kitty"):
+	case strings.Contains(lowTerm, "kitty"):
 		return "kitty"
 	case env.get("TERM_PROGRAM") != "":
 		return env.get("TERM_PROGRAM")
@@ -161,7 +162,7 @@ func usesTool(env Lookup) bool {
 	case !emitsSequence(env):
 		return true
 	}
-	return !sequenceCapable[terminalName(env)]
+	return !sequenceCapable[strings.ToLower(terminalName(env))]
 }
 
 // toolReachable reports whether a local clipboard tool can reach a display server or WSL clipboard.
@@ -178,7 +179,7 @@ func tmuxLoad(ctx context.Context, text string, env Lookup, start Start) bool {
 		return false
 	}
 	args := []string{"load-buffer", "-w", "-"}
-	if env.get("LC_TERMINAL") == "iTerm2" {
+	if strings.EqualFold(env.get("LC_TERMINAL"), "iTerm2") {
 		args = []string{"load-buffer", "-"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
@@ -212,16 +213,15 @@ func copyWith(ctx context.Context, text, platform string, env Lookup, start Star
 			WriteTextWith(ctx, text, platform, start, env.get)
 		}()
 	}
-	loaded := tmuxLoad(ctx, text, env, start)
-	switch {
-	case !emitsSequence(env):
+	tmuxLoad(ctx, text, env, start)
+	if !emitsSequence(env) {
 		return ""
-	case loaded:
-		return tmuxPassthrough("\x1b]52;c;" + b64 + "\x07")
-	case terminalName(env) == "kitty":
-		return "\x1b]52;c;" + b64 + "\x1b\\"
 	}
-	return "\x1b]52;c;" + b64 + "\x07"
+	seq := "\x1b]52;c;" + b64 + "\x07"
+	if strings.EqualFold(terminalName(env), "kitty") {
+		seq = "\x1b]52;c;" + b64 + "\x1b\\"
+	}
+	return wrapForMultiplexer(seq, env)
 }
 
 // Copy copies text to the clipboard using local tools, tmux, and OSC 52 as supported.

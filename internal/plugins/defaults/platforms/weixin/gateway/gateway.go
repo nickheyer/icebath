@@ -148,17 +148,27 @@ type account struct {
 	// Buffered message fragments keyed by chat and sender.
 	gathering map[string]*gathered
 	// Recent rate-limit timestamps and global pause deadline.
-	limited []time.Time
-	paused  time.Time
-	stop    context.CancelFunc
-	done    chan struct{}
+	limited  []time.Time
+	paused   time.Time
+	closed   bool
+	running  context.Context
+	stop     context.CancelFunc
+	inflight sync.WaitGroup
+	ready    chan struct{}
+	done     chan struct{}
+}
+
+// Ready returns a channel closed once QR linking completes and WeChat polling starts.
+func (a *account) Ready() <-chan struct{} {
+	return a.ready
 }
 
 // connect loads saved credentials or requests a QR code to link a new account, then starts polling for updates.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	a := &account{link: link, client: link.Client(0), posted: map[string]time.Time{}, contexts: map[string]string{},
-		tickets: map[string]ticket{}, said: map[string]time.Time{}, gathering: map[string]*gathered{}, done: make(chan struct{})}
+		tickets: map[string]ticket{}, said: map[string]time.Time{}, gathering: map[string]*gathered{}, ready: make(chan struct{}),
+		done: make(chan struct{})}
 	a.base = strings.TrimRight(cfg.GetString(weixinconfig.BaseURL), "/")
 	a.cdn = strings.TrimRight(cfg.GetString(weixinconfig.CDNURL), "/")
 	a.apart, a.gap, a.retryGap = cfg.GetBool(weixinconfig.SplitLines), cfg.GetDuration(weixinconfig.PartGap), cfg.GetDuration(weixinconfig.RetryGap)
@@ -168,17 +178,27 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		return nil, err
 	}
 	a.Account, a.Token = strings.TrimSpace(cfg.GetString(weixinconfig.AccountID)), strings.TrimSpace(cfg.GetString(weixinconfig.Token))
-	if a.Account == "" || a.Token == "" {
+	if (a.Account == "") != (a.Token == "") {
+		if a.Account == "" {
+			return nil, gateway.Stop(errors.New("Weixin Account ID is missing. Set account_id in Weixin settings, or clear token to link by QR code."))
+		}
+		return nil, gateway.Stop(errors.New("Weixin Token is missing. Set token in Weixin settings, or clear account_id to link by QR code."))
+	}
+	if a.Account == "" && a.Token == "" {
 		if data, err := os.ReadFile(a.path("account.json")); err == nil {
 			json.Unmarshal(data, &a.credentials)
+			a.Account, a.Token = strings.TrimSpace(a.Account), strings.TrimSpace(a.Token)
+			if (a.Account == "") != (a.Token == "") {
+				a.Account, a.Token = "", ""
+			}
 		}
 	}
 	if data, err := os.ReadFile(a.path("contexts.json")); err == nil {
 		json.Unmarshal(data, &a.contexts)
 	}
 	running, stop := context.WithCancel(link.Context())
-	a.stop = stop
-	if a.Account == "" || a.Token == "" {
+	a.running, a.stop = running, stop
+	if a.Account == "" && a.Token == "" {
 		code, address, err := a.code(ctx)
 		if err != nil {
 			stop()
@@ -187,15 +207,19 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		a.tell(address)
 		go func() {
 			defer close(a.done)
-			if a.await(running, code) {
-				a.poll(running)
+			if !a.await(running, code) {
+				close(a.ready)
+				return
 			}
+			close(a.ready)
+			a.poll(running)
 		}()
 		return a, nil
 	}
 	if a.Base != "" {
 		a.base = strings.TrimRight(a.Base, "/")
 	}
+	close(a.ready)
 	go func() {
 		defer close(a.done)
 		a.poll(running)
@@ -493,7 +517,18 @@ func (a *account) arrived(m message) {
 		}
 	}
 	// Prefetch a typing ticket before generating a reply.
-	go a.ticket(a.link.Context(), m.From)
+	a.mu.Lock()
+	canTicket := !a.closed
+	if canTicket {
+		a.inflight.Add(1)
+	}
+	a.mu.Unlock()
+	if canTicket {
+		go func(from string) {
+			defer a.inflight.Done()
+			a.ticket(a.running, from)
+		}(m.From)
+	}
 	// Fall back to a sender/content hash ID when iLink omits message_id.
 	if out.ID == "" {
 		out.ID = m.From + ":" + hex.EncodeToString(sum[:8]) + ":" + strconv.Itoa(len(out.Files))
@@ -524,6 +559,10 @@ func (a *account) again(key string) bool {
 func (a *account) gather(message gateway.Message) {
 	key := message.Chat.ID + "\n" + message.From.ID
 	a.mu.Lock()
+	if a.closed || a.link.Context().Err() != nil {
+		a.mu.Unlock()
+		return
+	}
 	held := a.gathering[key]
 	if len(message.Files) > 0 {
 		if held != nil {
@@ -531,6 +570,9 @@ func (a *account) gather(message gateway.Message) {
 			delete(a.gathering, key)
 		}
 		a.mu.Unlock()
+		if a.link.Context().Err() != nil {
+			return
+		}
 		if held != nil {
 			a.link.Receive(held.message)
 		}
@@ -550,12 +592,15 @@ func (a *account) gather(message gateway.Message) {
 	}
 	held.timer = time.AfterFunc(wait, func() {
 		a.mu.Lock()
-		if a.gathering[key] != held {
+		if a.closed || a.gathering[key] != held {
 			a.mu.Unlock()
 			return
 		}
 		delete(a.gathering, key)
 		a.mu.Unlock()
+		if a.link.Context().Err() != nil {
+			return
+		}
 		a.link.Receive(held.message)
 	})
 	a.mu.Unlock()
@@ -695,15 +740,18 @@ func (a *account) Identity() gateway.Person {
 }
 
 func (a *account) Close() error {
+	a.mu.Lock()
+	a.closed = true
+	for _, held := range a.gathering {
+		held.timer.Stop()
+	}
+	clear(a.gathering)
+	a.mu.Unlock()
 	a.stop()
 	select {
 	case <-a.done:
 	case <-time.After(5 * time.Second):
 	}
-	a.mu.Lock()
-	for _, held := range a.gathering {
-		held.timer.Stop()
-	}
-	a.mu.Unlock()
+	a.inflight.Wait()
 	return nil
 }

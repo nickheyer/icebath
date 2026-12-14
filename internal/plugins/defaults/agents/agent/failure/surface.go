@@ -68,7 +68,7 @@ type Surface struct {
 var layers = map[string]string{
 	string(provider.ReasonAuth): LayerAuth, string(provider.ReasonAuthPermanent): LayerAuth, string(provider.ReasonBilling): LayerBilling,
 	string(Loop): LayerGateway, string(Shutdown): LayerGateway, string(Busy): LayerGateway, string(Backend): LayerGateway,
-	string(Host): LayerGateway, string(Persistence): LayerGateway,
+	string(Host): LayerGateway, string(Persistence): LayerGateway, string(Crashed): LayerGateway, string(LocalError): LayerGateway,
 	string(Truncated): LayerProvider, string(provider.ReasonEmpty): LayerProvider, string(Invalid): LayerProvider,
 	// A larger context window resolves overflow, so keep it on the provider layer.
 	string(provider.ReasonContextOverflow): LayerProvider,
@@ -79,14 +79,35 @@ var transports = map[provider.Reason]bool{provider.ReasonTimeout: true, provider
 
 // Non-retryable reasons and error kinds used when a failure does not include an explicit retry flag.
 var nonRetryable = strs.Set(string(provider.ReasonAuth), string(provider.ReasonAuthPermanent), string(provider.ReasonBilling),
-	string(provider.ReasonContentPolicy), string(provider.ReasonPolicyBlocked), string(provider.ReasonDataPolicy),
-	string(provider.ReasonModelNotFound), string(provider.ReasonFormat), string(provider.ReasonCertificate),
-	string(provider.ReasonContextOverflow), string(provider.ReasonUpstreamBlocked), string(provider.ReasonRegionBlocked),
-	string(provider.ReasonGuardrail), string(provider.ReasonReasoningConfig), string(provider.ErrQuota), string(provider.ErrContentFilter))
+	string(provider.ReasonEntitlement), string(provider.ReasonContentPolicy), string(provider.ReasonPolicyBlocked),
+	string(provider.ReasonDataPolicy), string(provider.ReasonModelNotFound), string(provider.ReasonFormat),
+	string(provider.ReasonRoleAlternation), string(provider.ReasonCertificate), string(provider.ReasonContextOverflow),
+	string(provider.ReasonPayloadTooLarge), string(provider.ReasonImageTooLarge), string(provider.ReasonImageCorrupt),
+	string(provider.ReasonUpstreamBlocked), string(provider.ReasonRegionBlocked), string(provider.ReasonGuardrail),
+	string(provider.ReasonReasoningConfig), string(LocalError), string(provider.ErrQuota), string(provider.ErrContentFilter))
 
 // NonRetryable reports whether reason is non-retryable by default.
 func NonRetryable(reason string) bool {
 	return nonRetryable[strings.ToLower(strings.TrimSpace(reason))]
+}
+
+// HasLimitReset reports whether failure represents a rate or quota limit with a reset window rather than transient server overload.
+func HasLimitReset(failure *provider.APIError) bool {
+	if failure == nil {
+		return false
+	}
+	reason := ReasonOf(failure)
+	if reason == provider.ReasonOverloaded {
+		return false
+	}
+	if failure.Kind == provider.ErrRateLimit || failure.Kind == provider.ErrQuota {
+		return true
+	}
+	switch reason {
+	case provider.ReasonRateLimit, provider.ReasonUpstreamRateLimit, provider.ReasonBilling:
+		return true
+	}
+	return false
 }
 
 // streamWords matches error strings indicating a mid-stream connection drop.
@@ -151,7 +172,7 @@ func Of(err error, route provider.Route, instance provider.Instance, credential 
 		if s.Model == "" {
 			s.Model = failure.Model
 		}
-		if failure.RetryAfter > 0 {
+		if failure.RetryAfter > 0 && HasLimitReset(failure) {
 			s.Resets = time.Now().Add(failure.RetryAfter)
 		}
 		if s.Layer == LayerAuth {
@@ -190,9 +211,6 @@ func (s Surface) signIn(failure *credentials.AuthError, err error, route provide
 		switch failure.Code {
 		case "", "temporarily_unavailable", string(provider.ReasonUpstreamBlocked):
 			s.Code = string(provider.ReasonOverloaded)
-		}
-		if failure.RetryAfter > 0 {
-			s.Resets = time.Now().Add(failure.RetryAfter)
 		}
 	default:
 		s.Layer, s.Code = LayerAuth, string(provider.ReasonAuthPermanent)

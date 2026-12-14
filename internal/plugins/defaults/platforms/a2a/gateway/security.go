@@ -156,6 +156,21 @@ func (s security) unlisted() bool {
 	return !s.local() && !s.any && len(s.trusted) == 0
 }
 
+// refusal returns a configuration error when the security policy would reject all requests or has unusable agent tokens.
+func (s security) refusal() error {
+	switch {
+	case s.unusable() && s.bearer == "":
+		return fmt.Errorf("Agent tokens in /settings a2a have no name:token pair (expected alice:token1,bob:token2), so every request is refused until they are fixed.")
+	case s.unusable():
+		return fmt.Errorf("Agent tokens in /settings a2a have no name:token pair (expected alice:token1,bob:token2). Fix the agent tokens to let named agents connect.")
+	case s.closed():
+		return fmt.Errorf("Your A2A agent is reachable externally but has no trusted peers, so all requests will be rejected. Add peers under Trusted agents in /settings a2a, or enable Any agent.")
+	case s.unlisted():
+		return fmt.Errorf("Your A2A agent requires a token but lists no trusted agents, so all requests will be rejected. Add peers under Trusted agents in /settings a2a, or enable Any agent.")
+	}
+	return nil
+}
+
 // sign marshals payload and returns its HMAC-SHA256 hex signature when a secret is configured.
 func (s security) sign(payload any) (string, []byte) {
 	body, _ := json.Marshal(payload)

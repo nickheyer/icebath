@@ -176,7 +176,7 @@ func Info(ctx context.Context, run Runner, path string) (int, error) {
 	if !Header(head[:n]) {
 		return 0, fmt.Errorf("Cannot attach PDF pages: %s is not a PDF.", name)
 	}
-	out, err := run(ctx, []string{"pdfinfo", path}, Limit)
+	out, err := run(ctx, []string{"pdfinfo", "--", path}, Limit)
 	if err != nil {
 		return 0, err
 	}
@@ -204,14 +204,25 @@ func PageFile(dir, pdf string, page int) string {
 	return filepath.Join(dir, filepath.Base(pdf)+" page "+strconv.Itoa(page)+".png")
 }
 
-// tooLarge reports whether file exceeds maxBytes or maxPixels.
-func tooLarge(file string) bool {
-	data, err := os.ReadFile(file)
+// checkRendered verifies that file is a valid PNG and reports whether it exceeds maxBytes or maxPixels.
+func checkRendered(file string) (bool, error) {
+	f, err := os.Open(file)
 	if err != nil {
-		return false
+		return false, err
 	}
-	config, err := png.DecodeConfig(bytes.NewReader(data))
-	return len(data) > maxBytes || err == nil && config.Width*config.Height > maxPixels
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	config, err := png.DecodeConfig(f)
+	if err != nil {
+		return false, err
+	}
+	if config.Width <= 0 || config.Height <= 0 {
+		return false, errors.New("rendered page has invalid PNG dimensions")
+	}
+	return info.Size() > maxBytes || int64(config.Width)*int64(config.Height) > maxPixels, nil
 }
 
 // Render renders pages first..last into dir as PNGs at DPI (scaling down to smaller if needed), calling done after each page.
@@ -221,8 +232,9 @@ func Render(ctx context.Context, run Runner, pdf string, first, last int, dir st
 		file := PageFile(dir, pdf, page)
 		root := strings.TrimSuffix(file, ".png")
 		number := strconv.Itoa(page)
+		var over bool
 		for _, size := range [][]string{{"-r", strconv.Itoa(DPI)}, {"-scale-to", strconv.Itoa(smaller)}} {
-			argv := append(append([]string{"pdftoppm", "-png"}, size...), "-f", number, "-l", number, "-singlefile", pdf, root)
+			argv := append(append([]string{"pdftoppm", "-png"}, size...), "-f", number, "-l", number, "-singlefile", "--", pdf, root)
 			out, err := run(ctx, argv, Limit)
 			if err != nil {
 				return files, err
@@ -230,11 +242,15 @@ func Render(ctx context.Context, run Runner, pdf string, first, last int, dir st
 			if out.Code != 0 {
 				return files, Failure(filepath.Base(pdf), string(out.Stderr))
 			}
-			if !tooLarge(file) {
+			over, err = checkRendered(file)
+			if err != nil {
+				return files, Failure(filepath.Base(pdf), err.Error())
+			}
+			if !over {
 				break
 			}
 		}
-		if tooLarge(file) {
+		if over {
 			return files, fmt.Errorf("Page %d of %s is too large to attach even at %d pixels.", page, filepath.Base(pdf), smaller)
 		}
 		files = append(files, file)

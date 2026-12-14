@@ -198,22 +198,41 @@ printf '` + markSize + `%s\n' "$size"
 	return data, size, file, nil
 }
 
-// realOf is the shell function that prints the path its argument leads to with every link resolved: through realpath or readlink -f
-// where the system has them, else by following the links one at a time and asking the shell for the physical folder, as on older macOS
-// and BSD systems. It fails past 40 links, as the kernel does.
+// realOf is the shell function that prints the path its argument leads to with every link resolved (including missing trailing segments
+// and dangling links), peeling missing components until an existing folder or link is reached and failing past 40 link hops.
 const realOf = `real_of() {
-  realpath "$1" 2>/dev/null && return 0
-  readlink -f "$1" 2>/dev/null && return 0
-  q=$1; n=0
-  while [ -L "$q" ]; do
-    n=$((n+1)); [ "$n" -gt 40 ] && return 1
-    l=$(readlink "$q") || return 1
-    case "$l" in /*) q=$l ;; *) q="${q%/*}/$l" ;; esac
+  q=$1; n=0; tail=
+  while :; do
+    while [ "$q" != / ] && [ ! -e "$q" ] && [ ! -L "$q" ]; do
+      tail="/${q##*/}$tail"
+      q=${q%/*}; [ -n "$q" ] || q=/
+    done
+    if [ -L "$q" ]; then
+      n=$((n+1)); [ "$n" -gt 40 ] && return 1
+      l=$(readlink "$q") || return 1
+      case "$l" in
+        /*) q="$l$tail" ;;
+        *) d=${q%/*}; [ -n "$d" ] || d=/; q="$d/$l$tail" ;;
+      esac
+      tail=
+      continue
+    fi
+    if [ -d "$q" ]; then
+      d=$(cd -P -- "$q" 2>/dev/null && pwd -P) || return 1
+      case "$d" in
+        /) printf '/%s\n' "${tail#/}" ;;
+        *) printf '%s%s\n' "$d" "$tail" ;;
+      esac
+      return 0
+    fi
+    d=${q%/*}; [ -n "$d" ] || d=/
+    d=$(cd -P -- "$d" 2>/dev/null && pwd -P) || return 1
+    case "$d" in
+      /) printf '/%s%s\n' "${q##*/}" "$tail" ;;
+      *) printf '%s/%s%s\n' "$d" "${q##*/}" "$tail" ;;
+    esac
+    return 0
   done
-  if [ -d "$q" ]; then (cd -P -- "$q" 2>/dev/null && pwd -P); return; fi
-  d=${q%/*}; [ -n "$d" ] || d=/
-  d=$(cd -P -- "$d" 2>/dev/null && pwd -P) || return 1
-  case "$d" in */) printf '%s\n' "$d${q##*/}" ;; *) printf '%s\n' "$d/${q##*/}" ;; esac
 }
 `
 
@@ -278,9 +297,16 @@ func (s *shellPlace) write(ctx context.Context, file, text string) (string, int6
 parent=` + quote(parent) + `
 tmp=` + quote(temp) + `
 if [ ! -d "$parent" ]; then printf '` + markError + `ENOENT\n'; exit 44; fi
+if [ -L "$target" ]; then printf '` + markError + `ENOTREG\n'; exit 45; fi
 if [ -e "$target" ] && [ ! -f "$target" ]; then printf '` + markError + `ENOTREG\n'; exit 45; fi
+mode=
+if [ -f "$target" ]; then
+  mode=$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target" 2>/dev/null || true)
+fi
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
-cat > "$tmp" && mv -f "$tmp" "$target" || { printf '` + markError + `EACCES\n'; exit 46; }`
+cat > "$tmp" || { printf '` + markError + `EACCES\n'; exit 46; }
+if [ -n "$mode" ]; then chmod "$mode" "$tmp" 2>/dev/null || true; else chmod 0644 "$tmp" 2>/dev/null || true; fi
+mv -f "$tmp" "$target" || { printf '` + markError + `EACCES\n'; exit 46; }`
 	result, err := s.run(ctx, script, &text, shellTimeout)
 	if err != nil {
 		return "", 0, err
@@ -478,22 +504,20 @@ head -c ` + strconv.Itoa(headMost) + ` "$g/HEAD"`
 	return result.Output
 }
 
-// resolve resolves the links along the existing part of file on the workspace machine: the part that exists is resolved there and
-// the missing rest is put back after it.
+// resolve resolves the links along file on the workspace machine (including dangling links and missing trailing components), returning ""
+// if resolution fails so callers never proceed with an unverified lexical path.
 func (s *shellPlace) resolve(ctx context.Context, file string) string {
 	script := realOf + `p=` + quote(file) + `
-rest=
-while [ "$p" != / ] && [ ! -e "$p" ] && [ ! -L "$p" ]; do rest="/${p##*/}$rest"; p=${p%/*}; [ -n "$p" ] || p=/; done
 real=$(real_of "$p") || exit 1
-printf '` + markPath + `%s\n' "$(printf '%s' "$real$rest" | base64 | tr -d '\r\n')"`
+printf '` + markPath + `%s\n' "$(printf '%s' "$real" | base64 | tr -d '\r\n')"`
 	result, err := s.run(ctx, script, nil, shellTimeout)
 	if err != nil || result.Code != 0 {
-		return file
+		return ""
 	}
 	encoded, ok := marked(result.Output, markPath)
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	if !ok || err != nil || !strings.HasPrefix(string(decoded), "/") {
-		return file
+		return ""
 	}
 	return path.Clean(string(decoded))
 }

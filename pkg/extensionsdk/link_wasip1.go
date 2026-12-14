@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"google.golang.org/protobuf/proto"
@@ -73,14 +74,23 @@ func guestCall(ptr, size uint32) uint64 {
 		return 0
 	}
 	id := request.GetId()
-	ctx, done := watched(id)
+	ctx, p := watched(id)
 	if id != 0 {
 		servedMu.Lock()
-		served[id] = true
+		if _, exists := served[id]; exists {
+			servedMu.Unlock()
+			p.finish()
+			reply, err := proto.Marshal(wire.Reply(id, nil, errors.New("duplicate in-flight frame id")))
+			if err != nil {
+				return 0
+			}
+			return uint64(pin(reply))<<32 | uint64(len(reply))
+		}
+		served[id] = p
 		servedMu.Unlock()
 	}
 	result, err := self.serve(ctx, &request)
-	done()
+	p.finish()
 	if id != 0 {
 		servedMu.Lock()
 		delete(served, id)
@@ -118,6 +128,7 @@ func (l *wasmLink) call(ctx context.Context, request *protocolv1.Frame, result p
 		return wire.ErrTooLarge
 	}
 	packed := hostCall(unsafe.Pointer(unsafe.SliceData(frame)), uint32(len(frame)))
+	pollServed()
 	token, size := uint32(packed>>32), uint32(packed)
 	if size == 0 {
 		return errors.New("host did not return a reply")
@@ -138,13 +149,27 @@ func (l *wasmLink) notify(notice *protocolv1.Frame) {
 	notice.Id = 0
 	if frame, err := proto.Marshal(notice); err == nil && len(frame) <= wire.MaxFrame {
 		hostCall(unsafe.Pointer(unsafe.SliceData(frame)), uint32(len(frame)))
+		pollServed()
 	}
 }
 
 var (
 	servedMu sync.Mutex
-	served   = map[int64]bool{}
+	served   = map[int64]*polled{}
 )
+
+// pollServed checks host cancellation for all in-flight guest requests.
+func pollServed() {
+	servedMu.Lock()
+	active := make([]*polled, 0, len(served))
+	for _, p := range served {
+		active = append(active, p)
+	}
+	servedMu.Unlock()
+	for _, p := range active {
+		p.poll()
+	}
+}
 
 // sole returns the single active request ID, or 0 if zero or multiple requests are active.
 func sole() int64 {
@@ -159,17 +184,18 @@ func sole() int64 {
 	return 0
 }
 
-func watched(id int64) (context.Context, func()) {
+func watched(id int64) (context.Context, *polled) {
 	c := &polled{Context: context.Background(), id: uint64(id), done: make(chan struct{})}
-	return wire.Serving(c, id), c.finish
+	return wire.Serving(c, id), c
 }
 
 type polled struct {
 	context.Context
-	id   uint64
-	mu   sync.Mutex
-	done chan struct{}
-	err  error
+	id        uint64
+	mu        sync.Mutex
+	done      chan struct{}
+	err       error
+	watchOnce sync.Once
 }
 
 func (c *polled) poll() error {
@@ -192,7 +218,24 @@ func (c *polled) finish() {
 }
 
 func (c *polled) Done() <-chan struct{} {
-	c.poll()
+	if c.poll() == nil && c.id != 0 {
+		c.watchOnce.Do(func() {
+			go func() {
+				ticker := time.NewTicker(10 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-c.done:
+						return
+					case <-ticker.C:
+						if c.poll() != nil {
+							return
+						}
+					}
+				}
+			}()
+		})
+	}
 	return c.done
 }
 

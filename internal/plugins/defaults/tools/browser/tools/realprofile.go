@@ -674,28 +674,83 @@ func waitGone(pids []int, timeout time.Duration) []int {
 	}
 }
 
+type heldProc struct {
+	pid   int
+	start int64
+	known bool
+}
+
+func recordHeldProc(pid int) heldProc {
+	start, ok := terminal.StartTime(pid)
+	return heldProc{pid: pid, start: start, known: ok}
+}
+
+func (h heldProc) same() bool {
+	if !terminal.Alive(h.pid) {
+		return false
+	}
+	if !h.known {
+		return true
+	}
+	cur, ok := terminal.StartTime(h.pid)
+	return ok && terminal.SameStart(h.start, cur)
+}
+
+// waitHeldGone polls targets until all exit (or recycle PIDs) or timeout expires, returning remaining processes.
+func waitHeldGone(targets []heldProc, timeout time.Duration) []heldProc {
+	deadline := time.Now().Add(timeout)
+	for {
+		var left []heldProc
+		for _, h := range targets {
+			if h.same() {
+				left = append(left, h)
+			}
+		}
+		if len(left) == 0 || !time.Now().Before(deadline) {
+			return left
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+}
+
 // closeHolding terminates the browser process tree holding src and waits for its profile lock to clear.
 func closeHolding(cfg *config.Config, src string, timeout time.Duration) (bool, string) {
 	procs := holdingProfile(src)
 	if len(procs) == 0 {
 		return false, "Your browser is not running, so there was nothing to close."
 	}
-	targets := slices.Clone(procs)
-	for _, pid := range procs {
-		targets = append(targets, term.Descendants(pid)...)
+	seen := map[int]bool{}
+	var targets []heldProc
+	add := func(pid int) {
+		if pid > 0 && !seen[pid] {
+			seen[pid] = true
+			targets = append(targets, recordHeldProc(pid))
+		}
 	}
-	for _, pid := range targets {
-		if p, err := os.FindProcess(pid); err == nil {
+	for _, pid := range procs {
+		add(pid)
+		for _, child := range term.Descendants(pid) {
+			add(child)
+		}
+	}
+	for _, h := range targets {
+		if !h.same() {
+			continue
+		}
+		if p, err := os.FindProcess(h.pid); err == nil {
 			ask(p)
 		}
 	}
-	alive := waitGone(targets, min(timeout, 8*time.Second))
-	for _, pid := range alive {
-		if p, err := os.FindProcess(pid); err == nil {
+	alive := waitHeldGone(targets, min(timeout, 8*time.Second))
+	for _, h := range alive {
+		if !h.same() {
+			continue
+		}
+		if p, err := os.FindProcess(h.pid); err == nil {
 			p.Kill()
 		}
 	}
-	waitGone(alive, 3*time.Second)
+	waitHeldGone(alive, 3*time.Second)
 	source, _ := sourceProfile(cfg, src)
 	if source == "" {
 		source = lastUsed(src)

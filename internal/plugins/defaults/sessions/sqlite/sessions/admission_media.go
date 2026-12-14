@@ -347,12 +347,13 @@ func (l ledger) DropRetiredCandidates(ctx context.Context, keys []string) error 
 func (l ledger) HistoryMentions(ctx context.Context, refs []*jsonx.Object) (int64, map[string]bool, error) {
 	var mark int64
 	var mentioned map[string]bool
-	err := l.s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM messages`).Scan(&mark); err != nil {
+	err := l.s.ledgerSnapshot(ctx, func(q querier) error {
+		mark, mentioned = 0, nil
+		if err := q.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM messages`).Scan(&mark); err != nil {
 			return err
 		}
 		var err error
-		mentioned, err = mentionsIn(ctx, tx, refs, 0)
+		mentioned, err = mentionsIn(ctx, q, refs, 0)
 		return err
 	})
 	if err != nil {

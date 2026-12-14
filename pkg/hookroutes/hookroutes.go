@@ -4,10 +4,12 @@ package hookroutes
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/hooksig"
 )
@@ -86,7 +88,9 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 			r.Kind = ""
 		}
 		secret := ""
-		switch v := fields["secret"].(type) {
+		secretVal, secretSet := fields["secret"]
+		given := secretSet && secretVal != nil
+		switch v := secretVal.(type) {
 		case nil:
 		case string:
 			secret = strings.TrimSpace(v)
@@ -97,7 +101,7 @@ func Parse(key string, table map[string]any, shared string, posted func(kind str
 		default:
 			read.wrong("secret", "a string", v)
 		}
-		if _, given := fields["secret"]; !given {
+		if !given {
 			secret, r.Shared = strings.TrimSpace(shared), true
 		}
 		switch {
@@ -276,8 +280,15 @@ func (r reader) number(field string) float64 {
 	return 0
 }
 
-// least validates that a duration in seconds is non-negative.
+// maxDurationSeconds caps duration fields so converting seconds to time.Duration never overflows int64.
+const maxDurationSeconds = float64(math.MaxInt64) / float64(time.Second)
+
+// least validates that a duration in seconds is finite, non-negative, and within time.Duration bounds.
 func (r reader) least(field string, n float64) float64 {
+	if math.IsNaN(n) || math.IsInf(n, 0) || n > maxDurationSeconds {
+		r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: duration must be a finite number of seconds.", r.at, field))
+		return 0
+	}
 	if n < 0 {
 		r.route.Problems = append(r.route.Problems, fmt.Sprintf("%s.%s: duration cannot be negative.", r.at, field))
 		return 0

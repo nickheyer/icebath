@@ -791,21 +791,28 @@ func (r *Jobs) readPty(j *Job) {
 		}
 	}
 	buf := make([]byte, 4096)
-	for j.pty.Alive() {
-		n, err := j.pty.Read(buf)
+	for {
+		alive := j.pty.Alive()
+		wait := time.Duration(0)
+		if !alive {
+			wait = 200 * time.Millisecond
+		}
+		n, ready, err := j.pty.ReadWithin(buf, wait)
+		if n > 0 {
+			chunk, replies := responder.process(buf[:n])
+			if len(replies) > 0 && j.pty.Alive() {
+				if werr := j.pty.Write(replies); werr != nil {
+					log.Debug().Err(werr).Msg("PTY query response write failed")
+				}
+			}
+			add(dec.decode(chunk))
+		}
 		if err != nil {
 			break
 		}
-		if n == 0 {
-			continue
+		if !alive && !ready {
+			break
 		}
-		chunk, replies := responder.process(buf[:n])
-		if len(replies) > 0 {
-			if err := j.pty.Write(replies); err != nil {
-				log.Debug().Err(err).Msg("PTY query response write failed")
-			}
-		}
-		add(dec.decode(chunk))
 	}
 	add(dec.decode(responder.flush()))
 	r.finishReader(j, dec, start, add, func() error { j.pty.Wait(); return nil }, j.pty.ExitStatus)
@@ -1064,13 +1071,22 @@ func (r *Jobs) prefix(cfg *config.Config, session, query string) *Job {
 	if cfg != nil {
 		matches = r.receipts(cfg, session, query)
 	}
+	var a *access
+	if session != "" {
+		a = r.accessFor(cfg, session)
+		a.load()
+	}
 	r.mu.Lock()
-	// Another sandbox's job neither matches nor makes a prefix ambiguous.
+	// Another sandbox's or another conversation's job neither matches nor makes a prefix ambiguous.
 	for _, table := range []map[string]*Job{r.running, r.finished} {
 		for id, j := range table {
-			if strings.HasPrefix(id, query) && j.visible(cfg) {
-				matches[id] = j
+			if !strings.HasPrefix(id, query) || !j.visible(cfg) {
+				continue
 			}
+			if a != nil && !a.allows(j.Session, j.root) {
+				continue
+			}
+			matches[id] = j
 		}
 	}
 	r.mu.Unlock()

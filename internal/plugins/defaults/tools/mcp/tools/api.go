@@ -342,6 +342,11 @@ func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, ra
 // probe runs Probe for the server name that extension brings, or for a server of the profile when extension is empty.
 func (m *Manager) probe(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any, connectTimeout time.Duration,
 	values map[string]string) (Probe, error) {
+	return m.probeWith(ctx, cfg, name, extension, raw, connectTimeout, 0, values)
+}
+
+func (m *Manager) probeWith(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any,
+	connectTimeout, loginTimeout time.Duration, values map[string]string) (Probe, error) {
 	// A profile marked as running elsewhere opens no connection and starts no command.
 	if refused := profile.RunsElsewhere(cfg); refused != "" {
 		return Probe{}, &ProbeError{Err: errors.New(refused), Class: "config_rejected"}
@@ -361,9 +366,15 @@ func (m *Manager) probe(ctx context.Context, cfg *config.Config, name, extension
 	} else if raw["connect_timeout"] == nil {
 		s.ConnectTimeout = 30 * time.Second
 	}
+	if loginTimeout > 0 {
+		s.ConnectTimeout = min(cmp.Or(s.ConnectTimeout, 30*time.Second), 30*time.Second)
+		s.LoginTimeout = loginTimeout
+	}
 	srv := newServer(p, s)
 	srv.probe = true
-	connectCtx, cancel := context.WithTimeout(ctx, s.ConnectTimeout)
+	srv.retries = 0
+	waitTimeout := max(s.ConnectTimeout, s.LoginTimeout)
+	connectCtx, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
 	err := srv.start(connectCtx)
 	defer srv.shutdown()
@@ -374,7 +385,7 @@ func (m *Manager) probe(ctx context.Context, cfg *config.Config, name, extension
 	if err != nil {
 		if errors.Is(connectCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			err = &slowConnect{fmt.Sprintf("Connecting to MCP server %s exceeded its %s connection timeout and was stopped. Any sign-in "+
-				"also counts toward the OAuth timeout.", name, strs.Span(s.ConnectTimeout))}
+				"also counts toward the OAuth timeout.", name, strs.Span(waitTimeout))}
 		}
 		return result, &ProbeError{Err: errors.New(s.unrendered(mcp.Redact(describe(err)))), Class: failureClass(err), cause: err}
 	}
@@ -778,8 +789,8 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 		return fmt.Errorf("Could not clear previous credentials: %w", err)
 	}
 	p.forgetProvider(s.Name)
-	probe, err := m.probe(mcp.InteractiveLogin(ctx, signin.Login), p.cfg, s.Name, s.Extension, raw, max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second),
-		opts.values)
+	probe, err := m.probeWith(mcp.InteractiveLogin(ctx, signin.Login), p.cfg, s.Name, s.Extension, raw, 0,
+		max(s.ConnectTimeout, s.OAuth.Timeout+15*time.Second), opts.values)
 	// A failure after the handshake keeps the authorization and reports why discovery failed; one before it rolls back.
 	if err != nil && !(probe.Initialized && store.HasTokens()) {
 		if humanized, ok := mcp.HumanizeRegistration(s.Name, err.Error(), p.signin(s).ClientName); ok {

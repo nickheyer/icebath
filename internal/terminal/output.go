@@ -154,6 +154,7 @@ type collector struct {
 	spill     *os.File
 	spilled   int
 	capped    bool
+	closed    bool
 	// Secret scrubber for streamed output; nil disables masking and control parsing.
 	scrub *scrubber
 	// Line-prefixed closing markers and trailing raw bytes buffered across chunks.
@@ -255,7 +256,7 @@ func newCollector(max int, spill, profile string, markers []string, watch *rawWa
 
 // toSpill initializes and appends text to the spill file up to spillCap.
 func (c *collector) toSpill(text string) {
-	if c.spillPath == "" || c.capped {
+	if c.closed || c.spillPath == "" || c.capped {
 		return
 	}
 	if c.spill == nil {
@@ -277,17 +278,23 @@ func (c *collector) toSpill(text string) {
 		c.spilled = len(backlog)
 	}
 	budget := spillCap - c.spilled
-	var err error
 	if budget <= 0 || len(text) > budget {
-		_, err = c.spill.WriteString(text[:max(budget, 0)])
+		cut := max(budget, 0)
+		for cut > 0 && cut < len(text) && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		var err error
+		if cut > 0 {
+			_, err = c.spill.WriteString(text[:cut])
+		}
 		if err == nil {
 			_, err = c.spill.WriteString("\n... [spill capped at 5,000,000 chars] ...\n")
 		}
 		c.capped = true
-	} else {
-		_, err = c.spill.WriteString(text)
+		c.spilled += cut
+		return
 	}
-	if err != nil {
+	if _, err := c.spill.WriteString(text); err != nil {
 		c.capped = true
 		return
 	}
@@ -301,6 +308,9 @@ func (c *collector) add(text string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
 	if c.pending != nil {
 		*c.pending += text
 		c.releasePending(false)
@@ -521,13 +531,18 @@ func (c *collector) count() int {
 func (c *collector) render(suffix string, final bool) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.releasePending(true)
-	if c.scrub != nil && final {
-		if c.watch != nil && c.watchLine != "" {
-			c.watchRaw("", true)
+	if !c.closed {
+		c.releasePending(true)
+		if c.scrub != nil && final {
+			if c.watch != nil && c.watchLine != "" {
+				c.watchRaw("", true)
+			}
+			c.releaseTrail()
+			c.store(c.scrub.flush())
 		}
-		c.releaseTrail()
-		c.store(c.scrub.flush())
+		if final {
+			c.closed = true
+		}
 	}
 	if len(suffix) >= c.max {
 		if final {
@@ -577,10 +592,11 @@ func (c *collector) held() string {
 	return c.scrub.held() + c.trail
 }
 
-// closeSpill closes the spill file and returns its path if written.
+// closeSpill closes the spill file, marks the collector closed, and returns its path if written.
 func (c *collector) closeSpill() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.closed = true
 	if c.spill == nil {
 		return ""
 	}
@@ -593,14 +609,17 @@ func (c *collector) closeSpill() string {
 func (c *collector) result(output string, code int) *Result {
 	result := &Result{Output: output, Code: code}
 	c.mu.Lock()
+	c.closed = true
 	result.Signals = slices.Clone(c.seen)
 	if len(c.controls) > 0 {
 		result.controls = maps.Clone(c.controls)
 	}
-	c.mu.Unlock()
-	if spill := c.closeSpill(); spill != "" {
-		result.Total, result.Spilled = c.count(), spill
+	if c.spill != nil {
+		c.spill.Close()
+		c.spill = nil
+		result.Total, result.Spilled = c.total, c.spillPath
 	}
+	c.mu.Unlock()
 	return result
 }
 
@@ -646,9 +665,11 @@ type drain struct {
 }
 
 func (d *drain) join(timeout time.Duration) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-d.done:
-	case <-time.After(timeout):
+	case <-timer.C:
 	}
 }
 

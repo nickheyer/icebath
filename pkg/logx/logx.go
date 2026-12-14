@@ -230,9 +230,21 @@ func caller() string {
 	}
 }
 
-// packageOf extracts the package import path from a runtime function name.
+// packageOf extracts the package import path from a runtime function name, ignoring slashes inside generic type parameters.
 func packageOf(function string) string {
-	slash := strings.LastIndexByte(function, '/')
+	depth, slash := 0, -1
+	for i := 0; i < len(function); i++ {
+		switch function[i] {
+		case '[':
+			depth++
+		case ']':
+			depth = max(depth-1, 0)
+		case '/':
+			if depth == 0 {
+				slash = i
+			}
+		}
+	}
 	dot := strings.IndexByte(function[slash+1:], '.')
 	if dot < 0 {
 		return ""

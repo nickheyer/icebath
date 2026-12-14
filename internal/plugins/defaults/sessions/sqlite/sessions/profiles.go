@@ -76,12 +76,23 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 	}
 	oldNS, newNS := namespace(old), namespace(renamed)
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		// Reject rename if another live process owns any session in the profile.
+		// Reject rename if another live process owns any session in the profile or if any session has active work, locks, or leases.
 		if err := s.checkProfile(ctx, tx, old); err != nil {
 			return err
 		}
+		profileRows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE profile = ?`, old)
+		if err != nil {
+			return err
+		}
+		profileIDs, err := collect(profileRows)
+		if err != nil {
+			return err
+		}
+		if err := s.requireIdle(ctx, tx, profileIDs...); err != nil {
+			return err
+		}
 		var title string
-		err := tx.QueryRowContext(ctx, `SELECT a.title FROM sessions a JOIN sessions b ON b.profile = ? AND b.title = a.title WHERE a.profile = ? AND
+		err = tx.QueryRowContext(ctx, `SELECT a.title FROM sessions a JOIN sessions b ON b.profile = ? AND b.title = a.title WHERE a.profile = ? AND
 			a.title IS NOT NULL LIMIT 1`, renamed, old).Scan(&title)
 		if err == nil {
 			return fmt.Errorf("profile %s already has a session titled %q, colliding with %s", renamed, title, old)
@@ -142,6 +153,9 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 				return err
 			}
 		}
+		if err := s.requireIdle(ctx, tx, keyed...); err != nil {
+			return err
+		}
 		for _, statement := range []string{
 			`UPDATE sessions SET session_key = ? || substr(session_key, ?) WHERE substr(session_key, 1, ?) = ?`,
 			`UPDATE gateway_hygiene_state SET session_key = ? || substr(session_key, ?) WHERE substr(session_key, 1, ?) = ?`,
@@ -181,8 +195,11 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 			return err
 		}
 		for id, origin := range origins {
-			// Verify ownership before updating origin_json on sessions outside the renamed profile.
+			// Verify ownership and idle state before updating origin_json on sessions outside the renamed profile.
 			if err := s.check(ctx, tx, id, false); err != nil {
+				return err
+			}
+			if err := s.requireIdle(ctx, tx, id); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET origin_json = ? WHERE id = ?`, origin, id); err != nil {
@@ -226,5 +243,5 @@ func (s *store) failed(err error) error {
 	if err == nil {
 		return nil
 	}
-	return &profile.StoreError{Store: s.path, Err: err}
+	return &profile.StoreError{Store: s.currentPath(), Err: err}
 }

@@ -81,6 +81,9 @@ func create(ctx context.Context, cfg *config.Config, task string) (*browser.Sess
 		return nil, fmt.Errorf("Invalid %s session response: %w", title, err)
 	}
 	if data.ID == "" || data.CDPURL == "" {
+		if data.ID != "" {
+			closeSession(ctx, cfg, data.ID)
+		}
 		return nil, errors.New(title + " session response missing 'id' or 'cdpUrl'")
 	}
 	s := &browser.Session{ID: data.ID, Name: browser.SessionName(task), CDP: data.CDPURL, Features: map[string]bool{"firecrawl": true}}

@@ -41,6 +41,7 @@ func (l *Lease) Release() {
 		for _, p := range s.queue {
 			if p.owner == l {
 				p.cancelled = "background task ended"
+				s.noteSettled(p.ID, SettledClosed)
 				ended = append(ended, p)
 			} else {
 				kept = append(kept, p)

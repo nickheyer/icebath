@@ -10,21 +10,32 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// openNew creates a new private (0600) read-write file at path, refusing existing files and symlinks.
+func openNew(path string) (*os.File, error) {
+	made, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := made.Chmod(0o600); err != nil {
+		made.Close()
+		os.Remove(path)
+		return nil, err
+	}
+	return made, nil
+}
+
 // create creates a private (0600) file at path, refusing existing files and symlinks.
 // Mode 0600 is enforced via Chmod after open so umask cannot strip owner write permission.
 func create(path string) error {
-	made, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600)
+	made, err := openNew(path)
 	if err != nil {
 		return err
 	}
-	err = made.Chmod(0o600)
-	if closed := made.Close(); err == nil {
-		err = closed
-	}
-	if err != nil {
+	if err := made.Close(); err != nil {
 		os.Remove(path)
+		return err
 	}
-	return err
+	return nil
 }
 
 // headerOf reads up to n bytes from path without dropping POSIX locks held by this process.
@@ -105,6 +116,9 @@ func heldHere(path string) (held, known bool) {
 			return false, false
 		}
 		for _, d := range own {
+			if isSafeOpenFD(d.FD) {
+				continue
+			}
 			if d.Dev == uint64(st.Dev) && d.Ino == uint64(st.Ino) {
 				return true, true
 			}

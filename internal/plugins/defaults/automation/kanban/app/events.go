@@ -136,15 +136,12 @@ func (p *page) events(task *kanbanv1.Row) tea.Cmd {
 	// Poll for new events while this list is the top view; only the active timer clears ticking.
 	var tick func() tea.Cmd
 	tick = func() tea.Cmd {
-		return tui.Behind(func() func() tea.Cmd {
-			time.Sleep(eventsEvery)
-			return func() tea.Cmd {
-				if !p.hub.Shown() || p.hub.Top() != wm.Card(list) {
-					ticking = false
-					return nil
-				}
-				return tea.Batch(read(), tick())
+		return tui.After(p.kit.Env.Ctx, eventsEvery, func() tea.Cmd {
+			if !p.hub.Shown() || p.hub.Top() != wm.Card(list) {
+				ticking = false
+				return nil
 			}
+			return tea.Batch(read(), tick())
 		})
 	}
 	narrowing := func() string { return narrowed(assignee, tenant, kinds) }

@@ -62,10 +62,10 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	// Wrap long entries aligned past the + or - prefix.
 	var rows []string
 	added := func(text string) {
-		rows = append(rows, render.Item(render.Good("+", look), []string{render.Good(strs.Line(text), look)}, width)...)
+		rows = append(rows, render.Item(render.Good("+", look), []string{render.Good(render.CleanLine(text), look)}, width)...)
 	}
 	removed := func(text string) {
-		rows = append(rows, render.Item(render.Bad("-", look), []string{render.Bad(strs.Line(text), look)}, width)...)
+		rows = append(rows, render.Item(render.Bad("-", look), []string{render.Bad(render.CleanLine(text), look)}, width)...)
 	}
 	for _, entry := range r.Added {
 		added(entry)
@@ -81,8 +81,10 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		return told(call, look)
 	}
 	head := render.Good("Saved", look)
-	if full, _, ok := strings.Cut(r.Usage, ","); ok && strings.HasSuffix(full, "%") {
-		head += render.Dim(" · "+full+" full", look)
+	if full, _, ok := strings.Cut(r.Usage, ","); ok {
+		if full = render.CleanLine(full); strings.HasSuffix(full, "%") {
+			head += render.Dim(" · "+full+" full", look)
+		}
 	}
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: true}
 }

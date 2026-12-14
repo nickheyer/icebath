@@ -117,8 +117,10 @@ type unit struct {
 
 // newDelegations initializes a delegations manager for a.
 func newDelegations(a *Agent) *delegations {
-	return &delegations{a: a, units: map[string]*unit{}, waiting: map[*run]string{}, streams: map[*run]workers.Producer{},
+	d := &delegations{a: a, units: map[string]*unit{}, waiting: map[*run]string{}, streams: map[*run]workers.Producer{},
 		changed: make(chan struct{})}
+	d.auto.mu.Named("autoresume")
+	return d
 }
 
 // changes returns a channel that closes on the next unit completion write.

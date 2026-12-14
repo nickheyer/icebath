@@ -117,7 +117,11 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	generation.Timed(cfg, kreaconfig.Name, m.ID, time.Since(started))
 	extra := map[string]any{"job_id": id, "endpoint": m.ID, "upscaled": false}
 	if request.Upscale != nil && *request.Upscale {
-		if enhanced, enhancer, factor := enhance(ctx, cfg, token, generation.Video, found, prompt, 0); enhanced != "" {
+		enhanced, enhancer, factor := enhance(ctx, cfg, token, generation.Video, found, prompt, 0)
+		if ctx.Err() != nil {
+			return call.Fail("Krea video enhance stopped: "+ctx.Err().Error(), "interrupted")
+		}
+		if enhanced != "" {
 			found = enhanced
 			extra["upscaled"], extra["upscale_endpoint"] = true, enhancer
 			if factor > 0 {

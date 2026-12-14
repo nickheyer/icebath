@@ -296,9 +296,12 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return nil, false, p.refused.HTTP(response.StatusCode, data, response.Header)
 	}
-	reader, err := decoded(response)
+	reader, closer, err := decoded(response)
 	if err != nil {
 		return nil, false, p.refused.Transport(ctx, sent(err))
+	}
+	if closer != nil {
+		defer closer.Close()
 	}
 	kind := strings.ToLower(response.Header.Get("Content-Type"))
 	if strings.Contains(kind, "application/json") && !strings.Contains(kind, "event-stream") {
@@ -342,10 +345,8 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 	if json.Unmarshal(data, &payload) != nil {
 		return nil, false, p.refused.Stream(transport.FrameError(string(data), response.Header))
 	}
-	if object, ok := payload["error"]; ok && object != nil {
-		if inner, ok := object.(map[string]any); !ok || len(inner) > 0 {
-			return nil, false, p.refused.HTTP(response.StatusCode, data, response.Header)
-		}
+	if err := embeddedError(p, payload, data, response); err != nil {
+		return nil, false, err
 	}
 	log.Info().Msgf("Streaming request returned a single JSON response instead of an event stream, switching %s/%s to non-streaming for this session.",
 		cmp.Or(c.route.Provider, "unknown"), cmp.Or(c.route.Model, "unknown"))
@@ -377,12 +378,43 @@ func openings(fn provider.StreamFunc) provider.StreamFunc {
 	}
 }
 
-// decoded returns a gzip-decompressed reader when Content-Encoding is gzip.
-func decoded(response *http.Response) (io.Reader, error) {
-	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
-		return gzip.NewReader(response.Body)
+// embeddedError inspects a 2xx JSON body for an embedded error field and classifies it.
+func embeddedError(p *prepared, payload map[string]any, data []byte, response *http.Response) error {
+	object, ok := payload["error"]
+	if !ok || empty(object) {
+		return nil
 	}
-	return response.Body, nil
+	if inner, isMap := object.(map[string]any); isMap && len(inner) == 0 {
+		return nil
+	}
+	status := transport.PayloadStatus(payload)
+	if status < 400 && response.StatusCode >= 400 {
+		status = response.StatusCode
+	}
+	if status >= 400 {
+		return p.refused.HTTP(status, data, response.Header)
+	}
+	inner, isMap := object.(map[string]any)
+	if !isMap {
+		inner = map[string]any{"message": fmt.Sprint(object)}
+	}
+	return p.refused.Stream(&transport.StreamError{
+		Body:   transport.ErrorBody(inner, 0),
+		Text:   string(data),
+		Header: response.Header,
+	})
+}
+
+// decoded returns a gzip-decompressed reader and closer when Content-Encoding is gzip.
+func decoded(response *http.Response) (io.Reader, io.Closer, error) {
+	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
+		zr, err := gzip.NewReader(response.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return zr, zr, nil
+	}
+	return response.Body, nil, nil
 }
 
 // complete executes a non-streaming request under the quiet-request timeout budget.
@@ -445,9 +477,12 @@ func (c *client) whole(ctx context.Context, p *prepared, payload []byte, timeout
 	}
 	defer response.Body.Close()
 	opened(fn, response)
-	reader, err := decoded(response)
+	reader, closer, err := decoded(response)
 	if err != nil {
 		return nil, nil, p.refused.Transport(ctx, err)
+	}
+	if closer != nil {
+		defer closer.Close()
 	}
 	data, err := io.ReadAll(reader)
 	if err != nil {
@@ -462,6 +497,9 @@ func (c *client) whole(ctx context.Context, p *prepared, payload []byte, timeout
 		failure.Message = "Provider returned a non-JSON completion body: " + strings.TrimSpace(transport.FrameError(string(data), nil).Text)
 		failure.Err = err
 		return nil, nil, failure
+	}
+	if err := embeddedError(p, reply, data, response); err != nil {
+		return nil, nil, err
 	}
 	return reply, response, nil
 }

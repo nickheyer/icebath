@@ -50,18 +50,22 @@ type SessionOptions struct {
 
 // Session manages one JSON-RPC client session over a Transport.
 type Session struct {
-	t        Transport
-	opts     SessionOptions
-	ctx      context.Context
-	cancel   context.CancelFunc
-	done     chan struct{}
-	mu       sync.Mutex
-	pending  map[string]chan *Message
-	inflight map[string]context.CancelFunc
-	progress map[string]func(ProgressParams)
-	result   *InitializeResult
-	version  string
-	err      error
+	t               Transport
+	opts            SessionOptions
+	ctx             context.Context
+	cancel          context.CancelFunc
+	done            chan struct{}
+	mu              sync.Mutex
+	pending         map[string]chan *Message
+	inflight        map[string]context.CancelFunc
+	progress        map[string]func(ProgressParams)
+	progressQueue   []func()
+	progressRunning bool
+	toolsPending    bool
+	toolsRunning    bool
+	result          *InitializeResult
+	version         string
+	err             error
 }
 
 // NewSession starts a client session reading from t.
@@ -114,9 +118,21 @@ func (s *Session) read() {
 				ch <- msg
 			}
 		case msg.IsRequest():
+			key := IDKey(msg.ID)
 			ctx, cancel := context.WithCancel(s.ctx)
 			s.mu.Lock()
-			s.inflight[IDKey(msg.ID)] = cancel
+			if _, exists := s.inflight[key]; exists {
+				s.mu.Unlock()
+				cancel()
+				dup := NewErrorResponse(msg.ID, CodeInvalidRequest, "duplicate in-flight request id")
+				go func(method string) {
+					if err := s.t.Send(s.ctx, dup); err != nil {
+						log.Debug().Str("server", s.opts.Name).Str("method", Redact(method)).Str("error", Redact(err.Error())).Msg("MCP response to server failed")
+					}
+				}(msg.Method)
+				continue
+			}
+			s.inflight[key] = cancel
 			s.mu.Unlock()
 			go s.answer(ctx, msg)
 		case msg.IsNotification():
@@ -212,9 +228,7 @@ func (s *Session) notified(msg *Message) {
 	switch msg.Method {
 	case MethodToolsListChanged:
 		log.Info().Str("server", s.opts.Name).Msg("MCP server tools changed")
-		if s.opts.OnToolsChanged != nil {
-			s.opts.OnToolsChanged()
-		}
+		s.dispatchToolsChanged()
 	case MethodElicitationComplete:
 		var p struct {
 			ID string `json:"elicitationId"`
@@ -233,7 +247,7 @@ func (s *Session) notified(msg *Message) {
 		sink := s.progress[IDKey(p.ProgressToken)]
 		s.mu.Unlock()
 		if sink != nil {
-			sink(p)
+			s.dispatchProgress(sink, p)
 		}
 	case MethodCancelled:
 		var p struct {
@@ -247,6 +261,65 @@ func (s *Session) notified(msg *Message) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// dispatchToolsChanged coalesces notifications/tools/list_changed onto a single background worker off Session.read.
+func (s *Session) dispatchToolsChanged() {
+	if s.opts.OnToolsChanged == nil {
+		return
+	}
+	s.mu.Lock()
+	s.toolsPending = true
+	if s.toolsRunning {
+		s.mu.Unlock()
+		return
+	}
+	s.toolsRunning = true
+	s.mu.Unlock()
+	go func() {
+		for {
+			s.mu.Lock()
+			if !s.toolsPending || s.ctx != nil && s.ctx.Err() != nil {
+				s.toolsPending = false
+				s.toolsRunning = false
+				s.mu.Unlock()
+				return
+			}
+			s.toolsPending = false
+			s.mu.Unlock()
+			s.opts.OnToolsChanged()
+		}
+	}()
+}
+
+// dispatchProgress runs progress callbacks asynchronously in arrival order without blocking Session.read.
+func (s *Session) dispatchProgress(sink func(ProgressParams), p ProgressParams) {
+	s.mu.Lock()
+	if len(s.progressQueue) >= 256 {
+		s.progressQueue = s.progressQueue[1:]
+	}
+	s.progressQueue = append(s.progressQueue, func() { sink(p) })
+	if s.progressRunning {
+		s.mu.Unlock()
+		return
+	}
+	s.progressRunning = true
+	s.mu.Unlock()
+	go func() {
+		for {
+			s.mu.Lock()
+			if len(s.progressQueue) == 0 || s.ctx != nil && s.ctx.Err() != nil {
+				s.progressQueue = nil
+				s.progressRunning = false
+				s.mu.Unlock()
+				return
+			}
+			next := s.progressQueue[0]
+			s.progressQueue = s.progressQueue[1:]
+			s.mu.Unlock()
+			next()
+		}
+	}()
 }
 
 // logged forwards a server log notification to zerolog with redacted logger and data.

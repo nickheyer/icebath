@@ -97,7 +97,6 @@ func (p *page) history() tea.Cmd {
 
 // run opens the detail view for a single run, showing warnings, errors, and individual steps.
 func (p *page) run(run *packagesv1.Run) tea.Cmd {
-	t := p.kit.Env.Theme
 	steps := run.GetSteps()
 	view := cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   kinds[run.GetKind()],
@@ -105,33 +104,35 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
+			t := p.kit.Env.Theme
 			var lines []string
 			for _, warning := range run.GetWarnings() {
-				lines = append(lines, render.Warm(warning, t))
+				lines = append(lines, render.Warm(render.CleanLine(warning), t))
 			}
 			if refusal := run.GetRefusal(); refusal != "" {
-				lines = append(lines, render.Bad(refusal, t))
+				lines = append(lines, render.Bad(render.CleanLine(refusal), t))
 			}
 			return lines
 		},
 		IntroFacts: func() []render.Fact {
-			return []render.Fact{{Label: "Programs", Value: strs.Capital(about(run))}, {Label: "Started", Value: strs.When(run.GetStarted().AsTime())}}
+			return []render.Fact{{Label: "Programs", Value: strs.Capital(render.CleanLine(about(run)))}, {Label: "Started", Value: strs.When(run.GetStarted().AsTime())}}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
+			t := p.kit.Env.Theme
 			cells := make([][]string, len(steps))
 			for i, step := range steps {
 				mark := render.Good(t.Glyphs.Success, t)
 				if !step.GetOk() {
 					mark = render.Bad(t.Glyphs.Error, t)
 				}
-				cells[i] = []string{mark, step.GetName(), render.Dim(step.GetDetail(), t)}
+				cells[i] = []string{mark, render.CleanLine(step.GetName()), render.Dim(render.CleanLine(step.GetDetail()), t)}
 			}
 			return cells
 		},
-		Detail: func(i int) []string { return []string{strs.Full(steps[i].GetDetail())} },
+		Detail: func(i int) []string { return []string{strs.Full(render.CleanLine(steps[i].GetDetail()))} },
 		Facts: func(i int) []render.Fact {
-			return []render.Fact{{Label: "Time", Value: strs.When(steps[i].GetAt().AsTime())}, {Label: "Log", Value: steps[i].GetLog()}}
+			return []render.Fact{{Label: "Time", Value: strs.When(steps[i].GetAt().AsTime())}, {Label: "Log", Value: render.CleanLine(steps[i].GetLog())}}
 		},
 		Empty: func() string { return "No steps yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -157,7 +158,7 @@ func (p *page) log(name, path string) tea.Cmd {
 	var lines, fitted []string
 	width := 0
 	view := cards.NewPage(p.kit.Env, cards.PageSpec{
-		Title:   name + " log",
+		Title:   render.CleanLine(name) + " log",
 		Key:     Screen + ":log:" + path,
 		Context: logContext,
 		Fitted:  true,
@@ -187,7 +188,7 @@ func (p *page) log(name, path string) tea.Cmd {
 				// Leave the view empty because the toast displays the read error.
 				return p.hub.Fail("Could not read log: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 			}
-			lines = strings.Split(strings.TrimRight(strings.ReplaceAll(reply.GetText(), "\r\n", "\n"), "\n"), "\n")
+			lines = strings.Split(strings.TrimRight(render.Clean(reply.GetText()), "\n"), "\n")
 			return nil
 		}
 	})

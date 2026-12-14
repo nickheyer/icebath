@@ -153,13 +153,19 @@ func TestApplyBeforeRunQueuesUntilAttached(t *testing.T) {
 	if ran != 0 {
 		t.Fatalf("Apply ran %d times before attach, want 0", ran)
 	}
-	var forwarded []tea.Msg
-	drain(w.model.outbox.attach(func(msg tea.Msg) { forwarded = append(forwarded, msg) }))
+	sent := make(chan tea.Msg, 2)
+	stop := w.model.outbox.attach(func(msg tea.Msg) { sent <- msg })
+	defer stop()
+	drain(func() tea.Msg { return <-sent })
 	if ran != 1 {
 		t.Fatalf("queued Apply ran %d times after attach, want 1", ran)
 	}
-	w.model.kit.Apply(func() tea.Cmd { return nil })
-	if len(forwarded) != 1 {
-		t.Fatalf("forwarded %d messages after attach, want 1", len(forwarded))
+	w.model.kit.Apply(func() tea.Cmd {
+		ran += 10
+		return nil
+	})
+	drain(func() tea.Msg { return <-sent })
+	if ran != 11 {
+		t.Fatalf("post-attach Apply ran = %d, want 11", ran)
 	}
 }

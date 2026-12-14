@@ -446,6 +446,12 @@ func kindAt(col, cols int) int {
 
 // markLocked allocates n consecutive non-zero 24-bit underline-color marks.
 func (t *Terminal) markLocked(n int) uint32 {
+	if n <= 0 {
+		return 0
+	}
+	if n > 0xffffff {
+		n = 0xffffff
+	}
 	g := &t.gallery
 	for {
 		first := g.mark%0xffffff + 1
@@ -542,7 +548,7 @@ func (t *Terminal) lay(l *layout) {
 		p.err, l.ready = m.err, true
 	case m.sized:
 		p.w, p.h, p.sized = m.w, m.h, true
-		l.ready = true
+		gone = append(gone, t.dropLocked(l)...)
 	case l.asleep || p.closed || p.layouts[l.key] != l:
 		// Release newly created reel if the layout slept or closed while building.
 		if m.reel != nil {

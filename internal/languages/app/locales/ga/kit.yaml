@@ -104,10 +104,10 @@
 "Sent the message without these attachments.": "Seoladh an teachtaireacht gan na ceangaltáin seo."
 "What do you see in this image?": "Cad a fheiceann tú san íomhá seo?"
 "Enter a file path.": "Iontráil conair chomhaid."
-"Choose a PNG, JPEG, GIF or WebP image.": "Roghnaigh íomhá PNG, JPEG, GIF nó WebP."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "Roghnaigh íomhá PNG, JPEG, GIF, WebP, BMP nó TIFF."
 "File not found: %s.": "Comhad gan aimsiú: %s."
 "Permission denied: %s.": "Cead diúltaithe: %s."
-"Could not read %s.": "Níorbh fhéidir an comhad %s a léamh."
+"File size: %s. Maximum: %s.": "Méid an chomhaid: %s. Uasmhéid: %s."
 "Attached %s, %s.": "Ceanglaíodh %s, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s íomhá ceangailte, %[2]s"

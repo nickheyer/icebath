@@ -96,13 +96,16 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"Check that the project in " + p.folder + " works."} },
+		Intro: func() []string {
+			return []string{"Check that the project in " + render.CleanLine(p.folder) + " works."}
+		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
+			cur := p.kit.Env.Theme
 			p.rows = p.order()
 			cells := make([][]string, len(p.rows))
 			for i, r := range p.rows {
-				cells[i] = []string{r.title, r.value, render.Dim(r.about, t)}
+				cells[i] = []string{r.title, r.value, render.Dim(r.about, cur)}
 			}
 			return cells
 		},
@@ -284,12 +287,12 @@ func (p *page) verify(title string, request *verifyv1.RunRequest) tea.Cmd {
 		outcome := tui.Stream(stream.Receive, func(event *verifyv1.RunEvent, outcome *tui.Outcome) {
 			switch kind := event.GetKind().(type) {
 			case *verifyv1.RunEvent_Status:
-				out.Status(kind.Status)
+				out.Status(render.CleanLine(kind.Status))
 			case *verifyv1.RunEvent_Report:
 				reported = true
 				if request.GetDetectOnly() {
 					showRecipe(out, kind.Report)
-					if saved := kind.Report.GetRecipe().GetSaved(); saved != "" {
+					if saved := render.CleanLine(kind.Report.GetRecipe().GetSaved()); saved != "" {
 						outcome.Made, outcome.MadeWhat = saved, "recipe"
 					}
 					return
@@ -311,7 +314,7 @@ func (p *page) verify(title string, request *verifyv1.RunRequest) tea.Cmd {
 // showRecipe renders the project summary, recipe command table, and detection evidence.
 func showRecipe(out tui.Output, report *verifyv1.Report) {
 	r := report.GetRecipe()
-	out.Line(verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest())+".", tui.ToneStep)
+	out.Line(render.CleanLine(verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest()))+".", tui.ToneStep)
 	rows := recipeTable(r.GetBootstrap(), r.GetBuild(), r.GetTest(), r.GetStart(), int(r.GetPort()), r.GetReadinessPath())
 	if len(rows) == 0 {
 		out.Line("No commands configured.", tui.ToneWarn)
@@ -321,7 +324,7 @@ func showRecipe(out tui.Output, report *verifyv1.Report) {
 	if evidence := r.GetEvidence(); len(evidence) > 0 {
 		out.Line("Found", tui.ToneStep)
 		for _, line := range evidence {
-			out.Line(line, tui.ToneDim)
+			out.Line(render.CleanLine(line), tui.ToneDim)
 		}
 	}
 }
@@ -329,8 +332,8 @@ func showRecipe(out tui.Output, report *verifyv1.Report) {
 // showReport renders phase results, readiness probe status, and failure output tails.
 func showReport(out tui.Output, report *verifyv1.Report) {
 	r := report.GetRecipe()
-	out.Line(verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest())+".", tui.ToneStep)
-	if saved := r.GetSaved(); saved != "" {
+	out.Line(render.CleanLine(verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest()))+".", tui.ToneStep)
+	if saved := render.CleanLine(r.GetSaved()); saved != "" {
 		out.Line("Saved recipe to "+saved+".", tui.ToneGood)
 	}
 	var rows [][]string
@@ -351,11 +354,11 @@ func showReport(out tui.Output, report *verifyv1.Report) {
 		if !ready.GetReady() {
 			tone = tui.ToneBad
 		}
-		out.Line(verifytools.Answered(ready.GetUrl(), ready.GetReady(), ready.GetStatus(), ready.GetError()), tone)
+		out.Line(render.CleanLine(verifytools.Answered(ready.GetUrl(), ready.GetReady(), ready.GetStatus(), ready.GetError())), tone)
 	}
 	for _, phase := range report.GetPhases() {
 		if !phase.GetOk() {
-			tail(out, "Last lines of "+strings.ToLower(verifytools.Word(phase.GetPhase()))+", "+phase.GetCommand(), phase.GetTail())
+			tail(out, "Last lines of "+render.CleanLine(strings.ToLower(verifytools.Word(phase.GetPhase())))+", "+render.CleanLine(phase.GetCommand()), phase.GetTail())
 		}
 	}
 	if ready != nil && !ready.GetReady() {
@@ -365,11 +368,12 @@ func showReport(out tui.Output, report *verifyv1.Report) {
 
 // tail renders non-empty output lines under heading.
 func tail(out tui.Output, heading, text string) {
-	if text = strings.TrimRight(text, " \t\r\n"); text == "" {
+	lines := toolsapp.Text(text)
+	if len(lines) == 0 {
 		return
 	}
-	out.Line(heading, tui.ToneStep)
-	for _, line := range strings.Split(text, "\n") {
+	out.Line(render.CleanLine(heading), tui.ToneStep)
+	for _, line := range lines {
 		out.Line(line, tui.ToneDim)
 	}
 }

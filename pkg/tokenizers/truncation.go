@@ -36,6 +36,9 @@ func parseTruncation(raw json.RawMessage) (*Truncation, error) {
 	if err := json.Unmarshal(raw, t); err != nil {
 		return nil, fmt.Errorf("tokenizers: truncation: %w", err)
 	}
+	if t.MaxLength < 0 || t.Stride < 0 {
+		return nil, fmt.Errorf("tokenizers: truncation max_length (%d) and stride (%d) must be non-negative", t.MaxLength, t.Stride)
+	}
 	return t, nil
 }
 
@@ -69,6 +72,9 @@ func parsePadding(raw json.RawMessage) (*Padding, error) {
 
 // truncate trims e to maxLen tokens from the right (or left when left is true), storing excess chunks in Overflowing.
 func (e *Encoding) truncate(maxLen, stride int, left bool) error {
+	if maxLen < 0 || stride < 0 {
+		return fmt.Errorf("tokenizers: truncation max length (%d) and stride (%d) must be non-negative", maxLen, stride)
+	}
 	n := len(e.IDs)
 	if maxLen >= n {
 		return nil
@@ -118,6 +124,9 @@ func (e *Encoding) truncate(maxLen, stride int, left bool) error {
 
 // shorten truncates a single sequence or sequence pair according to t.
 func shorten(sequences []*Encoding, t Truncation) error {
+	if t.MaxLength < 0 || t.Stride < 0 {
+		return fmt.Errorf("tokenizers: truncation max length (%d) and stride (%d) must be non-negative", t.MaxLength, t.Stride)
+	}
 	left := t.Direction == "Left"
 	if t.MaxLength == 0 {
 		for _, e := range sequences {

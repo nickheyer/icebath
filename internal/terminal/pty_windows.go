@@ -142,6 +142,38 @@ func (p *ptyProc) Read(buf []byte) (int, error) {
 	return n, nil
 }
 
+// ReadWithin polls the ConPTY output pipe without blocking indefinitely after child exit, waiting up to timeout when positive.
+func (p *ptyProc) ReadWithin(buf []byte, timeout time.Duration) (int, bool, error) {
+	p.mu.Lock()
+	out := p.out
+	closed := p.closed
+	p.mu.Unlock()
+	if closed || out == nil {
+		return 0, false, io.EOF
+	}
+	if timeout <= 0 {
+		n, ready, err := readChunk(out, buf, 50*time.Millisecond)
+		if err != nil {
+			return n, ready, io.EOF
+		}
+		return n, ready, nil
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, false, nil
+		}
+		n, ready, err := readChunk(out, buf, min(remaining, 50*time.Millisecond))
+		if err != nil {
+			return n, ready, io.EOF
+		}
+		if ready {
+			return n, true, nil
+		}
+	}
+}
+
 func (p *ptyProc) Write(data []byte) error {
 	_, err := p.in.Write(data)
 	return err
@@ -195,13 +227,25 @@ func (p *ptyProc) Close() error {
 	if p.closed {
 		return nil
 	}
-	windows.ClosePseudoConsole(p.console)
-	p.in.Close()
-	p.out.Close()
+	if p.console != 0 {
+		windows.ClosePseudoConsole(p.console)
+		p.console = 0
+	}
+	if p.in != nil {
+		p.in.Close()
+		p.in = nil
+	}
+	if p.out != nil {
+		p.out.Close()
+		p.out = nil
+	}
 	if p.Alive() && !p.Terminate(true) {
 		return errNotTerminated
 	}
-	windows.CloseHandle(p.process)
+	if p.process != 0 {
+		windows.CloseHandle(p.process)
+		p.process = 0
+	}
 	p.closed = true
 	return nil
 }

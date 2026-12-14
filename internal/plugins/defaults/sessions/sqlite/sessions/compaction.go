@@ -447,7 +447,7 @@ func summaryLockHeld(ctx context.Context, q querier, session, holder string) (bo
 	if err != nil {
 		return false, err
 	}
-	return holder != "" && current == holder && expires > now(), nil
+	return holder != "" && current == holder && !lockExpired(expires, now()), nil
 }
 
 // overlayConfig applies patch onto merged model settings (nil removes keys and other values overwrite).

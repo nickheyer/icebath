@@ -102,7 +102,7 @@ func authority(text string) (place, bool) {
 func canonical(host string) string {
 	host = strings.TrimRight(strings.ToLower(host), ".")
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.String()
+		return addr.Unmap().String()
 	}
 	return host
 }

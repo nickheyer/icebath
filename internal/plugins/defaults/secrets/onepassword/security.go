@@ -1,12 +1,14 @@
 package onepassword
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -30,8 +32,16 @@ func program(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		{onepasswordconfig.Enabled, onepasswordconfig.Binary, "keys-", "1Password CLI binary for profile secrets"},
 		{onepasswordconfig.VaultEnabled, onepasswordconfig.VaultBinary, "vault-", "1Password CLI binary for vault autofill"},
 	} {
-		path := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(use.path)))
-		if !cfg.GetBool(use.on) || path == "" || !fsx.IsFile(path) || slices.Contains(seen, path) {
+		raw := strings.TrimSpace(cfg.GetString(use.path))
+		if !cfg.GetBool(use.on) || raw == "" {
+			continue
+		}
+		pinned := cmp.Or(strings.TrimSpace(cfg.GetPath(use.path)), fsx.ExpandHome(raw))
+		path := pinned
+		if !strings.ContainsAny(pinned, `/\`) {
+			path = onepasswordsecrets.Find(pinned, cfg.Getenv("PATH"))
+		}
+		if path == "" || !fsx.IsFile(path) || slices.Contains(seen, path) {
 			continue
 		}
 		seen = append(seen, path)

@@ -115,6 +115,12 @@ type Counts struct {
 	Last time.Time
 }
 
+type profileLifecycle struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
 // Graph coordinates Microsoft Graph API clients, subscription maintenance, and notification handling across profiles.
 type Graph struct {
 	Registry
@@ -124,20 +130,31 @@ type Graph struct {
 
 	mu sync.Mutex
 	// Cached Microsoft identity signing keys and fetch timestamp.
-	keys    graph.Keys
-	keysAt  time.Time
-	counts  map[string]*Counts
-	told    atomic.Pointer[func(Told)]
-	wake    chan struct{}
-	keeping map[string]bool
+	keys       graph.Keys
+	keysAt     time.Time
+	counts     map[string]*Counts
+	told       atomic.Pointer[func(Told)]
+	wake       chan struct{}
+	keeping    map[string]bool
+	starts     func(profile string) bool
+	shifted    func() <-chan struct{}
+	follows    map[string]func()
+	lifecycles map[string]*profileLifecycle
 }
 
 func New(cfg *config.Config, chats *gateway.Gateway) *Graph {
 	msgraphconfig.Register(cfg)
 	g := &Graph{config: cfg, chats: chats, tokens: newTokens(), counts: map[string]*Counts{}, wake: make(chan struct{}, 1),
-		keeping: map[string]bool{}}
+		keeping: map[string]bool{}, follows: map[string]func(){}, lifecycles: map[string]*profileLifecycle{}}
 	g.Registry.host = g
 	return g
+}
+
+// Scheduling wires runner schedule-ownership and pause shift callbacks so Graph only reconciles profiles active in this process.
+func (g *Graph) Scheduling(starts func(profile string) bool, shifted func() <-chan struct{}) {
+	g.mu.Lock()
+	g.starts, g.shifted = starts, shifted
+	g.mu.Unlock()
 }
 
 // Register adds a registrant and binds nested registries to this Graph host.

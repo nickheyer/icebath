@@ -25,6 +25,7 @@ const FinishTimeout = 20.0
 
 // Resampler resamples s16le mono PCM across chunk boundaries, averaging integer ratios and linearly interpolating others.
 type Resampler struct {
+	mu       sync.Mutex
 	from, to int
 	at       float64
 	carry    []int16
@@ -51,9 +52,11 @@ func PCMBytes(in []int16) []byte {
 
 // Resample converts a PCM chunk to the target rate, carrying leftover samples across calls.
 func (r *Resampler) Resample(pcm []byte) []byte {
-	if r.from == r.to || len(pcm) == 0 {
+	if r.from <= 0 || r.to <= 0 || r.from == r.to || len(pcm) == 0 {
 		return pcm
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	data := append(r.carry, samples(pcm[:len(pcm)-len(pcm)%2])...)
 	if r.from%r.to == 0 {
 		step := r.from / r.to
@@ -190,6 +193,15 @@ func (s *Session) closed() bool {
 
 func (s *Session) end() { s.endOnce.Do(func() { close(s.ended) }) }
 
+func (s *Session) inputEnded() bool {
+	select {
+	case <-s.ended:
+		return true
+	default:
+		return false
+	}
+}
+
 // Finish ends the audio stream and waits up to timeout seconds for the final transcript.
 func (s *Session) Finish(timeout float64) Transcript {
 	s.end()
@@ -301,7 +313,7 @@ func (s *Session) loop(socket *Socket) (Transcript, error) {
 	if err := s.wire.Open(socket); err != nil {
 		return Transcript{}, err
 	}
-	var endedAt time.Time
+	var endedAt, waitReadyAt time.Time
 	for {
 		if s.ctx.Err() != nil {
 			return s.failure("cancelled"), nil
@@ -316,6 +328,12 @@ func (s *Session) loop(socket *Socket) (Transcript, error) {
 			}
 			if ended {
 				endedAt = time.Now()
+			} else if s.inputEnded() && !s.wire.Ready() {
+				if waitReadyAt.IsZero() {
+					waitReadyAt = time.Now()
+				} else if time.Since(waitReadyAt) > FinishTimeout*time.Second {
+					return s.failure("provider never became ready"), nil
+				}
 			}
 		} else if time.Since(endedAt) > FinishTimeout*time.Second {
 			return s.failure("provider never finalized the transcript"), nil
@@ -374,9 +392,9 @@ func (s *Session) drain(socket *Socket) (bool, *Transcript, error) {
 				if len(s.audio) > 0 {
 					continue
 				}
-				// Drop queued audio if the service never became ready before audio ended.
+				// Keep queued audio until the service reports ready, then flush backlog and signal End.
 				if !s.wire.Ready() {
-					s.backlog = nil
+					return false, nil, nil
 				}
 				final, err := s.wire.End(socket)
 				return true, final, err

@@ -449,52 +449,81 @@ func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.
 		}
 	}
 	fmt.Fprintf(out, "  Downloading %s at %s into %s\n", install.URL, install.Ref, dest)
-	env := proc.Environ(vars)
-	run := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, git, args...)
-		cmd.Env = env
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		err := cmd.Run()
-		if err != nil && strings.TrimSpace(stderr.String()) != "" {
-			fmt.Fprintln(out, "  "+strings.TrimSpace(stderr.String()))
-		}
-		return err
-	}
-	// Save the full install log on failure and include its path in the returned error.
+	// fail saves the full install log on failure and includes its path in the returned error.
 	fail := func(class, msg string) (string, error) {
 		if log := packages.Keep(cfg, "mcp-"+entry.Name, out.String()); log != "" {
 			msg += " Full log saved to " + log + "."
 		}
 		return "", &InstallError{Class: class, Msg: msg}
 	}
+	if strings.HasPrefix(install.URL, "-") || strings.HasPrefix(install.Ref, "-") {
+		return fail("clone_failed", "Invalid git repository URL or ref.")
+	}
+	env := proc.Environ(vars)
+	execStep := func(cmd *exec.Cmd) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return -1, err
+		}
+		terminal.NewSession(cmd)
+		proc.HideWindow(cmd)
+		if err := cmd.Start(); err != nil {
+			return -1, err
+		}
+		watched := terminal.Watch(cmd)
+		if sup, ok := m.owner.(*terminal.Supervisor); ok && sup != nil {
+			watched.Own(sup)
+			defer watched.Release()
+		} else if m.owner != nil {
+			pid := watched.Pid()
+			m.owner.Own(pid)
+			defer m.owner.Release(pid)
+		}
+		stop := context.AfterFunc(ctx, watched.KillTree)
+		code, _ := watched.Wait(0)
+		stop()
+		watched.KillTree()
+		if err := ctx.Err(); err != nil {
+			return code, err
+		}
+		if code != 0 {
+			return code, fmt.Errorf("process exited with code %d", code)
+		}
+		return 0, nil
+	}
+	run := func(args ...string) error {
+		cmd := exec.Command(git, args...)
+		cmd.Env = env
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		_, err := execStep(cmd)
+		if err != nil && strings.TrimSpace(stderr.String()) != "" {
+			fmt.Fprintln(out, "  "+strings.TrimSpace(stderr.String()))
+		}
+		return err
+	}
 	sha := shaRef.MatchString(install.Ref)
 	if !sha {
-		if run("clone", "--depth", "1", "--branch", install.Ref, install.URL, dest) != nil {
+		if run("clone", "--depth", "1", "--branch", install.Ref, "--", install.URL, dest) != nil {
 			os.RemoveAll(dest)
 			sha = true
 		}
 	}
 	if sha {
-		if run("clone", install.URL, dest) != nil {
+		if run("clone", "--", install.URL, dest) != nil {
 			return fail("clone_failed", "Could not clone "+install.URL+" with git.")
 		}
-		if run("-C", dest, "checkout", install.Ref) != nil {
+		if run("-C", dest, "checkout", install.Ref, "--") != nil {
 			return fail("clone_failed", "Could not check out ref "+install.Ref+" with git.")
 		}
 	}
 	for _, step := range install.Bootstrap {
 		fmt.Fprintf(out, "  $ %s\n", step)
-		cmd := exec.CommandContext(ctx, packages.Lookup("sh", vars), "-c", step)
+		cmd := exec.Command(packages.Lookup("sh", vars), "-c", step)
 		if runtime.GOOS == "windows" {
-			cmd = exec.CommandContext(ctx, packages.Lookup("cmd", vars), "/C", step)
+			cmd = exec.Command(packages.Lookup("cmd", vars), "/C", step)
 		}
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dest, env, out, out
-		if err := cmd.Run(); err != nil {
-			code := -1
-			if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-				code = exit.ExitCode()
-			}
+		if code, err := execStep(cmd); err != nil {
 			return fail("bootstrap_failed", fmt.Sprintf("Setup step %s exited with code %d.", step, code))
 		}
 	}

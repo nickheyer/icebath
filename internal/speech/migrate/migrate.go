@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Register declares environment keys used by speech voices and recognizers for migration.
+// Register declares environment keys used by speech voices, recognizers, live voice services, and wake word engines for migration.
 func Register(host *migrate.Migrate, registry *speech.Registry) {
 	host.Register(migrate.Reads(func(cfg *config.Config, name string) string {
 		for _, voice := range registry.Voices(cfg) {
@@ -20,6 +20,16 @@ func Register(host *migrate.Migrate, registry *speech.Registry) {
 		for _, recognizer := range registry.Recognizers(cfg) {
 			if slices.Contains(recognizer.Setup.Keys, name) {
 				return "transcription " + strs.Filled(recognizer.Title, recognizer.Name)
+			}
+		}
+		for _, talker := range registry.Talkers(cfg) {
+			if slices.Contains(talker.Setup.Keys, name) {
+				return "live voice " + strs.Filled(talker.Title, talker.Name)
+			}
+		}
+		for _, engine := range registry.Engines(cfg) {
+			if engine.KeyEnv != "" && engine.KeyEnv == name {
+				return "wake word " + strs.Filled(engine.Title, engine.Name)
 			}
 		}
 		return ""

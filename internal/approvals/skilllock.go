@@ -172,12 +172,21 @@ func (s *lockScope) firstHit(words []string, cwd, reach string) string {
 	return ""
 }
 
-// lockTokens splits a command into shell tokens, converting unquoted newlines to semicolons and falling back to Fields on unclosed quotes.
+// lockTokens splits a command into shell tokens, handling backslash escapes, converting unquoted newlines and backticks to semicolons,
+// and falling back to Fields on unclosed quotes.
 func lockTokens(command string) []string {
 	var b strings.Builder
 	var quote byte
 	for i := 0; i < len(command); i++ {
 		ch := command[i]
+		if ch == '\\' && quote != '\'' {
+			if i+1 < len(command) {
+				b.WriteByte(ch)
+				b.WriteByte(command[i+1])
+				i++
+				continue
+			}
+		}
 		switch {
 		case quote != 0:
 			if ch == quote {
@@ -185,12 +194,12 @@ func lockTokens(command string) []string {
 			}
 		case ch == '\'' || ch == '"':
 			quote = ch
-		case ch == '\n':
+		case ch == '\n' || ch == '`':
 			ch = ';'
 		}
 		b.WriteByte(ch)
 	}
-	tokens, err := shell.SplitPunct(b.String(), ";&|<>()", false)
+	tokens, err := shell.SplitPunct(b.String(), ";&|<>()`", false)
 	if err != nil {
 		return strings.Fields(command)
 	}
@@ -229,7 +238,7 @@ func simples(tokens []string) []simple {
 			if i+1 < len(tokens) {
 				i++
 			}
-		case token != "" && only(token, ";&|()"):
+		case token != "" && only(token, ";&|()`"):
 			out = append(out, simple{argv, targets, token})
 			argv, targets = nil, nil
 		default:
@@ -444,17 +453,48 @@ func (s *lockScope) extract(verb string, args []string, cwd string) string {
 	return s.hitPath(dest, skillsOnly)
 }
 
+func isCodeFlag(arg string, isShell bool) bool {
+	if codeFlags[arg] {
+		return true
+	}
+	if !strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "--") || len(arg) <= 2 {
+		return false
+	}
+	letters := arg[1:]
+	if isShell {
+		return strings.Contains(letters, "c")
+	}
+	return strings.ContainsAny(letters, "ceE")
+}
+
 func (s *lockScope) interpreter(verb string, args []string, cwd string, depth int) string {
 	if !codeInterpreters.MatchString(verb) {
 		return ""
 	}
-	for i := 0; i+1 < len(args); i++ {
-		if !codeFlags[args[i]] {
+	isShell := shell.Shells[verb]
+	for i := 0; i < len(args); i++ {
+		if value, ok := strings.CutPrefix(args[i], "--command="); isShell && ok {
+			if depth < 4 {
+				if refusal := s.command(value, cwd, depth+1); refusal != "" {
+					return refusal
+				}
+			} else if refusal := s.code(value, cwd); refusal != "" {
+				return refusal
+			}
+			continue
+		}
+		if value, ok := strings.CutPrefix(args[i], "--eval="); ok {
+			if refusal := s.code(value, cwd); refusal != "" {
+				return refusal
+			}
+			continue
+		}
+		if i+1 >= len(args) || !isCodeFlag(args[i], isShell) {
 			continue
 		}
 		code := args[i+1]
 		refusal := ""
-		if shell.Shells[verb] && depth < 3 {
+		if isShell && depth < 4 {
 			refusal = s.command(code, cwd, depth+1)
 		} else {
 			refusal = s.code(code, cwd)
@@ -522,8 +562,9 @@ func codePath(text string) string {
 	return text
 }
 
-// command walks a shell command string, tracking variable assignments, cd/pushd changes, and subshell scopes.
+// command walks a shell command string, tracking variable assignments, cd/pushd changes, substitutions, and subshell scopes.
 func (s *lockScope) command(command, cwd string, depth int) string {
+	command = shell.ExpandANSIC(shell.JoinContinuations(command))
 	saved := s.env
 	s.env = maps.Clone(s.base)
 	defer func() { s.env = saved }()
@@ -532,35 +573,11 @@ func (s *lockScope) command(command, cwd string, depth int) string {
 			return refusal
 		}
 	}
+	startCwd := cwd
 	var subshells []string
 	for _, seg := range simples(lockTokens(command)) {
-		argv := seg.argv
-		words := argv
-		if len(argv) > 0 && argv[0] == "export" {
-			words = argv[1:]
-		}
-		if len(words) > 0 && !slices.ContainsFunc(words, func(w string) bool { return !shellAssignment.MatchString(w) }) {
-			for _, word := range words {
-				m := shellAssignment.FindStringSubmatch(word)
-				s.env[m[1]] = s.expandVars(m[2])
-			}
-			argv = nil
-		}
-		for _, target := range seg.targets {
-			for _, path := range s.expand(target, cwd) {
-				if refusal := s.hitPath(path, insideOnly); refusal != "" {
-					return refusal
-				}
-			}
-		}
-		argv = stripWrappers(argv)
-		switch {
-		case len(argv) > 1 && (argv[0] == "cd" || argv[0] == "pushd"):
-			cwd = s.expand(argv[1], cwd)[0]
-		case len(argv) > 0:
-			if refusal := s.argv(argv, cwd, depth); refusal != "" {
-				return refusal
-			}
+		if refusal := s.checkSegment(seg, &cwd, depth); refusal != "" {
+			return refusal
 		}
 		for _, ch := range seg.separator {
 			switch {
@@ -569,6 +586,83 @@ func (s *lockScope) command(command, cwd string, depth int) string {
 			case ch == ')' && len(subshells) > 0:
 				cwd, subshells = subshells[len(subshells)-1], subshells[:len(subshells)-1]
 			}
+		}
+	}
+	if depth >= 4 {
+		return ""
+	}
+	// Inspect command substitutions (including double-quoted $(...) and `...`) and lexer-discovered command spans.
+	l := shell.New(command)
+	var refusal string
+	_ = l.Run(func() {
+		for st := range l.Scan(command, 0, len(command), shell.Options{Unquoted: true, Quoted: true, StopUnclosed: true, Comments: true}) {
+			if st.Kind != shell.Subst {
+				continue
+			}
+			innerStart := st.I + 2
+			if command[st.I] == '`' {
+				innerStart = st.I + 1
+			}
+			innerEnd := len(command)
+			if st.J > innerStart {
+				innerEnd = st.J - 1
+			}
+			if innerStart < innerEnd {
+				sub := command[innerStart:innerEnd]
+				for _, dir := range []string{cwd, startCwd} {
+					savedBase := s.base
+					s.base = maps.Clone(s.env)
+					refusal = s.command(sub, dir, depth+1)
+					s.base = savedBase
+					if refusal != "" {
+						return
+					}
+				}
+			}
+		}
+		spanCwd := startCwd
+		for start := range l.Starts(command) {
+			span := l.CommandAt(command, start)
+			if span == "" {
+				continue
+			}
+			for _, seg := range simples(lockTokens(span)) {
+				if refusal = s.checkSegment(seg, &spanCwd, depth+1); refusal != "" {
+					return
+				}
+			}
+		}
+	})
+	return refusal
+}
+
+func (s *lockScope) checkSegment(seg simple, cwd *string, depth int) string {
+	argv := seg.argv
+	words := argv
+	if len(argv) > 0 && argv[0] == "export" {
+		words = argv[1:]
+	}
+	if len(words) > 0 && !slices.ContainsFunc(words, func(w string) bool { return !shellAssignment.MatchString(w) }) {
+		for _, word := range words {
+			m := shellAssignment.FindStringSubmatch(word)
+			s.env[m[1]] = s.expandVars(m[2])
+		}
+		argv = nil
+	}
+	for _, target := range seg.targets {
+		for _, path := range s.expand(target, *cwd) {
+			if refusal := s.hitPath(path, insideOnly); refusal != "" {
+				return refusal
+			}
+		}
+	}
+	argv = stripWrappers(argv)
+	switch {
+	case len(argv) > 1 && (argv[0] == "cd" || argv[0] == "pushd"):
+		*cwd = s.expand(argv[1], *cwd)[0]
+	case len(argv) > 0:
+		if refusal := s.argv(argv, *cwd, depth); refusal != "" {
+			return refusal
 		}
 	}
 	return ""

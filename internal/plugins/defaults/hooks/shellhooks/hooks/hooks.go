@@ -378,9 +378,24 @@ func (r *Registrant) Find(cfg *config.Config, event, command string) (Spec, bool
 	return Spec{}, false
 }
 
-// Close flushes pending outbound webhook deliveries and unsaved hook run records.
+// Evict drops cached hook state, closes idle outbound webhook connections, and evicts buffered run records for profile name.
+func (r *Registrant) Evict(cfg *config.Config, name string, flush bool) {
+	if name == "" {
+		return
+	}
+	r.mu.Lock()
+	delete(r.profiles, name)
+	r.mu.Unlock()
+	r.outbound.evict(name)
+	if cfg != nil {
+		r.book.evict(runsFile(cfg.In(name)), flush)
+	}
+}
+
+// Close flushes pending outbound webhook deliveries, closes idle HTTP connections, and saves unsaved hook run records.
 func (r *Registrant) Close() error {
 	r.outbound.flush(flushWait)
+	r.outbound.closeClients()
 	return r.book.close()
 }
 

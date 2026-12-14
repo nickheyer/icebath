@@ -91,7 +91,8 @@ type following struct {
 	// Sequence numbers originated by this process and not yet applied past.
 	own []int64
 	// Release callback for the profile write freeze held while following another process's operation.
-	thaw func()
+	thaw   func()
+	frozen []string
 }
 
 // owed records an operation outcome that still needs to be written to the journal.
@@ -122,16 +123,18 @@ func (f *following) begin(p *Profiles) {
 	}
 	// Pause profiles with an active requested operation so this process unhalts them once it finishes.
 	applied := max(j.Next-1, 0)
+	var held []act
 	for _, a := range j.Acts {
 		if a.State == actAsked && a.Kind != actCreate {
 			p.Registry.halt(a.Profile)
 			applied = min(applied, a.Seq-1)
 			// Freeze profile directory writes while the originating process is still alive.
 			if a.By != "" && running.Live(p.config.Dir(), a.By) {
-				p.hold(a)
+				held = append(held, a)
 			}
 		}
 	}
+	p.hold(held...)
 	f.mu.Lock()
 	f.applied, f.acked = applied, max(j.Next-1, 0)
 	f.seen, f.trusted = seen, trusted
@@ -241,6 +244,7 @@ func (p *Profiles) catchUp() {
 			if !mine {
 				blocker = a.By
 				before := acked
+				var held []act
 				for _, next := range j.Acts[i:] {
 					if next.State != actAsked || next.By != a.By || slices.Contains(own, next.Seq) {
 						break
@@ -249,7 +253,10 @@ func (p *Profiles) catchUp() {
 						p.stop(next)
 						acked = next.Seq
 					}
+					held = append(held, next)
 				}
+				// Freeze after stopping every profile in the peer operation so shutdown flushes can still write.
+				p.hold(held...)
 				if acked > before {
 					p.acked(acked)
 				}
@@ -259,6 +266,7 @@ func (p *Profiles) catchUp() {
 		if !mine {
 			if a.Seq > acked {
 				p.stop(a)
+				p.hold(a)
 				acked = a.Seq
 				p.acked(acked)
 			}
@@ -317,7 +325,7 @@ func (p *Profiles) orphaned(a act) string {
 	return kept
 }
 
-// stop halts new work on the target profile, stops active services, and freezes writes until the operation completes.
+// stop halts new work on the target profile and stops active services.
 func (p *Profiles) stop(a act) {
 	if a.Kind == actCreate {
 		return
@@ -326,25 +334,46 @@ func (p *Profiles) stop(a act) {
 	if err := p.Registry.Stop(a.Profile); err != nil {
 		log.Warn().Str("profile", a.Profile).Err(err).Msg("Failed to stop active work for profile during peer operation")
 	}
-	// Freeze after Stop so shutdown flushes can still write.
-	p.hold(a)
 }
 
-// hold freezes writes to profile directories while following another process's operation.
-func (p *Profiles) hold(a act) {
-	if a.Kind == actCreate || a.By == "" {
+// hold freezes writes to all target profile directories while following another process's operation.
+func (p *Profiles) hold(acts ...act) {
+	var want []string
+	for _, a := range acts {
+		if a.Kind != actCreate && a.By != "" && a.Profile != "" && !slices.Contains(want, a.Profile) {
+			want = append(want, a.Profile)
+		}
+	}
+	if len(want) == 0 {
 		return
 	}
 	p.journal.mu.Lock()
-	held := p.journal.thaw != nil
+	var added []string
+	for _, name := range want {
+		if !slices.Contains(p.journal.frozen, name) {
+			added = append(added, name)
+		}
+	}
+	if len(added) == 0 && p.journal.thaw != nil {
+		p.journal.mu.Unlock()
+		return
+	}
+	old := p.journal.thaw
+	p.journal.thaw = nil
+	frozen := append(slices.Clone(p.journal.frozen), added...)
+	p.journal.frozen = frozen
 	p.journal.mu.Unlock()
-	if held {
-		return
+	if old != nil {
+		old()
 	}
-	release := p.Registry.freeze([]string{a.Profile})
+	release := p.Registry.freeze(slices.Clone(frozen))
 	p.journal.mu.Lock()
+	prev := p.journal.thaw
 	p.journal.thaw = release
 	p.journal.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
 }
 
 // unhold releases any active profile directory write freeze.
@@ -352,6 +381,7 @@ func (p *Profiles) unhold() {
 	p.journal.mu.Lock()
 	release := p.journal.thaw
 	p.journal.thaw = nil
+	p.journal.frozen = nil
 	p.journal.mu.Unlock()
 	if release != nil {
 		release()

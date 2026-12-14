@@ -398,8 +398,10 @@ func (r *run) forked(st *checkoutState, branch string) {
 	if st.remote == "origin" {
 		return
 	}
-	r.receipt.ask("remote", "origin in "+st.root+" is not the release repository, so its "+branch+" branch is behind. Run git push origin "+
-		branch+" there to bring it up to date.")
+	r.edit(func(rec *Receipt) {
+		rec.ask("remote", "origin in "+st.root+" is not the release repository, so its "+branch+" branch is behind. Run git push origin "+
+			branch+" there to bring it up to date.")
+	})
 }
 
 // undo reverts the checkout to its pre-update branch, commit, and stashed changes.
@@ -441,15 +443,19 @@ func (r *run) restore(ctx context.Context, st *checkoutState) error {
 		return nil
 	}
 	if r.opts.KeepStash {
-		r.receipt.ask("changes", "Uncommitted changes remain stashed in "+st.root+" as "+st.stash[:7]+". Run git stash pop to restore them.")
+		r.edit(func(rec *Receipt) {
+			rec.ask("changes", "Uncommitted changes remain stashed in "+st.root+" as "+st.stash[:7]+". Run git stash pop to restore them.")
+		})
 		return nil
 	}
 	if _, err := gitIn(ctx, st.root, "stash", "pop", "--index", "-q"); err != nil {
 		// Clean untracked files restored by a failed stash pop so the stash stays clean.
 		gitIn(ctx, st.root, "reset", "--hard", "-q")
 		gitIn(ctx, st.root, "clean", "-f", "-d", "-q")
-		r.receipt.ask("changes", "Uncommitted changes conflict with the new code and remain stashed in "+st.root+" as "+
-			st.stash[:7]+". Run git stash pop and resolve conflicts.")
+		r.edit(func(rec *Receipt) {
+			rec.ask("changes", "Uncommitted changes conflict with the new code and remain stashed in "+st.root+" as "+
+				st.stash[:7]+". Run git stash pop and resolve conflicts.")
+		})
 		r.say("Uncommitted changes conflict with the new code and remain stashed. Run git stash pop to restore them.")
 		return nil
 	}

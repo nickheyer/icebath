@@ -1,11 +1,13 @@
 package bitwarden
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	"github.com/nickheyer/icebath/v2/internal/secrets"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
@@ -31,13 +33,18 @@ func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 				"access token and secrets in transit.",
 			Fix: "Set Server to an https:// URL in /secrets."})
 	}
-	if program := fsx.ExpandHome(strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary))); cfg.GetBool(bitwardenconfig.VaultEnabled) &&
-		program != "" && fsx.IsFile(program) {
-		found, err := security.Swappable(program, "bw-", "the bw CLI run by the vault")
-		if err != nil {
-			return nil, err
+	if raw := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary)); cfg.GetBool(bitwardenconfig.VaultEnabled) && raw != "" {
+		program := cmp.Or(strings.TrimSpace(cfg.GetPath(bitwardenconfig.VaultBinary)), fsx.ExpandHome(raw))
+		if !strings.ContainsAny(program, `/\`) {
+			program = secrets.Which(program, cfg.Getenv("PATH"))
 		}
-		out = append(out, found...)
+		if program != "" && fsx.IsFile(program) {
+			found, err := security.Swappable(program, "bw-", "the bw CLI run by the vault")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, found...)
+		}
 	}
 	return out, nil
 }

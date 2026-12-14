@@ -158,16 +158,17 @@ func (s *store) bareMarkers(ctx context.Context, r *sessionsv1.MaintainRequest, 
 	if err != nil {
 		return err
 	}
+	path := s.currentPath()
 	ids, in, err := find(db)
 	if err == nil && len(ids) > 0 && !r.GetDryRun() && r.GetBackup() {
-		backup := fmt.Sprintf("%s.pre-clean-markers-backup-%s", s.path, time.Now().Format("20060102_150405"))
+		backup := fmt.Sprintf("%s.pre-clean-markers-backup-%s", path, time.Now().Format("20060102_150405"))
 		if _, err = db.ExecContext(ctx, `VACUUM INTO ?`, backup); err == nil {
 			progress("  Backed up the database to "+backup+".", sessions.ToneSaid)
 		}
 	}
 	done()
 	if err != nil {
-		return translate(s.path, err)
+		return translate(path, err)
 	}
 	if len(ids) == 0 {
 		return &sessions.Unneeded{Text: "No reply is saved as a bare tool marker, so there is nothing to clear."}

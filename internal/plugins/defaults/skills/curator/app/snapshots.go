@@ -101,10 +101,13 @@ func (p *page) snapshots() tea.Cmd {
 			response, err := p.service.Snapshots(p.kit.Env.Ctx, request)
 			return func() tea.Cmd {
 				loaded, failure = true, err
+				if err == nil {
+					listed = response
+				}
+				list.Refresh()
 				if err != nil {
 					return p.hub.Fail(lang.Reason(err))
 				}
-				listed = response
 				return nil
 			}
 		})
@@ -139,9 +142,10 @@ func (p *page) snapshots() tea.Cmd {
 		},
 		Columns: []render.Column{{}, {Flex: 1}, {}, {}},
 		Rows: func() [][]string {
+			now := p.kit.Env.Theme
 			rows := make([][]string, len(shown()))
 			for i, snap := range shown() {
-				rows[i] = p.snapshotCells(snap, t)
+				rows[i] = p.snapshotCells(snap, now)
 			}
 			return rows
 		},
@@ -149,7 +153,7 @@ func (p *page) snapshots() tea.Cmd {
 			if i < 0 || i >= len(shown()) {
 				return nil
 			}
-			return p.snapshotDetail(shown()[i], t)
+			return p.snapshotDetail(shown()[i], p.kit.Env.Theme)
 		},
 		Empty: func() string {
 			return tui.Waiting(loaded, failure, "No snapshots yet.")
@@ -236,16 +240,19 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			}
 			return func() tea.Cmd {
 				loaded, failure = true, err
+				if err == nil {
+					snap, diff = found, changed
+				}
+				list.Refresh()
 				if err != nil {
 					return p.hub.Fail(lang.Reason(err))
 				}
-				snap, diff = found, changed
 				return nil
 			}
 		})
 	}
 	// summary returns detail lines summarizing snapshot metadata and diff counts.
-	summary := func() []string { return p.snapSummary(snap, diff, t) }
+	summary := func() []string { return p.snapSummary(snap, diff, p.kit.Env.Theme) }
 	// Restore one skill folder (or all skills when empty) after confirmation, then reload state.
 	restore := func(l *cards.List, folder string) {
 		l.Confirm(restoring(snap, folder), func() tea.Cmd {
@@ -295,6 +302,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}, {}},
 		Rows: func() [][]string {
+			now := p.kit.Env.Theme
 			shown = rows()
 			cells := make([][]string, len(shown))
 			for i, r := range shown {
@@ -302,7 +310,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 					cells[i] = []string{r.job.title, r.job.about, ""}
 					continue
 				}
-				cells[i] = changeCells(r.change, t)
+				cells[i] = changeCells(r.change, now)
 			}
 			return cells
 		},
@@ -323,7 +331,10 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 				return nil
 			}
 			if r := shown[i]; r.change != nil {
-				return diffLines(r.change, t)
+				return diffLines(r.change, p.kit.Env.Theme)
+			}
+			if shown[i].job.title == "Restore" {
+				return append(append([]string(nil), summary()...), shown[i].job.about+".")
 			}
 			return append(append([]string(nil), shown[i].job.lines...), shown[i].job.about+".")
 		},

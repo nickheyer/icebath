@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -318,10 +319,19 @@ type videoRefusal struct {
 	body   string
 }
 
+// validJobID rejects empty or path-traversing upstream job IDs and returns a URL-path-escaped segment.
+func validJobID(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
+		return "", fmt.Errorf("OpenRouter returned an invalid video job ID %q", id)
+	}
+	return url.PathEscape(id), nil
+}
+
 // runVideo submits a video generation job, polls until completion, and downloads the resulting video.
 func (s *Services) runVideo(ctx context.Context, job *generation.Job, route provider.Route, payload map[string]any) (string, map[string]any, string, string,
 	string, *videoRefusal, error) {
-	headers := requestHeaders(route.APIKey)
+	headers := routeHeaders(route)
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", nil, "", "", "", nil, err
@@ -343,6 +353,10 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 	if id == "" {
 		return "", nil, "", videoResultMissing, "api_error", nil, nil
 	}
+	safeID, err := validJobID(id)
+	if err != nil {
+		return "", nil, "", "", "", nil, err
+	}
 	deadline := time.Now().Add(videoPollFor)
 	last := ""
 	var reply map[string]any
@@ -355,13 +369,13 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 			}
 			return "", nil, "", "", "", nil, errors.New(said)
 		}
-		status, raw, err := request(ctx, job.Config.Getenv, http.MethodGet, route.BaseURL+"/videos/"+id, headers, nil, max(time.Millisecond,
+		status, raw, err := request(ctx, job.Config.Getenv, http.MethodGet, route.BaseURL+"/videos/"+safeID, headers, nil, max(time.Millisecond,
 			min(videoRequestLimit, remaining)))
 		if err != nil {
 			return "", nil, "", "", "", nil, httpx.Said(err, route.BaseURL, route.Shown())
 		}
 		if status < 200 || status > 299 {
-			return "", nil, "", "", "", nil, generation.Status(status, route.Address.Put(route.BaseURL+"/videos/"+id))
+			return "", nil, "", "", "", nil, generation.Status(status, route.Address.Put(route.BaseURL+"/videos/"+safeID))
 		}
 		if err := json.Unmarshal(raw, &reply); err != nil {
 			return "", nil, "", "", "", nil, err
@@ -390,7 +404,7 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 		}
 		return id, reply, "", text, "job_failed", nil, nil
 	}
-	path, err := job.Download(ctx, generation.Video, route.BaseURL+"/videos/"+id+"/content", generation.Fetch{Prefix: openrouterconfig.Name, Headers: headers, Strict: true,
+	path, err := job.Download(ctx, generation.Video, route.BaseURL+"/videos/"+safeID+"/content", generation.Fetch{Prefix: openrouterconfig.Name, Headers: headers, Strict: true,
 		Origin: route.BaseURL})
 	if err != nil {
 		return "", nil, "", "", "", nil, err

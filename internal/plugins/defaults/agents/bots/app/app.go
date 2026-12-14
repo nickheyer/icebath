@@ -93,12 +93,15 @@ type desk struct {
 func (d *desk) opened() tea.Cmd {
 	opening := d.opening
 	d.opening.profile, d.opening.id = "", ""
+	if opening.id == "" {
+		return nil
+	}
 	return d.kit.OpenSession(opening.profile, opening.id)
 }
 
-// at initializes kit on first use and returns the desk.
+// at binds kit for the current run and returns the desk.
 func (d *desk) at(kit *tui.Kit) *desk {
-	if d.kit == nil {
+	if kit != nil && d.kit != kit {
 		d.kit = kit
 	}
 	return d

@@ -2,15 +2,14 @@ package app
 
 import (
 	"context"
-	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
+	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -54,22 +53,22 @@ func (a *App) Offered() DeviceControl {
 // Consent shows the user one action the agent of a server on another machine wants to take on this computer and returns their answer:
 // allow once, allow for this chat, or deny. Everything shown comes from the server, so it is cleaned of terminal escapes first. Concurrent
 // prompts wait their turn so a second prompt never dismisses the first, and dismissing or replacing the card answers deny right away.
-func (a *App) Consent(ctx context.Context, ask client.DeviceConsent) client.DeviceDecision {
+func (a *App) Consent(ctx context.Context, ask harness.DeviceConsent) harness.DeviceDecision {
 	gate := a.consentGate()
 	select {
 	case <-gate:
 		defer func() { gate <- struct{}{} }()
 	case <-ctx.Done():
-		return client.DeviceDeny
+		return harness.DeviceDeny
 	}
 	a.mu.Lock()
 	kit := a.kit
 	a.mu.Unlock()
 	if kit == nil || kit.Env.Send == nil || kit.Env.Ctx != nil && kit.Env.Ctx.Err() != nil || ctx.Err() != nil {
-		return client.DeviceDeny
+		return harness.DeviceDeny
 	}
-	line := func(text string) string { return strings.Join(strings.Fields(term.SanitizeDisplay(text)), " ") }
-	detail := term.SanitizeDisplay(ask.Detail)
+	line := render.CleanLine
+	detail := render.Clean(ask.Detail)
 	if count := len([]rune(detail)); count > consentDetailMost {
 		detail = string([]rune(detail)[:consentDetailMost]) + "\n[" + strs.Count(count-consentDetailMost, "more character") + " not shown]"
 	}
@@ -80,8 +79,8 @@ func (a *App) Consent(ctx context.Context, ask client.DeviceConsent) client.Devi
 		{ID: "session", Title: "Allow for this chat", Detail: detail},
 		{ID: "deny", Title: "Deny", Detail: detail},
 	}
-	answer := make(chan client.DeviceDecision, 1)
-	reply := func(decision client.DeviceDecision) {
+	answer := make(chan harness.DeviceDecision, 1)
+	reply := func(decision harness.DeviceDecision) {
 		select {
 		case answer <- decision:
 		default:
@@ -91,19 +90,19 @@ func (a *App) Consent(ctx context.Context, ask client.DeviceConsent) client.Devi
 	var shownMu sync.Mutex
 	go kit.Apply(func() tea.Cmd {
 		if ctx.Err() != nil {
-			reply(client.DeviceDeny)
+			reply(harness.DeviceDeny)
 			return nil
 		}
 		cmd := kit.PickAsked(nil, tui.Ask{Closed: func() tea.Cmd {
-			reply(client.DeviceDeny)
+			reply(harness.DeviceDeny)
 			return nil
 		}}, "Act on this computer?", intro, "answer", choices, "deny", func(choice tui.Choice) tea.Cmd {
-			decision := client.DeviceDeny
+			decision := harness.DeviceDeny
 			switch choice.ID {
 			case "once":
-				decision = client.DeviceAllowOnce
+				decision = harness.DeviceAllowOnce
 			case "session":
-				decision = client.DeviceAllowSession
+				decision = harness.DeviceAllowSession
 			}
 			reply(decision)
 			return nil
@@ -121,7 +120,7 @@ func (a *App) Consent(ctx context.Context, ask client.DeviceConsent) client.Devi
 	case decision := <-answer:
 		return decision
 	case <-appDone:
-		return client.DeviceDeny
+		return harness.DeviceDeny
 	case <-ctx.Done():
 		// The server stopped waiting: the card goes away without an answer.
 		go kit.Apply(func() tea.Cmd {
@@ -133,6 +132,6 @@ func (a *App) Consent(ctx context.Context, ask client.DeviceConsent) client.Devi
 			}
 			return nil
 		})
-		return client.DeviceDeny
+		return harness.DeviceDeny
 	}
 }

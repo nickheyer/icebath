@@ -415,6 +415,7 @@ func (g *Guest) start(ctx context.Context) error {
 	case <-conn.Done():
 		// Exited immediately after Load before registration completed.
 		g.mu.Unlock()
+		process.Stop()
 		logs.Close()
 		return fmt.Errorf("%s exited during startup: %w", m.Name, cmp.Or(process.Err(), errors.New("unexpected exit")))
 	default:

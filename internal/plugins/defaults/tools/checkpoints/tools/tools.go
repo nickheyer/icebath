@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -53,10 +54,10 @@ func (r *registrant) forget(session string) {
 }
 
 // Shell command patterns that create, overwrite, or delete files.
-var destructive = regexp.MustCompile("(?:^|\\s|&&|\\|\\||;|`)(?:rm\\s|rmdir\\s|cp\\s|install\\s|mv\\s|sed\\s+-i|truncate\\s|dd\\s|shred\\s|git\\s+(?:reset|clean|checkout)\\s)")
+var destructive = regexp.MustCompile("(?:^|\\s|&&|\\|\\||;|`|\\()(?:rm\\s|rmdir\\s|mkdir\\s|touch\\s|tee\\s|patch\\s|cp\\s|install\\s|mv\\s|ln\\s|unlink\\s|chmod\\s|chown\\s|sed\\s+-i|perl\\s+-[^\\s]*i|truncate\\s|dd\\s|shred\\s|gofmt\\s|python3?\\s|node\\s|ruby\\s|npm\\s|pnpm\\s|yarn\\s|pip3?\\s|uv\\s|cargo\\s|git\\s+(?:reset|clean|checkout|restore|apply|merge|rebase|cherry-pick|revert|stash|pull|am)\\b)")
 
-// Shell output redirection that overwrites a file.
-var overwrite = regexp.MustCompile(`[^>]>[^>]|^>[^>]`)
+// Shell output redirection that overwrites or appends to a file while ignoring fd duplications and arrow tokens.
+var overwrite = regexp.MustCompile(`(?:^|[^<>=-])>>?\s*[^>&\s]`)
 
 // changes reports whether a shell command appears to modify or delete files.
 func changes(command string) bool {
@@ -117,17 +118,26 @@ func (r *registrant) take(session string, store *checkpoints.Store, dir, reason 
 }
 
 // prime starts an initial background snapshot so subsequent turn snapshots are incremental.
-func (r *registrant) prime(store *checkpoints.Store, project string) {
+func (r *registrant) prime(profile string, store *checkpoints.Store, project string) {
 	if project == "" || store.Primed(project) {
 		return
 	}
+	key := profile + "\x00" + project
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.priming[project] {
+	if r.priming[key] {
+		r.mu.Unlock()
 		return
 	}
-	r.priming[project] = true
-	go store.Take(project, "Before a session's first change")
+	r.priming[key] = true
+	r.mu.Unlock()
+	go func() {
+		defer func() {
+			r.mu.Lock()
+			delete(r.priming, key)
+			r.mu.Unlock()
+		}()
+		store.Take(project, "Before a session's first change")
+	}()
 }
 
 // Dispatched snapshots affected project directories before write tools or destructive shell commands run.
@@ -137,12 +147,9 @@ func (r *registrant) Dispatched(call *tools.Call) {
 		return
 	}
 	// Warm up the initial snapshot on any tool call so later writes stay fast.
-	r.prime(store, store.Project(r.resolve(call, ".")))
+	r.prime(call.Env.Config.Profile(), store, store.Project(r.resolve(call, ".")))
 	if call.Name == "terminal" {
 		text, _ := call.Args["command"].(string)
-		if !changes(text) {
-			return
-		}
 		dir := ""
 		if workdir, _ := call.Args["workdir"].(string); strings.TrimSpace(workdir) != "" {
 			dir = r.resolve(call, workdir)
@@ -150,8 +157,14 @@ func (r *registrant) Dispatched(call *tools.Call) {
 			dir = r.resolve(call, ".")
 		}
 		project := store.Project(dir)
-		reason := "before terminal: " + strs.Line(text)
-		if sha := r.take(call.SessionID, store, project, reason); sha != "" {
+		sha := ""
+		if changes(text) {
+			reason := "before terminal: " + strs.Line(text)
+			sha = r.take(call.SessionID, store, project, reason)
+		} else if snapshots := store.Snapshots(context.Background(), project); len(snapshots) > 0 {
+			sha = snapshots[0]
+		}
+		if sha != "" {
 			r.mu.Lock()
 			r.commands[call.ToolCallID] = command{project, sha}
 			r.mu.Unlock()

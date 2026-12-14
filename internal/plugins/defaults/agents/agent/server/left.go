@@ -213,18 +213,19 @@ func (a *Agent) endEditors(held []string) {
 }
 
 func (s *service) Leave(ctx context.Context, request *agentv1.LeaveRequest) (*agentv1.LeaveResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
 	// Ending a session another window holds needs the right to write to it.
-	if !s.mayEnd(ctx, request.GetSessionId()) {
+	if !s.mayEnd(ctx, id) {
 		return &agentv1.LeaveResponse{}, nil
 	}
 	// The client's own streams may still be closing as it leaves: the end waits a moment for them.
-	if r := s.agent.here(request.GetSessionId()); r != nil {
+	if r := s.agent.here(id); r != nil {
 		s.agent.unwatched(ctx, r)
 	}
-	ended, pending, err := s.agent.leftBy(ctx, request.GetSessionId(), request.GetReason())
+	ended, pending, err := s.agent.leftBy(ctx, id, request.GetReason())
 	if err != nil {
 		return nil, err
 	}

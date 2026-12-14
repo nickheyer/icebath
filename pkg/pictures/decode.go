@@ -146,18 +146,36 @@ func webpFirstFrame(data []byte) []byte {
 		return data
 	}
 	for off := 12; off+8 <= len(data); {
-		kind, size := string(data[off:off+4]), int(binary.LittleEndian.Uint32(data[off+4:]))
+		kind := string(data[off : off+4])
+		rawSize := uint64(binary.LittleEndian.Uint32(data[off+4:]))
 		body := off + 8
-		if size < 0 || body+size > len(data) {
+		if rawSize > uint64(len(data)-body) {
 			break
 		}
+		size := int(rawSize)
 		if kind == "ANMF" && size > 16 {
 			frame := data[body+16 : body+size]
-			still := make([]byte, 12, 12+len(frame))
+			var prefix []byte
+			if len(frame) >= 8 && string(frame[:4]) == "ALPH" {
+				var vp8x [18]byte
+				copy(vp8x[:4], "VP8X")
+				binary.LittleEndian.PutUint32(vp8x[4:8], 10)
+				vp8x[8] = 0x10
+				copy(vp8x[12:18], data[body+6:body+12])
+				prefix = vp8x[:]
+			}
+			pad := len(frame) % 2
+			total := len(prefix) + len(frame) + pad
+			still := make([]byte, 12, 12+total)
 			copy(still, "RIFF")
-			binary.LittleEndian.PutUint32(still[4:], uint32(4+len(frame)))
+			binary.LittleEndian.PutUint32(still[4:], uint32(4+total))
 			copy(still[8:], "WEBP")
-			return append(still, frame...)
+			still = append(still, prefix...)
+			still = append(still, frame...)
+			if pad == 1 {
+				still = append(still, 0)
+			}
+			return still
 		}
 		off = body + size + size%2
 	}

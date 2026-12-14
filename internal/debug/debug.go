@@ -42,23 +42,47 @@ type Registrant interface {
 }
 
 type Registry struct {
+	mu          sync.RWMutex
 	registrants []Registrant
-	// Parent Debug instance when nested, or nil on the root registry.
+	// Host the registry is nested in, nil for the host's own
 	host *Debug
 }
 
 func (r *Registry) Register(registrant Registrant) {
+	r.mu.Lock()
+	h := r.host
 	r.registrants = append(r.registrants, registrant)
+	r.mu.Unlock()
+	if nested, ok := registrant.(*Registry); ok && h != nil && nested != &h.Registry {
+		nested.bind(h)
+	}
+}
+
+func (r *Registry) bind(h *Debug) {
+	r.mu.Lock()
+	r.host = h
+	registrants := slices.Clone(r.registrants)
+	r.mu.Unlock()
+	for _, registrant := range registrants {
+		if nested, ok := registrant.(*Registry); ok && nested != &h.Registry {
+			nested.bind(h)
+		}
+	}
 }
 
 // Host returns the parent Debug instance for nested registries.
 func (r *Registry) Host() *Debug {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.host
 }
 
 func (r *Registry) Services() []Service {
+	r.mu.RLock()
+	registrants := slices.Clone(r.registrants)
+	r.mu.RUnlock()
 	var services []Service
-	for _, registrant := range r.registrants {
+	for _, registrant := range registrants {
 		services = append(services, registrant.Services()...)
 	}
 	return services
@@ -100,8 +124,8 @@ func (d *Debug) Tend(ctx context.Context) error {
 
 // Register adds a paste service registrant and binds nested registries to d.
 func (d *Debug) Register(registrant Registrant) {
-	if nested, ok := registrant.(*Registry); ok {
-		nested.host = d
+	if nested, ok := registrant.(*Registry); ok && nested != &d.Registry {
+		nested.bind(d)
 	}
 	d.Registry.Register(registrant)
 }
@@ -115,7 +139,7 @@ func (d *Debug) options() []config.Option {
 	return options
 }
 
-// Ordered returns the paste services a share tries in turn: only the person's own paste server when debug.address sets one, so a report
+// Ordered returns the paste services a share tries in order: only the custom paste server when debug.address sets one, so a report
 // meant for it never falls through to a public service, and otherwise the registered services ordered by debug.services, followed by
 // any unlisted services.
 func (d *Debug) Ordered() []Service {
@@ -133,7 +157,7 @@ func (d *Debug) Ordered() []Service {
 	return append(out, services...)
 }
 
-// owner finds the paste service matching address: the person's own paste server, or a registered service.
+// owner finds the paste service matching address: the configured custom paste server, or a registered service.
 func (d *Debug) owner(address string) (Service, bool) {
 	address = strings.TrimSpace(address)
 	services := d.Services()
@@ -168,6 +192,10 @@ func (d *Debug) Notice(full bool) string {
 	for _, service := range services {
 		fates = append(fates, d.Fate(service))
 	}
+	tail := ""
+	if len(fates) > 0 {
+		tail = " " + strings.Join(fates, " ")
+	}
 	first := "a public paste service, where anyone with the link can read it."
 	switch _, own := d.own(); {
 	case own:
@@ -178,13 +206,13 @@ func (d *Debug) Notice(full bool) string {
 		first = services[0].Title + ", where anyone with the link can read it."
 	}
 	if !full {
-		return "This uploads the debug summary below to " + first + " It is built from an " +
-			"allowlist: icebath, Go and system versions and the install kind, the names icebath ships for the chat apps and toolsets " +
-			"in use, which settings are set (names only, never values), and counts of warnings and errors by component, failure " +
-			"kind and HTTP status. It holds no log lines, message text, user names or ids, paths or setting values. " +
-			strings.Join(fates, " ")
+		return "Nothing has been uploaded yet. Choosing Share uploads the debug summary below to " + first + " Review the preview " +
+			"below before sharing. It is built from an allowlist: icebath, Go and system versions, install kind, built-in chat app " +
+			"and toolset names in use, configured setting names without values, and warning or error counts by component, failure " +
+			"kind, and HTTP status. Log lines, message text, user names or ids, file paths, and setting values are excluded." + tail
 	}
-	return "This uploads the full report below to " + first + " Keys, tokens and passwords " +
-		"are masked first, but the logs may still contain recent session text, your chat app names and ids, and file paths from " +
-		"this computer. Use /debug without full to share only the allowlisted summary. " + strings.Join(fates, " ")
+	return "Nothing has been uploaded yet. Choosing Share uploads the full report below to " + first + " Review the preview below " +
+		"before sharing. Keys, tokens, and passwords are masked first, while recent session text, chat app names and ids, model " +
+		"names, error messages, and file paths from this computer may remain visible in the logs. Use /debug without full to share " +
+		"only the allowlisted summary." + tail
 }

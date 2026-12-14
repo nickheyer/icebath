@@ -84,15 +84,15 @@ func (l *RW) Locked() bool {
 // String returns a human-readable lock status.
 func (l *RW) String() string {
 	tracks.Lock()
-	depth, readers := l.depth, l.readers
+	depth, readers, name := l.depth, l.readers, l.name
 	tracks.Unlock()
 	switch {
 	case depth > 0:
-		return fmt.Sprintf("memlock %q locked", l.name)
+		return fmt.Sprintf("memlock %q locked", name)
 	case readers > 0:
-		return fmt.Sprintf("memlock %q read-locked %d times", l.name, readers)
+		return fmt.Sprintf("memlock %q read-locked %d times", name, readers)
 	}
-	return fmt.Sprintf("memlock %q unlocked", l.name)
+	return fmt.Sprintf("memlock %q unlocked", name)
 }
 
 // reader implements sync.Locker for RW read locks.

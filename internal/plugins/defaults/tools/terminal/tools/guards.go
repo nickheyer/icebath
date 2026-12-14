@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -25,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -75,16 +75,28 @@ func (r *registrant) guards(ctx context.Context, call *tools.Call, lease *termin
 			return failure(refusal, 126, "error")
 		}
 	}
-	if !local {
+	exposed := local || !lease.Backend.Isolated || lease.Backend.Exposed != nil && lease.Backend.Exposed(cfg)
+	if !exposed {
 		return ""
 	}
-	if refusal := detect.SelfRepo(cfg, r.host, call.SessionID, command, cwd); refusal != "" {
-		log.Warn().Str("command", strs.Head(command, 200)).Msg("Blocked self-repo git mutation")
-		return failure(refusal, 1, "blocked")
+	hostCwd := cwd
+	commands := []string{command}
+	if !local {
+		hostCwd = lease.HostPath(cwd)
+		if translated := lease.HostCommand(command); translated != command {
+			commands = append(commands, translated)
+		}
 	}
-	if refusal := approvals.SkillLock(r.skills.Scope(cfg, call.Env.Cwd), command, cwd); refusal != "" {
-		log.Warn().Str("command", strs.Head(command, 200)).Msg("Blocked write to a locked skill")
-		return failure("Blocked: "+refusal, 1, "blocked")
+	scope := r.skills.Scope(cfg, call.Env.Cwd)
+	for _, candidate := range commands {
+		if refusal := detect.SelfRepo(cfg, r.host, call.SessionID, candidate, hostCwd); refusal != "" {
+			log.Warn().Str("command", strs.Head(command, 200)).Msg("Blocked self-repo git mutation")
+			return failure(refusal, 1, "blocked")
+		}
+		if refusal := approvals.SkillLock(scope, candidate, hostCwd); refusal != "" {
+			log.Warn().Str("command", strs.Head(command, 200)).Msg("Blocked write to a locked skill")
+			return failure("Blocked: "+refusal, 1, "blocked")
+		}
 	}
 	return ""
 }
@@ -132,15 +144,14 @@ func hostScript(cwd, path string) (text string, ok, read bool) {
 	if !filepath.IsAbs(file) {
 		file = filepath.Join(cwd, file)
 	}
-	info, err := os.Stat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > scriptBytes {
-		return "", false, false
-	}
-	f, err := os.Open(file)
+	f, info, err := sqlitex.OpenRegular(file)
 	if err != nil {
 		return "", false, false
 	}
 	defer f.Close()
+	if info.Size() > scriptBytes {
+		return "", false, false
+	}
 	data, err := io.ReadAll(io.LimitReader(f, scriptBytes+1))
 	if err != nil || len(data) > scriptBytes {
 		return "", false, false
@@ -255,7 +266,7 @@ func (r *registrant) prepared(ctx context.Context, call *tools.Call, key, comman
 		}
 		return v, true
 	case v.User:
-	case v.Smart && approvals.Mode(cfg) == approvalsconfig.Smart:
+	case v.Smart && r.approvals.EffectiveMode(cfg, call.SessionID) == approvalsconfig.Smart:
 	default:
 		return tools.Verdict{}, false
 	}

@@ -63,15 +63,18 @@ func (s *store) InWorkspace(ctx context.Context, ids []string, workspace string)
 
 func (s *store) Picker(ctx context.Context, roots, segments, replies []string) (sessions.PickerFacts, error) {
 	facts := sessions.PickerFacts{Roots: map[string]sessions.PickerRoot{}, Segments: map[string]sessions.PickerSegment{}, Replies: map[string]string{}}
-	err := s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
-		if err := pickerRoots(ctx, tx, roots, facts.Roots); err != nil {
+	err := s.ledgerSnapshot(ctx, func(q querier) error {
+		clear(facts.Roots)
+		clear(facts.Segments)
+		clear(facts.Replies)
+		if err := pickerRoots(ctx, q, roots, facts.Roots); err != nil {
 			return err
 		}
-		if err := pickerSegments(ctx, tx, segments, facts.Segments); err != nil {
+		if err := pickerSegments(ctx, q, segments, facts.Segments); err != nil {
 			return err
 		}
 		for _, id := range slices.Compact(slices.Sorted(slices.Values(replies))) {
-			reply, found, err := pickerReply(ctx, tx, id)
+			reply, found, err := pickerReply(ctx, q, id)
 			if err != nil {
 				return err
 			}
@@ -206,9 +209,10 @@ func (s *store) Segments(ctx context.Context, ids []string) (map[string]string, 
 	if err != nil {
 		return nil, err
 	}
-	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
+	err = s.ledgerSnapshot(ctx, func(q querier) error {
+		clear(out)
 		// Look up receipt by session ID primary key; target column precedes settings JSON so settings are not loaded.
-		found, err := segmentFacts(ctx, tx, asked)
+		found, err := segmentFacts(ctx, q, asked)
 		if err != nil {
 			return err
 		}
@@ -217,7 +221,7 @@ func (s *store) Segments(ctx context.Context, ids []string) (map[string]string, 
 			case fact.target != "":
 				out[fact.id] = fact.target
 			case fact.reason == sessions.EndCompression:
-				tip, err := tipOn(ctx, tx, fact.id)
+				tip, err := tipOn(ctx, q, fact.id)
 				if err != nil {
 					return err
 				}

@@ -459,6 +459,9 @@ func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Co
 	// Screening hands memory the prompt host, so the built-in note stores screen entries with that same scanner.
 	prog.mh.Screening(prog.pm)
 	prog.stopFn = func() error {
+		if prog.stopStatus != nil {
+			prog.stopStatus()
+		}
 		// Closing the server ends the open sessions, whose close hooks queue memory commits and may keep running in the background.
 		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.Server.Close())
 		// Let those hooks finish or stop them, then drain the memory work they queued, before the stores they use close.
@@ -995,7 +998,11 @@ func (p *Program) wireFacets() {
 	statusReporter := statusreport.Register(su, cfg, srv, gw, pr)
 	statusrunner.Register(rn, statusReporter)
 	// Send the last status report the moment this process begins to stop, before teardown reaches the report service.
-	context.AfterFunc(p.ctx, statusReporter.Stop)
+	stopStatusAfter := context.AfterFunc(p.ctx, statusReporter.Stop)
+	p.stopStatus = func() {
+		stopStatusAfter()
+		statusReporter.Stop()
+	}
 	// The idle watcher of a serving process tells the status reporter goodbye before it suspends this machine.
 	p.reporter = statusReporter
 

@@ -59,7 +59,7 @@ func (s *service) Discard(ctx context.Context, request *sessionsv1.DiscardReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.sessions.Guard(ctx, session.GetId()); err != nil {
+	if err := s.guardDelete(ctx, store, session.GetId()); err != nil {
 		return nil, err
 	}
 	discarded, err := DiscardTurns(ctx, store, session.GetId(), request.GetAdmissions())

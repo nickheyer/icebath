@@ -1,9 +1,11 @@
 package tools
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 )
@@ -30,6 +32,7 @@ var issuers = []mcp.Issuer{
 // leave open (the client name and scopes the server accepts, and how its client authenticates).
 func (p *pool) signin(s *spec) mcp.OAuthConfig {
 	signin := s.OAuth
+	signin.HTTPTimeout = min(cmp.Or(s.ConnectTimeout, 30*time.Second), 15*time.Second)
 	// A server an extension brings signs in only on its own site, unless its OAuth client names the sign-in server it belongs to.
 	signin.Sited = s.Extension != ""
 	signin.Issuers = issuers

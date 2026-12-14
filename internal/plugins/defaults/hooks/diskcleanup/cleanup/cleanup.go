@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -140,6 +141,27 @@ func (c *Cleanup) Log(cfg *config.Config, message string) {
 	}
 	c.mu.Unlock()
 	file.Write([]byte("[" + time.Now().UTC().Format(time.DateTime) + "] " + redact.Logged(message) + "\n"))
+}
+
+// Evict closes and removes any cached audit log file and mend record for profile on profile stop, move, or delete.
+func (c *Cleanup) Evict(profile string) error {
+	if profile == "" {
+		return nil
+	}
+	cfg := c.config.In(profile)
+	logPath := LogPath(cfg)
+	dirPrefix := Dir(cfg) + string(filepath.Separator)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.mended, profile)
+	var errs []error
+	for path, file := range c.logs {
+		if path == logPath || strings.HasPrefix(path, dirPrefix) {
+			errs = append(errs, file.Close())
+			delete(c.logs, path)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Close closes all open audit log files.

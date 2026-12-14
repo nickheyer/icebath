@@ -163,7 +163,7 @@ func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 	}
 	branch := strings.TrimSpace(current.Stdout)
 	w.Hooks().Release(v.entry)
-	removed, err := run(ctx, repo, nil, 15*time.Second, "worktree", "remove", v.entry, "--force")
+	removed, err := run(ctx, repo, nil, 15*time.Second, "worktree", "remove", "--force", "--", v.entry)
 	if err != nil {
 		return "", err
 	}
@@ -172,7 +172,7 @@ func (w *Worktrees) reapOne(repo string, v pruneVerdict) (string, error) {
 		return "", nil
 	}
 	if branch != "" && v.verdict != "reap-keep-branch" {
-		if _, err := run(ctx, repo, plain(), 10*time.Second, "branch", "-D", branch); err != nil {
+		if _, err := run(ctx, repo, plain(), 10*time.Second, "branch", "-D", "--", branch); err != nil {
 			return branch, err
 		}
 	}
@@ -235,10 +235,13 @@ func footprint(repo string) {
 	}
 }
 
+// Grace period before unmerged orphan subagent branches become eligible for automatic branch pruning.
+const subagentGrace = 24 * time.Hour
+
 // orphanBranches deletes unchecked-out icebath-generated and PR branches.
 func orphanBranches(repo string, protect map[string]bool) {
 	ctx := context.Background()
-	listing, ok, err := output(ctx, repo, 10*time.Second, "branch", "--format=%(refname:short)")
+	listing, ok, err := output(ctx, repo, 10*time.Second, "branch", "--format=%(refname:short)|%(committerdate:unix)")
 	if err != nil || !ok {
 		return
 	}
@@ -257,25 +260,44 @@ func orphanBranches(repo string, protect map[string]bool) {
 			active[branch] = true
 		}
 	}
-	var orphaned []string
-	for _, branch := range strings.Split(listing, "\n") {
-		branch = strings.TrimSpace(branch)
-		if branch != "" && !active[branch] && !protect[branch] && pruned(branch) {
-			orphaned = append(orphaned, branch)
+	mergedSet := map[string]bool{}
+	if mergedOut, ok, err := output(ctx, repo, 10*time.Second, "branch", "--merged", "HEAD", "--format=%(refname:short)"); err == nil && ok {
+		for _, b := range strings.Split(mergedOut, "\n") {
+			if b = strings.TrimSpace(b); b != "" {
+				mergedSet[b] = true
+			}
 		}
+	}
+	cutoff := time.Now().Add(-subagentGrace).Unix()
+	var orphaned []string
+	for _, row := range strings.Split(listing, "\n") {
+		branch, stamp, _ := strings.Cut(strings.TrimSpace(row), "|")
+		branch = strings.TrimSpace(branch)
+		if branch == "" || active[branch] || protect[branch] || !pruned(branch) {
+			continue
+		}
+		if strings.HasPrefix(branch, "icebath-subagent/") && !mergedSet[branch] {
+			ts, err := strconv.ParseInt(strings.TrimSpace(stamp), 10, 64)
+			if err != nil || ts > cutoff {
+				continue
+			}
+		}
+		orphaned = append(orphaned, branch)
 	}
 	if len(orphaned) == 0 {
 		return
 	}
 	for chunk := range slices.Chunk(orphaned, 50) {
-		quiet(repo, plain(), 30*time.Second, "Failed to prune orphaned branches", append([]string{"branch", "-D"}, chunk...)...)
+		quiet(repo, plain(), 30*time.Second, "Failed to prune orphaned branches", append([]string{"branch", "-D", "--"}, chunk...)...)
 	}
 	log.Debug().Int("count", len(orphaned)).Msg("Pruned orphaned branches")
 }
 
 // pruned reports whether branch is eligible for automatic branch pruning.
 func pruned(branch string) bool {
-	return strings.HasPrefix(branch, "icebath/icebath-") || strings.HasPrefix(branch, "pr-")
+	return strings.HasPrefix(branch, "icebath/icebath-") || strings.HasPrefix(branch, "icebath/wt-") ||
+		strings.HasPrefix(branch, "icebath-wt-") || strings.HasPrefix(branch, "icebath-subagent/") ||
+		strings.HasPrefix(branch, "pr-")
 }
 
 // Claimed reports whether branch belongs to the icebath or PR namespaces reserved from other features.
@@ -499,7 +521,7 @@ func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason str
 	if unlock {
 		quiet(repo, nil, 10*time.Second, "unlock "+tree, "worktree", "unlock", tree)
 	}
-	removed, err := run(context.Background(), repo, nil, time.Minute, "worktree", "remove", "--force", tree)
+	removed, err := run(context.Background(), repo, nil, time.Minute, "worktree", "remove", "--force", "--", tree)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +543,7 @@ func (w *Worktrees) ArchiveThenRemove(cfg *config.Config, repo, tree, reason str
 	if found, known := heads(); published(repo, branch, found, known) {
 		return &ArchiveRemoval{Ref: archive.Ref, KeptBranch: branch, Removed: true}, nil
 	}
-	if _, err := run(context.Background(), repo, plain(), 10*time.Second, "branch", "-D", branch); err != nil {
+	if _, err := run(context.Background(), repo, plain(), 10*time.Second, "branch", "-D", "--", branch); err != nil {
 		return nil, err
 	}
 	return &ArchiveRemoval{Ref: archive.Ref, Removed: true}, nil

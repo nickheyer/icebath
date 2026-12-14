@@ -491,9 +491,9 @@ func (c commands) retry(ctx context.Context, call *slash.Call) (string, error) {
 
 func (c commands) undo(ctx context.Context, call *slash.Call) (string, error) {
 	count := 1
-	if call.Argument != "" {
+	if arg := strings.TrimSpace(call.Argument); arg != "" {
 		var err error
-		if count, err = strconv.Atoi(call.Argument); err != nil || count < 1 {
+		if count, err = strconv.Atoi(arg); err != nil || count < 1 {
 			return "", errors.New("Usage: /undo [n]")
 		}
 	}

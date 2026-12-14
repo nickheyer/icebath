@@ -242,8 +242,11 @@ func (v *Verbs) Run(_ context.Context, from From, line string) (string, error) {
 func (v *Verbs) shown(cfg *config.Config, here bool, read reading) string {
 	head := "**" + read.file.Title + "**, " + described(read)
 	if len(read.records) == 0 {
-		if read.file.Written.IsZero() {
+		if read.file.Written.IsZero() || (read.file.Size == 0 && read.file.Older == 0) {
 			return head + "\n\nLog is empty."
+		}
+		if read.file.Size == 0 && !read.asked.Older && read.file.Older > 0 {
+			return head + "\n\nCurrent log file is empty. Pass --older to include rotated files."
 		}
 		if len(read.parts) > 0 {
 			return head + "\n\nNo records from component " + strs.Typed(strings.TrimSpace(read.asked.Component)) +

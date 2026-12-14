@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -149,8 +150,9 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 
 // listings maps each app and profile to a shared setting listing so saved edits appear across all views.
 var (
-	listingsMu sync.Mutex
-	listings   = map[listingKey]*listing{}
+	listingsMu  sync.Mutex
+	listings    = map[listingKey]*listing{}
+	watchedEnvs = map[*cards.Env]bool{}
 )
 
 type listingKey struct {
@@ -158,13 +160,27 @@ type listingKey struct {
 	profile string
 }
 
-// listingOf returns the profile listing for the app, creating it on first use.
+// listingOf returns the profile listing for the app, creating it on first use and evicting it when the run context ends.
 func listingOf(kit *tui.Kit, profile string) *listing {
 	listingsMu.Lock()
 	defer listingsMu.Unlock()
-	key := listingKey{kit.Env, profile}
+	env := kit.Env
+	key := listingKey{env, profile}
 	if held, ok := listings[key]; ok {
 		return held
+	}
+	if env != nil && env.Ctx != nil && !watchedEnvs[env] {
+		watchedEnvs[env] = true
+		context.AfterFunc(env.Ctx, func() {
+			listingsMu.Lock()
+			defer listingsMu.Unlock()
+			delete(watchedEnvs, env)
+			for k := range listings {
+				if k.env == env {
+					delete(listings, k)
+				}
+			}
+		})
 	}
 	made := &listing{}
 	listings[key] = made

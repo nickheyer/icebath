@@ -75,6 +75,8 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 			outcome.Said, outcome.Failed = strs.Sentence(err.Error()), true
 		} else {
 			outcome.Said = said
+			held.Landed = nil
+			imp.Things[key] = held
 		}
 		if outcome.Failed {
 			result.Failed++
@@ -83,16 +85,20 @@ func (m *Migrate) Undo(ctx context.Context, cfg *config.Config, source, place, i
 		said := outcome
 		say("", &said)
 	}
-	imp.State, imp.Undone = Undone, time.Now().UTC()
+	if result.Failed == 0 {
+		imp.State, imp.Undone = Undone, time.Now().UTC()
+	}
 	record.put(imp)
 	if err := write(cfg, record); err != nil {
 		return result, err
 	}
-	// Remove report.md and the import directory if no locally modified saved files remain.
-	if entries, err := os.ReadDir(result.Folder); err == nil && len(entries) == 1 && entries[0].Name() == reportName {
-		os.Remove(filepath.Join(result.Folder, reportName))
+	// Remove report.md and the import directory only when every item undid cleanly and no locally modified saved files remain.
+	if result.Failed == 0 {
+		if entries, err := os.ReadDir(result.Folder); err == nil && len(entries) == 1 && entries[0].Name() == reportName {
+			os.Remove(filepath.Join(result.Folder, reportName))
+		}
+		os.Remove(result.Folder)
 	}
-	os.Remove(result.Folder)
 	return result, nil
 }
 

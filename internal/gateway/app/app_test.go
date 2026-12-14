@@ -1,17 +1,24 @@
 package app
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1/gatewayv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -141,5 +148,60 @@ func TestChatAppRows(t *testing.T) {
 	p.loaded = false
 	if rows := p.order(); rows != nil {
 		t.Errorf("rows before initial load = %+v, want nil", rows)
+	}
+}
+
+type stubConfigClient struct {
+	configv1connect.ConfigServiceClient
+	enabled string
+}
+
+func (s *stubConfigClient) Get(context.Context, *configv1.GetRequest) (*configv1.GetResponse, error) {
+	return &configv1.GetResponse{Setting: &configv1.Setting{Value: s.enabled}}, nil
+}
+
+type stubGatewayClient struct {
+	gatewayv1connect.GatewayServiceClient
+	turns int
+	err   error
+}
+
+func (s *stubGatewayClient) Turn(context.Context, *gatewayv1.TurnRequest) (*gatewayv1.TurnResponse, error) {
+	s.turns++
+	return &gatewayv1.TurnResponse{}, s.err
+}
+
+func TestTurnOffAppWithoutCredentialsSkipsTurnRPC(t *testing.T) {
+	env := &cards.Env{Theme: theme.Plain(), Keys: keys.Default(), Ctx: t.Context()}
+	list := cards.NewList(env, cards.ListSpec{Columns: []render.Column{{}}})
+	hub := cards.NewHub(env, Screen, list, func() (int, int) { return 100, 40 })
+	app := &gatewayv1.App{Name: "telegram", Title: "Telegram", State: gatewayv1.State_STATE_OFF, Section: "gateway.telegram"}
+
+	// Default-enabled unconfigured platform (enabled == "true"): must not call Turn(On: true).
+	gw := &stubGatewayClient{}
+	p := &page{kit: &tui.Kit{Env: env}, hub: hub, list: list, service: gw, values: &stubConfigClient{enabled: "true"}}
+	if cmd := p.turn(app); cmd != nil {
+		_ = cmd()
+	}
+	if gw.turns != 0 {
+		t.Fatalf("Turn RPC called %d times for default-enabled unconfigured app, want 0", gw.turns)
+	}
+
+	// Explicitly disabled configured platform (enabled == "false"): calls Turn(On: true).
+	p.values = &stubConfigClient{enabled: "false"}
+	if cmd := p.turn(app); cmd != nil {
+		_ = cmd()
+	}
+	if gw.turns != 1 {
+		t.Fatalf("Turn RPC called %d times for configured disabled app, want 1", gw.turns)
+	}
+
+	// Default-disabled unconfigured platform where server returns FailedPrecondition: calls Turn once and routes to settings.
+	gw.err = connect.NewError(connect.CodeFailedPrecondition, "not ready")
+	if cmd := p.turn(app); cmd != nil {
+		_ = cmd()
+	}
+	if gw.turns != 2 {
+		t.Fatalf("Turn RPC called %d times, want 2", gw.turns)
 	}
 }

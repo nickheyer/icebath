@@ -66,7 +66,10 @@ func Register(registry *gateway.Registry, toolset *tools.Registry) *Agents {
 		Hint:      hint,
 		Soundless: true,
 		Access:    a2aconfig.Shape,
-		Connect:   s.connect,
+		Ready: func(cfg *config.Config) bool {
+			return securityOf(cfg).refusal() == nil
+		},
+		Connect: s.connect,
 	}
 	registry.Register(s)
 	return s
@@ -227,6 +230,26 @@ func slugOf(value string) string {
 	return slug
 }
 
+// securityOf builds the A2A authentication and authorization configuration from cfg.
+func securityOf(cfg *config.Config) security {
+	sec := security{
+		bearer:     strings.TrimSpace(cfg.GetString(a2aconfig.BearerToken)),
+		trusted:    map[string]bool{},
+		any:        cfg.GetBool(a2aconfig.AnyPeer),
+		host:       cfg.GetString(a2aconfig.Host),
+		pushSecret: strings.TrimSpace(cfg.GetString(a2aconfig.PushSecret)),
+	}
+	sec.peers, sec.skipped = peerTokens(cfg.GetStringSlice(a2aconfig.PeerTokens))
+	for _, peer := range cfg.GetStringSlice(a2aconfig.TrustedPeers) {
+		for _, name := range strings.Split(peer, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				sec.trusted[name] = true
+			}
+		}
+	}
+	return sec
+}
+
 // connect starts serving the profile's A2A agent on its configured host, port, and path.
 func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
@@ -256,20 +279,9 @@ func (s *Agents) connect(_ context.Context, link *gateway.Link) (gateway.Connect
 	if reserved[a.slug] {
 		return nil, fmt.Errorf("Path %s is reserved by A2A. Configure a different path in /settings a2a.", a.shownSlug)
 	}
-	a.security = security{
-		bearer:     strings.TrimSpace(cfg.GetString(a2aconfig.BearerToken)),
-		trusted:    map[string]bool{},
-		any:        cfg.GetBool(a2aconfig.AnyPeer),
-		host:       cfg.GetString(a2aconfig.Host),
-		pushSecret: strings.TrimSpace(cfg.GetString(a2aconfig.PushSecret)),
-	}
-	a.security.peers, a.security.skipped = peerTokens(cfg.GetStringSlice(a2aconfig.PeerTokens))
-	for _, peer := range cfg.GetStringSlice(a2aconfig.TrustedPeers) {
-		for _, name := range strings.Split(peer, ",") {
-			if name = strings.TrimSpace(name); name != "" {
-				a.security.trusted[name] = true
-			}
-		}
+	a.security = securityOf(cfg)
+	if err := a.security.refusal(); err != nil {
+		return nil, gateway.Stop(err)
 	}
 	port := cfg.GetInt(a2aconfig.Port)
 	if port < 0 || port > 65535 {

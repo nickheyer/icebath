@@ -5,6 +5,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -339,18 +340,15 @@ func (p *page) watch() tea.Cmd {
 }
 
 func (p *page) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !p.hub.Shown():
-				p.watching = false
-				return nil
-			case p.hub.Waiting():
-				return p.tick()
-			}
-			return tea.Batch(p.load(nil), p.tick())
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !p.hub.Shown():
+			p.watching = false
+			return nil
+		case p.hub.Waiting():
+			return p.tick()
 		}
+		return tea.Batch(p.load(nil), p.tick())
 	})
 }
 
@@ -481,8 +479,8 @@ func (p *page) compress(input string) tea.Cmd {
 			}
 			if text := strings.TrimSuffix(strings.TrimSpace(values["sample"]), "%"); text != "" {
 				percent, err := strconv.ParseFloat(text, 64)
-				if err != nil {
-					return p.hub.Fail("Sample must be a percentage from 0 to 100.")
+				if err != nil || math.IsNaN(percent) || math.IsInf(percent, 0) || percent < 0 || percent > 100 {
+					return p.hub.Fail("Enter a percentage from 0 to 100.")
 				}
 				o.Sample = percent
 			}
@@ -604,9 +602,11 @@ func (p *page) sheet(id string) tea.Cmd {
 				if job.GetState() != "running" || !p.hub.Shown() || !p.hub.Holds(sheet) {
 					return nil
 				}
-				return tui.Behind(func() func() tea.Cmd {
-					time.Sleep(refresh)
-					return func() tea.Cmd { return read() }
+				return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+					if !p.hub.Shown() || !p.hub.Holds(sheet) {
+						return nil
+					}
+					return read()
 				})
 			}
 		})

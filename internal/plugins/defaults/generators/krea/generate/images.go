@@ -108,7 +108,11 @@ func draw(ctx context.Context, job *generation.Job, request generation.ImageRequ
 	generation.Timed(cfg, kreaconfig.Name, m.ID, time.Since(started))
 	extra := map[string]any{"job_id": id, "upscaled": false, "endpoint": m.ID}
 	if upscaling(cfg, request.Upscale) {
-		if enhanced, enhancer, factor := enhance(ctx, cfg, token, generation.Image, found, prompt, 0); enhanced != "" {
+		enhanced, enhancer, factor := enhance(ctx, cfg, token, generation.Image, found, prompt, 0)
+		if ctx.Err() != nil {
+			return call.Fail("Krea enhance stopped: "+ctx.Err().Error(), "interrupted")
+		}
+		if enhanced != "" {
 			found = enhanced
 			extra["upscaled"], extra["upscale_factor"], extra["upscale_endpoint"] = true, factor, enhancer
 		} else {

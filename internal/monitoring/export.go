@@ -243,8 +243,7 @@ func (m *Monitoring) Test(ctx context.Context) []Tried {
 	plan.Retry = 0
 	t := m.transport()
 	defer t.close()
-	m.Tell(Event{Name: Tested})
-	test := Told{Name: Tested, Severity: Info, At: time.Now()}
+	test := m.record(Event{Name: Tested}, false)
 	var out []Tried
 	for _, signal := range Signals {
 		target := plan.Targets[signal]

@@ -13,6 +13,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,10 +143,10 @@ func (r *registrant) normalize(ctx context.Context, call *tools.Call, data []byt
 	return out, "image/png", nil
 }
 
-// rasterize renders an SVG to PNG via rsvg-convert or Inkscape in the session environment using the profile scratch folder, or inside
-// the sandbox for a hosted profile.
+// rasterize renders an SVG to PNG via rsvg-convert or Inkscape in an isolated temp folder for local profiles, or inside the command
+// sandbox whenever the session runs in a hosted or sandboxed backend.
 func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byte) ([]byte, error) {
-	if call.Env.Hosted() {
+	if r.inSandbox(call) {
 		return r.rasterizeInside(ctx, call, data)
 	}
 	cfg := call.Env.Config
@@ -154,24 +155,61 @@ func (r *registrant) rasterize(ctx context.Context, call *tools.Call, data []byt
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	in, out := filepath.Join(dir, "image.svg"), filepath.Join(dir, "image.png")
-	if err := os.WriteFile(in, data, 0o600); err != nil {
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
 	}
+	out := filepath.Join(dir, "image.png")
 	env := r.terminal.SessionEnv(cfg, call.SessionID)
 	key, _ := terminal.PathKey(env)
-	for _, args := range [][]string{{"rsvg-convert", "-o", out, in}, {"inkscape", in, "--export-type=png", "--export-filename=" + out}} {
+	svg := string(data)
+	for _, args := range [][]string{
+		{"rsvg-convert", "--no-keep-image-data", "-o", out},
+		{"rsvg-convert", "-o", out},
+		{"inkscape", "--pipe", "--export-type=png", "--export-filename=" + out},
+	} {
 		bin := packages.Which(args[0], env[key])
 		if bin == "" {
 			continue
 		}
-		run, cancel := context.WithTimeout(ctx, 30*time.Second)
-		cmd := exec.CommandContext(run, bin, args[1:]...)
+		os.Remove(out)
+		cmd := exec.Command(bin, args[1:]...)
+		cmd.Dir = work
 		cmd.Env = proc.Environ(env)
-		proc.HideWindow(cmd)
-		err := cmd.Run()
-		cancel()
-		if drawn, readErr := os.ReadFile(out); err == nil && readErr == nil && len(drawn) > 0 {
+		terminal.NewSession(cmd)
+		child, startErr := terminal.Start(cmd, &svg)
+		if startErr != nil {
+			continue
+		}
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			io.Copy(io.Discard, child.Output())
+		}()
+		exited := make(chan int, 1)
+		go func() {
+			code, _ := child.Wait(0)
+			exited <- code
+		}()
+		timer := time.NewTimer(30 * time.Second)
+		code := -1
+		select {
+		case code = <-exited:
+		case <-timer.C:
+			child.KillTree()
+			<-exited
+		case <-ctx.Done():
+			timer.Stop()
+			child.KillTree()
+			<-exited
+			child.Output().Close()
+			<-drained
+			return nil, ctx.Err()
+		}
+		timer.Stop()
+		child.Output().Close()
+		<-drained
+		if drawn, readErr := os.ReadFile(out); code == 0 && readErr == nil && len(drawn) > 0 {
 			return drawn, nil
 		}
 	}

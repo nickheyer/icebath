@@ -54,10 +54,16 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 	}
 	defer os.RemoveAll(scratch)
 	listed := map[string]bool{manifestName: true, signatureName: true}
+	seen := map[string]bool{}
 	for i, e := range m.Members {
 		if err := ctx.Err(); err != nil {
 			return v, err
 		}
+		if seen[e.Name] {
+			v.Problems = append(v.Problems, "Backup manifest lists duplicate member "+e.Name+".")
+			continue
+		}
+		seen[e.Name] = true
 		listed[e.Name] = true
 		progress("", i, len(m.Members))
 		if e.Database {
@@ -78,6 +84,14 @@ func (b *Backup) Verify(ctx context.Context, path string, progress Progress) (Ve
 
 // check verifies a member's SHA-256 checksum and, for databases, runs SQLite and feature checks on a temporary copy.
 func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string) string {
+	return b.checkFor(ctx, src, e, "", scratch)
+}
+
+// checkFor verifies a member's path, SHA-256 checksum, and database health against targetProfile (or the archive profile when empty).
+func (b *Backup) checkFor(ctx context.Context, src source, e Entry, targetProfile, scratch string) string {
+	if _, ok := b.livePath(e.Name); !ok {
+		return e.Name + " has an invalid backup member path."
+	}
 	r, err := src.open(e.Name)
 	if err != nil {
 		return e.Name + " is missing."
@@ -107,7 +121,7 @@ func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string)
 		return e.Name + " could not be extracted for verification: " + strs.Sentence(err.Error())
 	}
 	defer sqlitex.Remove(out.Name())
-	if problem := b.vet(ctx, e, out.Name()); problem != "" {
+	if problem := b.vetFor(ctx, e, targetProfile, out.Name()); problem != "" {
 		return e.Name + ": " + problem
 	}
 	return ""
@@ -115,10 +129,15 @@ func (b *Backup) check(ctx context.Context, src source, e Entry, scratch string)
 
 // vet runs SQLite and feature Checker validation on the extracted database copy at path.
 func (b *Backup) vet(ctx context.Context, e Entry, path string) string {
+	return b.vetFor(ctx, e, "", path)
+}
+
+// vetFor runs SQLite and feature Checker validation on the extracted database copy at path against targetProfile.
+func (b *Backup) vetFor(ctx context.Context, e Entry, targetProfile, path string) string {
 	if err := sqlitex.Verify(ctx, path, 0); err != nil {
 		return strs.Sentence(err.Error())
 	}
-	cfg, at := b.placed(e)
+	cfg, at := b.placedFor(e, targetProfile)
 	for _, checker := range capable[Checker](&b.Registry) {
 		if problem := checker.Check(ctx, cfg, at, path); problem != "" {
 			return strs.Full(problem)
@@ -129,15 +148,23 @@ func (b *Backup) vet(ctx context.Context, e Entry, path string) string {
 
 // placed resolves the target profile Config and Kept descriptor for manifest entry e.
 func (b *Backup) placed(e Entry) (*config.Config, Kept) {
+	return b.placedFor(e, "")
+}
+
+// placedFor resolves the target profile Config and Kept descriptor for manifest entry e, using targetProfile when non-empty.
+func (b *Backup) placedFor(e Entry, targetProfile string) (*config.Config, Kept) {
 	at := Kept{Kind: kindOf(e.Kind), Database: e.Database, Title: e.Title}
 	switch {
 	case strings.HasPrefix(e.Name, sharedPart+"/"):
 		at.Path, at.Shared = strings.TrimPrefix(e.Name, sharedPart+"/"), true
 		return b.config, at
 	case strings.HasPrefix(e.Name, profilesPart+"/"):
-		name, rel, _ := strings.Cut(strings.TrimPrefix(e.Name, profilesPart+"/"), "/")
+		name, rel, ok := strings.Cut(strings.TrimPrefix(e.Name, profilesPart+"/"), "/")
 		at.Path = rel
-		if b.config.Exists(name) {
+		if targetProfile != "" && config.Named(targetProfile) {
+			return b.config.In(targetProfile), at
+		}
+		if ok && config.Named(name) && b.config.Exists(name) {
 			return b.config.In(name), at
 		}
 		return b.config, at
@@ -156,7 +183,7 @@ func (b *Backup) livePath(name string) (string, bool) {
 		dir, rel = b.root(), strings.TrimPrefix(name, sharedPart+"/")
 	case strings.HasPrefix(name, profilesPart+"/"):
 		profile, rest, ok := strings.Cut(strings.TrimPrefix(name, profilesPart+"/"), "/")
-		if !ok || profile == "" {
+		if !ok || !config.Named(profile) {
 			return "", false
 		}
 		dir, rel = b.config.ProfileDir(profile), rest
@@ -164,7 +191,7 @@ func (b *Backup) livePath(name string) (string, bool) {
 		return outsidePath(name)
 	}
 	local := filepath.FromSlash(rel)
-	if rel == "" || !filepath.IsLocal(local) {
+	if rel == "" || rel == "." || !filepath.IsLocal(local) {
 		return "", false
 	}
 	return filepath.Join(dir, local), true
@@ -175,7 +202,7 @@ func heldProfiles(m *Manifest) []string {
 	var out []string
 	for _, e := range m.Members {
 		if rest, ok := strings.CutPrefix(e.Name, profilesPart+"/"); ok {
-			if name, _, _ := strings.Cut(rest, "/"); name != "" && !slices.Contains(out, name) {
+			if name, _, hasRest := strings.Cut(rest, "/"); hasRest && config.Named(name) && !slices.Contains(out, name) {
 				out = append(out, name)
 			}
 		}

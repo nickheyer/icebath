@@ -95,10 +95,10 @@
 "Sent the message without these attachments.": "Die boodskap is sonder hierdie aanhegsels gestuur."
 "What do you see in this image?": "Wat sien jy in hierdie prent?"
 "Enter a file path.": "Voer 'n lêerpad in."
-"Choose a PNG, JPEG, GIF or WebP image.": "Kies 'n PNG-, JPEG-, GIF- of WebP-prent."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "Kies 'n PNG-, JPEG-, GIF-, WebP-, BMP- of TIFF-prent."
 "File not found: %s.": "Lêer nie gevind nie: %s."
 "Permission denied: %s.": "Toegang geweier: %s."
-"Could not read %s.": "Kon nie %s lees nie."
+"File size: %s. Maximum: %s.": "Lêergrootte: %s. Maksimum: %s."
 "Attached %s, %s.": "Aangeheg: %s, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s prent aangeheg, %[2]s"

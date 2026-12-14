@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -36,6 +37,20 @@ var sharedKinds = map[uint32]string{
 	0x5346414f: "network (AFS)",
 	0x01021997: "shared (9p, such as Windows drives under WSL and VM shared folders)",
 	0x65735546: "FUSE (such as sshfs or a folder shared into a VM)",
+}
+
+// volumeID returns a stable identifier for the mounted filesystem hosting path.
+func volumeID(path string) string {
+	resolved := fsx.Resolved(path)
+	var st unix.Stat_t
+	if unix.Stat(resolved, &st) == nil {
+		return "dev:" + strconv.FormatUint(uint64(st.Dev), 10)
+	}
+	var stat unix.Statfs_t
+	if unix.Statfs(resolved, &stat) == nil && (stat.Fsid.Val[0] != 0 || stat.Fsid.Val[1] != 0) {
+		return "fsid:" + strconv.FormatInt(int64(stat.Fsid.Val[0]), 10) + ":" + strconv.FormatInt(int64(stat.Fsid.Val[1]), 10)
+	}
+	return ""
 }
 
 // Shared returns a description if path is on a network, 9p, or FUSE filesystem, or "" otherwise.

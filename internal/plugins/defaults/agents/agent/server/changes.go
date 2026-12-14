@@ -127,8 +127,10 @@ func (c *changes) take(stream *changeStream) []*agentv1.Change {
 
 // Signals connects the carrier features raise change signals on, so open Changes streams hear them until the agent closes.
 func (a *Agent) Signals(carrier *hooks.Changes) {
-	a.contract.carrier = carrier
-	context.AfterFunc(a.ctx, carrier.Listen(a.Signal))
+	a.contract.carrier.Store(carrier)
+	if carrier != nil {
+		context.AfterFunc(a.ctx, carrier.Listen(a.Signal))
+	}
 }
 
 // Signal tells every open Changes stream that asked for it about change.
@@ -139,11 +141,12 @@ func (a *Agent) Signal(change hooks.Change) {
 // raise sends a change the agent itself learned of to every listener of the carrier, its own streams included. Without a carrier
 // only its own streams hear it.
 func (a *Agent) raise(change hooks.Change) {
-	if a.contract.carrier == nil {
+	carrier := a.contract.carrier.Load()
+	if carrier == nil {
 		a.Signal(change)
 		return
 	}
-	a.contract.carrier.Raise(change)
+	carrier.Raise(change)
 }
 
 // FollowChanges sends an opening mark and then every change signal for profile and topics until ctx ends. Signals for one topic and

@@ -393,6 +393,9 @@ func describe(path string, counted *int) string {
 	if databases[strings.ToLower(filepath.Ext(path))] || size > countedFile || *counted+int(size) > countedFiles {
 		return fmt.Sprintf("%d bytes", size)
 	}
+	if size == 0 {
+		return "0 lines"
+	}
 	if kind, err := binary(path); err != nil || kind != "" {
 		return fmt.Sprintf("%d bytes", size)
 	}
@@ -403,15 +406,27 @@ func describe(path string, counted *int) string {
 	defer f.Close()
 	*counted += int(size)
 	n := 0
+	var last byte
+	readAny := false
 	chunk := make([]byte, 1<<20)
 	for {
 		read, err := f.Read(chunk)
-		n += bytes.Count(chunk[:read], []byte{'\n'})
+		if read > 0 {
+			n += bytes.Count(chunk[:read], []byte{'\n'})
+			last = chunk[read-1]
+			readAny = true
+		}
 		if err != nil {
 			break
 		}
 	}
-	return fmt.Sprintf("%d lines", n+1)
+	if !readAny {
+		return "0 lines"
+	}
+	if last != '\n' {
+		n++
+	}
+	return strs.Count(n, "line")
 }
 
 // Lists up to most relative file paths under folder, preferring git ls-files when inside a repo.

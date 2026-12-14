@@ -23,9 +23,20 @@ func (l *Language) form(count any, isPlural bool) plural.Form {
 	return plural.Cardinal.MatchPlural(l.tag, i, v, w, f, t)
 }
 
+// absMod10M returns |n| % 10_000_000 without signed negation overflow at math.MinInt64.
+func absMod10M(n int64) int {
+	var mag uint64
+	if n < 0 {
+		mag = uint64(-(n + 1)) + 1
+	} else {
+		mag = uint64(n)
+	}
+	return int(mag % 10_000_000)
+}
+
 // ordinal returns the CLDR ordinal plural form for n in l.
 func (l *Language) ordinal(n int) plural.Form {
-	return plural.Ordinal.MatchPlural(l.tag, int(math.Abs(float64(n)))%10_000_000, 0, 0, 0, 0)
+	return plural.Ordinal.MatchPlural(l.tag, absMod10M(int64(n)), 0, 0, 0, 0)
 }
 
 // operands extracts CLDR plural operands (i, v, w, f, t) from a numeric value, capped below 10 million.
@@ -33,11 +44,7 @@ func operands(count any) (i, v, w, f, t int, ok bool) {
 	value := reflect.ValueOf(count)
 	switch value.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n := value.Int()
-		if n < 0 {
-			n = -n
-		}
-		return int(n % 10_000_000), 0, 0, 0, 0, true
+		return absMod10M(value.Int()), 0, 0, 0, 0, true
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return int(value.Uint() % 10_000_000), 0, 0, 0, 0, true
 	case reflect.Float32, reflect.Float64:

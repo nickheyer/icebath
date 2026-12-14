@@ -119,7 +119,11 @@ func (acp) Credential(account credentials.Account) (credentials.Credential, bool
 	if account.Spec() != githubcopilotconfig.ACPName {
 		return credentials.Credential{}, false
 	}
-	for _, variable := range variables {
+	vars := variables
+	if !chosen(account) {
+		vars = []string{githubcopilotconfig.CopilotTokenEnv}
+	}
+	for _, variable := range vars {
 		if found, ok := account.Lookup("", variable); ok {
 			if supported, _ := Supported(found.APIKey); supported {
 				found.Auth = provider.AuthOAuth
@@ -181,14 +185,19 @@ func raw(account credentials.Account) (credentials.Credential, bool) {
 			return found, true
 		}
 	}
-	for _, variable := range variables {
+	configured := chosen(account)
+	vars := variables
+	if !configured {
+		vars = []string{githubcopilotconfig.CopilotTokenEnv}
+	}
+	for _, variable := range vars {
 		found, ok := account.Lookup("", variable)
 		if !ok {
 			continue
 		}
 		if supported, why := Supported(found.APIKey); supported {
 			return found, true
-		} else {
+		} else if configured {
 			tell(variable, found.APIKey, why)
 		}
 	}
@@ -197,7 +206,7 @@ func raw(account credentials.Account) (credentials.Credential, bool) {
 
 // chosen reports whether the profile explicitly configured Copilot, allowing token exchange.
 func chosen(account credentials.Account) bool {
-	return account.Provider.Settings.Prefix() != ""
+	return account.Name != "" || account.Provider.Settings.Prefix() != ""
 }
 
 func fingerprint(token string) string {
@@ -236,6 +245,13 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 		found.Identity = credentials.Fingerprint(rawToken)
 	}
 	if !chosen(account) {
+		if found.Auth == provider.AuthOAuth {
+			found.APIKey = ""
+			found.Expires = time.Unix(1, 0)
+			found.Token = func(context.Context) (string, error) {
+				return "", errors.New("Add GitHub Copilot in /providers before exchanging OAuth tokens.")
+			}
+		}
 		return found, true
 	}
 	key := s.id(account, rawToken)
@@ -250,6 +266,20 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	if found.Auth == provider.AuthOAuth {
 		if _, failed := s.failed(key); failed {
 			return credentials.Credential{}, false
+		}
+		found.APIKey = ""
+		found.Expires = time.Unix(1, 0)
+		found.Token = func(ctx context.Context) (string, error) {
+			if _, err := s.Renew(ctx, account); err != nil {
+				if token, ok := s.usableCached(key); ok {
+					return token.Token, nil
+				}
+				return "", err
+			}
+			if token, ok := s.usableCached(key); ok {
+				return token.Token, nil
+			}
+			return "", errors.New("GitHub Copilot token exchange did not produce a usable API token.")
 		}
 	}
 	return found, true
@@ -402,8 +432,6 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	isOAuth := authKind(rawToken) == provider.AuthOAuth
 	key := s.id(account, rawToken)
 	s.mu.Lock()
-	delete(s.failures, key)
-	delete(s.lastErr, key)
 	lock, ok := s.locks[key]
 	if !ok {
 		lock = &sync.Mutex{}
@@ -412,8 +440,18 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	s.mu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
+	if _, fresh := s.cached(key); fresh {
+		return true, nil
+	}
+	s.mu.Lock()
+	delete(s.failures, key)
+	delete(s.lastErr, key)
+	s.mu.Unlock()
 	token, permanent, err := s.exchange(ctx, account.Fields.Getenv, rawToken, key)
 	if err != nil {
+		if ctx.Err() != nil && !permanent {
+			return true, err
+		}
 		s.mu.Lock()
 		s.lastErr[key] = err.Error()
 		if !time.Now().Before(s.failures[key]) {
@@ -489,6 +527,9 @@ func (s *source) exchange(ctx context.Context, env httpx.Env, githubToken, key s
 				return exchanged{}, false, err
 			}
 		}
+	}
+	if ctx.Err() != nil && !permanent {
+		return exchanged{}, false, ctx.Err()
 	}
 	memo := transientMemo
 	if permanent {

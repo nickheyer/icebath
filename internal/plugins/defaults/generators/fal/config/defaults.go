@@ -45,6 +45,12 @@ func Register(cfg *config.Config, upscalers func(values *config.Config, kind str
 				Help: "Leave blank for the first video upscaler FAL lists that takes a factor.", Default: "", NamesOf: upscalersOf("video"), Advanced: true},
 		},
 	}})
-	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "FAL_KEY", Title: "FAL"}},
-		Shapes: []config.CredentialShape{{Pattern: `fal_[A-Za-z0-9_-]{10,}`}}})
+	cfg.Register(config.Credentials{
+		Variables: []config.CredentialVariable{
+			{Name: "FAL_KEY", Title: "FAL"},
+			{Name: "FAL_KEY_ID", Title: "FAL key ID"},
+			{Name: "FAL_KEY_SECRET", Title: "FAL key secret"},
+		},
+		Shapes: []config.CredentialShape{{Pattern: `fal_[A-Za-z0-9_-]{10,}`}},
+	})
 }

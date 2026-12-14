@@ -40,10 +40,11 @@ func (c coordination) HygieneStreaks(ctx context.Context, namespace string) (map
 		return nil, err
 	}
 	defer done()
+	path := s.currentPath()
 	rows, err := db.QueryContext(ctx, `SELECT session_key, failure_streak FROM gateway_hygiene_state WHERE substr(session_key, 1, length(?)) = ?
 		AND failure_streak > 0`, namespace, namespace)
 	if err != nil {
-		return nil, translate(s.path, err)
+		return nil, translate(path, err)
 	}
 	defer rows.Close()
 	out := map[string]int{}
@@ -51,12 +52,12 @@ func (c coordination) HygieneStreaks(ctx context.Context, namespace string) (map
 		var key string
 		var streak int
 		if err := rows.Scan(&key, &streak); err != nil {
-			return nil, translate(s.path, err)
+			return nil, translate(path, err)
 		}
 		out[key] = streak
 	}
 	if err := rows.Err(); err != nil {
-		return nil, translate(s.path, err)
+		return nil, translate(path, err)
 	}
 	return out, nil
 }

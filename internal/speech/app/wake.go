@@ -532,10 +532,14 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if st := steps[i]; st.setting != nil {
+				st := steps[i]
+				if st.run != nil {
+					return st.run()
+				}
+				if st.setting != nil {
 					return p.options.Change(st.setting)
 				}
-				return steps[i].run()
+				return nil
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				if st := steps[i]; st.setting != nil {
@@ -565,7 +569,7 @@ func (p *page) listenerSteps(e speech.Engine) []step {
 func (p *page) settingStep(e speech.Engine, s voice.Standing, setting *configv1.Setting) step {
 	st := step{setting: setting}
 	// Listener paths are local to the machine running this app.
-	if setting.GetPath() != nil {
+	if setting.GetPath() != nil || setting.GetKey() != "" && setting.GetKey() == e.Model {
 		st.run = func() tea.Cmd { return p.changePath(setting) }
 	}
 	// Mark missing model file row as the primary fix action.

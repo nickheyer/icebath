@@ -155,7 +155,7 @@ func Lines(text string) []string {
 	return lines
 }
 
-// overrides disables interactive prompts, hooks, pagers, editors, and fsmonitor.
+// overrides disables interactive prompts, hooks, pagers, editors, external diff/proxy helpers, ext remote transport, and fsmonitor.
 var overrides = [][2]string{
 	{"credential.helper", ""},
 	{"core.askPass", ""},
@@ -166,14 +166,17 @@ var overrides = [][2]string{
 	{"core.editor", "true"},
 	{"sequence.editor", "true"},
 	{"diff.external", ""},
+	{"core.gitProxy", ""},
+	{"protocol.ext.allow", "never"},
 	{"core.sshCommand", "ssh -o BatchMode=yes"},
 }
 
 var (
-	discoveryKeys = `^(filter\..*\.(clean|smudge|process)|include\.path|includeif\..*\.path)$`
+	discoveryKeys = `^(filter\..*\.(clean|smudge|process)|remote\..*\.(uploadpack|receivepack|vcs|proxyauthmethod)|diff\..*\.(textconv|command)|include\.path|includeif\..*\.path)$`
 	includeIfKey  = regexp.MustCompile(`(?i)^includeif\..*\.path$`)
 	includeKey    = regexp.MustCompile(`(?i)^include(?:if\..*)?\.path$`)
 	filterKey     = regexp.MustCompile(`(?i)^filter\..+\.(?:clean|smudge|process)$`)
+	execDriverKey = regexp.MustCompile(`(?i)^(?:remote\..+\.(?:uploadpack|receivepack|vcs|proxyauthmethod)|diff\..+\.(?:textconv|command))$`)
 )
 
 const (
@@ -364,17 +367,23 @@ func repoEnv(ctx context.Context, base map[string]string, dir string) map[string
 	seen := map[string]bool{}
 	for _, name := range names {
 		key := strings.TrimSpace(name)
-		if key == "" || seen[key] || !filterKey.MatchString(key) {
+		if key == "" || seen[key] {
+			continue
+		}
+		isFilter := filterKey.MatchString(key)
+		if !isFilter && !execDriverKey.MatchString(key) {
 			continue
 		}
 		seen[key] = true
 		if off = append(off, [2]string{key, ""}); len(off) > filterKeys {
 			return nil
 		}
-		need := key[:strings.LastIndex(key, ".")] + ".required"
-		if !seen[need] {
-			seen[need] = true
-			required = append(required, need)
+		if isFilter {
+			need := key[:strings.LastIndex(key, ".")] + ".required"
+			if !seen[need] {
+				seen[need] = true
+				required = append(required, need)
+			}
 		}
 	}
 	for _, key := range required {

@@ -65,14 +65,14 @@ func (m *Model) Attach(card, sheet Card) tea.Cmd {
 		return m.ShowOverlay(sheet)
 	}
 	s := m.newEntry(sheet, nil)
-	s.host, s.of = host, card
+	s.host, s.of, s.shownAt = host, card, m.now()
 	host.sheets = append(host.sheets, s)
 	m.barGen++
 	cmds := []tea.Cmd{sheet.Init()}
-	if len(host.sheets) == 1 {
+	if showing(host) == s {
 		cmds = append(cmds, m.showSheet(host))
 	}
-	if host != m.focused() {
+	if host != m.focused() || showing(host) != s {
 		cmds = append(cmds, m.attention(host, Pulse))
 	}
 	return tea.Batch(append(cmds, m.wake())...)
@@ -80,7 +80,10 @@ func (m *Model) Attach(card, sheet Card) tea.Cmd {
 
 // showSheet activates host's front sheet and starts its arm delay timer.
 func (m *Model) showSheet(host *entry) tea.Cmd {
-	s := host.sheets[0]
+	s := showing(host)
+	if s == nil {
+		return nil
+	}
 	s.shownAt, s.lastKey = m.now(), time.Time{}
 	s.dirty = true
 	return sheetTick(SheetArmDelay)
@@ -93,12 +96,13 @@ func (m *Model) Detach(sheet Card) tea.Cmd {
 		return nil
 	}
 	host := s.host
+	wasShowing := showing(host) == s
 	i := slices.Index(host.sheets, s)
 	host.sheets = slices.Delete(host.sheets, i, i+1)
 	m.unpoint(s)
 	m.barGen++
 	cmds := []tea.Cmd{m.send(s, FocusMsg{})}
-	if i == 0 && len(host.sheets) > 0 {
+	if wasShowing && showing(host) != nil {
 		cmds = append(cmds, m.showSheet(host))
 	}
 	if len(host.sheets) == 0 && host.urgency == Pulse {
@@ -123,7 +127,7 @@ func (m *Model) dropSheets(host *entry) tea.Cmd {
 // dropSheetsOf removes sheets attached by c on host and promotes the next remaining sheet.
 func (m *Model) dropSheetsOf(host *entry, c Card) tea.Cmd {
 	var cmds []tea.Cmd
-	firstGone := len(host.sheets) > 0 && host.sheets[0].of == c
+	wasShowing := showing(host)
 	kept := host.sheets[:0]
 	for _, s := range host.sheets {
 		if s.of != c {
@@ -136,7 +140,7 @@ func (m *Model) dropSheetsOf(host *entry, c Card) tea.Cmd {
 	clear(host.sheets[len(kept):])
 	host.sheets = kept
 	m.barGen++
-	if firstGone && len(kept) > 0 {
+	if now := showing(host); now != nil && now != wasShowing {
 		cmds = append(cmds, m.showSheet(host))
 	}
 	if len(kept) == 0 && host.urgency == Pulse {
@@ -182,9 +186,23 @@ func (m *Model) allSheets() []*entry {
 	return append(shown, waiting...)
 }
 
-// showing returns the active sheet on e, or nil.
+// showing returns the active sheet on e (matching the active tab when e holds Tabs), or nil.
 func showing(e *entry) *entry {
 	if e == nil || len(e.sheets) == 0 {
+		return nil
+	}
+	if g, ok := e.card.(*Tabs); ok {
+		active := g.current()
+		for _, s := range e.sheets {
+			if s.of == active {
+				return s
+			}
+		}
+		for _, s := range e.sheets {
+			if s.of == e.card {
+				return s
+			}
+		}
 		return nil
 	}
 	return e.sheets[0]
@@ -291,7 +309,8 @@ func (m *Model) onSheet(e *entry, x, y int) bool {
 // SheetRows returns the height covered by card's active sheet within w by h, or 0 if none.
 func (m *Model) SheetRows(card Card, w, h int) int {
 	e := m.entryOf(card)
-	if showing(e) == nil {
+	s := showing(e)
+	if s == nil || s.of != card && s.of != e.card {
 		return 0
 	}
 	if _, grouped := e.card.(*Tabs); grouped && e.card != card {
@@ -460,16 +479,20 @@ func (m *Model) sheetWheel(e *entry, msg tea.MouseWheelMsg, sx, sy int) (tea.Cmd
 	return m.forward(showing(e), msg), true
 }
 
-// FocusAttention focuses the oldest unfocused card with a waiting sheet, or an unfocused urgent card.
+// FocusAttention focuses the oldest unfocused card or background tab with a waiting sheet, or an unfocused urgent card.
 func (m *Model) FocusAttention() tea.Cmd {
 	focused := m.focused()
+	shownOnFocus := showing(focused)
 	var best *entry
 	for _, s := range m.allSheets() {
-		if s.host != focused && (best == nil || s.shownAt.Before(best.shownAt)) {
+		if s != shownOnFocus && (best == nil || s.shownAt.Before(best.shownAt)) {
 			best = s
 		}
 	}
 	if best != nil {
+		if best.of != nil {
+			return m.Focus(best.of)
+		}
 		return m.focusEntry(best.host)
 	}
 	for _, ws := range m.spaces {
@@ -490,7 +513,8 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 	lanes := m.sheetLanes
 	clear(lanes)
 	focused := m.focused()
-	// Track the first waiting sheet on an unfocused card.
+	shownOnFocus := showing(focused)
+	// Track the first waiting sheet not currently shown on the focused card.
 	var first *entry
 	waiting := 0
 	for _, ws := range m.spaces {
@@ -504,14 +528,19 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 				if signalOf(st, e.card) == Blocked {
 					lane.Signal = Blocked
 				}
-				if e == focused || len(e.sheets) == 0 {
+				if len(e.sheets) == 0 {
 					continue
 				}
-				if first == nil {
-					first = e.sheets[0]
+				for _, s := range e.sheets {
+					if e == focused && s == shownOnFocus {
+						continue
+					}
+					if first == nil {
+						first = s
+					}
+					waiting++
+					lane.Signal = Blocked
 				}
-				waiting += len(e.sheets)
-				lane.Signal = Blocked
 			}
 		}
 		if lane != (Lane{}) {
@@ -569,13 +598,21 @@ func (m *Model) sheetNotice(s *entry) string {
 	return m.sheetNote.text
 }
 
-// needsYou reports whether any unfocused card has a waiting sheet or non-Calm urgency.
+// needsYou reports whether any unfocused card or inactive tab has a waiting sheet, or any unfocused card has non-Calm urgency.
 func (m *Model) needsYou() bool {
 	focused := m.focused()
+	shownOnFocus := showing(focused)
 	for _, ws := range m.spaces {
 		for _, e := range ws.entries() {
 			if e != focused && (len(e.sheets) > 0 || e.urgency != Calm) {
 				return true
+			}
+			if e == focused {
+				for _, s := range e.sheets {
+					if s != shownOnFocus {
+						return true
+					}
+				}
 			}
 		}
 	}

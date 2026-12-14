@@ -316,31 +316,28 @@ func (p *page) watch() tea.Cmd {
 }
 
 func (p *page) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !p.hub.Shown():
-				p.watching, p.stale = false, true
-				return nil
-			case p.hub.Waiting():
-				return p.tick()
-			}
-			cmds := []tea.Cmd{p.tick()}
-			// Poll only when the board is the top card; otherwise mark it stale for OnFocus.
-			if p.hub.Top() == wm.Card(p.list) {
-				cmds = append(cmds, p.load(nil))
-			} else {
-				p.stale = true
-			}
-			// Refresh the visible task sheet to show live attempts, comments, and status changes.
-			for _, s := range p.shown() {
-				if p.hub.Top() == wm.Card(s.list) {
-					cmds = append(cmds, s.load(false))
-				}
-			}
-			return tea.Batch(cmds...)
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !p.hub.Shown():
+			p.watching, p.stale = false, true
+			return nil
+		case p.hub.Waiting():
+			return p.tick()
 		}
+		cmds := []tea.Cmd{p.tick()}
+		// Poll only when the board is the top card; otherwise mark it stale for OnFocus.
+		if p.hub.Top() == wm.Card(p.list) {
+			cmds = append(cmds, p.load(nil))
+		} else {
+			p.stale = true
+		}
+		// Refresh the visible task sheet to show live attempts, comments, and status changes.
+		for _, s := range p.shown() {
+			if p.hub.Top() == wm.Card(s.list) {
+				cmds = append(cmds, s.load(false))
+			}
+		}
+		return tea.Batch(cmds...)
 	})
 }
 

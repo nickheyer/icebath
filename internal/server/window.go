@@ -61,8 +61,13 @@ func WindowID(ctx context.Context) string {
 
 // Own reports whether the request arrived over an in-process connection rather than the network.
 func Own(ctx context.Context) bool {
-	own, _ := ctx.Value(ownKey{}).(bool)
-	return own
+	if own, ok := ctx.Value(ownKey{}).(bool); ok {
+		return own
+	}
+	if info, ok := connect.CallInfoForServerContext(ctx); ok {
+		return info.PeerAddr == ""
+	}
+	return false
 }
 
 // Yolo reports whether the request's window runs sessions without confirmation prompts.
@@ -129,6 +134,8 @@ type Windows struct {
 	clients map[string]*client
 	// Told the ID of an expired window that had declared a device it had not withdrawn.
 	withdrawn func(id string)
+	// Returns the registrants following which window shows or submits in each session.
+	attenders func() []Attender
 	// When a window of another process last connected or left, zero before the first
 	seen time.Time
 }

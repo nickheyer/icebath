@@ -419,6 +419,18 @@ func Shade(c color.Color, amount float64) color.Color {
 	return Mix(c, color.Black, amount)
 }
 
+func sameColor(a, b color.Color) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	r1, g1, b1, a1 := a.RGBA()
+	r2, g2, b2, a2 := b.RGBA()
+	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
+}
+
 // Ring generates n colors smoothly cycling through stops and wrapping back to the first.
 func Ring(n int, stops ...color.Color) []color.Color {
 	if len(stops) == 0 {
@@ -431,7 +443,7 @@ func Ring(n int, stops ...color.Color) []color.Color {
 		}
 		return out
 	}
-	if stops[0] != stops[len(stops)-1] {
+	if !sameColor(stops[0], stops[len(stops)-1]) {
 		stops = append(append([]color.Color{}, stops...), stops[0])
 	}
 	return lipgloss.Blend1D(n, stops...)

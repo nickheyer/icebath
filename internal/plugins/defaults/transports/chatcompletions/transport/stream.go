@@ -90,7 +90,7 @@ func (s *stream) emit(kind provider.EventKind, text string) error {
 
 // frame processes one SSE frame and returns whether output arrived, whether reading should stop, and any error.
 func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
-	if f.Empty() {
+	if f.Empty() || !f.HasData {
 		return false, false, nil
 	}
 	if strings.HasPrefix(f.Data, "[DONE]") {
@@ -383,7 +383,6 @@ func (s *stream) chunk(chunk map[string]any) (bool, error) {
 					return true, err
 				}
 			}
-			return false, nil
 		default:
 			if err := s.text(text); err != nil {
 				return true, err

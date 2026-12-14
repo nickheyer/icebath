@@ -16,10 +16,29 @@ func (s *store) follow() {
 	open := s.path
 	moved := s.db != nil && open != "" && path != open
 	s.mu.Unlock()
-	if !moved || !s.gate.TryLock() {
+	if !moved {
+		return
+	}
+	s.usage.mu.Lock()
+	draining := s.usage.stopping
+	s.usage.mu.Unlock()
+	if draining || !s.following.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.following.Store(false)
+	// Flush queued usage against the previous database before closing it.
+	s.stopUsage(false)
+	if !s.gate.TryLock() {
 		return
 	}
 	defer s.gate.Unlock()
+	s.mu.Lock()
+	open = s.path
+	stillMoved := s.db != nil && open != "" && path != open
+	s.mu.Unlock()
+	if !stillMoved {
+		return
+	}
 	log.Info().Str("from", open).Str("to", path).Msg("Settings point to a different session database; switching on next operation")
 	if err := s.unload(); err != nil {
 		log.Warn().Str("path", open).Err(err).Msg("Failed to close previous session database cleanly")

@@ -124,7 +124,8 @@ func picks(word string, check Check) bool {
 		strings.HasPrefix(check.Name, word+".")
 }
 
-// Run executes the planned checks concurrently up to the configured parallelism limit, invoking told as each finishes.
+// Run executes the planned checks concurrently up to the configured parallelism limit, then runs any eligible repairs and single-check
+// re-verifications sequentially in deterministic plan order, invoking told once as each check finishes.
 func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func(Result)) (Summary, error) {
 	plan, err := d.Plan(cfg, ask)
 	if err != nil {
@@ -133,6 +134,7 @@ func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func
 	began := time.Now()
 	dismissed := strs.Set(cfg.GetStringSlice(doctorconfig.Dismissed)...)
 	results := make([]*Result, len(plan))
+	pending := make([]bool, len(plan))
 	slots := make(chan struct{}, max(1, cfg.GetInt(doctorconfig.Parallel)))
 	var group sync.WaitGroup
 	var telling sync.Mutex
@@ -147,7 +149,17 @@ func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func
 			if ctx.Err() != nil {
 				return
 			}
-			result := d.check(ctx, cfg, check, ask, dismissed)
+			started := time.Now()
+			d.repairing.RLock()
+			findings := d.attempt(ctx, cfg, check)
+			d.repairing.RUnlock()
+			result := Result{Check: check, Findings: findings, Took: time.Since(started), dismissed: map[string]bool{}}
+			if (ask.Repair || ask.Finding != "") && eligibleRepairs(check, result.Findings, ask, dismissed) {
+				results[i] = &result
+				pending[i] = true
+				return
+			}
+			markDismissed(&result, dismissed)
 			results[i] = &result
 			telling.Lock()
 			defer telling.Unlock()
@@ -155,6 +167,30 @@ func (d *Doctor) Run(ctx context.Context, cfg *config.Config, ask Ask, told func
 		})
 	}
 	group.Wait()
+	for i, check := range plan {
+		if !pending[i] || results[i] == nil {
+			continue
+		}
+		result := results[i]
+		started := time.Now()
+		d.repairing.Lock()
+		for _, finding := range result.Findings {
+			ref := check.Ref(finding)
+			if !shouldRepair(ref, finding, ask, dismissed) {
+				continue
+			}
+			result.Repairs = append(result.Repairs, d.repairLocked(ctx, cfg, ref, finding))
+		}
+		if len(result.Repairs) > 0 && ctx.Err() == nil {
+			result.Findings = d.attempt(ctx, cfg, check)
+		}
+		d.repairing.Unlock()
+		result.Took += time.Since(started)
+		markDismissed(result, dismissed)
+		telling.Lock()
+		told(*result)
+		telling.Unlock()
+	}
 	summary := Summary{Took: time.Since(began)}
 	for _, result := range results {
 		if result != nil {
@@ -201,30 +237,34 @@ func (s *Summary) add(result Result) {
 	}
 }
 
-// check runs one check, applies eligible repairs, re-runs the check if repaired, and marks dismissed findings.
-func (d *Doctor) check(ctx context.Context, cfg *config.Config, check Check, ask Ask, dismissed map[string]bool) Result {
-	began := time.Now()
-	result := Result{Check: check, Findings: d.attempt(ctx, cfg, check), dismissed: map[string]bool{}}
-	if ask.Repair || ask.Finding != "" {
-		for _, finding := range result.Findings {
-			ref := check.Ref(finding)
-			if finding.Repair == nil || finding.Status == Good || dismissed[ref] && ask.Finding != ref ||
-				ask.Finding != "" && ask.Finding != ref {
-				continue
-			}
-			result.Repairs = append(result.Repairs, d.repair(ctx, cfg, ref, finding))
-		}
-		if len(result.Repairs) > 0 && ctx.Err() == nil {
-			result.Findings = d.attempt(ctx, cfg, check)
+// shouldRepair reports whether finding should be repaired under ask and dismissed.
+func shouldRepair(ref string, finding Finding, ask Ask, dismissed map[string]bool) bool {
+	if finding.Repair == nil || finding.Status == Good {
+		return false
+	}
+	if ask.Finding != "" {
+		return ask.Finding == ref
+	}
+	return !dismissed[ref]
+}
+
+// eligibleRepairs reports whether any finding in findings should be repaired under ask and dismissed.
+func eligibleRepairs(check Check, findings []Finding, ask Ask, dismissed map[string]bool) bool {
+	for _, finding := range findings {
+		if shouldRepair(check.Ref(finding), finding, ask, dismissed) {
+			return true
 		}
 	}
+	return false
+}
+
+// markDismissed populates result.dismissed for any findings matching dismissed references.
+func markDismissed(result *Result, dismissed map[string]bool) {
 	for _, finding := range result.Findings {
-		if ref := check.Ref(finding); dismissed[ref] {
+		if ref := result.Check.Ref(finding); dismissed[ref] {
 			result.dismissed[ref] = true
 		}
 	}
-	result.Took = time.Since(began)
-	return result
 }
 
 // limit returns the timeout for check.
@@ -293,10 +333,8 @@ func (d *Doctor) attempt(ctx context.Context, cfg *config.Config, check Check) [
 	return got.findings
 }
 
-// repair executes finding.Repair sequentially under RepairTimeout with panic recovery.
-func (d *Doctor) repair(ctx context.Context, cfg *config.Config, ref string, finding Finding) Repaired {
-	d.repairing.Lock()
-	defer d.repairing.Unlock()
+// repairLocked executes finding.Repair under RepairTimeout with panic recovery while d.repairing is held.
+func (d *Doctor) repairLocked(ctx context.Context, cfg *config.Config, ref string, finding Finding) Repaired {
 	limit := cfg.GetDuration(doctorconfig.RepairTimeout)
 	bounded, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

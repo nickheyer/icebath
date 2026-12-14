@@ -15,13 +15,16 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 	if err != nil {
 		return err
 	}
-	events, stop := s.terminal.SudoAsks(cfg.Profile(), request.GetShown())
+	// Send only prompts without a session, for sessions not open in any window, or for sessions open or attached in this window.
+	window := server.WindowID(ctx)
+	hears := func(ask terminal.SudoAsk) bool {
+		return s.terminal.SudoFor(window, ask) || server.Attached(ctx, ask.Session)
+	}
+	events, stop := s.terminal.SudoAsksFor(cfg.Profile(), request.GetShown(), hears)
 	defer stop()
 	if err := out.SendHeaders(); err != nil {
 		return err
 	}
-	// Send only prompts without a session, for sessions not open in any window, or for sessions open in this window.
-	window := server.WindowID(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -30,7 +33,7 @@ func (s *service) Asks(ctx context.Context, request *terminalv1.SudoAsksRequest,
 			if !open {
 				return nil
 			}
-			if event.Settled == "" && !s.terminal.SudoFor(window, event.Ask) {
+			if event.Settled == "" && !hears(event.Ask) {
 				continue
 			}
 			if err := out.Send(sudoEvent(event)); err != nil {

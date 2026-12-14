@@ -154,9 +154,20 @@ type bridge struct {
 	// Assigned Photon iMessage phone number.
 	line string
 	// Mention patterns that name the bot in a group chat, since iMessage has no bot mention of its own.
-	words []*regexp.Regexp
-	stop  context.CancelFunc
-	done  chan struct{}
+	words     []*regexp.Regexp
+	stop      context.CancelFunc
+	readyOnce sync.Once
+	ready     chan struct{}
+	done      chan struct{}
+}
+
+// Ready returns a channel closed once device-code sign-in completes and Photon project credentials exist.
+func (b *bridge) Ready() <-chan struct{} {
+	return b.ready
+}
+
+func (b *bridge) markReady() {
+	b.readyOnce.Do(func() { close(b.ready) })
 }
 
 // wordsOf compiles mention patterns case-insensitively, leaving out invalid ones.
@@ -201,10 +212,17 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 		awaiting: map[string]*time.Timer{},
 		marks:    map[string]string{},
 		typing:   map[string]time.Time{},
+		ready:    make(chan struct{}),
 		done:     make(chan struct{}),
 	}
+	if (b.project == "") != (b.secret == "") {
+		if b.project == "" {
+			return nil, gateway.Stop(errors.New("Photon Project ID is missing. Set project_id in iMessage by Photon settings, or clear project_secret to sign in."))
+		}
+		return nil, gateway.Stop(errors.New("Photon Project secret is missing. Set project_secret in iMessage by Photon settings, or clear project_id to sign in."))
+	}
 	held := b.kept()
-	if b.project == "" || b.secret == "" {
+	if b.project == "" && b.secret == "" && held.ID != "" && held.Secret != "" {
 		b.project, b.secret = held.ID, held.Secret
 	}
 	b.line = strs.Filled(b.enrolled().Line, held.Line)
@@ -212,13 +230,15 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 	alive, stop := context.WithCancel(link.Context())
 	b.stop = stop
 	var code deviceCode
-	if b.project == "" || b.secret == "" {
+	if b.project == "" && b.secret == "" {
 		// Prompt device-code sign-in before starting the sidecar when project credentials are missing.
 		var err error
 		if code, err = b.signIn(ctx); err != nil {
 			stop()
 			return nil, err
 		}
+	} else {
+		b.markReady()
 	}
 	// Start setup and sidecar asynchronously because initial npm install can take several minutes.
 	go func() {
@@ -229,8 +249,10 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 					b.link.Tell("")
 					b.link.Lost(err)
 				}
+				b.markReady()
 				return
 			}
+			b.markReady()
 		}
 		b.run(alive)
 	}()

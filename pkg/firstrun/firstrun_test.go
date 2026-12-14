@@ -66,7 +66,7 @@ func TestThePlanShowsTheStepsOfTheWayStandingAsFoundAndDone(t *testing.T) {
 			shown: "language=done model=due tools=due", current: "model", due: true, needs: "model"},
 		{name: "configured host does not open automatically",
 			found: map[string]string{"language": "done", "model": "done"},
-			shown: "language=done model=done", due: false},
+			shown: "language=done model=done", current: "model", due: false},
 		{name: "resumed run restores previously viewed step",
 			found:    map[string]string{"language": "done", "model": "done", "tools": "lacks"},
 			progress: Progress{Way: Full, At: "voice", Started: now},
@@ -79,7 +79,7 @@ func TestThePlanShowsTheStepsOfTheWayStandingAsFoundAndDone(t *testing.T) {
 			current:  "agent", due: true},
 		{name: "finished run never reopens automatically even if model is unconfigured",
 			progress: Progress{Started: now, Finished: now.Add(time.Minute), Skipped: []string{"model"}},
-			shown:    "language=due model=skipped", current: "language", due: false, finished: true, needs: "model"},
+			shown:    "language=due model=skipped", current: "language", due: false, finished: false, needs: "model"},
 		{name: "skipped needed step clears due flag while remaining in needs",
 			found:    map[string]string{"language": "done"},
 			progress: Progress{Started: now, Skipped: []string{"model"}},
@@ -106,7 +106,7 @@ func TestThePlanShowsTheStepsOfTheWayStandingAsFoundAndDone(t *testing.T) {
 			shown:    "language=done model=done chats=due", current: "chats", due: true},
 		{name: "absent steps stay hidden in full mode",
 			found:    map[string]string{"language": "done", "model": "done", "keys": "absent", "voice": "absent"},
-			progress: Progress{Way: Full, Started: now, Gone: []string{"helpers", "agent", "commands", "tools", "chats", "import", "blank"}},
+			progress: Progress{Way: Full, Started: now, Proved: []string{"model"}, Gone: []string{"helpers", "agent", "commands", "tools", "chats", "import", "blank"}},
 			shown:    "language=done model=done helpers=gone agent=gone commands=gone tools=gone chats=gone import=gone blank=gone",
 			current:  "", due: false},
 	} {
@@ -190,9 +190,13 @@ func TestNextGoesOnFromTheStepAndAroundFromTheTop(t *testing.T) {
 			t.Errorf("Next(%q) = %q, want %q", c.after, got, c.want)
 		}
 	}
-	lone := Make(steps(map[string]string{"language": "done", "model": "done", "tools": "lacks"}), Progress{})
+	lone := Make(steps(map[string]string{"language": "done", "model": "done", "tools": "lacks"}), Progress{Proved: []string{"model"}})
 	if got := lone.Next("tools"); got != "" {
 		t.Errorf("Next on sole due step = %q, want empty", got)
+	}
+	unproved := Make(steps(map[string]string{"language": "done", "model": "done", "tools": "lacks"}), Progress{})
+	if got := unproved.Next("tools"); got != "model" {
+		t.Errorf("Next with unproved model = %q, want model", got)
 	}
 	if !Way("Import") || Way("all") {
 		t.Error("Way validation returned unexpected results")

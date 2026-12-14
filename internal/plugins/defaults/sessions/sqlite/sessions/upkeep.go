@@ -426,7 +426,7 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	if s.config.GetBool(sessionsconfig.VacuumAfterPrune) && result.GetDeleted()+int32(len(reaped)) > 0 && due {
 		ratio, known := s.freelist(ctx)
 		// Only run VACUUM when no other process or concurrent writer holds the database file.
-		switch holders := s.vacuumBlockers(s.path); {
+		switch holders := s.vacuumBlockers(s.currentPath()); {
 		case len(holders) > 0:
 			log.Debug().Int("holders", len(holders)).Msg("Session auto-maintenance: skipping VACUUM while other processes are connected")
 		case known && ratio <= vacuumFreelist:
@@ -501,14 +501,14 @@ func (s *store) vacuum(ctx context.Context) (int, error) {
 	merged := s.optimizeIndexes(ctx, db)
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return merged, translate(s.path, err)
+		return merged, translate(s.currentPath(), err)
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
 		log.Debug().Err(err).Msg("WAL checkpoint (PASSIVE) before VACUUM failed")
 	}
 	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
-		return merged, translate(s.path, err)
+		return merged, translate(s.currentPath(), err)
 	}
 	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		log.Debug().Err(err).Msg("WAL checkpoint (TRUNCATE) after VACUUM failed")
@@ -547,7 +547,11 @@ func (s *store) notice(ctx context.Context) {
 	if s.config.GetString(sqliteconfig.FTSOptimizeNotice) == sqliteconfig.Off {
 		return
 	}
-	info, err := os.Stat(s.path)
+	path := s.currentPath()
+	if path == "" {
+		return
+	}
+	info, err := os.Stat(path)
 	if err != nil || info.Size() < 512<<20 {
 		return
 	}

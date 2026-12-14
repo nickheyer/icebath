@@ -1,11 +1,12 @@
-// Package secrets implements a secret store backed by a user-configured /bin/sh command that prints KEY=VALUE lines.
+// Package secrets implements a secret store backed by a user-configured shell command that prints KEY=VALUE lines.
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"regexp"
-	"runtime"
 	"strings"
+	"sync/atomic"
 
 	commandconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
@@ -17,6 +18,32 @@ const maxOutput = 1 << 20
 // line matches a single anchored NAME=value assignment.
 var line = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 
+// limitedBuffer caps buffered subprocess output at limit bytes and cancels the command context immediately when exceeded.
+type limitedBuffer struct {
+	buf    bytes.Buffer
+	limit  int
+	cancel context.CancelFunc
+	over   atomic.Bool
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if l.over.Load() {
+		return len(p), nil
+	}
+	if l.buf.Len()+len(p) > l.limit {
+		keep := max(0, l.limit-l.buf.Len())
+		if keep > 0 {
+			_, _ = l.buf.Write(p[:keep])
+		}
+		l.over.Store(true)
+		if l.cancel != nil {
+			l.cancel()
+		}
+		return len(p), nil
+	}
+	return l.buf.Write(p)
+}
+
 type source struct{}
 
 func Register(registry *secrets.Registry) {
@@ -27,17 +54,14 @@ func (source) Spec() secrets.Spec {
 	return secrets.Spec{Name: commandconfig.Name, Label: "Custom command", Short: "custom command", Shape: secrets.Bulk,
 		Hints: map[secrets.Failure]string{
 			secrets.NotConfigured: "Set Command in /secrets to a non-interactive command that prints NAME=value lines.",
-			secrets.Internal:      "Run the command in a shell to inspect its stderr; icebath hides error output to avoid leaking secrets.",
+			secrets.Internal:      "Run the command in a shell to inspect its stderr, since icebath hides error output to avoid leaking secrets.",
 		}}
 }
 
-// Needs reports missing configuration or platform requirements for the command secret store.
+// Needs reports missing configuration requirements for the command secret store.
 func (source) Needs(_ context.Context, f secrets.Fetch) (string, string) {
-	switch {
-	case strings.TrimSpace(f.Config.GetString(commandconfig.Command)) == "":
+	if strings.TrimSpace(f.Config.GetString(commandconfig.Command)) == "" {
 		return "Needs a command", "No command is configured yet."
-	case runtime.GOOS == "windows":
-		return "Unsupported platform", "Custom command requires /bin/sh, which is unavailable on Windows."
 	}
 	return "", ""
 }
@@ -71,16 +95,13 @@ func (source) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	if command == "" {
 		return secrets.Failed("Custom command is enabled, but no command is configured.", secrets.NotConfigured)
 	}
-	if runtime.GOOS == "windows" {
-		return secrets.Failed("Custom command requires /bin/sh, which is unavailable on Windows, so it was skipped.", secrets.NotConfigured)
-	}
-	out, ok := helper(ctx, command, f.Config.GetDuration(commandconfig.Helper), f.Env)
+	out, reason, kind, ok := helper(ctx, command, f.Config.GetDuration(commandconfig.Helper), f.Env)
 	if !ok {
-		return secrets.Failed("Helper command failed; no variables were set. Check the logs for details.", secrets.Internal)
+		return secrets.Failed(reason, kind)
 	}
 	found := parse(out)
 	if len(found) == 0 {
-		return secrets.Result{Secrets: map[string]string{}, Warnings: []string{"Helper command produced no NAME=value lines; no variables were set."}}
+		return secrets.Result{Secrets: map[string]string{}, Warnings: []string{"Helper command did not print any NAME=value lines, so no variables were set."}}
 	}
 	return secrets.Result{Secrets: found}
 }

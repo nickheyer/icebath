@@ -214,7 +214,7 @@ func (w shield) entry(table config.Setting, entry any, secret bool) any {
 
 // partShielded masks credentials in a nested value at path inside table using the table and field schema declarations.
 func partShielded(table config.Setting, path string, value any, secret bool) any {
-	name, rest, more := strings.Cut(path, ".")
+	name, rest, more := config.Cut(path)
 	if field, ok := one(table); ok {
 		switch {
 		case !more:
@@ -232,7 +232,7 @@ func partShielded(table config.Setting, path string, value any, secret bool) any
 
 // entryShielded masks credentials in a nested value at path inside a single table entry.
 func entryShielded(table config.Setting, path string, value any, secret bool) any {
-	name, rest, more := strings.Cut(path, ".")
+	name, rest, more := config.Cut(path)
 	part, grouped, declared := table.Entry.Declared(name)
 	switch {
 	case !declared:
@@ -1543,7 +1543,7 @@ func (s *service) inactive(cfg *config.Config) (out, strays []string) {
 		var walk func(m map[string]any, prefix string)
 		walk = func(m map[string]any, prefix string) {
 			for _, name := range sortedKeys(m) {
-				key, value := prefix+name, m[name]
+				key, value := prefix+config.Escape(name), m[name]
 				_, setting, known := cfg.Setting(key)
 				child, table := value.(map[string]any)
 				switch {
@@ -1614,7 +1614,7 @@ func leaves(key string, value any) []string {
 	}
 	var keys []string
 	for _, name := range sortedKeys(table) {
-		keys = append(keys, leaves(key+"."+name, table[name])...)
+		keys = append(keys, leaves(key+"."+config.Escape(name), table[name])...)
 	}
 	return keys
 }

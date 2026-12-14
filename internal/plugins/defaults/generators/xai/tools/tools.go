@@ -94,7 +94,7 @@ func (r registrant) run(call *tools.Call, operation string, do func(job *generat
 	switch {
 	case prompt == "":
 		return tools.ErrorResult(fmt.Errorf("prompt is required for xAI video %s", operation))
-	case !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://"):
+	case !strings.HasPrefix(lower, "https://"):
 		return tools.ErrorResult(errors.New("video_url must be a public HTTPS MP4 URL (the `video` or `public_url` from an earlier xAI result)"))
 	case !generation.On(call.Env.Config, generation.Video) || generation.Chosen(call.Env.Config, generation.Video) != xaiconfig.Name:
 		return tools.JSON(map[string]any{"success": false, "error": "Editing and extending videos requires Videos enabled with xAI selected in /videos.",

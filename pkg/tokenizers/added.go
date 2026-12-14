@@ -80,6 +80,11 @@ func (m *matcher) add(content string, token AddedToken) {
 
 // at returns the longest token starting at byte i and its end offset.
 func (m *matcher) at(s string, i int) (*AddedToken, int) {
+	return m.atWhere(s, i, nil)
+}
+
+// atWhere returns the longest token starting at byte i that satisfies accept (when non-nil) and its end offset.
+func (m *matcher) atWhere(s string, i int, accept func(*AddedToken, int, int) bool) (*AddedToken, int) {
 	if !m.first[s[i]] {
 		return nil, 0
 	}
@@ -93,7 +98,10 @@ func (m *matcher) at(s string, i int) (*AddedToken, int) {
 		}
 		node = next
 		if idx := m.ends[node]; idx >= 0 {
-			found, end = &m.tokens[idx], j+1
+			candidate := &m.tokens[idx]
+			if accept == nil || accept(candidate, i, j+1) {
+				found, end = candidate, j+1
+			}
 		}
 	}
 	return found, end
@@ -101,8 +109,13 @@ func (m *matcher) at(s string, i int) (*AddedToken, int) {
 
 // next returns the first token at or after byte from, choosing the longest match there.
 func (m *matcher) next(s string, from int) (*AddedToken, int, int) {
+	return m.nextWhere(s, from, nil)
+}
+
+// nextWhere returns the first token at or after byte from that satisfies accept (when non-nil), choosing the longest match there.
+func (m *matcher) nextWhere(s string, from int, accept func(*AddedToken, int, int) bool) (*AddedToken, int, int) {
 	for i := from; i < len(s); i++ {
-		if token, end := m.at(s, i); token != nil {
+		if token, end := m.atWhere(s, i, accept); token != nil {
 			return token, i, end
 		}
 	}
@@ -127,19 +140,18 @@ func singleWord(s string, start, end int) bool {
 // cut splits t into fixed added-token pieces and remaining text pieces, skipping special tokens when skipSpecial is true.
 func (m *matcher) cut(t text, skipSpecial bool) []piece {
 	s := t.s
+	accept := func(token *AddedToken, start, end int) bool {
+		return !token.SingleWord || singleWord(s, start, end)
+	}
 	var out []piece
 	last, search := 0, 0
 	for search < len(s) {
-		token, start, end := m.next(s, search)
+		token, start, end := m.nextWhere(s, search, accept)
 		if token == nil {
 			break
 		}
 		if skipSpecial && token.Special {
 			search = end
-			continue
-		}
-		if token.SingleWord && !singleWord(s, start, end) {
-			search = start + 1
 			continue
 		}
 		if token.LStrip {

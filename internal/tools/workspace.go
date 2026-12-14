@@ -26,7 +26,7 @@ func Trusted(cfg *config.Config, root string, working ...string) bool {
 	}
 	home, _ := os.UserHomeDir()
 	for _, dir := range working {
-		if own := Worktree(dir); own == worktree && (home == "" || !Inside(home, own)) {
+		if own := Worktree(dir); fsx.Fold(own) == fsx.Fold(worktree) && (home == "" || !Inside(home, own)) {
 			return true
 		}
 	}
@@ -87,18 +87,20 @@ func Folders(cfg *config.Config, key string) ([]string, bool) {
 	return folders, true
 }
 
-// normal expands a leading ~ and cleans path without resolving symlinks.
+// normal expands a leading ~ and resolves symlinks along path.
 func normal(path string) string {
 	path = fsx.ExpandHome(path)
 	if abs, err := filepath.Abs(path); err == nil {
-		return abs
+		path = abs
+	} else {
+		path = filepath.Clean(path)
 	}
-	return filepath.Clean(path)
+	return fsx.Resolved(path)
 }
 
-// Inside reports whether path equals or lies beneath folder (without resolving symlinks).
+// Inside reports whether path equals or lies beneath folder after resolving symlinks.
 func Inside(path, folder string) bool {
-	return fsx.Within(normal(path), normal(folder))
+	return fsx.Within(fsx.Fold(normal(path)), fsx.Fold(normal(folder)))
 }
 
 // Worktree walks up from path to find the nearest directory containing .git, or "" if none exists.

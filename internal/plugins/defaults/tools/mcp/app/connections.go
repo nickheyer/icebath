@@ -45,6 +45,8 @@ type connections struct {
 	cards   map[string]*connection
 	// Active window profile, followed so a profile switch resyncs the watched sessions.
 	profile string
+	// True once Startup Open has run after SessionDesk registration and layout restoration.
+	started bool
 	// Cancels every watch stream and the session list subscription.
 	stop context.CancelFunc
 	// One watch stream per shown session, read and written only on the UI loop, under ctx.
@@ -68,6 +70,38 @@ type connection struct {
 	// True if the user dismissed the card; reopened on the next operation update.
 	hidden bool
 	ended  bool
+}
+
+// reset stops active session and operation watchers and clears connection state for the finished run.
+func (c *connections) reset() {
+	if c.stop != nil {
+		c.stop()
+		c.stop = nil
+	}
+	c.started = false
+	c.streams = nil
+	c.ctx = nil
+	clear(c.cards)
+}
+
+// open registers the session watcher after Startup hooks have configured SessionDesk and restored saved sessions.
+func (c *connections) open(kit *tui.Kit) tea.Cmd {
+	if c.kit != kit {
+		c.reset()
+	}
+	c.kit = kit
+	c.started = true
+	if kit != nil && kit.Env != nil && kit.Env.Ctx != nil {
+		context.AfterFunc(kit.Env.Ctx, func() {
+			kit.Apply(func() tea.Cmd {
+				if c.kit == kit {
+					c.reset()
+				}
+				return nil
+			})
+		})
+	}
+	return c.watch()
 }
 
 // watch restarts the subscriptions: one operation watch per session the terminal shows, resynced whenever the session list changes.
@@ -168,7 +202,14 @@ func (c *connections) forget(shown tui.Shown) tea.Cmd {
 func (c *connections) switched(kit *tui.Kit, value string) tea.Cmd {
 	var name string
 	yaml.Unmarshal([]byte(value), &name)
-	c.kit = kit
+	if c.kit != kit {
+		c.reset()
+		c.kit = kit
+	}
+	if !c.started {
+		c.profile = name
+		return nil
+	}
 	if name == c.profile && c.stop != nil {
 		return nil
 	}
@@ -271,7 +312,6 @@ func (c *connections) lines(op *mcpv1.Operation) []string {
 func (c *connections) view(card *connection) (wm.Card, string) {
 	op := card.op
 	target := active(op)
-	t := c.kit.Env.Theme
 	answer := func(status string, env map[string]string, settle bool) tea.Cmd {
 		var answers []*mcpv1.TargetAnswer
 		busy := "Going on..."
@@ -371,7 +411,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	switch {
 	case target.GetState() == "connected":
 		return page(subject, func() []string {
-			return append([]string{render.Good("Signed in to "+shown+", but its tools aren't listed yet.", t)}, notes()...)
+			return append([]string{render.Good("Signed in to "+shown+", but its tools aren't listed yet.", c.kit.Env.Theme)}, notes()...)
 		}, []wm.Hint{{Action: "mcp.connection.continue"}}, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.continue": func(*cards.Page) tea.Cmd { return answer("", nil, true) },
 		}, false)
@@ -402,7 +442,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 			hints = append(hints, wm.Hint{Action: "mcp.connection.paste"})
 		}
 		view, subject := page(subject, func() []string {
-			return append(notes(), "Finish connecting "+shown+" in your browser at this link:", render.Warm(plain(link), t))
+			return append(notes(), "Finish connecting "+shown+" in your browser at this link:", render.Warm(plain(link), c.kit.Env.Theme))
 		}, hints, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.open":  func(*cards.Page) tea.Cmd { return open(c.kit, card.hub, link) },
 			"mcp.connection.copy":  func(*cards.Page) tea.Cmd { return copyLink(c.kit, card.hub, link) },

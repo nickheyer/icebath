@@ -35,6 +35,23 @@ func (a *Agent) noteNext(session, text string) {
 	a.nextNotes[session] = notes
 }
 
+// carryNotesLocked moves pending next-turn notes from previous to next after compaction. Caller locks a.mu.
+func (a *Agent) carryNotesLocked(previous, next string) {
+	if previous == "" || next == "" || previous == next {
+		return
+	}
+	notes := a.nextNotes[previous]
+	if len(notes) == 0 {
+		return
+	}
+	delete(a.nextNotes, previous)
+	merged := append(notes, a.nextNotes[next]...)
+	if over := len(merged) - notesKept; over > 0 {
+		merged = merged[over:]
+	}
+	a.nextNotes[next] = merged
+}
+
 // takeNotes returns and clears pending turn notes and unseen user reactions for session without mutating stored messages.
 func (a *Agent) takeNotes(session string) string {
 	a.mu.Lock()

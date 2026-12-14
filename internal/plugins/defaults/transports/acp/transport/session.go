@@ -327,7 +327,21 @@ func (s *session) call(ctx context.Context, method string, params, result any) e
 			}
 			return s.failed(provider.ErrAuth, "%s is not signed in. %s", s.label, hint)
 		}
-		return s.failed(provider.ErrServer, "%s rejected %s: %s", s.label, method, strs.Full(refused.Error()))
+		var kinds *provider.Registry
+		if s.r != nil {
+			kinds = s.r.providers
+		}
+		classified, _ := transport.Refused{Route: s.route, Model: s.route.Model, Spec: s.spec, Kinds: kinds}.Transport(
+			context.Background(), errors.New(refused.Error())).(*provider.APIError)
+		if classified == nil {
+			classified = &provider.APIError{Provider: s.route.Provider, Model: s.route.Model}
+		}
+		if classified.Kind == "" || classified.Kind == provider.ErrUnknown {
+			classified.Kind, classified.Reason, classified.Hints = provider.ErrServer, provider.ReasonServerError, provider.Hints{Retry: true}
+		}
+		classified.Own = false
+		classified.Message = fmt.Sprintf("%s rejected %s: %s", s.label, method, strs.Full(refused.Error()))
+		return classified
 	}
 	// Process exited before replying; inspect stderr for details.
 	said := s.proc.said()

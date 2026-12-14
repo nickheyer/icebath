@@ -26,7 +26,10 @@ func (a *Agent) Pinnable(settings *config.Config, name string) string {
 func (a *Agent) Holds(profile string) string {
 	// A session still being taken holds the profile: an exit or a rename in the middle would cut its start.
 	a.mu.Lock()
-	taking := a.life.taking[profile]
+	var taking int
+	if a.life != nil {
+		taking = a.life.taking[profile]
+	}
 	a.mu.Unlock()
 	if taking > 0 {
 		return fmt.Sprintf("A session is opening on the profile %s. Wait a moment, then try again.", profile)
@@ -77,7 +80,10 @@ func (a *Agent) StopProfile(profile string) error {
 	// Wait for any in-flight session openings for this profile to finish.
 	for {
 		a.mu.Lock()
-		taking := a.life.taking[profile]
+		var taking int
+		if a.life != nil {
+			taking = a.life.taking[profile]
+		}
 		a.mu.Unlock()
 		if taking == 0 {
 			break
@@ -96,8 +102,9 @@ func (a *Agent) StopProfile(profile string) error {
 		}
 	}
 	// Wait for active turns on stopped sessions to finish.
+	life := a.ensureLife()
 	for _, id := range stopped {
-		if err := a.life.gates.idle(waiting, id); err != nil {
+		if err := life.gates.idle(waiting, id); err != nil {
 			return fmt.Errorf("A reply in the profile %s did not stop in time.", profile)
 		}
 	}

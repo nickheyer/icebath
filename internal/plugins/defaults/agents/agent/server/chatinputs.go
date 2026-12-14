@@ -251,11 +251,7 @@ func failedWith(err error, stopped bool) (provider.Reason, time.Time) {
 	if !ok || stopped {
 		return "", time.Time{}
 	}
-	var until time.Time
-	if reset := resetOf(failure); reset > 0 {
-		until = time.Now().Add(reset)
-	}
-	return agentfailure.ReasonOf(failure), until
+	return agentfailure.ReasonOf(failure), limitResetAt(err)
 }
 
 // resumes reports whether this boot resumes interrupted replies: the gateway's restart loop guard skips them at a boot that continues

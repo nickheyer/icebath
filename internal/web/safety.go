@@ -430,6 +430,12 @@ func SafeDirect(cfg *config.Config, raw string) bool {
 	return permitted(cfg, raw, cfg.GetBool(webconfig.PrivateURLs), true)
 }
 
+// SafeRemote checks raw like SafeFor for a separate browser or proxy process that resolves hostnames on its own side, rejecting private
+// literals and names that resolve locally to private or internal addresses while letting locally unresolved names pass.
+func SafeRemote(cfg *config.Config, raw string, private bool) bool {
+	return permitted(cfg, raw, private, true)
+}
+
 // permitted reports whether raw is an unambiguous public HTTP(S) URL, allowing private addresses when private is set, and reports
 // unresolved for a name that does not resolve.
 func permitted(cfg *config.Config, raw string, private, unresolved bool) bool {
@@ -515,14 +521,46 @@ func vetted(ctx context.Context, cfg *config.Config, host, scheme string, proxie
 	return safe, nil
 }
 
+func checkRequestURL(target *url.URL) (string, string, error) {
+	if target == nil {
+		return "", "", &BlockedError{"Blocked request with empty URL"}
+	}
+	scheme := strings.ToLower(target.Scheme)
+	if !httpScheme(scheme) {
+		return "", "", &BlockedError{"Blocked request with non-HTTP(S) scheme: " + target.Scheme}
+	}
+	raw := target.String()
+	if reason, err := ambiguity(raw, true); err != nil {
+		return "", "", &BlockedError{"Blocked request: " + err.Error()}
+	} else if reason != "" {
+		return "", "", &BlockedError{"Blocked request: " + reason}
+	}
+	hostname, err := hostOf(raw)
+	if err != nil {
+		return "", "", &BlockedError{"Blocked request: " + err.Error()}
+	}
+	return hostname, scheme, nil
+}
+
 // proxiedTarget judges the target of a request a proxy carries. The proxy resolves and dials that target, so the connect-time check
 // never sees it.
 func proxiedTarget(ctx context.Context, cfg *config.Config, target *url.URL) error {
-	hostname := target.Hostname()
-	if ascii, err := idna.Lookup.ToASCII(hostname); err == nil {
-		hostname = ascii
+	hostname, scheme, err := checkRequestURL(target)
+	if err != nil {
+		return err
 	}
-	_, err := vetted(ctx, cfg, hostname, target.Scheme, true)
+	_, err = vetted(ctx, cfg, hostname, scheme, true)
+	return err
+}
+
+// directTarget judges a request sent without a proxy (such as a NO_PROXY match) before transport.DialContext runs, so an address
+// exempted for proxy traffic cannot be reached directly.
+func directTarget(ctx context.Context, cfg *config.Config, target *url.URL) error {
+	hostname, scheme, err := checkRequestURL(target)
+	if err != nil {
+		return err
+	}
+	_, err = vetted(ctx, cfg, hostname, scheme, false)
 	return err
 }
 
@@ -543,7 +581,7 @@ func Direct(cfg *config.Config, timeout time.Duration, follow bool) *http.Client
 func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func(*http.Request) (*url.URL, error)) *http.Client {
 	dial := httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
 	var mu sync.Mutex
-	proxies := map[string]bool{}
+	proxies := map[string]string{}
 	transport := &http.Transport{
 		TLSHandshakeTimeout: 15 * time.Second,
 		ForceAttemptHTTP2:   true,
@@ -554,24 +592,37 @@ func shielded(cfg *config.Config, timeout time.Duration, follow bool, proxy func
 	if proxy != nil {
 		transport.Proxy = func(req *http.Request) (*url.URL, error) {
 			via, err := proxy(req)
-			if err != nil || via == nil {
+			if err != nil {
+				return nil, err
+			}
+			if via == nil {
+				if err := directTarget(req.Context(), cfg, req.URL); err != nil {
+					return nil, err
+				}
 				return nil, nil
 			}
 			if err := proxiedTarget(req.Context(), cfg, req.URL); err != nil {
 				return nil, err
 			}
 			mu.Lock()
-			proxies[proxyAddress(via)] = true
+			proxies[proxyAddress(via)] = strings.ToLower(via.Scheme)
 			mu.Unlock()
 			return via, nil
 		}
 	}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		mu.Lock()
-		through := proxies[strings.ToLower(address)]
+		proxyScheme := proxies[strings.ToLower(address)]
 		mu.Unlock()
-		if through {
-			return dial(ctx, network, address)
+		if proxyScheme != "" {
+			conn, err := dial(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			if proxyScheme == "http" && !cfg.GetBool(webconfig.PrivateURLs) {
+				return &proxyOnlyConn{Conn: conn}, nil
+			}
+			return conn, nil
 		}
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -637,6 +688,93 @@ func proxyAddress(via *url.URL) string {
 		}
 	}
 	return strings.ToLower(net.JoinHostPort(host, port))
+}
+
+// proxyOnlyConn ensures an HTTP-proxy socket exempted from connectIPs carries only proxy requests (CONNECT or absolute HTTP(S) URI).
+type proxyOnlyConn struct {
+	net.Conn
+	mu      sync.Mutex
+	checked bool
+	buf     []byte
+}
+
+func (c *proxyOnlyConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	if c.checked {
+		c.mu.Unlock()
+		return c.Conn.Write(p)
+	}
+	c.buf = append(c.buf, p...)
+	verdict := proxyWireVerdict(c.buf)
+	if verdict == 0 {
+		c.mu.Unlock()
+		return len(p), nil
+	}
+	if verdict < 0 {
+		c.buf = nil
+		c.mu.Unlock()
+		_ = c.Conn.Close()
+		return 0, &BlockedError{BlockedPrivate}
+	}
+	pending := c.buf
+	c.buf = nil
+	c.checked = true
+	c.mu.Unlock()
+	for len(pending) > 0 {
+		n, err := c.Conn.Write(pending)
+		if err != nil {
+			return 0, err
+		}
+		pending = pending[n:]
+	}
+	return len(p), nil
+}
+
+func proxyWireVerdict(buf []byte) int {
+	sp := -1
+	limit := min(len(buf), 32)
+	for i := range limit {
+		b := buf[i]
+		if b == ' ' {
+			if i == 0 {
+				return -1
+			}
+			sp = i
+			break
+		}
+		if b <= 0x20 || b >= 0x7f {
+			return -1
+		}
+	}
+	if sp < 0 {
+		if len(buf) >= 32 {
+			return -1
+		}
+		return 0
+	}
+	method := string(buf[:sp])
+	rest := buf[sp+1:]
+	if strings.EqualFold(method, "CONNECT") {
+		if len(rest) == 0 {
+			return 0
+		}
+		if rest[0] <= ' ' || rest[0] == '/' || rest[0] == '*' {
+			return -1
+		}
+		return 1
+	}
+	for _, prefix := range []string{"http://", "https://"} {
+		if len(rest) >= len(prefix) {
+			if strings.EqualFold(string(rest[:len(prefix)]), prefix) {
+				return 1
+			}
+			continue
+		}
+		if strings.EqualFold(string(rest), prefix[:len(rest)]) {
+			return 0
+		}
+	}
+	return -1
 }
 
 // errBodyElsewhere aborts cross-origin redirects that would resend a request body.

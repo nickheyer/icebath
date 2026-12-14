@@ -271,10 +271,12 @@ type viewShot struct {
 type lister struct {
 	env *Env
 	// ranked filters by fuzzy subsequence and orders matches best first, for pick lists; tables keep substring filtering in order.
-	ranked bool
-	title  string
-	glyph  string
-	id     string
+	ranked       bool
+	unranked     bool
+	remoteSearch bool
+	title        string
+	glyph        string
+	id           string
 	// ctx is the primary keymap context; empty for read-only lists.
 	ctx string
 	// shared lists keymap contexts active on every row, including typed rows.
@@ -487,7 +489,7 @@ func (l *lister) Typing() bool {
 	case l.edit != nil, l.typing():
 		return true
 	}
-	return l.bar.Active() && (!l.bar.pinned || l.bar.Query() != "")
+	return l.bar.Active()
 }
 
 // Contexts returns active keymap contexts ordered by priority.
@@ -737,7 +739,7 @@ func (l *lister) Awake() bool { return l.reading() }
 // sift filters rows by search terms, lazily caching lowercase text.
 func (l *lister) sift(terms []string) bool {
 	rows := l.data.rows
-	if len(terms) > 0 && (!l.lowerOK || l.lowerVer != l.data.ver || len(l.lower) != len(rows)) {
+	if len(terms) > 0 && !l.unranked && (!l.lowerOK || l.lowerVer != l.data.ver || len(l.lower) != len(rows)) {
 		l.lower = l.lower[:0]
 		for _, r := range rows {
 			l.lower = append(l.lower, l.data.lowerOf(r))
@@ -746,7 +748,7 @@ func (l *lister) sift(terms []string) bool {
 	}
 	// Lowercase extra words once per row-version and column-visibility state.
 	stale := !l.wordedOK || l.wordedSaid != l.said || l.wordedCols != l.colsRev || len(l.worded) != len(rows)
-	if len(terms) > 0 && l.words != nil && stale {
+	if len(terms) > 0 && !l.unranked && l.words != nil && stale {
 		l.worded = l.worded[:0]
 		for i := range rows {
 			l.worded = append(l.worded, strings.ToLower(l.words(i)))
@@ -754,7 +756,11 @@ func (l *lister) sift(terms []string) bool {
 		l.wordedSaid, l.wordedCols, l.wordedOK = l.said, l.colsRev, true
 	}
 	shown := make([]int, 0, len(rows))
-	if l.ranked && len(terms) > 0 {
+	if l.unranked {
+		for i := range rows {
+			shown = append(shown, i)
+		}
+	} else if l.ranked && len(terms) > 0 {
 		shown = l.rank(rows, terms)
 	} else {
 		for i := range rows {
@@ -1122,7 +1128,7 @@ func foundCount(n int, number string) string { return lang.N(n, "%s found", "%s 
 
 // field renders the filter bar row, reserving fixed room for the widest pluralized total count.
 func (l *lister) field(w int) string {
-	if len(l.data.rows) == 0 {
+	if len(l.data.rows) == 0 && !(l.remoteSearch && l.bar.Shown()) {
 		return ""
 	}
 	total := lang.Window().Number(len(l.data.rows))

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -30,7 +31,7 @@ func (o own) Sections(_ context.Context, ask Ask) []Section {
 	if ask.Depth == Brief {
 		return []Section{{Name: Icebath, Rows: []Row{{Label: "Version", Value: build.version() + " on " + terminal.Host()}}}}
 	}
-	return []Section{{Name: Icebath, Rows: o.program(build)}, {Name: Computer, Rows: computer()}}
+	return []Section{{Name: Icebath, Rows: o.program(build)}, {Name: Computer, Rows: computer(ask.Config)}}
 }
 
 // build stores version and VCS metadata for the running binary.
@@ -106,7 +107,7 @@ func (b build) features() Row {
 }
 
 // computer builds rows for OS, architecture, CPU, memory, GPUs, battery, runtime environment, shell, locale, time zone, and proxy.
-func computer() []Row {
+func computer(cfg *config.Config) []Row {
 	system := terminal.Host()
 	if name := distribution(); name != "" {
 		system = name + ", " + system
@@ -140,10 +141,10 @@ func computer() []Row {
 	case terminal.InContainer():
 		rows = append(rows, Row{Label: "Runs in", Value: "A container"})
 	}
-	if shell := cmp.Or(os.Getenv("SHELL"), os.Getenv("ComSpec")); shell != "" {
+	if shell := cmp.Or(env(cfg, "SHELL"), env(cfg, "ComSpec")); shell != "" {
 		rows = append(rows, Row{Label: "Shell", Value: shell})
 	}
-	if locale := cmp.Or(os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG")); locale != "" {
+	if locale := cmp.Or(env(cfg, "LC_ALL"), env(cfg, "LC_MESSAGES"), env(cfg, "LANG")); locale != "" {
 		rows = append(rows, Row{Label: "Locale", Value: locale})
 	}
 	now := time.Now()
@@ -152,7 +153,7 @@ func computer() []Row {
 		zone = name
 	}
 	rows = append(rows, Row{Label: "Time zone", Value: zone + ", UTC" + now.Format("-07:00")})
-	if proxy := proxied(); proxy != "" {
+	if proxy := proxied(cfg); proxy != "" {
 		rows = append(rows, Row{Label: "Proxy", Value: proxy})
 	}
 	return rows
@@ -264,10 +265,18 @@ func distribution() string {
 	return ""
 }
 
+// env looks up an environment variable via cfg.Getenv when cfg is present, falling back to os.Getenv.
+func env(cfg *config.Config, name string) string {
+	if cfg != nil {
+		return cfg.Getenv(name)
+	}
+	return os.Getenv(name)
+}
+
 // proxied returns the active HTTP/HTTPS proxy scheme, host, and environment variable name without credentials.
-func proxied() string {
+func proxied(cfg *config.Config) string {
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		value := strings.TrimSpace(os.Getenv(name))
+		value := strings.TrimSpace(env(cfg, name))
 		if value == "" {
 			continue
 		}

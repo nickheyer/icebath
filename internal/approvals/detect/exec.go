@@ -143,8 +143,9 @@ func onlyLetters(s, allowed string) bool {
 	return true
 }
 
-// bashExecPayload checks whether shell arguments include -c and extracts the command payload after option flags.
-func bashExecPayload(args []string) (found bool, payload string, has bool) {
+// bashOptionCursor scans leading shell flags on args, reporting whether -c/--command was seen, any inline --command=value payload,
+// and the index of the first positional argument after options.
+func bashOptionCursor(args []string) (commandFlag bool, inline string, hasInline bool, pos int) {
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -152,8 +153,16 @@ func bashExecPayload(args []string) (found bool, payload string, has bool) {
 			i++
 			break
 		}
-		if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
+		if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") || arg == "-" || arg == "+" {
 			break
+		}
+		if arg == "--command" {
+			commandFlag = true
+			i++
+			break
+		}
+		if value, ok := strings.CutPrefix(arg, "--command="); ok {
+			return true, value, true, i + 1
 		}
 		if bashArgOptions[arg] {
 			i += 2
@@ -169,16 +178,29 @@ func bashExecPayload(args []string) (found bool, payload string, has bool) {
 			i++
 			continue
 		}
-		found = found || strings.Contains(letters, "c")
+		hasC := strings.Contains(letters, "c")
+		commandFlag = commandFlag || hasC
 		i++
 		if strings.ContainsAny(letters, "Oo") {
 			i++
 		}
+		if hasC {
+			break
+		}
 	}
-	if found && i < len(args) {
+	return commandFlag, "", false, i
+}
+
+// bashExecPayload checks whether shell arguments include -c or --command and extracts the command payload after option flags.
+func bashExecPayload(args []string) (found bool, payload string, has bool) {
+	commandFlag, inline, hasInline, i := bashOptionCursor(args)
+	if hasInline {
+		return true, inline, true
+	}
+	if commandFlag && i < len(args) {
 		return true, args[i], true
 	}
-	return found, "", false
+	return commandFlag, "", false
 }
 
 // programFlag checks read-only tools for options that invoke another program and returns the flag and program name.

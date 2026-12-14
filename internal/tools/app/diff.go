@@ -45,7 +45,7 @@ const signGap = space.Lead - space.Mark
 
 // signed formats and wraps a single diff line with its leading sign to fit width columns.
 func signed(line string, width int, paint func(string, theme.Theme) string, look theme.Theme) []string {
-	sign, text := line[:1], render.Untab(strings.Join(diff.Split(line[1:]), ""))
+	sign, text := line[:1], render.Clean(strings.Join(diff.Split(line[1:]), ""))
 	room := width - space.Mark - signGap
 	if room < 1 {
 		var rows []string
@@ -72,14 +72,16 @@ func fileRows(file diff.File, width int, look theme.Theme) []string {
 	add := func(rows ...string) {
 		out = append(out, strings.Join(rows, "\n"))
 	}
+	from, to := render.CleanLine(file.From), render.CleanLine(file.To)
 	switch {
-	case file.To == "":
-	case file.From == "":
-		add(render.Heading(file.To, look))
+	case to == "":
+	case from == "":
+		add(render.Heading(to, look))
 	default:
-		add(render.Heading(file.From+" → "+file.To, look))
+		add(render.Heading(from+" → "+to, look))
 	}
 	for _, note := range file.Notes {
+		note = render.CleanLine(note)
 		if strings.HasPrefix(note, "#") {
 			add(render.Heading(note, look))
 			continue
@@ -87,8 +89,8 @@ func fileRows(file diff.File, width int, look theme.Theme) []string {
 		add(render.Dim(note, look))
 	}
 	for _, hunk := range file.Hunks {
-		if hunk.Head != "" {
-			add(render.Warm(hunk.Head, look))
+		if head := render.CleanLine(hunk.Head); head != "" {
+			add(render.Warm(head, look))
 		}
 		for _, line := range hunk.Lines {
 			switch line[0] {

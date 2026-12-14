@@ -106,7 +106,7 @@ func (c coordination) CompressionLockHolder(ctx context.Context, session string)
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil
 	case err != nil:
-		return "", translate(s.path, err)
+		return "", translate(s.currentPath(), err)
 	case lockExpired(expires, now()):
 		return "", nil
 	}
@@ -199,7 +199,7 @@ func (c coordination) TurnLeaseExpiry(ctx context.Context, session, holder strin
 	case errors.Is(err, sql.ErrNoRows):
 		return time.Time{}, nil
 	case err != nil:
-		return time.Time{}, translate(s.path, err)
+		return time.Time{}, translate(s.currentPath(), err)
 	}
 	return fromSeconds(expires), nil
 }
@@ -244,21 +244,22 @@ func (s *store) unexpiredLeases(ctx context.Context, profile string) ([]heldLeas
 			OR EXISTS (SELECT 1 FROM sessions WHERE id = l.conversation_id AND conversation_id = '' AND profile = ?))`
 		args = append(args, profile, profile)
 	}
+	path := s.currentPath()
 	rows, err := db.QueryContext(ctx, query+` ORDER BY conversation_id`, args...)
 	if err != nil {
-		return nil, translate(s.path, err)
+		return nil, translate(path, err)
 	}
 	defer rows.Close()
 	var leases []heldLease
 	for rows.Next() {
 		var lease heldLease
 		if err := rows.Scan(&lease.conversation, &lease.holder); err != nil {
-			return nil, translate(s.path, err)
+			return nil, translate(path, err)
 		}
 		leases = append(leases, lease)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, translate(s.path, err)
+		return nil, translate(path, err)
 	}
 	return leases, nil
 }

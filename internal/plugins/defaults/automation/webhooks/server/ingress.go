@@ -33,12 +33,15 @@ type arrival struct {
 	profile string
 	cfg     *config.Config
 	hook    *Hook
+	header  http.Header
+	body    []byte
 	payload any
 	event   string
 	// Sender-provided delivery ID and journal entry ID.
 	id, entry string
-	// Rendered prompt text and resolved delivery destinations.
+	// Rendered prompt text, coalesced count, and resolved delivery destinations.
 	prompt, deliver string
+	count           int
 }
 
 // answered stores the HTTP response and delivery journal outcome for an event.
@@ -142,7 +145,7 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	if hook.Owner != "" {
 		result = s.takeOwned(cfg, hook, taken, event, id, entry)
 	} else {
-		result = s.take(ctx, cfg, hook, header, payload, event, id, entry)
+		result = s.take(ctx, cfg, hook, header, body, payload, event, id, entry, 1)
 	}
 	journal.update(keeping, entry, func(r *Received) {
 		r.Status, r.Reason, r.Code, r.Run = result.status, result.reason, result.code, result.run
@@ -151,7 +154,8 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 }
 
 // take evaluates filters, scripts, and delivery targets, then dispatches or queues the event.
-func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, header http.Header, payload any, event, id, entry string) answered {
+func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, header http.Header, rawBody []byte, payload any,
+	event, id, entry string, count int) answered {
 	if len(hook.Events) > 0 && !containsFold(hook.Events, event) {
 		return answered{code: http.StatusOK, status: statusIgnored, reason: "Webhook does not accept " + event + " events."}
 	}
@@ -175,17 +179,17 @@ func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, head
 	if kind := s.of(hook); kind.Prompt != nil {
 		told = kind.Prompt(hook, payload, event)
 	}
-	arrived := &arrival{profile: cfg.Profile(), cfg: cfg, hook: hook, payload: payload, event: event, id: id, entry: entry,
-		prompt: told, deliver: deliver}
+	arrived := &arrival{profile: cfg.Profile(), cfg: cfg, hook: hook, header: header.Clone(), body: bytes.Clone(rawBody), payload: payload,
+		event: event, id: id, entry: entry, prompt: told, deliver: deliver, count: max(count, 1)}
 	switch {
 	case hook.CronJob != "":
 		return s.fire(ctx, arrived)
 	case hook.DeliverOnly:
 		return s.deliverOnly(ctx, arrived)
-	case hook.Coalesce != nil && s.groups.add(arrived):
+	case count <= 1 && hook.Coalesce != nil && s.groups.add(arrived):
 		return answered{code: http.StatusAccepted, status: statusCoalesced, reason: "Waiting for more events in the same group."}
 	}
-	run, err := s.dispatch(arrived, arrived.prompt)
+	run, err := s.dispatch(arrived, coalescedPrompt(arrived.prompt, arrived.count))
 	if err != nil {
 		return answered{code: http.StatusServiceUnavailable, status: statusFailed, reason: strs.Full(err.Error())}
 	}
@@ -325,10 +329,37 @@ func (s *Service) dispatch(event *arrival, text string) (*runner.Run, error) {
 	return s.host.Dispatch(s.host.Context(), s.request(event, text), nil)
 }
 
-// settled dispatches the latest event in a coalesced group and updates journal entries.
+// settled dispatches the latest event in a coalesced group (or parks it on disk if paused) and updates journal entries.
 func (s *Service) settled(event *arrival, count int, superseded []string) {
 	ctx := context.Background()
 	journal := journalOf(event.cfg)
+	if hooks, err := s.routes(ctx, event.cfg); err == nil {
+		current := hooks[normalName(event.hook.Name)]
+		if current == nil || current.Disabled {
+			why := "Webhook was removed before coalesced events ran."
+			status := statusFailed
+			if current != nil && current.Disabled {
+				why, status = "Webhook was disabled before coalesced events ran.", statusRefused
+			}
+			for _, entry := range append(superseded, event.entry) {
+				journal.update(ctx, entry, func(r *Received) { r.Status, r.Reason = status, why })
+			}
+			return
+		}
+	}
+	if s.paused(event.profile) {
+		if err := s.holdCount(event.cfg, event.hook, event.header, event.body, event.id, event.entry, count); err == nil {
+			for _, entry := range superseded {
+				journal.update(ctx, entry, func(r *Received) {
+					r.Status, r.Reason = statusIgnored, "Superseded by a newer event in the same group."
+				})
+			}
+			journal.update(ctx, event.entry, func(r *Received) {
+				r.Status, r.Reason, r.Code = statusHeld, heldReason, http.StatusAccepted
+			})
+			return
+		}
+	}
 	run, err := s.dispatch(event, coalescedPrompt(event.prompt, count))
 	for _, entry := range superseded {
 		journal.update(ctx, entry, func(r *Received) {
@@ -344,6 +375,18 @@ func (s *Service) settled(event *arrival, count int, superseded []string) {
 			return
 		}
 		r.Status, r.Reason, r.Run = statusAccepted, "Dispatched for "+strs.Count(count, "event")+" in group.", run.ID
+	})
+}
+
+// dropHook cancels pending coalesced groups for one webhook in profile and marks their entries as failed.
+func (s *Service) dropHook(profile, hook, why string) {
+	s.groups.dropHook(profile, hook, func(event *arrival, superseded []string) {
+		journal := journalOf(event.cfg)
+		for _, entry := range append(superseded, event.entry) {
+			journal.update(context.Background(), entry, func(r *Received) {
+				r.Status, r.Reason = statusFailed, why
+			})
+		}
 	})
 }
 

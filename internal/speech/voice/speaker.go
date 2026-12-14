@@ -376,7 +376,11 @@ func (s *speaker) repair() bool {
 
 func (s *speaker) closeStream() {
 	if s.stream != nil {
-		s.stream.Stop()
+		if s.stopped() {
+			s.stream.Abort()
+		} else {
+			s.stream.Stop()
+		}
 		s.stream.Close()
 		s.stream = nil
 	}

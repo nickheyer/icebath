@@ -112,9 +112,19 @@ type ChatLater struct {
 	Wait time.Duration
 }
 
-func (l *ChatLater) Error() string { return l.Err.Error() }
+func (l *ChatLater) Error() string {
+	if l == nil || l.Err == nil {
+		return "temporary chat failure"
+	}
+	return l.Err.Error()
+}
 
-func (l *ChatLater) Unwrap() error { return l.Err }
+func (l *ChatLater) Unwrap() error {
+	if l == nil {
+		return nil
+	}
+	return l.Err
+}
 
 // Reply processing stages reported to voice rooms via ChatApp.Working.
 const (
@@ -454,8 +464,38 @@ func (a ChatApp) bind() (*binding, error) {
 		}
 		spec.Display = display
 	}
-	var talking sync.Mutex
+	var (
+		talking     sync.Mutex
+		lifecycleMu sync.Mutex
+		closed      bool
+	)
 	talks, opened := map[string]ChatTalk{}, 0
+	abortTalks := func() {
+		talking.Lock()
+		active := make([]ChatTalk, 0, len(talks))
+		for id, talk := range talks {
+			active = append(active, talk)
+			delete(talks, id)
+		}
+		talking.Unlock()
+		for _, talk := range active {
+			_ = talk.Close(true)
+		}
+	}
+	closeAll := func(ctx context.Context) error {
+		abortTalks()
+		lifecycleMu.Lock()
+		if closed {
+			lifecycleMu.Unlock()
+			return nil
+		}
+		closed = true
+		lifecycleMu.Unlock()
+		if a.Close != nil {
+			return a.Close(ctx)
+		}
+		return nil
+	}
 	done := func(err error) (proto.Message, error) {
 		if err != nil {
 			return nil, err
@@ -471,9 +511,17 @@ func (a ChatApp) bind() (*binding, error) {
 		}
 		return chat, nil
 	}
-	return &binding{noun: "chat app", key: name, spec: spec, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
+	release := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = closeAll(ctx)
+	}
+	return &binding{noun: "chat app", key: name, spec: spec, release: release, serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
 		switch asked := request.(type) {
 		case *protocolv1.ChatConnect:
+			lifecycleMu.Lock()
+			closed = false
+			lifecycleMu.Unlock()
 			identity, err := a.Connect(ctx)
 			if later := (*ChatLater)(nil); errors.As(err, &later) {
 				return &protocolv1.ChatConnected{Refused: later.Error(), Retry: durationpb.New(later.Wait)}, nil
@@ -746,10 +794,7 @@ func (a ChatApp) bind() (*binding, error) {
 			}
 			return &protocolv1.ChatDone{}, nil
 		case *protocolv1.ChatClose:
-			if a.Close != nil {
-				return done(a.Close(ctx))
-			}
-			return &protocolv1.ChatDone{}, nil
+			return done(closeAll(ctx))
 		}
 		return nil, unserved("chat app", name, request)
 	}}, nil

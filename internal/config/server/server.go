@@ -239,8 +239,8 @@ func (s *service) Get(ctx context.Context, request *configv1.GetRequest) (*confi
 
 // entryPlace returns the cache key for the declared field inside table matching field.
 func entryPlace(table config.Setting, path string, field config.Setting) string {
-	name, _, _ := strings.Cut(path, ".")
-	key := strings.TrimPrefix(field.Key, table.Key+"."+name+".")
+	name, _, _ := config.Cut(path)
+	key := strings.TrimPrefix(field.Key, table.Key+"."+config.Escape(name)+".")
 	if at := slices.IndexFunc(table.Entry.Fields, func(declared config.Setting) bool { return declared.Key == key }); at >= 0 {
 		return table.Key + "\x00" + strconv.Itoa(at)
 	}

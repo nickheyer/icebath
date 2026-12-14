@@ -37,8 +37,10 @@ func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address
 		return nil, err
 	}
 	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
 	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stopCancel()
 	request := &http.Request{Method: http.MethodConnect, URL: &url.URL{Host: address}, Header: http.Header{"User-Agent": {agent}}}
 	if user := proxy.User; user != nil {
 		password, _ := user.Password()
@@ -59,7 +61,11 @@ func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address
 		conn.Close()
 		return nil, fmt.Errorf("proxy %s rejected CONNECT for %s: %s", proxy.Host, address, response.Status)
 	}
-	conn.SetDeadline(time.Time{})
+	if !stopCancel() {
+		conn.Close()
+		return nil, fmt.Errorf("proxy %s CONNECT for %s canceled: %w", proxy.Host, address, ctx.Err())
+	}
+	_ = conn.SetDeadline(time.Time{})
 	if reader.Buffered() > 0 {
 		return &tunneled{Conn: conn, reader: reader}, nil
 	}

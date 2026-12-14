@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -154,7 +155,9 @@ func TestRuns(t *testing.T) {
 	status, _, started := call(t, http.MethodPost, at+"/v1/runs", map[string]any{"input": "Check the disk", "instructions": "Be brief.", "model": "helper"},
 		map[string]string{"Idempotency-Key": "disk-check"})
 	id, _ := started["run_id"].(string)
-	if status != http.StatusAccepted || !strings.HasPrefix(id, "run_") || started["status"] != "started" || started["replayed"] != false {
+	initialStatus, _ := started["status"].(string)
+	if status != http.StatusAccepted || !strings.HasPrefix(id, "run_") ||
+		!slices.Contains([]string{runQueued, runRunning, runWaiting}, initialStatus) || started["replayed"] != false {
 		t.Fatalf("POST /v1/runs returned %d %v", status, started)
 	}
 	// Idempotency-Key replays the same run_id for matching payloads and rejects mismatched payloads.

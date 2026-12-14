@@ -58,10 +58,12 @@ type records struct {
 	asks    int
 	reading bool
 	err     error
-	// gen tracks row updates; made and cells cache rendered table rows.
-	gen   int
-	made  int
-	cells [][]string
+	// gen tracks row updates; made, look, year, yearDay, and cells cache rendered table rows.
+	gen           int
+	made          int
+	look          theme.ID
+	year, yearDay int
+	cells         [][]string
 }
 
 func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
@@ -204,7 +206,7 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	return tui.AsyncTo(r.list, func() func() tea.Cmd {
 		read, err := r.service.Read(ctx, request)
 		return func() tea.Cmd {
-			if at != r.asks || ctx.Err() != nil {
+			if at != r.asks || ctx.Err() != nil || !r.hub.Holds(r.list) {
 				return nil
 			}
 			r.reading = false
@@ -250,7 +252,8 @@ func (r *records) follow() {
 					pause = followPause
 					request.Offsets = got.GetOffsets()
 					r.kit.ApplyTo(r.list, func() tea.Cmd {
-						if ctx.Err() != nil {
+						if ctx.Err() != nil || !r.hub.Holds(r.list) {
+							r.halt()
 							return nil
 						}
 						r.offsets = got.GetOffsets()
@@ -294,13 +297,15 @@ func (r *records) add(more []*logsv1.Record) {
 	r.list.Refresh()
 }
 
-// table returns cached rendered cells for r.rows, rebuilding when gen advances.
+// table returns cached rendered cells for r.rows, rebuilding when gen, theme, or calendar day changes.
 func (r *records) table() [][]string {
-	if r.made == r.gen && r.cells != nil {
+	t := r.kit.Env.Theme
+	now := time.Now()
+	year, yearDay := now.Year(), now.YearDay()
+	if r.made == r.gen && r.cells != nil && r.look == t.ID() && r.year == year && r.yearDay == yearDay {
 		return r.cells
 	}
-	t := r.kit.Env.Theme
-	today := time.Now().Format(time.DateOnly)
+	today := now.Format(time.DateOnly)
 	cells := make([][]string, len(r.rows))
 	for i, record := range r.rows {
 		when := ""
@@ -315,10 +320,11 @@ func (r *records) table() [][]string {
 		if message == "" {
 			message = record.GetText()
 		}
-		message = strs.Line(message)
-		cells[i] = []string{render.Dim(when, t), weighed(record.GetLevel(), t), render.Dim(record.GetComponent(), t), message}
+		message = render.CleanLine(message)
+		cells[i] = []string{render.Dim(when, t), weighed(render.CleanLine(record.GetLevel()), t), render.Dim(render.CleanLine(record.GetComponent()), t),
+			message}
 	}
-	r.cells, r.made = cells, r.gen
+	r.cells, r.made, r.look, r.year, r.yearDay = cells, r.gen, t.ID(), year, yearDay
 	return cells
 }
 
@@ -335,9 +341,9 @@ func weighed(level string, t theme.Theme) string {
 	return level
 }
 
-// recordLines returns message lines, falling back to raw text if message is empty.
+// recordLines returns sanitized message lines, falling back to raw text if message is empty.
 func recordLines(record *logsv1.Record) []string {
-	return strings.Split(render.Untab(cmp.Or(record.GetMessage(), record.GetText())), "\n")
+	return strings.Split(render.Clean(cmp.Or(record.GetMessage(), record.GetText())), "\n")
 }
 
 // recordFacts returns labeled metadata facts for a log record.

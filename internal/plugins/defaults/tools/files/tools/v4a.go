@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -274,6 +275,7 @@ func (o *ops) validateV4A(operations []*operation) []string {
 	var errs []string
 	changes := 0
 	pending := map[string]string{}
+	present := map[string]bool{}
 	removed := map[string]bool{}
 	read := func(path string) (string, string) {
 		if content, ok := pending[path]; ok {
@@ -282,6 +284,9 @@ func (o *ops) validateV4A(operations []*operation) []string {
 		if removed[path] {
 			return "", "file not found"
 		}
+		if present[path] {
+			return "", "not a regular text file"
+		}
 		r := o.readRaw(path)
 		return r.Content, r.Error
 	}
@@ -289,21 +294,25 @@ func (o *ops) validateV4A(operations []*operation) []string {
 		if _, ok := pending[path]; ok {
 			return "exists"
 		}
+		if present[path] {
+			return "exists"
+		}
 		if removed[path] {
 			return ""
 		}
-		r := o.readRaw(path)
+		exists, why := o.entryExists(path)
 		switch {
-		case r.Error == "":
+		case exists, why == "is a directory":
 			return "exists"
-		case r.NotFound:
-			return ""
+		case why != "":
+			return "could not confirm the path is free: " + why
 		}
-		return "could not confirm the path is free: " + r.Error
+		return ""
 	}
 	remove := func(path string) {
 		removed[path] = true
 		delete(pending, path)
+		delete(present, path)
 	}
 	for _, op := range operations {
 		if op.kind != v4aUpdate {
@@ -358,23 +367,71 @@ func (o *ops) validateV4A(operations []*operation) []string {
 			}
 			pending[op.path] = simulated
 		case v4aDelete:
-			if _, failed := read(op.path); failed != "" {
-				errs = append(errs, op.path+": file not found for deletion")
-			} else {
+			switch {
+			case pending[op.path] != "", func() bool { _, ok := pending[op.path]; return ok }(), present[op.path]:
 				remove(op.path)
+			case removed[op.path]:
+				errs = append(errs, op.path+": file not found for deletion")
+			default:
+				exists, why := o.entryExists(op.path)
+				switch {
+				case why != "":
+					errs = append(errs, op.path+": "+why)
+				case !exists:
+					errs = append(errs, op.path+": file not found for deletion")
+				default:
+					remove(op.path)
+				}
 			}
 		case v4aMove:
-			content, failed := read(op.path)
-			if failed != "" {
-				errs = append(errs, op.path+": source file not found for move")
+			content, hasPending := pending[op.path]
+			sourceErr := ""
+			if !hasPending && !present[op.path] {
+				if removed[op.path] {
+					sourceErr = "source file not found for move"
+				} else {
+					exists, why := o.entryExists(op.path)
+					switch {
+					case why != "":
+						sourceErr = why
+					case !exists:
+						sourceErr = "source file not found for move"
+					}
+				}
+			}
+			if sourceErr != "" {
+				errs = append(errs, op.path+": "+sourceErr)
 			}
 			switch taken := occupied(op.to); {
 			case taken == "exists":
 				errs = append(errs, op.to+": destination already exists, so the move would overwrite it")
 			case taken != "":
 				errs = append(errs, op.to+": "+taken)
-			case failed == "":
-				pending[op.to] = content
+			case sourceErr == "":
+				delete(removed, op.to)
+				if hasPending {
+					pending[op.to] = content
+				} else if !present[op.path] {
+					var canText bool
+					if o.host {
+						if st, err := os.Lstat(o.full(o.expand(op.path))); err == nil && st.Mode().IsRegular() {
+							canText = true
+						}
+					} else {
+						canText = true
+					}
+					if canText {
+						if text, failed := read(op.path); failed == "" {
+							pending[op.to] = text
+						} else {
+							present[op.to] = true
+						}
+					} else {
+						present[op.to] = true
+					}
+				} else {
+					present[op.to] = true
+				}
 				remove(op.path)
 			}
 		case v4aAdd:
@@ -385,6 +442,7 @@ func (o *ops) validateV4A(operations []*operation) []string {
 				errs = append(errs, op.path+": "+taken)
 			default:
 				delete(removed, op.path)
+				delete(present, op.path)
 				pending[op.path] = strings.Join(op.added(), "\n")
 			}
 		}
@@ -536,12 +594,12 @@ func fileDiff(path, old string, updated *string) string {
 
 // applyAdd creates a new file from op's added lines, failing if the target already exists.
 func (o *ops) applyAdd(op *operation) applied {
-	existing := o.readRaw(op.path)
-	if existing.Error == "" {
+	exists, why := o.entryExists(op.path)
+	if exists || why == "is a directory" {
 		return applied{text: op.path + ": file already exists, so use Update File, not Add File"}
 	}
-	if !existing.NotFound {
-		return applied{text: op.path + ": could not confirm the path is free: " + existing.Error}
+	if why != "" {
+		return applied{text: op.path + ": could not confirm the path is free: " + why}
 	}
 	content := strings.Join(op.added(), "\n")
 	empty := ""
@@ -550,16 +608,29 @@ func (o *ops) applyAdd(op *operation) applied {
 
 // applyDelete removes op.path and returns the deletion diff.
 func (o *ops) applyDelete(op *operation) applied {
-	existing := o.readRaw(op.path)
-	if existing.Error != "" {
+	exists, why := o.entryExists(op.path)
+	if !exists && why == "" {
 		return applied{text: "Cannot delete " + op.path + ": file not found"}
 	}
-	failed := o.remove(op.path)
-	text := fileDiff(op.path, existing.Content, nil)
+	if why != "" {
+		return applied{text: "Cannot delete " + op.path + ": " + why}
+	}
+	text := ""
+	canDiff := !o.host
+	if o.host {
+		if st, err := os.Lstat(o.full(o.expand(op.path))); err == nil && st.Mode().IsRegular() {
+			canDiff = true
+		}
+	}
+	if canDiff {
+		if existing := o.readRaw(op.path); existing.Error == "" {
+			text = fileDiff(op.path, existing.Content, nil)
+		}
+	}
 	if text == "" {
 		text = "# Deleted: " + op.path
 	}
-	if failed != "" {
+	if failed := o.remove(op.path); failed != "" {
 		return applied{text: failed}
 	}
 	return applied{ok: true, text: text}
@@ -567,12 +638,12 @@ func (o *ops) applyDelete(op *operation) applied {
 
 // applyMove renames op.path to op.to after verifying the destination does not exist.
 func (o *ops) applyMove(op *operation) applied {
-	destination := o.readRaw(op.to)
-	if destination.Error == "" {
+	exists, why := o.entryExists(op.to)
+	if exists || why == "is a directory" {
 		return applied{text: op.to + ": destination already exists, so the move would overwrite it"}
 	}
-	if !destination.NotFound {
-		return applied{text: op.to + ": could not confirm the destination is free: " + destination.Error}
+	if why != "" {
+		return applied{text: op.to + ": could not confirm the destination is free: " + why}
 	}
 	if failed := o.move(op.path, op.to); failed != "" {
 		return applied{text: failed}

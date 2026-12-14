@@ -99,6 +99,10 @@ func TestTheServiceRunsFromStartPendingToItsEnd(t *testing.T) {
 	if !s.entered.Load() {
 		t.Error("Execute did not set entered flag")
 	}
+	bye := leaving.Load()
+	if bye == nil {
+		t.Fatal("Execute did not set leaving callback")
+	}
 	send(svc.Interrogate)
 	hear(up)
 	send(svc.Pause)
@@ -112,12 +116,11 @@ func TestTheServiceRunsFromStartPendingToItsEnd(t *testing.T) {
 	case <-time.After(serviceWait):
 		t.Fatal("Execute did not return after stop")
 	}
+	if leaving.Load() != nil {
+		t.Fatal("Execute did not clear leaving callback on return")
+	}
 	if len(status) > 0 {
 		t.Errorf("unexpected status %+v after StopPending", <-status)
-	}
-	bye := leaving.Load()
-	if bye == nil {
-		t.Fatal("Execute did not set leaving callback")
 	}
 	(*bye)()
 	hear(svc.Status{State: svc.Stopped})

@@ -238,14 +238,14 @@ func (b *Backup) named(asked []string) ([]string, error) {
 	if len(asked) > 0 {
 		return strs.Unique(asked), nil
 	}
-	return b.profiles.Names()
+	return b.profileNames()
 }
 
 // present filters names to profiles that currently exist in this installation.
 func (b *Backup) present(names []string) []string {
 	var out []string
 	for _, name := range names {
-		if b.profiles.Exists(name) && !slices.Contains(out, name) {
+		if b.profileExists(name) && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}
@@ -255,10 +255,15 @@ func (b *Backup) present(names []string) []string {
 // parts builds backup parts and classification rules for profiles (and shared/external roots when shared is true).
 func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 	for _, name := range profiles {
-		if !b.profiles.Exists(name) {
+		if !b.profileExists(name) {
 			return nil, fmt.Errorf("Profile %s does not exist. Manage profiles in /profiles.", name)
 		}
 	}
+	return b.buildParts(profiles, shared), nil
+}
+
+// buildParts constructs shared, profile, and external backup parts without requiring every profile directory to exist yet.
+func (b *Backup) buildParts(profiles []string, shared bool) []*part {
 	root := fsx.Resolved(b.root())
 	common := &part{name: sharedPart, dir: b.root()}
 	// Exclude profile directories and backup/snapshot storage from the shared root.
@@ -272,26 +277,20 @@ func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 	}
 	var out []*part
 	outside := map[string]*part{}
-	for _, name := range profiles {
-		cfg := b.config.In(name)
-		own := &part{name: profilesPart + "/" + name, profile: name, dir: b.config.ProfileDir(name)}
-		for _, never := range []string{"backups", "state-snapshots"} {
-			own.add(never, Kept{Kind: Never})
-		}
-		dir := fsx.Resolved(own.dir)
+	applySharedAndOutside := func(cfg *config.Config, own *part, dir string) {
 		for _, kept := range b.Keeps(cfg) {
 			at := fsx.ExpandHome(kept.Path)
 			if !filepath.IsAbs(at) {
 				if kept.Shared {
 					common.add(at, kept)
-				} else {
+				} else if own != nil {
 					own.add(at, kept)
 				}
 				continue
 			}
 			resolved := fsx.Resolved(at)
 			switch {
-			case fsx.Within(resolved, dir):
+			case own != nil && dir != "" && fsx.Within(resolved, dir):
 				rel, _ := filepath.Rel(dir, resolved)
 				own.add(rel, kept)
 			case fsx.Within(resolved, root):
@@ -301,10 +300,21 @@ func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 				place(outside, resolved, kept)
 			}
 		}
+	}
+	for _, name := range profiles {
+		cfg := b.config.In(name)
+		own := &part{name: profilesPart + "/" + name, profile: name, dir: b.config.ProfileDir(name)}
+		for _, never := range []string{"backups", "state-snapshots"} {
+			own.add(never, Kept{Kind: Never})
+		}
+		applySharedAndOutside(cfg, own, fsx.Resolved(own.dir))
 		out = append(out, own)
 	}
+	if shared && len(profiles) == 0 && b.config != nil {
+		applySharedAndOutside(b.config, nil, "")
+	}
 	if !shared {
-		return out, nil
+		return out
 	}
 	out = append([]*part{common}, out...)
 	for _, at := range slices.Sorted(maps.Keys(outside)) {
@@ -312,7 +322,7 @@ func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // place adds an external path rule into an existing enclosing outside part, or creates a new one.
@@ -353,17 +363,29 @@ func outsideName(at string) string {
 // outsidePath maps an external backup prefix back to a local host path.
 func outsidePath(name string) (string, bool) {
 	if rel, ok := strings.CutPrefix(name, homePart+"/"); ok {
+		local := filepath.FromSlash(rel)
+		if rel == "" || rel == "." || !filepath.IsLocal(local) {
+			return "", false
+		}
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", false
 		}
-		return filepath.Join(home, filepath.FromSlash(rel)), true
+		return filepath.Join(home, local), true
 	}
 	if rel, ok := strings.CutPrefix(name, rootPart+"/"); ok {
 		if volume, rest, cut := strings.Cut(rel, "/"); cut && len(volume) == 1 && filepath.VolumeName("C:") != "" {
-			return filepath.FromSlash(volume + ":/" + rest), true
+			local := filepath.FromSlash(rest)
+			if rest == "" || rest == "." || !filepath.IsLocal(local) {
+				return "", false
+			}
+			return filepath.Join(volume+":\\", local), true
 		}
-		return filepath.FromSlash("/" + rel), true
+		local := filepath.FromSlash(rel)
+		if rel == "" || rel == "." || !filepath.IsLocal(local) {
+			return "", false
+		}
+		return filepath.Join(string(filepath.Separator), local), true
 	}
 	return "", false
 }

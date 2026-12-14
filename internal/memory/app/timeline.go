@@ -128,15 +128,30 @@ func (p *journeyPage) stretchFacts(s render.Stretch) []render.Fact {
 
 // openStretch opens a list page showing all events in stretch s.
 func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
-	events := p.eventsOf(s)
+	stretchEvents := func() []*memoryv1.JourneyEvent {
+		if !s.End.IsZero() {
+			var out []*memoryv1.JourneyEvent
+			for _, event := range p.state.GetEvents() {
+				if event.GetAt() == nil {
+					continue
+				}
+				at := event.GetAt().AsTime()
+				if !at.Before(s.Start) && at.Before(s.End) {
+					out = append(out, event)
+				}
+			}
+			slices.SortStableFunc(out, func(a, b *memoryv1.JourneyEvent) int {
+				return a.GetAt().AsTime().Compare(b.GetAt().AsTime())
+			})
+			return out
+		}
+		return p.eventsOf(s)
+	}
+	events := stretchEvents()
 	if len(events) == 0 {
 		return nil
 	}
 	t := p.kit.Env.Theme
-	rows := make([][]string, len(events))
-	for i, event := range events {
-		rows[i] = []string{strs.When(event.GetAt().AsTime()), memory.HappeningTitle(event.GetKind()), event.GetName()}
-	}
 	list := cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   s.Label,
 		Glyph:   t.Glyphs.Note,
@@ -144,8 +159,19 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {Flex: 1}},
-		Rows:    func() [][]string { return rows },
+		Rows: func() [][]string {
+			events = stretchEvents()
+			rows := make([][]string, len(events))
+			for i, event := range events {
+				rows[i] = []string{strs.When(event.GetAt().AsTime()), memory.HappeningTitle(event.GetKind()), event.GetName()}
+			}
+			return rows
+		},
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "No events in this period.") },
 		Detail: func(i int) []string {
+			if i < 0 || i >= len(events) {
+				return nil
+			}
 			return []string{events[i].GetWhat(), render.Dim(events[i].GetAt().AsTime().Local().Format("Monday 2 January 2006, 15:04"), p.kit.Env.Theme)}
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -156,6 +182,9 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+				if i < 0 || i >= len(events) {
+					return nil
+				}
 				if node := p.nodeOf(events[i]); node != nil {
 					return p.read(node)
 				}
@@ -164,6 +193,7 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 		},
 	})
 	list.ToggleDetail()
+	p.views.Add(list)
 	return p.hub.Push(list)
 }
 

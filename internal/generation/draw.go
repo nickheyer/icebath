@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
@@ -29,7 +30,12 @@ func (r *Registry) Draw(ctx context.Context, job *Job, request ImageRequest, giv
 		}
 		return Drawn{Result: Call{Provider: Chosen(cfg, Image), Prompt: request.Prompt, Aspect: request.Aspect}.Fail(err.Error(), kind), Request: request}
 	}
-	request.Model = service.Model(cfg, Image)
+	if m, ok := given["model"].(string); strings.TrimSpace(request.Model) == "" && ok {
+		request.Model = strings.TrimSpace(m)
+	}
+	if strings.TrimSpace(request.Model) == "" {
+		request.Model = service.Model(cfg, Image)
+	}
 	takes := service.Images.Takes(cfg)
 	request.Controls = nil
 	for _, name := range Controls {

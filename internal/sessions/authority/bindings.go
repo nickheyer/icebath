@@ -589,13 +589,15 @@ func isoParse(r []rune, local *time.Location) (time.Time, bool) {
 	if !ok {
 		return time.Time{}, false
 	}
+	if year < 1 || year > 9999 || month < 1 || month > 12 || day < 1 || day > isoDays(year, month) {
+		return time.Time{}, false
+	}
 	var clock isoClock
 	if rest := r[min(at+1, len(r)):]; len(rest) > 0 {
 		if clock, ok = isoTime(rest); !ok {
 			return time.Time{}, false
 		}
-		// Roll 24:00 forward only when the base date is valid.
-		if clock.nextDay && month >= 1 && month <= 12 && day <= isoDays(year, month) {
+		if clock.nextDay {
 			day++
 			if day > isoDays(year, month) {
 				day, month = 1, month+1
@@ -605,8 +607,7 @@ func isoParse(r []rune, local *time.Location) (time.Time, bool) {
 			}
 		}
 	}
-	if year < 1 || year > 9999 || month < 1 || month > 12 || day < 1 || day > isoDays(year, month) ||
-		clock.hour > 23 || clock.minute > 59 || clock.second > 59 {
+	if year > 9999 || clock.hour > 23 || clock.minute > 59 || clock.second > 59 {
 		return time.Time{}, false
 	}
 	wall := time.Date(year, time.Month(month), day, clock.hour, clock.minute, clock.second, clock.micro*1000, time.UTC)
@@ -762,7 +763,7 @@ func isoTime(r []rune) (isoClock, bool) {
 			return clock, false
 		}
 		parts, ok := isoFields(zone)
-		if !ok {
+		if !ok || parts[0] > 23 || parts[1] > 59 || parts[2] > 59 {
 			return clock, false
 		}
 		offset := time.Duration(parts[0])*time.Hour + time.Duration(parts[1])*time.Minute + time.Duration(parts[2])*time.Second +

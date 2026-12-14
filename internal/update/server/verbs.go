@@ -34,11 +34,11 @@ type From struct {
 	Session string
 }
 
-// Confined reports whether the request's connection was authenticated by a ticket confined to one profile. Updating, restarting
-// servers and changing the channel act on the whole installation, so such a caller may only read.
+// Confined reports whether the request's connection was authenticated by a ticket confined to one profile or delegated for an external
+// signed-in user. Updating, restarting servers and changing the channel act on the whole installation, so such a caller may only read.
 func Confined(ctx context.Context) bool {
 	grant, ticketed := server.Granted(ctx)
-	return ticketed && grant.Scope != server.ScopeHost
+	return ticketed && (grant.Scope != server.ScopeHost || strings.HasPrefix(grant.Subject, server.LoginSubjectPrefix))
 }
 
 // usage lists the /update syntax.
@@ -79,7 +79,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	if (from.Limited || Confined(ctx)) && !reads[verb] && !(verb == "channel" && len(words) == 0) {
 		who := "Only admins can run updates here."
 		if !from.Limited {
-			who = "This connection may act for one profile only, and updates change the whole installation."
+			who = "This connection cannot modify host installations, and updates change the whole computer."
 		}
 		return "", errors.New(who + " Allowed commands: /update check, plan, channels, history, show, and fleet.")
 	}

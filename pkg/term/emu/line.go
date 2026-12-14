@@ -1,5 +1,5 @@
-// Package term implements a VT/xterm terminal emulator, scrollback grid, and PTY session runner.
-package term
+// Package emu implements a VT/xterm terminal emulator, scrollback grid, and PTY session runner.
+package emu
 
 import (
 	uv "github.com/charmbracelet/ultraviolet"

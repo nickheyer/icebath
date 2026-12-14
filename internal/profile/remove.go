@@ -191,6 +191,8 @@ func (p *Profiles) displayName(name string) (Done, error) {
 	if n := utf8.RuneCountInString(cleaned); n > 64 {
 		return Done{}, &ValueError{fmt.Sprintf("Display name is %s long, exceeding the 64-character limit.", strs.Counted(float64(n), "characters"))}
 	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
 	dir := p.Dir(Default)
 	if err := WriteMeta(dir, MetaUpdate{DisplayName: &cleaned}); err != nil {
 		return Done{}, err

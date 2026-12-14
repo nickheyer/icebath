@@ -452,6 +452,12 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 	if err := writeRecord(folder, rec); err != nil {
 		return "", err
 	}
+	t.checks.mu.Lock()
+	if t.checks.looked == nil {
+		t.checks.looked = map[string]folderLook{}
+	}
+	t.checks.looked[folder] = folderLook{whole: true, at: time.Now()}
+	t.checks.mu.Unlock()
 	return folder, nil
 }
 

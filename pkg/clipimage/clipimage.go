@@ -11,6 +11,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -369,9 +370,17 @@ func powershellHas(ctx context.Context, run Runner, exe string, limit time.Durat
 	return false
 }
 
-// written reads path and returns its bytes if non-empty.
+// written reads up to MaxBytes+1 bytes from path if it is a non-empty regular file.
 func written(path string) []byte {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
 	if err != nil || len(data) == 0 {
 		return nil
 	}
@@ -483,7 +492,15 @@ func powershellScripts() []string {
 			"$exts = @(" + strings.Join(quoted, ",") + ");" +
 			"$hit = $files | Where-Object { $exts -contains ([System.IO.Path]::GetExtension($_).ToLowerInvariant()) } | Select-Object -First 1;" +
 			"if ($null -eq $hit) { exit 1 }" +
+			"$info = Get-Item -LiteralPath $hit -ErrorAction Stop;" +
+			"if ($info.Length -gt " + strconv.Itoa(MaxBytes+1) + ") {" +
+			"$buf = New-Object byte[] " + strconv.Itoa(MaxBytes+1) + ";" +
+			"$fs = [System.IO.File]::OpenRead($hit);" +
+			"try { [void]$fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() };" +
+			"[System.Convert]::ToBase64String($buf)" +
+			"} else {" +
 			"[System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($hit))" +
+			"}" +
 			"} catch { exit 1 }",
 	}
 }
@@ -547,7 +564,7 @@ var signature = []byte("\x89PNG\r\n\x1a\n")
 // Made normalizes raw image bytes to a bounded PNG, falling back to ImageMagick when run is non-nil.
 func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 	if !bytes.HasPrefix(data, signature) {
-		if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && config.Width*config.Height > MaxPixels {
+		if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && int64(config.Width)*int64(config.Height) > MaxPixels {
 			return Image{}, tooManyPixels(config)
 		}
 		made, err := toPNG(data)
@@ -555,6 +572,10 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 			made, err = magick(ctx, run, data)
 		}
 		if err != nil {
+			if len(data) > MaxBytes {
+				return Image{}, fmt.Errorf("The clipboard image is %s, over the %s image limit.", strs.Size(float64(len(data))),
+					strs.Size(MaxBytes))
+			}
 			return Image{}, errors.New("Cannot convert this clipboard image format to PNG.")
 		}
 		data = made
@@ -566,7 +587,7 @@ func Made(ctx context.Context, run Runner, data []byte) (Image, error) {
 	case len(data) > MaxBytes:
 		return Image{}, fmt.Errorf("The clipboard image is %s, over the %s image limit.", strs.Size(float64(len(data))),
 			strs.Size(MaxBytes))
-	case config.Width*config.Height > MaxPixels:
+	case int64(config.Width)*int64(config.Height) > MaxPixels:
 		return Image{}, tooManyPixels(config)
 	}
 	return Image{PNG: data, Width: config.Width, Height: config.Height}, nil

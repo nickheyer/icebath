@@ -90,7 +90,7 @@ func (p *page) addWebhook() tea.Cmd {
 			return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
 				return p.service.AddWebhook(p.kit.Env.Ctx, &hooksv1.AddWebhookRequest{Profile: p.profile, Url: url, Events: events})
 			}, func(response *hooksv1.ChangeResponse) tea.Cmd {
-				p.listing = response.GetHooks()
+				p.apply(response.GetHooks())
 				p.focus = webhookOf + response.GetKey()
 				return tea.Batch(f.End(), p.hub.Done(response.GetSaid()), p.options.Load(nil), p.load())
 			})

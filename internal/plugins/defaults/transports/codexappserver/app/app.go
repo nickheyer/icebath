@@ -550,27 +550,29 @@ func (p *page) servers() tea.Cmd {
 		},
 		Columns: []render.Column{{Title: "Session"}, {Title: "Model", Flex: 1}, {Title: "State"}},
 		Rows: func() [][]string {
+			cur := p.kit.Env.Theme
 			rows := make([][]string, len(live))
 			for i, server := range live {
-				state := render.Dim("idle", t)
+				state := render.Dim("idle", cur)
 				if server.GetWorking() {
-					state = render.Good("working", t)
+					state = render.Good("working", cur)
 				}
-				rows[i] = []string{server.GetSession(), server.GetModel(), state}
+				rows[i] = []string{render.CleanLine(server.GetSession()), render.CleanLine(server.GetModel()), state}
 			}
 			return rows
 		},
 		Detail: func(i int) []string {
+			cur := p.kit.Env.Theme
 			server := live[i]
-			lines := []string{fmt.Sprintf("Process %d, thread %s.", server.GetPid(), server.GetThread())}
+			lines := []string{fmt.Sprintf("Process %d, thread %s.", server.GetPid(), render.CleanLine(server.GetThread()))}
 			if window := server.GetWindow(); window > 0 {
-				lines = append(lines, render.Dim(fmt.Sprintf("Last request used %d%% of the model context window.", server.GetTokens()*100/window), t))
+				lines = append(lines, render.Dim(fmt.Sprintf("Last request used %d%% of the model context window.", server.GetTokens()*100/window), cur))
 			}
 			if compactions := server.GetCompactions(); compactions > 0 {
-				lines = append(lines, render.Dim("Codex compacted the thread "+strs.Count(int(compactions), "time")+" here.", t))
+				lines = append(lines, render.Dim("Codex compacted the thread "+strs.Count(int(compactions), "time")+" here.", cur))
 			}
 			if served := server.GetServed(); served != nil {
-				lines = append(lines, render.Dim("Last request served at "+served.AsTime().Local().Format("15:04")+".", t))
+				lines = append(lines, render.Dim("Last request served at "+served.AsTime().Local().Format("15:04")+".", cur))
 			}
 			return lines
 		},
@@ -589,34 +591,38 @@ func (p *page) extras() tea.Cmd {
 		p.hub.Quiet()
 		// Surface any partial listing error once as a toast.
 		var problem tea.Cmd
-		if said := extras.GetProblem(); said != "" {
+		if said := render.CleanLine(extras.GetProblem()); said != "" {
 			problem = p.hub.Fail(strs.Full(said))
 		}
 		t := p.kit.Env.Theme
-		type entry struct{ name, kind, state, about string }
+		type entry struct {
+			name, kind, state, about string
+			tone                     int
+		}
 		var entries []entry
 		for _, plugin := range extras.GetPlugins() {
-			state := "Off"
+			state, tone := "Off", 0
 			if plugin.GetEnabled() {
-				state = render.Good("On", t)
+				state, tone = "On", 1
 			}
-			about := "Marketplace: " + plugin.GetMarketplace() + "."
-			switch available := strings.TrimSpace(plugin.GetAvailability()); {
+			about := "Marketplace: " + render.CleanLine(plugin.GetMarketplace()) + "."
+			switch available := render.CleanLine(plugin.GetAvailability()); {
 			case !usable(plugin):
-				state = render.Bad("Unavailable", t)
+				state, tone = "Unavailable", -1
 				about += " Codex reports status " + available + ", so Codex app sessions leave it disabled."
 			case available != "":
 				about += " Codex reports it is available."
 			}
-			entries = append(entries, entry{plugin.GetName(), "Plugin", state, about})
+			entries = append(entries, entry{name: render.CleanLine(plugin.GetName()), kind: "Plugin", state: state, about: about, tone: tone})
 		}
 		for _, server := range extras.GetServers() {
-			state := strs.Filled(server.GetState(), server.GetAuth())
+			state := render.CleanLine(strs.Filled(server.GetState(), server.GetAuth()))
+			tone := 0
 			about := "Provides " + strs.Count(int(server.GetTools()), "tool") + "."
-			if failure := server.GetFailure(); failure != "" {
-				state, about = render.Bad("Failed", t), strs.Full(failure)
+			if failure := render.CleanLine(server.GetFailure()); failure != "" {
+				state, tone, about = "Failed", -1, strs.Full(failure)
 			}
-			entries = append(entries, entry{server.GetName(), "MCP server", state, about})
+			entries = append(entries, entry{name: render.CleanLine(server.GetName()), kind: "MCP server", state: state, about: about, tone: tone})
 		}
 		list := cards.NewList(p.kit.Env, cards.ListSpec{
 			Title:   "Plugins and MCP servers",
@@ -628,9 +634,17 @@ func (p *page) extras() tea.Cmd {
 			},
 			Columns: []render.Column{{Title: "Name", Flex: 1}, {Title: "Kind"}, {Title: "State"}},
 			Rows: func() [][]string {
+				cur := p.kit.Env.Theme
 				rows := make([][]string, len(entries))
 				for i, e := range entries {
-					rows[i] = []string{e.name, render.Dim(e.kind, t), e.state}
+					state := e.state
+					switch e.tone {
+					case 1:
+						state = render.Good(state, cur)
+					case -1:
+						state = render.Bad(state, cur)
+					}
+					rows[i] = []string{e.name, render.Dim(e.kind, cur), state}
 				}
 				return rows
 			},

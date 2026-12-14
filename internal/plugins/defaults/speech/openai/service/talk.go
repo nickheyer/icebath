@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
 	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // sessions bounds how many models one live voice request opens a session with before it gives up.
@@ -51,13 +53,18 @@ func talker(setup speech.Setup) speech.Talker {
 	}
 }
 
-// talkRoute resolves the API key and base URL for OpenAI live voice, allowing unauthenticated requests to private-network addresses.
+// talkRoute resolves the API key and base URL for OpenAI live voice, sending the main OpenAI key only to OpenAI hosts.
 func talkRoute(job *speech.Job) (string, string, error) {
 	base := job.Text(config.LiveBaseURL, openaiprovider.BaseURL)
-	if key := audioKey(job); key != "" {
-		return key, base, nil
+	if dedicated := strings.TrimSpace(job.Getenv(config.AudioKeyEnv)); dedicated != "" {
+		return dedicated, base, nil
 	}
-	if private(base) {
+	if httpx.BaseHostMatches(base, openaiprovider.Host) {
+		if key := audioKey(job); key != "" {
+			return key, base, nil
+		}
+	}
+	if private(base) || !httpx.BaseHostMatches(base, openaiprovider.Host) {
 		return compatible.Keyless, base, nil
 	}
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Live voice"))

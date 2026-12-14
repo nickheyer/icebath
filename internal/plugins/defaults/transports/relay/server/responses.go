@@ -160,7 +160,14 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 			case "assistant":
 				message := last()
 				message.Text = strings.TrimSpace(message.GetText() + "\n" + said)
-				message.Reasoning, thought = thought, ""
+				if thought != "" {
+					if prev := message.GetReasoning(); prev != "" {
+						message.Reasoning = prev + "\n" + thought
+					} else {
+						message.Reasoning = thought
+					}
+					thought = ""
+				}
 			default:
 				return nil, "", false, invalid("Unsupported message role %q; expected system, developer, user, or assistant.", it.Role)
 			}
@@ -172,7 +179,12 @@ func (rs responses) read(raw []byte) (*provider.Request, string, bool, error) {
 			names[it.CallID] = it.Name
 			message := last()
 			if thought != "" {
-				message.Reasoning, thought = thought, ""
+				if prev := message.GetReasoning(); prev != "" {
+					message.Reasoning = prev + "\n" + thought
+				} else {
+					message.Reasoning = thought
+				}
+				thought = ""
 			}
 			message.ToolCalls = append(message.ToolCalls, &sessionsv1.ToolCall{Id: it.CallID, Name: it.Name, Arguments: cmp.Or(it.Args, "{}")})
 		case "function_call_output":
@@ -246,6 +258,7 @@ func (responses) fail(w http.ResponseWriter, f *failure) {
 }
 
 type responsesStream struct {
+	w       http.ResponseWriter
 	out     *httpx.Events
 	id      string
 	model   string
@@ -258,14 +271,25 @@ type responsesStream struct {
 }
 
 func (responses) stream(w http.ResponseWriter, model string) streaming {
-	s := &responsesStream{out: httpx.NewEvents(w), id: "resp_" + strs.Random(12), model: model, created: time.Now().Unix(), textAt: -1,
+	return &responsesStream{w: w, id: "resp_" + strs.Random(12), model: model, created: time.Now().Unix(), textAt: -1,
 		reasoningAt: -1}
-	s.send("response.created", map[string]any{"response": envelope(s.id, model, s.created, "in_progress")})
-	s.send("response.in_progress", map[string]any{"response": envelope(s.id, model, s.created, "in_progress")})
-	return s
+}
+
+func (s *responsesStream) started() bool {
+	return s.out != nil
+}
+
+func (s *responsesStream) start() {
+	if s.out != nil {
+		return
+	}
+	s.out = httpx.NewEvents(s.w)
+	s.send("response.created", map[string]any{"response": envelope(s.id, s.model, s.created, "in_progress")})
+	s.send("response.in_progress", map[string]any{"response": envelope(s.id, s.model, s.created, "in_progress")})
 }
 
 func (s *responsesStream) send(kind string, data map[string]any) {
+	s.start()
 	data["type"], data["sequence_number"] = kind, s.seq
 	s.seq++
 	s.out.Send(kind, data)
@@ -274,6 +298,9 @@ func (s *responsesStream) send(kind string, data map[string]any) {
 func (s *responsesStream) event(event provider.StreamEvent) error {
 	switch event.Kind {
 	case provider.EventReasoningDelta:
+		if event.Text == "" {
+			return nil
+		}
 		if s.reasoningAt < 0 {
 			s.reasoningAt, s.reasoningID = s.at, "rs_"+strs.Random(12)
 			s.at++
@@ -284,6 +311,9 @@ func (s *responsesStream) event(event provider.StreamEvent) error {
 		s.send("response.reasoning_summary_text.delta", map[string]any{"item_id": s.reasoningID, "output_index": s.reasoningAt,
 			"summary_index": 0, "delta": event.Text})
 	case provider.EventTextDelta:
+		if event.Text == "" {
+			return nil
+		}
 		if s.textAt < 0 {
 			s.textAt, s.textID = s.at, "msg_"+strs.Random(12)
 			s.at++
@@ -300,6 +330,7 @@ func (s *responsesStream) event(event provider.StreamEvent) error {
 }
 
 func (s *responsesStream) end(response *provider.Response) {
+	s.start()
 	var output []any
 	if s.reasoningAt >= 0 {
 		done := map[string]any{"type": "reasoning", "id": s.reasoningID, "summary": []any{map[string]any{"type": "summary_text", "text": s.reasoning}}}

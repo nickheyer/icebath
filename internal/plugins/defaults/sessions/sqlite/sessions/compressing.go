@@ -100,7 +100,7 @@ func workerLockHolder(ctx context.Context, tx *sql.Tx, session string, payload *
 		return nil, err
 	}
 	var holder string
-	err := tx.QueryRowContext(ctx, `SELECT holder FROM compression_locks WHERE session_id = ? AND expires_at > ?`, session, now()).Scan(&holder)
+	err := tx.QueryRowContext(ctx, `SELECT holder FROM compression_locks WHERE session_id = ? AND expires_at >= ?`, session, now()).Scan(&holder)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return map[string]any{"value": nil}, nil

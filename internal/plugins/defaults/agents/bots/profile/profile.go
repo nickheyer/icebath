@@ -46,3 +46,11 @@ func (r registrant) Made(profile.Making) ([]string, error) {
 	r.relay.Changed()
 	return nil, nil
 }
+
+// Holds reports active local or peer bot message work for name so idle sleep and profile moves wait until it finishes.
+func (r registrant) Holds(name string) string {
+	if r.relay == nil {
+		return ""
+	}
+	return r.relay.Holds(name)
+}

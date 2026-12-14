@@ -36,6 +36,8 @@ const (
 	dockerHint = "docker run -p 9377:9377 -e CAMOFOX_PORT=9377 jo-inc/camofox-browser"
 	// commandTimeout uses the browser Startup command timeout setting.
 	commandTimeout = 0
+	// Maximum Camofox HTTP response body size.
+	maxCamofoxBody = 64 << 20
 )
 
 // scope bundles the context, profile config, and tool environment for a Camofox call.
@@ -237,16 +239,20 @@ func prepare(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// readIdle reads the response body and aborts if no data arrives within limit.
+// readIdle reads the response body up to maxCamofoxBody and aborts if no data arrives within limit.
 func readIdle(body io.ReadCloser, limit time.Duration) ([]byte, error) {
 	timer := time.AfterFunc(limit, func() { body.Close() })
 	defer timer.Stop()
 	var out bytes.Buffer
 	buf := make([]byte, 32<<10)
+	limited := io.LimitReader(body, maxCamofoxBody+1)
 	for {
-		n, err := body.Read(buf)
-		out.Write(buf[:n])
+		n, err := limited.Read(buf)
 		if n > 0 {
+			if out.Len()+n > maxCamofoxBody {
+				return nil, fmt.Errorf("Camofox response exceeded %d-byte limit.", maxCamofoxBody)
+			}
+			out.Write(buf[:n])
 			timer.Reset(limit)
 		}
 		if errors.Is(err, io.EOF) {

@@ -130,8 +130,13 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	if err != nil {
 		return err
 	}
-	if session != nil && !typed(session.GetSource()) {
-		return connect.NewError(connect.CodePermissionDenied, "Shell lines run only in sessions opened from a terminal or an editor.")
+	if session != nil {
+		if err := s.sessions.Guard(ctx, session.GetId()); err != nil {
+			return err
+		}
+		if !typed(session.GetSource()) {
+			return connect.NewError(connect.CodePermissionDenied, "Shell lines run only in sessions opened from a terminal or an editor.")
+		}
 	}
 	settings := cfg
 	if session != nil {

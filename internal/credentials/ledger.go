@@ -104,6 +104,19 @@ func (p *pool) ledgerPath(profile string) string {
 	return filepath.Join(p.config.ProfileDir(profile), "state", ledgerFile)
 }
 
+// cloneLedger returns a shallow copy of l with cloned Accounts and Cooldowns maps so callers never share map state.
+func cloneLedger(l ledger) ledger {
+	if l.Accounts == nil {
+		return ledger{}
+	}
+	copied := make(map[string]Status, len(l.Accounts))
+	for k, status := range l.Accounts {
+		status.Cooldowns = maps.Clone(status.Cooldowns)
+		copied[k] = status
+	}
+	return ledger{Accounts: copied}
+}
+
 // ledger loads profile's account ledger, using the cached copy while the file version is settled and unchanged.
 func (p *pool) ledger(profile string) ledger {
 	path := p.ledgerPath(profile)
@@ -115,31 +128,47 @@ func (p *pool) ledger(profile string) ledger {
 	kept, ok := p.ledgers.kept[path]
 	p.ledgers.mu.Unlock()
 	if ok && kept.settled && kept.version == version {
-		return kept.value
+		return cloneLedger(kept.value)
 	}
 	value, err := fsx.ReadJSON[ledger](path)
 	if err != nil {
 		log.Warn().Str("path", path).Err(err).Msg("Failed to read account ledger")
 	}
 	value = shown(value, profile)
-	p.ledgers.mu.Lock()
-	defer p.ledgers.mu.Unlock()
-	if p.ledgers.kept == nil {
-		p.ledgers.kept = map[string]keptLedger{}
+	if settled {
+		p.ledgers.mu.Lock()
+		if p.ledgers.kept == nil {
+			p.ledgers.kept = map[string]keptLedger{}
+		}
+		p.ledgers.kept[path] = keptLedger{version: version, settled: true, value: cloneLedger(value)}
+		p.ledgers.mu.Unlock()
 	}
-	p.ledgers.kept[path] = keptLedger{version: version, settled: settled, value: value}
-	return value
+	return cloneLedger(value)
 }
 
 // shown redacts known profile secrets and credential-shaped tokens from ledger messages.
 func shown(l ledger, profile string) ledger {
 	known := redact.GotOf(profile)
 	for key, status := range l.Accounts {
-		if status.Message == "" && status.Reason == "" {
-			continue
+		changed := false
+		if status.Message != "" || status.Reason != "" {
+			status.Reason, status.Message = Masked(status.Reason, known...), Masked(status.Message, known...)
+			changed = true
 		}
-		status.Reason, status.Message = Masked(status.Reason, known...), Masked(status.Message, known...)
-		l.Accounts[key] = status
+		if len(status.Cooldowns) > 0 {
+			cloned := maps.Clone(status.Cooldowns)
+			for model, cooldown := range cloned {
+				if cooldown.Message != "" {
+					cooldown.Message = Masked(cooldown.Message, known...)
+					cloned[model] = cooldown
+					changed = true
+				}
+			}
+			status.Cooldowns = cloned
+		}
+		if changed {
+			l.Accounts[key] = status
+		}
 	}
 	return l
 }
@@ -153,7 +182,7 @@ func (p *pool) changeLedger(profile string, edit func(l *ledger)) error {
 		return errors.New("Account does not belong to a profile, so its usage record cannot be saved.")
 	}
 	path := p.ledgerPath(profile)
-	return fsx.Update(path, 0o600, func(old []byte) ([]byte, error) {
+	err := fsx.Update(path, 0o600, func(old []byte) ([]byte, error) {
 		var l ledger
 		if len(bytes.TrimSpace(old)) > 0 {
 			if err := json.Unmarshal(old, &l); err != nil {
@@ -172,6 +201,10 @@ func (p *pool) changeLedger(profile string, edit func(l *ledger)) error {
 		}
 		return append(data, '\n'), nil
 	})
+	p.ledgers.mu.Lock()
+	delete(p.ledgers.kept, path)
+	p.ledgers.mu.Unlock()
+	return err
 }
 
 // Status returns the redacted ledger Status for account.
@@ -193,9 +226,15 @@ func (r *Registry) statusWith(account Account, credential Credential) Status {
 	if status.Cooldowns == nil {
 		status.Cooldowns = map[string]Cooldown{}
 	}
-	if status.Message != "" || status.Reason != "" {
+	if status.Message != "" || status.Reason != "" || len(status.Cooldowns) > 0 {
 		held := append(kept(account), credential.APIKey)
 		status.Reason, status.Message = redact.Known(status.Reason, held...), redact.Known(status.Message, held...)
+		for model, cooldown := range status.Cooldowns {
+			if cooldown.Message != "" {
+				cooldown.Message = redact.Known(cooldown.Message, held...)
+				status.Cooldowns[model] = cooldown
+			}
+		}
 	}
 	return status
 }

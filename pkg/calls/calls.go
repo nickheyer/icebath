@@ -106,8 +106,8 @@ var reads = []string{"List", "Get", "Show", "Status", "Read", "Search", "Overvie
 
 // opens lists the procedures that open a session, which a client sends again to the server that took its settings folder over after a
 // restart. Create and Branch carry a request id the server answers a repeated request by, and Get and Resolve only read.
-var opens = []string{"/icebath.sessions.v1.SessionsService/Create", "/icebath.sessions.v1.SessionsService/Branch",
-	"/icebath.sessions.v1.SessionsService/Get", "/icebath.sessions.v1.SessionsService/Resolve"}
+var opens = []string{"/icebath.sessions.v1.SessionService/Create", "/icebath.sessions.v1.SessionService/Branch",
+	"/icebath.sessions.v1.SessionService/Get", "/icebath.sessions.v1.SessionService/Resolve"}
 
 // Restartable reports whether procedure opens a session and may be sent again once the server that refused or dropped it because it
 // restarts has come back. A request that changes something is sent again only when it carries a request id.

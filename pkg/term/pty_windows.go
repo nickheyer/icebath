@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -14,17 +15,20 @@ import (
 
 // Process represents a child process attached to a Windows ConPTY.
 type Process struct {
-	console windows.Handle
-	process windows.Handle
-	pid     int
-	in      *os.File
-	out     *os.File
-	done    chan struct{}
-	exit    Exit
+	mu        sync.Mutex
+	closed    bool
+	closeOnce sync.Once
+	console   windows.Handle
+	process   windows.Handle
+	pid       int
+	in        *os.File
+	out       *os.File
+	done      chan struct{}
+	exit      Exit
 }
 
-// startProcess launches command c attached to a new ConPTY of size cols by rows.
-func startProcess(c Command, cols, rows int) (*Process, error) {
+// StartProcess launches command c attached to a new ConPTY of size cols by rows.
+func StartProcess(c Command, cols, rows int) (*Process, error) {
 	var inRead, inWrite, outRead, outWrite windows.Handle
 	if err := windows.CreatePipe(&inRead, &inWrite, nil, 0); err != nil {
 		return nil, err
@@ -35,7 +39,7 @@ func startProcess(c Command, cols, rows int) (*Process, error) {
 		return nil, err
 	}
 	var console windows.Handle
-	cols, rows = clampSize(cols, rows)
+	cols, rows = ClampSize(cols, rows)
 	size := windows.Coord{X: int16(cols), Y: int16(rows)}
 	if err := windows.CreatePseudoConsole(size, inRead, outWrite, 0, &console); err != nil {
 		for _, h := range []windows.Handle{inRead, inWrite, outRead, outWrite} {
@@ -135,17 +139,33 @@ func (p *Process) Read(b []byte) (int, error) {
 // Write writes input to the ConPTY pipe.
 func (p *Process) Write(b []byte) (int, error) { return p.in.Write(b) }
 
-// Resize updates the ConPTY dimensions to cols by rows, bounded by clampSize.
+// Resize updates the ConPTY dimensions to cols by rows, bounded by ClampSize.
 func (p *Process) Resize(cols, rows int) error {
-	cols, rows = clampSize(cols, rows)
+	cols, rows = ClampSize(cols, rows)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return os.ErrClosed
+	}
 	return windows.ResizePseudoConsole(p.console, windows.Coord{X: int16(cols), Y: int16(rows)})
 }
 
 // Pid returns the child process ID.
 func (p *Process) Pid() int { return p.pid }
 
+// Done returns a channel closed when the child process exits.
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// Exit returns the child process exit status once Done is closed.
+func (p *Process) Exit() Exit { return p.exit }
+
 // Cwd reads the child process working directory from its PEB, or "" if unavailable.
 func (p *Process) Cwd() string {
+	select {
+	case <-p.done:
+		return ""
+	default:
+	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(p.pid))
 	if err != nil {
 		return ""
@@ -175,17 +195,29 @@ func (p *Process) Cwd() string {
 	return strings.TrimSuffix(windows.UTF16ToString(buf), `\`)
 }
 
-// Close closes the ConPTY and kills the process tree if it does not exit within closeGrace.
+// Close closes the ConPTY idempotently and kills the process tree if it does not exit within closeGrace.
 func (p *Process) Close() {
-	p.in.Close()
-	windows.ClosePseudoConsole(p.console)
-	select {
-	case <-p.done:
-	case <-time.After(closeGrace):
-		killTree(p.Pid())
-		<-p.done
-	}
-	p.out.Close()
+	p.closeOnce.Do(func() {
+		p.in.Close()
+		p.mu.Lock()
+		console := p.console
+		p.console = 0
+		p.closed = true
+		p.mu.Unlock()
+		if console != 0 {
+			windows.ClosePseudoConsole(console)
+		}
+		timer := time.NewTimer(closeGrace)
+		select {
+		case <-p.done:
+			timer.Stop()
+		case <-timer.C:
+			killTree(p.Pid())
+			<-p.done
+		}
+		p.out.Close()
+	})
+	<-p.done
 }
 
 // windowsShells lists preferred Windows shells in fallback order.

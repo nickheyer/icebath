@@ -195,14 +195,42 @@ func hostOf(address string) string {
 	return parsed.Hostname()
 }
 
-// Shown strips credentials, query parameters, and fragments from address.
+// Shown strips credentials, query parameters, and fragments from address, including schemeless gRPC endpoints.
 func Shown(address string) string {
-	parsed, err := url.Parse(address)
-	if err != nil || parsed.Host == "" {
-		return address
+	raw := strings.TrimSpace(address)
+	if raw == "" {
+		return ""
 	}
-	parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
-	return parsed.String()
+	schemeless := !strings.Contains(raw, "://")
+	candidate := raw
+	if schemeless {
+		candidate = "dns://" + raw
+	}
+	if parsed, err := url.Parse(candidate); err == nil && (parsed.Host != "" || !schemeless) {
+		parsed.User, parsed.RawQuery, parsed.ForceQuery, parsed.Fragment, parsed.RawFragment = nil, "", false, "", ""
+		out := parsed.String()
+		if schemeless {
+			out = strings.TrimPrefix(out, "dns://")
+		}
+		return out
+	}
+	if end := strings.IndexAny(raw, "?#"); end >= 0 {
+		raw = raw[:end]
+	}
+	head, rest, hasScheme := strings.Cut(raw, "://")
+	if hasScheme {
+		head += "://"
+	} else {
+		head, rest = "", raw
+	}
+	authority, tail, hasPath := strings.Cut(rest, "/")
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		authority = authority[at+1:]
+	}
+	if hasPath {
+		return head + authority + "/" + tail
+	}
+	return head + authority
 }
 
 // headers parses OTEL headers from the environment and settings, returning any headers with missing env vars.

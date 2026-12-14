@@ -443,8 +443,9 @@ type blocked struct {
 	// HTTP status code of the refusal or model cooldown.
 	code int
 	// True when only the requested model is in cooldown rather than the whole account.
-	cooled bool
-	kind   string
+	cooled  bool
+	kind    string
+	message string
 	// Configured BaseURL disallowed for this credential, or empty if blocked by refusal.
 	away string
 	// Description of an outside credential when blocked by URL restriction or refusal.
@@ -875,11 +876,11 @@ func (r *Registry) vet(ctx context.Context, instance provider.Instance, account 
 	if model != "" {
 		if cooldown, cooling := status.cooling(model); cooling {
 			return false, &blocked{account: account.Name, status: status, until: cooldown.Until, code: cooldown.Code, cooled: true,
-				kind: cooldown.Kind, words: words}
+				kind: cooldown.Kind, message: cooldown.Message, words: words}
 		}
 	} else if cooldown, limited := status.limited(); limited {
 		return false, &blocked{account: account.Name, status: status, until: cooldown.Until, code: cooldown.Code, cooled: true,
-			kind: cooldown.Kind, words: words}
+			kind: cooldown.Kind, message: cooldown.Message, words: words}
 	}
 	if status.State != Exhausted {
 		return true, nil
@@ -963,10 +964,9 @@ func refusal(instance provider.Instance, model string, stopped []blocked, reason
 	if len(stopped) == 0 {
 		return unconnectedKind(instance, reason)
 	}
-	// Model cooldowns do not persist a refusal message, so fall back to the HTTP status description.
 	why := func(b blocked) string {
 		if b.cooled {
-			return statusText(b.code)
+			return strings.TrimSuffix(cmp.Or(strings.TrimSpace(b.message), statusText(b.code)), ".")
 		}
 		return strings.TrimSuffix(cmp.Or(strings.TrimSpace(b.status.Message), statusText(b.status.Code)), ".")
 	}
@@ -1219,15 +1219,15 @@ func (r *Registry) Refresh(ctx context.Context, account Account, force bool) err
 	return r.refresh(ctx, account, force, "", true)
 }
 
-// refresh renews account's credential after checking whether another process already rotated used.
+// refresh renews account's credential after checking whether another goroutine or process already rotated used.
 // When mark is false, permanent renewal failures do not update account state.
 func (r *Registry) refresh(ctx context.Context, account Account, force bool, used string, mark bool) error {
+	before, _ := r.Credential(account)
 	release, err := r.pool.hold(ctx, account)
 	if err != nil {
 		return err
 	}
 	defer release()
-	before, _ := r.Credential(account)
 	if r.pool != nil && r.pool.config != nil {
 		if err := r.pool.config.Load(); err != nil {
 			return err
@@ -1687,6 +1687,10 @@ func (r *Registry) recover(ctx context.Context, instance provider.Instance, mode
 		if _, ok := Affordable(failure.Message); ok && !ep.afforded {
 			ep.afforded = true
 			return provider.Route{}, false
+		}
+		if instance.Spec.ModelLimits && model != "" && !accountWideBilling(failure) {
+			skip := r.cool(instance, account, credential, used, model, failure, provider.ReasonBilling)
+			return r.next(ctx, instance, model, account, skip, seat, ep)
 		}
 		skip := r.exhaust(instance, account, credential, used, failure, reason, false)
 		return r.next(ctx, instance, model, account, skip, seat, ep)

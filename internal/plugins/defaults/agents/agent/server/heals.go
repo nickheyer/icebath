@@ -82,7 +82,10 @@ func (h *heals) record(session string, healed, threshold int, now time.Time) (es
 // Caller holds h.mu.
 func (h *heals) touch(session string, now time.Time) *healed {
 	if h.sessions == nil {
-		h.sessions, h.told = map[string]*healed{}, map[string]bool{}
+		h.sessions = map[string]*healed{}
+	}
+	if h.told == nil {
+		h.told = map[string]bool{}
 	}
 	s := h.sessions[session]
 	if s == nil || now.Sub(s.since) > healWindow {
@@ -99,7 +102,9 @@ func (h *heals) touch(session string, now time.Time) *healed {
 		h.recent.MoveToBack(s.at)
 	}
 	for h.recent.Len() > healSessions {
-		delete(h.sessions, h.recent.Remove(h.recent.Front()).(string))
+		evicted := h.recent.Remove(h.recent.Front()).(string)
+		delete(h.sessions, evicted)
+		delete(h.told, evicted)
 	}
 	return s
 }

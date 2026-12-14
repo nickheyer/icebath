@@ -174,9 +174,12 @@ func (a *Approvals) Unwatch(id, cause string) {
 	s.queue, s.notify = nil, nil
 	for _, p := range queue {
 		p.cancelled = cause
+		reason := SettledClosed
 		if p.owner != nil && p.owner.active {
 			p.cancelled, p.ended = undeliveredCause, SettledUndelivered
+			reason = SettledUndelivered
 		}
+		s.noteSettled(p.ID, reason)
 	}
 	a.mu.Unlock()
 	for _, p := range queue {
@@ -223,6 +226,12 @@ func (a *Approvals) Continue(previous, next, cause string) {
 			s.approved[key] = true
 		}
 		s.yolo = s.yolo || left.yolo
+		if s.mode == "" && left.mode != "" {
+			s.mode = left.mode
+		}
+		for _, pid := range left.settledOrder {
+			s.noteSettled(pid, left.settled[pid])
+		}
 	}
 	if count := a.denials[previous]; count > 0 {
 		a.denials[next] += count
@@ -312,6 +321,20 @@ func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bo
 	}
 	a.mu.Lock()
 	s := a.sessions[id]
+	if answer.ID != "" && a.entry(id, answer.ID) == nil {
+		var matchedID string
+		var matched *session
+		count := 0
+		for sid, candidate := range a.sessions {
+			if slices.ContainsFunc(candidate.queue, func(p *prompt) bool { return p.ID == answer.ID }) {
+				matchedID, matched = sid, candidate
+				count++
+			}
+		}
+		if count == 1 {
+			id, s = matchedID, matched
+		}
+	}
 	if s == nil || len(s.queue) == 0 {
 		a.mu.Unlock()
 		return 0
@@ -337,6 +360,7 @@ func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bo
 	}
 	for _, p := range targets {
 		p.choice, p.reason, p.by = chosen(p.Choices, choice), answer.Reason, answer.By
+		s.noteSettled(p.ID, SettledResolved)
 	}
 	s.queue = rest
 	notify := s.notify
@@ -409,6 +433,7 @@ func (a *Approvals) ResolveCards(session string, ids []string, answer Answer, ma
 	}
 	for _, p := range targets {
 		p.choice, p.reason, p.by = chosen(p.Choices, choice), answer.Reason, answer.By
+		s.noteSettled(p.ID, SettledResolved)
 	}
 	s.queue = rest
 	notify := s.notify
@@ -444,6 +469,7 @@ func (a *Approvals) Withdraw(session, id, cause string) bool {
 	s := a.sessions[session]
 	s.queue = slices.DeleteFunc(s.queue, func(q *prompt) bool { return q == p })
 	p.cancelled = cause
+	s.noteSettled(p.ID, cmp.Or(p.ended, SettledClosed))
 	notify := s.notify
 	a.mu.Unlock()
 	p.finish()
@@ -463,15 +489,51 @@ func (a *Approvals) Settle(session, id string, settle func(reason string)) bool 
 	return true
 }
 
-// ObserveSettle appends a settlement observer callback for prompt id, returning false if already resolved.
+// ObserveSettle appends a settlement observer callback for prompt id, firing immediately if id already settled recently, and returns
+// false only when id is neither pending nor in the recent settlement history.
 func (a *Approvals) ObserveSettle(session, id string, observe func(reason string)) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	p := a.entry(session, id)
-	if p == nil {
+	if id == "" {
 		return false
 	}
-	p.observers = append(p.observers, observe)
+	a.mu.Lock()
+	if p := a.entry(session, id); p != nil {
+		p.observers = append(p.observers, observe)
+		a.mu.Unlock()
+		return true
+	}
+	for sid := range a.sessions {
+		if p := a.entry(sid, id); p != nil {
+			p.observers = append(p.observers, observe)
+			a.mu.Unlock()
+			return true
+		}
+	}
+	reason, ok := "", false
+	if s := a.sessions[session]; s != nil {
+		reason, ok = s.settled[id]
+	}
+	if !ok {
+		for _, candidate := range a.sessions {
+			if r, found := candidate.settled[id]; found {
+				reason, ok = r, true
+				break
+			}
+		}
+	}
+	a.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if observe != nil {
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					log.Debug().Str("session", session).Str("prompt", id).Msgf("An approval settle hook failed: %v", p)
+				}
+			}()
+			observe(reason)
+		}()
+	}
 	return true
 }
 
@@ -671,6 +733,9 @@ func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit tim
 	}
 	entry.settle, entry.observers = nil, nil
 	reason := settledBy(state, entry.choice, entry.ended)
+	if s := a.sessions[at]; s != nil {
+		s.noteSettled(entry.ID, reason)
+	}
 	a.mu.Unlock()
 	entry.finish()
 	if removed {
@@ -984,7 +1049,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 				took <- false
 				return
 			}
-			answered := a.Resolve(c.Session, Answer{ID: id, Choice: decision.Choice, Reason: decision.Reason, By: answeredBy(transport, decision)}) > 0
+			answered := a.Resolve(a.home(c), Answer{ID: id, Choice: decision.Choice, Reason: decision.Reason, By: answeredBy(transport, decision)}) > 0
 			if answered {
 				a.tellTransported(written, answeredOutcome(decision.Choice))
 			}

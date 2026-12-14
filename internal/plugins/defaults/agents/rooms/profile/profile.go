@@ -9,18 +9,37 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/seats"
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // registrant enforces room constraints when profiles are deleted or renamed and cleans up remote room seats and config entries.
 type registrant struct {
-	config *config.Config
-	store  *room.Store
+	config  *config.Config
+	store   *room.Store
+	runtime *turns.Runtime
+	seats   *seats.Seats
 }
 
-func Register(registry *profile.Registry, cfg *config.Config, store *room.Store) {
-	registry.Register(registrant{config: cfg, store: store})
+func Register(registry *profile.Registry, cfg *config.Config, store *room.Store, runtime *turns.Runtime, seated *seats.Seats) {
+	registry.Register(registrant{config: cfg, store: store, runtime: runtime, seats: seated})
+}
+
+// Holds reports active room replies, peer traces, or router calls associated with name so idle sleep and profile moves wait.
+func (r registrant) Holds(name string) string {
+	if r.runtime != nil {
+		if why := r.runtime.Holds(name); why != "" {
+			return why
+		}
+	}
+	if r.seats != nil {
+		if why := r.seats.Holds(name); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // Needs returns a blocking reason if name is seated in any room, shared with peers, or if rooms cannot be read.

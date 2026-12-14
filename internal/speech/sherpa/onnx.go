@@ -135,14 +135,24 @@ func (s *span) next() (field, error) {
 	case protowire.VarintType:
 		f.value, err = s.varint()
 	case protowire.Fixed32Type:
+		if s.end < s.at || s.end-s.at < 4 {
+			return field{}, errTruncated
+		}
 		s.at += 4
 	case protowire.Fixed64Type:
+		if s.end < s.at || s.end-s.at < 8 {
+			return field{}, errTruncated
+		}
 		s.at += 8
 	case protowire.BytesType:
 		var n uint64
 		if n, err = s.varint(); err == nil {
-			f.inner = span{r: s.r, at: s.at, end: s.at + int64(n)}
-			s.at += int64(n)
+			if s.end < s.at || n > uint64(s.end-s.at) {
+				return field{}, errTruncated
+			}
+			next := s.at + int64(n)
+			f.inner = span{r: s.r, at: s.at, end: next}
+			s.at = next
 		}
 	default:
 		return field{}, fmt.Errorf("unsupported wire type %d", f.typ)

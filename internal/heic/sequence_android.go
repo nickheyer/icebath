@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 )
+
+// maxSeqSamples caps sample and chunk table sizes parsed from ISO-BMFF sequence headers.
+const maxSeqSamples = 65536
 
 // decodeWasmAll decodes a HEIC image sequence via the WASM decoder, or a single frame when there is no sequence.
 func decodeWasmAll(r io.Reader) (*HEIC, error) {
@@ -232,21 +236,23 @@ func parseStsz(p []byte) []int64 {
 	}
 
 	uniform := binary.BigEndian.Uint32(p[4:8])
-	n := int(binary.BigEndian.Uint32(p[8:12]))
-
-	out := make([]int64, n)
+	rawN := uint64(binary.BigEndian.Uint32(p[8:12]))
 	if uniform != 0 {
+		if rawN > maxSeqSamples {
+			return nil
+		}
+		out := make([]int64, int(rawN))
 		for i := range out {
 			out[i] = int64(uniform)
 		}
 		return out
 	}
 
+	maxEntries := uint64(len(p)-12) / 4
+	n := int(min(rawN, maxEntries, maxSeqSamples))
+	out := make([]int64, n)
 	off := 12
 	for i := 0; i < n; i++ {
-		if off+4 > len(p) {
-			return out[:i]
-		}
 		out[i] = int64(binary.BigEndian.Uint32(p[off : off+4]))
 		off += 4
 	}
@@ -255,19 +261,22 @@ func parseStsz(p []byte) []int64 {
 }
 
 func parseOffsets(p []byte, sz int) []int64 {
-	if len(p) < 8 {
+	if len(p) < 8 || sz <= 0 {
 		return nil
 	}
 
-	n := int(binary.BigEndian.Uint32(p[4:8]))
+	rawN := uint64(binary.BigEndian.Uint32(p[4:8]))
+	maxEntries := uint64(len(p)-8) / uint64(sz)
+	n := int(min(rawN, maxEntries, maxSeqSamples))
 	out := make([]int64, 0, n)
 	off := 8
 	for i := 0; i < n; i++ {
-		if off+sz > len(p) {
-			break
-		}
 		if sz == 8 {
-			out = append(out, int64(binary.BigEndian.Uint64(p[off:off+8])))
+			v := binary.BigEndian.Uint64(p[off : off+8])
+			if v > math.MaxInt64 {
+				return nil
+			}
+			out = append(out, int64(v))
 		} else {
 			out = append(out, int64(binary.BigEndian.Uint32(p[off:off+4])))
 		}
@@ -283,16 +292,18 @@ func parseStsc(p []byte) []int {
 		return nil
 	}
 
-	n := int(binary.BigEndian.Uint32(p[4:8]))
+	rawN := uint64(binary.BigEndian.Uint32(p[4:8]))
+	maxEntries := uint64(len(p)-8) / 12
+	n := int(min(rawN, maxEntries, maxSeqSamples))
 	out := make([]int, 0, n*2)
 	off := 8
 	for i := 0; i < n; i++ {
-		if off+12 > len(p) {
+		rawFirst := uint64(binary.BigEndian.Uint32(p[off : off+4]))
+		rawSPC := uint64(binary.BigEndian.Uint32(p[off+4 : off+8]))
+		if rawFirst == 0 || rawFirst > maxSeqSamples || rawSPC > maxSeqSamples {
 			break
 		}
-		first := int(binary.BigEndian.Uint32(p[off : off+4]))
-		spc := int(binary.BigEndian.Uint32(p[off+4 : off+8]))
-		out = append(out, first, spc)
+		out = append(out, int(rawFirst), int(rawSPC))
 		off += 12
 	}
 
@@ -304,16 +315,16 @@ func parseStts(p []byte) []uint32 {
 		return nil
 	}
 
-	n := int(binary.BigEndian.Uint32(p[4:8]))
+	rawN := uint64(binary.BigEndian.Uint32(p[4:8]))
+	maxEntries := uint64(len(p)-8) / 8
+	n := int(min(rawN, maxEntries, maxSeqSamples))
 	var out []uint32
 	off := 8
-	for i := 0; i < n; i++ {
-		if off+8 > len(p) {
-			break
-		}
-		cnt := binary.BigEndian.Uint32(p[off : off+4])
+	for i := 0; i < n && len(out) < maxSeqSamples; i++ {
+		cnt := uint64(binary.BigEndian.Uint32(p[off : off+4]))
 		delta := binary.BigEndian.Uint32(p[off+4 : off+8])
-		for c := uint32(0); c < cnt; c++ {
+		limit := int(min(cnt, uint64(maxSeqSamples-len(out))))
+		for c := 0; c < limit; c++ {
 			out = append(out, delta)
 		}
 		off += 8
@@ -344,6 +355,9 @@ func sampleOffsets(chunks []int64, stsc []int, sizes []int64) []seqSample {
 	for c := 0; c < nChunks; c++ {
 		off := chunks[c]
 		for k := 0; k < perChunk[c] && si < len(sizes); k++ {
+			if off < 0 || sizes[si] < 0 || off > math.MaxInt64-sizes[si] {
+				return samples
+			}
 			samples = append(samples, seqSample{offset: off, size: sizes[si]})
 			off += sizes[si]
 			si++
@@ -364,21 +378,22 @@ func (info *seqInfo) annexB(data []byte) []byte {
 	}
 
 	for _, s := range info.samples {
-		if s.offset < 0 || s.offset+s.size > int64(len(data)) {
+		if s.offset < 0 || s.size <= 0 || uint64(s.offset) > uint64(len(data)) || uint64(s.size) > uint64(len(data))-uint64(s.offset) {
 			continue
 		}
-		sample := data[s.offset : s.offset+s.size]
+		sample := data[int(s.offset):int(s.offset+s.size)]
 
 		o := 0
-		for o+info.nalLenSize <= len(sample) {
-			l := 0
+		for info.nalLenSize > 0 && o <= len(sample)-info.nalLenSize {
+			var ul uint64
 			for i := 0; i < info.nalLenSize; i++ {
-				l = l<<8 | int(sample[o+i])
+				ul = ul<<8 | uint64(sample[o+i])
 			}
 			o += info.nalLenSize
-			if l <= 0 || o+l > len(sample) {
+			if ul == 0 || ul > uint64(len(sample)-o) {
 				break
 			}
+			l := int(ul)
 			out = append(out, start...)
 			out = append(out, sample[o:o+l]...)
 			o += l

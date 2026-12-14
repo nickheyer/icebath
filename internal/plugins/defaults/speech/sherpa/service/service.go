@@ -255,14 +255,64 @@ func read(dir string) (*vocabulary, error) {
 	return words, nil
 }
 
+// cleanPhrase strips leading and trailing punctuation or symbols from each word in phrase.
+func cleanPhrase(phrase string) string {
+	var words []string
+	for _, word := range strings.Fields(phrase) {
+		cleaned := strings.TrimFunc(word, func(r rune) bool {
+			return unicode.IsPunct(r) || unicode.IsSymbol(r)
+		})
+		if cleaned != "" {
+			words = append(words, cleaned)
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// stripAllPunct removes any remaining internal punctuation or symbols, turning ASCII punctuation into word breaks.
+func stripAllPunct(phrase string) string {
+	var b strings.Builder
+	for _, r := range phrase {
+		switch {
+		case unicode.IsPunct(r) || unicode.IsSymbol(r):
+			if r < 128 {
+				b.WriteByte(' ')
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
 // spell tokenizes phrase and verifies every piece exists in tokens.txt, returning the first missing piece if not.
 func (v *vocabulary) spell(phrase string) (pieces []string, spelled string, ok bool, err error) {
-	spelled = v.fold(strings.TrimSpace(phrase))
-	pieces, err = v.pieces.Pieces(spelled)
+	try := func(candidate string) ([]string, string, int, error) {
+		folded := v.fold(strings.TrimSpace(candidate))
+		if folded == "" {
+			return nil, "", -1, nil
+		}
+		pcs, err := v.pieces.Pieces(folded)
+		if err != nil {
+			return nil, folded, -1, err
+		}
+		missing := slices.IndexFunc(pcs, func(p string) bool { return !v.known[p] })
+		return pcs, folded, missing, nil
+	}
+	cleaned := cleanPhrase(phrase)
+	pieces, spelled, missing, err := try(cleaned)
 	if err != nil {
 		return nil, spelled, false, err
 	}
-	if missing := slices.IndexFunc(pieces, func(p string) bool { return !v.known[p] }); missing >= 0 {
+	if len(pieces) == 0 {
+		return nil, spelled, false, nil
+	}
+	if missing >= 0 {
+		if stripped := stripAllPunct(cleaned); stripped != "" && stripped != cleaned {
+			if pcs2, spelled2, missing2, err2 := try(stripped); err2 == nil && len(pcs2) > 0 && missing2 < 0 {
+				return pcs2, spelled2, true, nil
+			}
+		}
 		return []string{pieces[missing]}, spelled, false, nil
 	}
 	return pieces, spelled, true, nil
@@ -308,6 +358,7 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		newline = "\r\n"
 	}
 	e := &engine{owners: map[string]string{}, keywords: temp.Name()}
+	var skipped []string
 	for _, phrase := range phrases {
 		pieces, spelled, ok, err := words.spell(phrase)
 		if err != nil {
@@ -316,7 +367,16 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 			return nil, fmt.Errorf("Failed to tokenize wake phrase %q: %w", phrase, err)
 		}
 		if !ok {
-			log.Warn().Msgf("Keyword model in %s is missing token %q; skipping phrase %q", dir, pieces[0], phrase)
+			missing := ""
+			if len(pieces) > 0 {
+				missing = pieces[0]
+			}
+			log.Warn().Msgf("Keyword model in %s is missing token %q; skipping phrase %q", dir, missing, phrase)
+			if missing != "" {
+				skipped = append(skipped, fmt.Sprintf("%q (missing token %q)", phrase, missing))
+			} else {
+				skipped = append(skipped, fmt.Sprintf("%q", phrase))
+			}
 			continue
 		}
 		display := strings.ReplaceAll(spelled, " ", "_")
@@ -331,7 +391,16 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		os.Remove(e.keywords)
 		return nil, err
 	}
-	options := sherpa.SpotterOptions{Tokens: filepath.Join(dir, "tokens.txt"), KeywordsFile: e.keywords, Threshold: 0.05 + 0.4*wake.Sensitivity, Threads: 1}
+	if len(e.owners) == 0 {
+		os.Remove(e.keywords)
+		if len(skipped) > 0 {
+			return nil, fmt.Errorf("Keyword model in %s cannot tokenize wake phrase %s. Choose another wake phrase or keyword model under Listener.",
+				dir, strings.Join(skipped, ", "))
+		}
+		return nil, fmt.Errorf("No wake phrase is configured for Sherpa. Set a wake phrase under Wake word.")
+	}
+	clamped := min(1.0, max(0.0, wake.Sensitivity))
+	options := sherpa.SpotterOptions{Tokens: filepath.Join(dir, "tokens.txt"), KeywordsFile: e.keywords, Threshold: 0.05 + 0.4*(1.0-clamped), Threads: 1}
 	for name, into := range map[string]*string{"encoder": &options.Encoder, "decoder": &options.Decoder, "joiner": &options.Joiner} {
 		if *into, err = part(dir, name); err != nil {
 			os.Remove(e.keywords)

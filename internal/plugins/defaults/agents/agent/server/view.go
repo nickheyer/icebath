@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -256,6 +257,11 @@ func (a *Agent) view(ctx context.Context, session *sessionsv1.Session, client st
 		// Follow compression continuations seamlessly to the tip session.
 		if read.GetEndReason() == sessions.EndCompression {
 			if tip, err := store.Tip(ctx, id); err == nil && tip != "" && tip != id {
+				profile := read.GetProfile()
+				if nextRead, nextErr := store.Get(ctx, tip); nextErr == nil {
+					profile = cmp.Or(nextRead.GetProfile(), profile)
+				}
+				server.RetargetView(ctx, profile, tip)
 				if err := deliver(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Continued{Continued: tip}}); err != nil {
 					return err
 				}

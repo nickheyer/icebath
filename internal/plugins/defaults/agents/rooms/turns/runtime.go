@@ -143,7 +143,7 @@ type Runtime struct {
 	// Per-room mutexes serializing Prepare and Edit calls.
 	gates map[string]*sync.Mutex
 	// Active local router calls and rooms awaiting retry after remote/deferred routing claims.
-	routing  map[string]bool
+	routing  map[string]room.Room
 	unrouted map[string]room.Binding
 	// moved closes when a running reply enters or leaves a tool, for room watchers.
 	moved chan struct{}
@@ -166,7 +166,7 @@ func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *ter
 	return &Runtime{config: cfg, store: store, host: host, shells: shells, gate: gate, fire: fire, peers: pe, helpers: helpers,
 		process: room.NewProcess(), born: time.Now(), wake: make(chan struct{}, 1), quit: make(chan struct{}), working: map[string]bool{},
 		attempts: map[string]*attempt{}, recovered: map[string]int64{}, later: map[string]time.Time{}, backoff: map[string]delay{},
-		held: map[string]time.Time{}, gates: map[string]*sync.Mutex{}, routing: map[string]bool{}, unrouted: map[string]room.Binding{},
+		held: map[string]time.Time{}, gates: map[string]*sync.Mutex{}, routing: map[string]room.Room{}, unrouted: map[string]room.Binding{},
 		idle: idlePoll, grace: lostGrace, holdFor: profileHold}
 }
 
@@ -253,6 +253,10 @@ func (r *Runtime) loop(ctx context.Context) {
 	for {
 		// Take the change signal before the pass so a change that lands during it wakes the next one.
 		changes := r.store.Changes()
+		var shifted <-chan struct{}
+		if r.host != nil {
+			shifted = r.host.Shifted()
+		}
 		r.faulted.Store(false)
 		r.upkeep(ctx)
 		r.pass(ctx)
@@ -267,6 +271,13 @@ func (r *Runtime) loop(ctx context.Context) {
 			return
 		case <-r.wake:
 			timer.Stop()
+		case <-shifted:
+			timer.Stop()
+			r.mu.Lock()
+			r.wakes++
+			clear(r.later)
+			clear(r.backoff)
+			r.mu.Unlock()
 		case <-changes:
 			timer.Stop()
 		case <-timer.C:
@@ -572,8 +583,9 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 	key := found.ID + "\x00" + asked.Discussion
 	r.mu.Lock()
 	base := r.ctx
+	_, activeRoute := r.routing[key]
 	switch {
-	case r.closing || r.routing[key]:
+	case r.closing || activeRoute:
 		// An active local call will write its selection and wake rooms when finished.
 		r.mu.Unlock()
 		return
@@ -583,7 +595,7 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 		return
 	}
 	delete(r.unrouted, found.ID)
-	r.routing[key] = true
+	r.routing[key] = found
 	r.group.Add(1)
 	r.mu.Unlock()
 	done := func() {
@@ -739,6 +751,55 @@ func (r *Runtime) unrouteLater(binding room.Binding) {
 	r.later[binding.Room] = time.Now().Add(r.idle)
 	r.mu.Unlock()
 	r.signal()
+}
+
+// Holds reports whether active room member attempts (local or remote) or auxiliary router calls are currently running for name.
+func (r *Runtime) Holds(name string) string {
+	if name == "" {
+		return ""
+	}
+	fallback := profile.Default
+	if r.config != nil && r.config.Profile() != "" {
+		fallback = r.config.Profile()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range r.attempts {
+		select {
+		case <-a.over:
+			continue
+		default:
+		}
+		if (!a.remote && a.member.Profile == name) || (a.remote && roomUsesProfile(a.found, fallback, name)) {
+			return "Room replies are still running for profile " + name + ". Stop the room's work, or wait for it to finish."
+		}
+	}
+	for _, found := range r.routing {
+		if roomUsesProfile(found, fallback, name) {
+			return "A room message is still being routed for profile " + name + ". Wait a moment for routing to finish."
+		}
+	}
+	return ""
+}
+
+// roomUsesProfile reports whether found has a local member or invited remote peer backed by name (or falls back to fallback when none exist).
+func roomUsesProfile(found room.Room, fallback, name string) bool {
+	hasLocal := false
+	for _, m := range found.Members {
+		if !m.Remote() && m.Profile != "" {
+			hasLocal = true
+			if m.Profile == name {
+				return true
+			}
+		}
+		if m.Peer != nil && m.Peer.Via != "" {
+			hasLocal = true
+			if m.Peer.Via == name {
+				return true
+			}
+		}
+	}
+	return !hasLocal && name == fallback
 }
 
 // Stop holds new replies for profile and cancels its locally running attempts before a profile directory move or removal.

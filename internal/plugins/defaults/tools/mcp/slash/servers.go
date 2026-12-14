@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
@@ -113,6 +114,8 @@ func (c commands) servers(ctx context.Context, call *slash.Call) (string, error)
 	return "", fmt.Errorf("Usage: /mcp-servers %s", serversUsage)
 }
 
+const prepareWait = 30 * time.Second
+
 // signIn starts an OAuth sign-in to the named server and returns what the person does next: the address to open, or the address and the
 // code to enter there. The sign-in goes on after this returns; the server connects once the person approves, and /mcp-servers show
 // reports the result. A server whose saved sign-in still works, or that fails at once, is reported right away.
@@ -121,13 +124,30 @@ func (c commands) signIn(ctx context.Context, cfg *config.Config, name, flow str
 	if err != nil {
 		return "", err
 	}
-	link, code, err := signin.Login.Link(ctx)
+	linkCtx, cancelLink := context.WithTimeout(ctx, prepareWait)
+	stopLink := make(chan struct{})
+	go func() {
+		select {
+		case <-signin.Done:
+			cancelLink()
+		case <-linkCtx.Done():
+		case <-stopLink:
+		}
+	}()
+	link, code, err := signin.Login.Link(linkCtx)
+	close(stopLink)
+	cancelLink()
 	if err != nil {
 		select {
 		case <-signin.Done:
-		case <-ctx.Done():
-			signin.Cancel(errors.New("Sign-in canceled."))
-			return "", ctx.Err()
+		default:
+			if ctx.Err() != nil {
+				signin.Cancel(errors.New("Sign-in canceled."))
+				return "", ctx.Err()
+			}
+			late := fmt.Sprintf("The sign-in link did not appear within %s.", strs.Span(prepareWait))
+			signin.Cancel(errors.New(late))
+			return "", errors.New(late)
 		}
 		if signin.Err != nil {
 			return "", errors.New(signin.Reason())

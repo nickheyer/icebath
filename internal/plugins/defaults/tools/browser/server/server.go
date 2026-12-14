@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	browsertools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 )
@@ -29,6 +30,14 @@ func (s *service) Mount(services *connect.Server) {
 	browserv1connect.RegisterBrowserServiceHandler(services, s)
 }
 
+func here(ctx context.Context) bool {
+	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+		return true
+	}
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
+}
+
 func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) (*browserv1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -40,9 +49,15 @@ func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) 
 }
 
 func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest, out browserv1connect.BrowserServiceConnectServerStream) error {
+	if !here(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "A host browser can only be connected from a client on the computer that runs icebath.")
+	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return err
+	}
+	if tools.HostedProfile(cfg) {
+		return connect.NewError(connect.CodePermissionDenied, "Connecting a host browser is not available for a hosted profile.")
 	}
 	var sent error
 	say := func(message, level string) {
@@ -83,9 +98,15 @@ func (s *service) Disconnect(ctx context.Context, request *browserv1.DisconnectR
 }
 
 func (s *service) CloseProfile(ctx context.Context, request *browserv1.CloseProfileRequest) (*browserv1.CloseProfileResponse, error) {
+	if !here(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "A host browser can only be closed from a client on the computer that runs icebath.")
+	}
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
+	}
+	if tools.HostedProfile(cfg) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Closing a host browser is not available for a hosted profile.")
 	}
 	closed, message := s.browser.CloseProfile(cfg, request.GetBrowser())
 	return &browserv1.CloseProfileResponse{Closed: closed, Message: message}, nil
@@ -109,9 +130,15 @@ func (s *service) Services(ctx context.Context, request *browserv1.ServicesReque
 }
 
 func (s *service) Installed(ctx context.Context, _ *browserv1.InstalledRequest) (*browserv1.InstalledResponse, error) {
+	if !here(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Installed host browsers can only be listed from a client on the computer that runs icebath.")
+	}
 	cfg, err := server.Profile(ctx, s.config, "")
 	if err != nil {
 		return nil, err
+	}
+	if tools.HostedProfile(cfg) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Installed host browsers are not available for a hosted profile.")
 	}
 	response := &browserv1.InstalledResponse{}
 	for _, program := range s.browser.Installed(cfg) {

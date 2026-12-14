@@ -99,7 +99,16 @@ func (n *names) of(profile, id string) (string, bool) {
 	return cmp.Or(kept[id], id), ok
 }
 
+// reset clears all cached provider display names across profiles.
+func (n *names) reset() {
+	n.mu.Lock()
+	n.shown = map[string]map[string]string{}
+	n.mu.Unlock()
+	n.kept.Store(0)
+}
+
 func (s screens) Screens(conn *connect.Client) []tui.Screen {
+	s.names.reset()
 	service := providerv1connect.NewProviderServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
 	connectors := s.connectors.Connectors(conn)

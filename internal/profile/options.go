@@ -37,6 +37,8 @@ func bundled(dir string) bool {
 
 // SetBundled enables or disables optional bundled skills for profile name starting on the next startup.
 func (p *Profiles) SetBundled(name string, on bool) (string, error) {
+	p.acting.Lock()
+	defer p.acting.Unlock()
 	canon, dir, err := p.folder(name)
 	if err != nil {
 		return "", err
@@ -62,6 +64,8 @@ func syncing(dir string) bool {
 
 // SetSyncImports enables or disables syncing agent imports from profile from (or the startup profile if empty).
 func (p *Profiles) SetSyncImports(name, from string, on bool) (string, error) {
+	p.acting.Lock()
+	defer p.acting.Unlock()
 	canon, dir, err := p.folder(name)
 	if err != nil {
 		return "", err

@@ -216,6 +216,10 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 		return failed("Text is empty after TTS cleanup")
 	}
 	voice, name := j.speaker()
+	if j.Speech != nil && (voice.Resident || voice.Release != nil) {
+		j.Speech.beginDirect()
+		defer j.Speech.endDirect(ctx, j)
+	}
 	limit := j.speakerLimit()
 	// Preserve the configured provider name even when falling back to Edge.
 	voice.Name = name
@@ -736,12 +740,31 @@ func (j *Job) pack(ctx context.Context, paths []string, base string, profile Del
 	return final, joined, nil
 }
 
-// leases tracks active warm leases and schedules model release after the final lease is dropped.
+// leases tracks active warm leases, in-flight direct TTS calls, and schedules model release after idle.
 type leases struct {
 	mu         sync.Mutex
 	held       map[string]bool
+	direct     int
 	timer      *time.Timer
 	generation int
+}
+
+func (s *Speech) beginDirect() {
+	s.leases.mu.Lock()
+	s.cancelUnload()
+	s.leases.direct++
+	s.leases.mu.Unlock()
+}
+
+func (s *Speech) endDirect(ctx context.Context, job *Job) {
+	s.leases.mu.Lock()
+	defer s.leases.mu.Unlock()
+	if s.leases.direct > 0 {
+		s.leases.direct--
+	}
+	if s.leases.direct == 0 && len(s.leases.held) == 0 {
+		s.scheduleUnload(ctx, job)
+	}
 }
 
 // Acquire preloads the configured voice and keeps it warm until all active leases are released. It returns the warm-up outcome and the
@@ -758,7 +781,7 @@ func (s *Speech) Acquire(ctx context.Context, job *Job, lease string) (Warmed, i
 	warmed := s.warmVoice(ctx, job)
 	s.leases.mu.Lock()
 	defer s.leases.mu.Unlock()
-	if len(s.leases.held) == 0 {
+	if len(s.leases.held) == 0 && s.leases.direct == 0 {
 		s.scheduleUnload(ctx, job)
 	}
 	return warmed, holders
@@ -771,7 +794,7 @@ func (s *Speech) Drop(ctx context.Context, job *Job, lease string) int {
 	defer s.leases.mu.Unlock()
 	held := s.leases.held[lease]
 	delete(s.leases.held, lease)
-	if held && len(s.leases.held) == 0 {
+	if held && len(s.leases.held) == 0 && s.leases.direct == 0 {
 		s.scheduleUnload(ctx, job)
 	}
 	return len(s.leases.held)
@@ -798,7 +821,7 @@ func (s *Speech) scheduleUnload(ctx context.Context, job *Job) {
 	s.leases.timer = time.AfterFunc(window, func() {
 		s.leases.mu.Lock()
 		defer s.leases.mu.Unlock()
-		if generation != s.leases.generation || len(s.leases.held) > 0 {
+		if generation != s.leases.generation || len(s.leases.held) > 0 || s.leases.direct > 0 {
 			return
 		}
 		s.leases.timer = nil

@@ -41,7 +41,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "capitalize":
 		return pyCapitalize(text(v)), nil
 	case "center":
-		return pad(text(v), int(intOf(c.arg(0, "width", int64(80)))), "center"), nil
+		return pad(text(v), intOf(c.arg(0, "width", int64(80))), "center")
 	case "count", "length":
 		switch x := v.(type) {
 		case string:
@@ -133,12 +133,25 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		return intOf(c.arg(0, "default", int64(0))), nil
 	case "indent":
 		width := c.arg(0, "width", int64(4))
-		prefix := strings.Repeat(" ", int(intOf(width)))
+		var prefix string
 		if s, ok := width.(string); ok {
+			if len(s) > maxTemplateAlloc {
+				return nil, fmt.Errorf("chat: indent string exceeds %d-byte limit", maxTemplateAlloc)
+			}
 			prefix = s
+		} else {
+			var err error
+			prefix, err = repeatString(" ", intOf(width))
+			if err != nil {
+				return nil, err
+			}
 		}
 		first, blank := truthy(c.arg(1, "first", false)), truthy(c.arg(2, "blank", false))
-		lines := strings.Split(text(v), "\n")
+		raw := text(v)
+		lines := strings.Split(raw, "\n")
+		if int64(len(raw))+int64(len(lines))*int64(len(prefix)) > maxTemplateAlloc {
+			return nil, fmt.Errorf("chat: indented string exceeds %d-byte limit", maxTemplateAlloc)
+		}
 		for i, line := range lines {
 			if i == 0 && !first || !blank && line == "" && i > 0 {
 				continue
@@ -312,7 +325,20 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 	case "tojson":
 		indent := ""
 		if width := c.arg(0, "indent", nil); width != nil {
-			indent = strings.Repeat(" ", int(intOf(width)))
+			if s, ok := width.(string); ok {
+				if len(s) > 1024 {
+					return nil, errors.New("chat: tojson indent exceeds limit")
+				}
+				indent = s
+			} else {
+				n := intOf(width)
+				if n > 1024 {
+					return nil, errors.New("chat: tojson indent exceeds limit")
+				}
+				if n > 0 {
+					indent = strings.Repeat(" ", int(n))
+				}
+			}
 		}
 		item, key := ", ", ": "
 		if indent != "" {

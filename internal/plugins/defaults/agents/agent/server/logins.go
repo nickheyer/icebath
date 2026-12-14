@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -220,9 +221,100 @@ func authFailure(state string, status credentials.Status) bool {
 	return false
 }
 
-// exhaustedAccount notifies session watchers once when the active provider has no usable accounts and holds the queue.
-func (a *Agent) exhaustedAccount(r *run) {
-	instance, route, _ := a.currentBy(r, a.viewing(r))
+// accountLimitFailure reports whether err represents an account rate-limit, quota, or pool-exhaustion stop
+// rather than a transient server overload, timeout, network drop, or local error.
+func accountLimitFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if unready, ok := errors.AsType[*credentials.Unready](err); ok {
+		return unready.Stop == credentials.StopWaiting || unready.Stop == credentials.StopBilling
+	}
+	if signIn, ok := errors.AsType[*credentials.AuthError](err); ok {
+		return credentials.Limited(signIn) || credentials.Entitlement(signIn.Code)
+	}
+	if apiErr, ok := errors.AsType[*provider.APIError](err); ok {
+		return agentfailure.HasLimitReset(apiErr)
+	}
+	return false
+}
+
+// limitResetAt returns the rate-limit or quota reset timestamp for err, preferring any already-captured
+// exhaustion timestamp and ignoring transient server overload backoff delays.
+func limitResetAt(err error) time.Time {
+	if err == nil {
+		return time.Time{}
+	}
+	if ex, ok := errors.AsType[*exhausted](err); ok {
+		return ex.resets
+	}
+	if unready, ok := errors.AsType[*credentials.Unready](err); ok && unready.Stop == credentials.StopWaiting {
+		return unready.Frees
+	}
+	if signIn, ok := errors.AsType[*credentials.AuthError](err); ok && credentials.Limited(signIn) && signIn.RetryAfter > 0 {
+		return time.Now().Add(signIn.RetryAfter)
+	}
+	if failure, ok := errors.AsType[*provider.APIError](err); ok && agentfailure.HasLimitReset(failure) {
+		if reset := resetOf(failure); reset > 0 {
+			return time.Now().Add(reset)
+		}
+	}
+	return time.Time{}
+}
+
+// reportedAccountReset returns the provider-reported reset timestamp for status and model, or zero when the
+// cooldown uses a synthetic local backoff TTL without a provider-supplied reset clock.
+func reportedAccountReset(status credentials.Status, model string, now time.Time) time.Time {
+	var reported time.Time
+	if status.State == credentials.Exhausted && !status.Resets.IsZero() {
+		reported = status.Resets
+	}
+	if model != "" {
+		if cooldown, ok := status.Cooldowns[model]; ok && now.Before(cooldown.Until) && !cooldown.Resets.IsZero() {
+			if reported.IsZero() || cooldown.Resets.After(reported) {
+				reported = cooldown.Resets
+			}
+		}
+		return reported
+	}
+	for _, cooldown := range status.Cooldowns {
+		if cooldown.Kind != credentials.CooldownEntitlement && now.Before(cooldown.Until) && !cooldown.Resets.IsZero() {
+			if reported.IsZero() || cooldown.Resets.After(reported) {
+				reported = cooldown.Resets
+			}
+		}
+	}
+	return reported
+}
+
+// cooldownMessage returns the active per-model cooldown refusal message for status and model, or "".
+func cooldownMessage(status credentials.Status, model string, now time.Time) string {
+	if model != "" {
+		if cooldown, ok := status.Cooldowns[model]; ok && now.Before(cooldown.Until) {
+			return cooldown.Message
+		}
+		return ""
+	}
+	var latest credentials.Cooldown
+	for _, cooldown := range status.Cooldowns {
+		if cooldown.Kind != credentials.CooldownEntitlement && now.Before(cooldown.Until) && cooldown.Until.After(latest.Until) {
+			latest = cooldown
+		}
+	}
+	return latest.Message
+}
+
+// exhaustedAccount notifies session watchers once when every account on the failing provider is exhausted and pauses the queue.
+func (a *Agent) exhaustedAccount(r *run, turnErr error, before *sentRequest) {
+	settings := a.settings(r)
+	r.mu.Lock()
+	sent := r.sent
+	r.mu.Unlock()
+	route := a.failedRoute(r, settings, turnErr, sent, before)
+	instance, _ := a.providers.Instance(settings, route.Provider)
+	if instance.ID == "" {
+		instance, route, _ = a.currentBy(r, a.viewing(r))
+	}
 	if instance.ID == "" {
 		return
 	}
@@ -234,29 +326,62 @@ func (a *Agent) exhaustedAccount(r *run) {
 	if held == "" && instance.Pinned {
 		held = instance.Account
 	}
+	if held == "" && route.Account != "" && slices.Contains(instance.Accounts, route.Account) {
+		held = route.Account
+	}
 	account := credentials.Of(instance, held)
 	status := a.credentials.Status(account)
 	state, _ := a.credentials.State(account)
 	if authFailure(state, status) {
 		return
 	}
+	now := time.Now()
+	reported := reportedAccountReset(status, route.Model, now)
+	modelMessage := cooldownMessage(status, route.Model, now)
 	// When no single account is pinned/held yet, only treat the provider as rate-limited if at least one account
 	// is actually rate- or usage-limited rather than down for auth/entitlement failures.
 	if held == "" && len(instance.Accounts) > 0 {
 		rateLimited := false
+		var earliest time.Time
+		var earliestMessage string
 		for _, name := range instance.Accounts {
 			acc := credentials.Of(instance, name)
 			st := a.credentials.Status(acc)
 			s, _ := a.credentials.State(acc)
 			if s == credentials.AtLimit && !authFailure(s, st) {
 				rateLimited = true
-				break
+				if at := reportedAccountReset(st, route.Model, now); !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
+					earliest = at
+				}
+				if earliestMessage == "" {
+					earliestMessage = cmp.Or(st.Message, cooldownMessage(st, route.Model, now))
+				}
 			}
 		}
 		if !rateLimited {
 			return
 		}
+		if reported.IsZero() {
+			reported = earliest
+		}
+		if modelMessage == "" {
+			modelMessage = earliestMessage
+		}
 	}
+	if reported.IsZero() {
+		if signIn, ok := errors.AsType[*credentials.AuthError](turnErr); ok && credentials.Limited(signIn) && signIn.RetryAfter > 0 {
+			reported = now.Add(signIn.RetryAfter)
+		}
+	}
+	var turnErrMessage string
+	if apiErr, ok := errors.AsType[*provider.APIError](turnErr); ok {
+		raw := strings.TrimSpace(apiErr.Message)
+		if apiErr.StatusCode > 0 {
+			raw = strings.TrimSpace(strings.TrimPrefix(raw, fmt.Sprintf("HTTP %d:", apiErr.StatusCode)))
+		}
+		turnErrMessage = strings.TrimSpace(credentials.Masked(raw))
+	}
+	reason := cmp.Or(strs.Sentence(status.Message), strs.Sentence(modelMessage), strs.Sentence(turnErrMessage))
 	key := fmt.Sprintf("%s:%s:%d", instance.ID, held, frees.Unix())
 	r.mu.Lock()
 	told := r.exhausted == key
@@ -267,8 +392,11 @@ func (a *Agent) exhaustedAccount(r *run) {
 		return
 	}
 	event := &agentv1.AccountExhausted{SessionId: r.sessionID(), Provider: instance.ID, ProviderTitle: instance.Label(), Kind: instance.Spec.Name,
-		Account: &agentv1.Account{Id: held, Name: accountTitle(instance, held)}, Reason: strs.Sentence(status.Message),
-		OnExhausted: cmp.Or(instance.Settings.WrittenString(providerconfig.OnExhausted), providerconfig.Fail), Resets: timestamppb.New(frees)}
+		Account: &agentv1.Account{Id: held, Name: accountTitle(instance, held)}, Reason: reason,
+		OnExhausted: cmp.Or(instance.Settings.WrittenString(providerconfig.OnExhausted), providerconfig.Fail)}
+	if !reported.IsZero() {
+		event.Resets = timestamppb.New(reported)
+	}
 	for _, other := range instance.Accounts {
 		if other == held {
 			continue
@@ -278,7 +406,11 @@ func (a *Agent) exhaustedAccount(r *run) {
 		}
 		event.Rotation = event.Rotation || instance.AccountFields(other).GetBool(providerconfig.InRotation)
 	}
-	text := fmt.Sprintf("Your account %s at %s can't be used until %s.", bareAccount(event.Account.Name), instance.Label(), frees.Local().Format("15:04"))
+	text := fmt.Sprintf("Your account %s at %s reached its limit.", bareAccount(event.Account.Name), instance.Label())
+	if !reported.IsZero() && reported.After(now) {
+		text = fmt.Sprintf("Your account %s at %s can't be used until %s.", bareAccount(event.Account.Name), instance.Label(),
+			reported.Local().Format("15:04"))
+	}
 	if len(event.Ready) > 0 {
 		text += fmt.Sprintf(" %s is ready.", event.Ready[0].Name)
 	}
@@ -427,6 +559,13 @@ func (a *Agent) WaitAccount(ctx context.Context, id, name string, now, cancel bo
 	}
 	until, limited := a.credentials.Frees(instance, model)
 	if !limited {
+		if _, err := a.credentials.View(instance, model, "", nil); err == nil {
+			a.cancelWait(profile, id)
+			if err := a.Retry(ctx, id); err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+			}
+			out.State = "retried"
+		}
 		return out, nil
 	}
 	held := r.seat.AccountOn(instance.ID)
@@ -461,17 +600,51 @@ func (a *Agent) adoptWaits(profile, session string) {
 	}
 }
 
+// carryWaits moves any active account-reset wait timer and persisted record from previous onto next after compaction.
+func (a *Agent) carryWaits(profile, previous, next string) {
+	if previous == "" || next == "" || previous == next {
+		return
+	}
+	a.waits.mu.Lock()
+	timer := a.waits.timers[previous]
+	if timer != nil {
+		timer.Stop()
+		delete(a.waits.timers, previous)
+	}
+	a.waits.mu.Unlock()
+	if timer == nil {
+		return
+	}
+	self := a.processKey()
+	var moved []armedWait
+	a.storeWaits(profile, func(waits []armedWait) []armedWait {
+		waits = slices.DeleteFunc(waits, func(w armedWait) bool { return w.Session == next && w.Owner == self })
+		for i := range waits {
+			if waits[i].Session == previous && waits[i].Owner == self {
+				waits[i].Session = next
+				moved = append(moved, waits[i])
+			}
+		}
+		return waits
+	})
+	for _, w := range moved {
+		a.arm(w)
+	}
+}
+
 func (s *service) SetAccount(ctx context.Context, request *agentv1.SetAccountRequest) (*agentv1.SetAccountResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return s.agent.SetAccount(ctx, request.GetSessionId(), request.GetProvider(), request.GetAccount(), request.GetOnExhausted(), request.GetRetry(),
+	return s.agent.SetAccount(ctx, r.sessionID(), request.GetProvider(), request.GetAccount(), request.GetOnExhausted(), request.GetRetry(),
 		request.GetClear())
 }
 
 func (s *service) WaitAccount(ctx context.Context, request *agentv1.WaitAccountRequest) (*agentv1.WaitAccountResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return s.agent.WaitAccount(ctx, request.GetSessionId(), request.GetProvider(), request.GetNow(), request.GetCancel())
+	return s.agent.WaitAccount(ctx, r.sessionID(), request.GetProvider(), request.GetNow(), request.GetCancel())
 }

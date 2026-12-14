@@ -95,10 +95,10 @@
 "Sent the message without these attachments.": "Az üzenet e mellékletek nélkül lett elküldve."
 "What do you see in this image?": "Mit látsz ezen a képen?"
 "Enter a file path.": "Adj meg egy fájl elérési utat."
-"Choose a PNG, JPEG, GIF or WebP image.": "Válassz egy PNG, JPEG, GIF vagy WebP képet."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "Válassz egy PNG, JPEG, GIF, WebP, BMP vagy TIFF képet."
 "File not found: %s.": "A fájl nem található: %s."
 "Permission denied: %s.": "Hozzáférés megtagadva: %s."
-"Could not read %s.": "Nem sikerült beolvasni: %s."
+"File size: %s. Maximum: %s.": "Fájlméret: %s. Maximum: %s."
 "Attached %s, %s.": "Csatolva: %s, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s kép csatolva, %[2]s"

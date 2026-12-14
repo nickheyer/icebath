@@ -275,7 +275,9 @@ func TestTheQueueVerbsOfAChat(t *testing.T) {
 		t.Fatal("Withdraw returned unexpected result")
 	}
 	withdrawn(t, p, "the only window cannot show it")
-	if a.Ack("s", p.ID) || a.Blocked() != 2 || a.Settle("s", p.ID, func(string) {}) || a.ObserveSettle("s", p.ID, func(string) {}) {
+	var late string
+	if a.Ack("s", p.ID) || a.Blocked() != 2 || a.Settle("s", p.ID, func(string) {}) ||
+		!a.ObserveSettle("s", p.ID, func(reason string) { late = reason }) || late != SettledClosed || a.ObserveSettle("s", "gone", func(string) {}) {
 		t.Fatal("withdrawn prompt still active in queue")
 	}
 }

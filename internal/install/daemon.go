@@ -1,10 +1,12 @@
 package install
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -364,6 +366,11 @@ func (d *Daemon) Install(ctx context.Context, start, boot, manual bool) (Unit, [
 		return Unit{}, nil, err
 	}
 	before, had, _ := UnitOf(ctx, d.dir)
+	var beforeBytes []byte
+	var hadFile bool
+	if had && before.File != "" {
+		beforeBytes, hadFile = readDefinition(before.File)
+	}
 	unit, lines, err := Enroll(ctx, d.dir, boot, manual, d.budget())
 	if err != nil {
 		return unit, lines, err
@@ -376,7 +383,12 @@ func (d *Daemon) Install(ctx context.Context, start, boot, manual bool) (Unit, [
 	switch {
 	case live && unit.runs(server):
 		unit.State = UnitRunning
-		if had && before.Stale() {
+		afterBytes, hasFile := readDefinition(unit.File)
+		changed := had && (before.File != unit.File || hadFile && hasFile && !bytes.Equal(beforeBytes, afterBytes))
+		toldOutdated := slices.ContainsFunc(lines, func(line string) bool {
+			return strings.Contains(line, "still holds the earlier definition")
+		})
+		if (had && before.Stale() || changed || unit.Outdated()) && !toldOutdated {
 			lines = append(lines, "The running service still uses the old definition. Restart the service to run the new one.")
 		}
 	case live:

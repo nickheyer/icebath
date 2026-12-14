@@ -97,6 +97,27 @@ func readImage(path string) (Attachment, error) {
 	return Attachment{Path: path, MediaType: "image/png", Data: out.Bytes()}, nil
 }
 
+// readAttachment loads and validates an attachment file, routing images through readImage and capping non-image size at maxImage.
+func readAttachment(path, media string) (Attachment, error) {
+	ext := strings.ToLower(filepath.Ext(filepath.Clean(path)))
+	if strings.HasPrefix(media, "image/") || imageTypes[ext] != "" || filedrop.ImageExtensions[ext] {
+		return readImage(path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return Attachment{}, readFailure(err)
+	}
+	if info.Size() > maxImage {
+		said := lang.Window()
+		return Attachment{}, lang.Errorf("File size: %s. Maximum: %s.", said.Size(float64(info.Size())), said.Size(maxImage))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Attachment{}, readFailure(err)
+	}
+	return Attachment{Path: path, MediaType: media, Data: data}, nil
+}
+
 // readFailure maps filesystem read errors to localized attachment error values.
 func readFailure(err error) error {
 	switch {

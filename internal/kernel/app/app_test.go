@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/kernel"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
+	"github.com/nickheyer/icebath/v2/pkg/harness"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
@@ -31,7 +32,8 @@ func TestTheTerminalAppAttaches(t *testing.T) {
 	defer end()
 	cfg := config.New(filepath.Join(root, "icebath"))
 	prog := kernel.ComposeHeadless(ctx, end, cfg)
-	front := New(prog)
+	front := New()
+	front.Attach(prog)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -44,16 +46,20 @@ func TestTheTerminalAppAttaches(t *testing.T) {
 			t.Errorf("section %s is marked Global but stored per-profile", section.Key)
 		}
 	}
-	var attached kernel.Frontend = front
-	_, seated := attached.(kernel.Seated)
-	_, reacher := attached.(kernel.Reacher)
-	_, sayer := attached.(kernel.Sayer)
-	_, shedder := attached.(kernel.Shedder)
-	_, mover := attached.(kernel.Mover)
-	_, speaker := attached.(kernel.Speaker)
-	if !seated || !reacher || !sayer || !shedder || !mover || !speaker {
-		t.Errorf("terminal app missing kernel interface: seated %v, reacher %v, sayer %v, shedder %v, mover %v, speaker %v", seated,
-			reacher, sayer, shedder, mover, speaker)
+	var attached harness.Frontend = front
+	_, seated := attached.(harness.Seated)
+	_, reacher := attached.(harness.Reacher)
+	_, sayer := attached.(harness.Sayer)
+	_, shedder := attached.(harness.Shedder)
+	_, mover := attached.(harness.Mover)
+	_, speaker := attached.(harness.Speaker)
+	_, consenter := attached.(harness.Consenter)
+	_, markdown := attached.(harness.MarkdownDrawer)
+	_, picker := attached.(harness.SessionPicker)
+	_, attacher := attached.(kernel.Attacher)
+	if !seated || !reacher || !sayer || !shedder || !mover || !speaker || !consenter || !markdown || !picker || !attacher {
+		t.Errorf("terminal app missing harness interface: seated %v, reacher %v, sayer %v, shedder %v, mover %v, speaker %v, consenter %v, markdown %v, picker %v, attacher %v",
+			seated, reacher, sayer, shedder, mover, speaker, consenter, markdown, picker, attacher)
 	}
 	// Build screens against the in-process server without a terminal, seeding the active profile as App.Run does.
 	screens := front.app.Screens(client.InProcess(prog.Server.Services, nil))

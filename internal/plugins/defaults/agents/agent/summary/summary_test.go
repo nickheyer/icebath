@@ -18,8 +18,8 @@ func tallyOf(verbs ...[3]any) *Tally {
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 func TestElapsed(t *testing.T) {
-	cases := map[float64]string{0.0: "0.0s", 12.44: "12.4s", 59.9: "59.9s", 60.0: "1m00s", 125.0: "2m05s", -3.0: "0.0s", 150.5: "2m30s",
-		151.5: "2m32s"}
+	cases := map[float64]string{0.0: "0.0s", 12.44: "12.4s", 59.9: "59.9s", 59.95: "1m00s", 59.99: "1m00s", 60.0: "1m00s",
+		125.0: "2m05s", -3.0: "0.0s", 150.5: "2m30s", 151.5: "2m32s"}
 	for s, want := range cases {
 		if got := Elapsed(seconds(s)); got != want {
 			t.Errorf("%v: got %q want %q", s, got, want)
@@ -58,6 +58,11 @@ func TestLongTalliesNameEveryVerb(t *testing.T) {
 }
 
 func TestRecordSkipsFailuresAndOwnWork(t *testing.T) {
+	var nilTally *Tally
+	nilTally.Record("patch", "", false)
+	if nilTally.Tools() != 0 {
+		t.Fatal("expected zero tools for nil tally")
+	}
 	tally := &Tally{}
 	if tally.Tools() != 0 || Line(500*time.Millisecond, tally, Spent{}) != "" {
 		t.Fatal("expected empty summary for fast tool-less reply")

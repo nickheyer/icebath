@@ -11,6 +11,7 @@ import (
 	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	referencesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1/referencesv1connect"
 )
@@ -33,17 +34,32 @@ func (s *service) Mount(services *connect.Server) {
 	referencesv1connect.RegisterReferencesServiceHandler(services, s)
 }
 
+func here(ctx context.Context) bool {
+	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+		return true
+	}
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
+}
+
 // Complete returns @ reference completions for the session's working directory.
 func (s *service) Complete(ctx context.Context, request *referencesv1.CompleteRequest) (*referencesv1.CompleteResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	ask := references.Ask{Config: cfg, Session: request.GetSessionId(), Folder: request.GetDirectory()}
+	local := here(ctx) && !tools.HostedProfile(cfg)
+	ask := references.Ask{Config: cfg, Session: request.GetSessionId(), Chat: !local}
+	if local {
+		ask.Folder = request.GetDirectory()
+	}
 	if id := request.GetSessionId(); id != "" {
-		if store, err := s.sessions.Current(); err == nil {
+		if store, err := s.sessions.Of(cfg); err == nil {
 			if session, err := store.Get(ctx, id); err == nil && session.GetProfile() == cfg.Profile() {
-				ask.Folder, ask.Surface = cmp.Or(session.GetDirectory(), ask.Folder), sessions.Surface(session)
+				if !tools.HostedProfile(cfg) {
+					ask.Folder = cmp.Or(session.GetDirectory(), ask.Folder)
+				}
+				ask.Surface = sessions.Surface(session)
 			}
 		}
 	}

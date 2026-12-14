@@ -28,6 +28,9 @@ const stillActive = 259
 
 // Gone reports whether no process with pid exists.
 func Gone(pid int) bool {
+	if pid <= 0 {
+		return true
+	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return errors.Is(err, windows.ERROR_INVALID_PARAMETER)

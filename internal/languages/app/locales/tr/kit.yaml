@@ -95,10 +95,10 @@
 "Sent the message without these attachments.": "Mesaj bu ekler olmadan gönderildi."
 "What do you see in this image?": "Bu görselde ne görüyorsun?"
 "Enter a file path.": "Bir dosya yolu girin."
-"Choose a PNG, JPEG, GIF or WebP image.": "PNG, JPEG, GIF veya WebP görseli seçin."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "PNG, JPEG, GIF, WebP, BMP veya TIFF görseli seçin."
 "File not found: %s.": "Dosya bulunamadı: %s."
 "Permission denied: %s.": "İzin reddedildi: %s."
-"Could not read %s.": "%s dosyası okunamadı."
+"File size: %s. Maximum: %s.": "Dosya boyutu: %s. En fazla: %s."
 "Attached %s, %s.": "%s eklendi, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s görsel eklendi, %[2]s"

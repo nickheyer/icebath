@@ -3,8 +3,10 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/botdesktop"
 	"github.com/nickheyer/icebath/v2/internal/browser"
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
@@ -27,12 +29,14 @@ const (
 )
 
 type registrant struct {
-	config   *config.Config
-	browser  *browser.Browser
-	desktop  *botdesktop.Desktop
-	terminal *terminal.Terminal
-	vault    *vault.Vault
-	packages *packages.Packages
+	registry  *tools.Registry
+	approvals *approvals.Approvals
+	config    *config.Config
+	browser   *browser.Browser
+	desktop   *botdesktop.Desktop
+	terminal  *terminal.Terminal
+	vault     *vault.Vault
+	packages  *packages.Packages
 
 	live        liveOverrides
 	launcher    launcher
@@ -61,16 +65,38 @@ type Browser struct{ r *registrant }
 
 func Register(registry *tools.Registry, stores *sessionstore.Registry, profiles *profile.Registry, cfg *config.Config, host *browser.Browser,
 	desktop *botdesktop.Desktop, term *terminal.Terminal, safe *vault.Vault, pm *packages.Packages) *Browser {
-	r := &registrant{config: cfg, browser: host, desktop: desktop, terminal: term, vault: safe, packages: pm,
+	r := &registrant{registry: registry, config: cfg, browser: host, desktop: desktop, terminal: term, vault: safe, packages: pm,
 		live: liveOverrides{}, launcher: newLauncher(), lightpanda: lightpandas{servers: map[string]*lightpandaServer{}, probed: map[string]bool{}},
 		sessions: newSessions(), sandbox: newSandboxes(), supervisors: newSupervisors(), execs: newExecSessions(), exec: newExecState()}
 	registry.Register(r)
 	profiles.Register(r)
 	host.Register(capturer{r: r})
-	stores.OnRelease(func(ctx context.Context, session string) { r.cleanupTask(ctx, r.config, session) })
+	stores.OnRelease(func(ctx context.Context, session string) { r.releaseSession(ctx, session) })
 	b := &Browser{r: r}
 	cfg.Guard(browserconfig.CDPURL, b.guard())
 	return b
+}
+
+// WithApprovals attaches the command/script approval host for browser_exec checks.
+func (b *Browser) WithApprovals(a *approvals.Approvals) {
+	b.r.approvals = a
+}
+
+func (r *registrant) hostExecBlocked(cfg *config.Config) string {
+	if tools.HostedProfile(cfg) {
+		return "browser_exec runs host Python and is unavailable for a hosted profile."
+	}
+	if r.terminal == nil {
+		return ""
+	}
+	backend, err := r.terminal.Configured(cfg)
+	if err != nil {
+		return fmt.Sprintf("browser_exec refused: %s", err)
+	}
+	if _, hosted := terminal.Hosted(cfg); hosted || backend.Remote || backend.Container || r.terminal.Sandboxed(cfg) {
+		return "browser_exec runs host Python and is unavailable when terminal commands run inside a container or remote sandbox."
+	}
+	return ""
 }
 
 // guard synchronizes writes to browser.cdp_url with the live endpoint override while preserving ${NAME} syntax.
@@ -105,6 +131,8 @@ func (r *registrant) Tools() []tools.Def {
 			// Advertised only when the user's own browser profile is on offer.
 			Accepts: []string{"local"},
 			Handler: r.execute,
+			Check:   func(env *tools.Env) bool { return r.hostExecBlocked(env.Config) == "" },
+			Lacks:   func(env *tools.Env) string { return r.hostExecBlocked(env.Config) },
 			// Scripts mutate page state and may fail or time out during normal use.
 			Effect:    tools.Mutates,
 			Fallible:  true,

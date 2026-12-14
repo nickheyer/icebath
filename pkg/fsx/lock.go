@@ -346,16 +346,6 @@ func recorded(f *os.File) (*Record, string) {
 	return &r, string(raw)
 }
 
-// sameFile reports whether path still resolves to the same underlying file as f.
-func sameFile(f *os.File, path string) bool {
-	mine, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	named, err := os.Lstat(path)
-	return err == nil && os.SameFile(mine, named)
-}
-
 // breakLock removes path under a sidecar break lock if path still matches f and still contains raw.
 // It returns false if another process already broke or replaced the lock file.
 func breakLock(f *os.File, path, raw string) (bool, error) {
@@ -535,7 +525,7 @@ func NewLocked(path string) (*os.File, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, false, err
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|noFollow, lockMode)
+	f, err := openLockFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, lockMode)
 	if err != nil {
 		return nil, false, err
 	}
@@ -573,7 +563,7 @@ func openLock(path string) (*os.File, error) {
 
 // openChecked opens or creates the lock file at path and refuses it when writing into it is unsafe (tighten).
 func openChecked(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|noFollow, lockMode)
+	f, err := openLockFile(path, os.O_RDWR|os.O_CREATE, lockMode)
 	if planted(err) {
 		return nil, &UnsafeLockError{Path: path}
 	}
@@ -614,7 +604,7 @@ func holder(path string) int {
 // namespace (alive), or nil when the file is missing or unstamped or its holder is gone. A holder that exits without releasing leaves
 // its stamp behind, so the Record names the holder only while the lock is held (Locked).
 func Holder(path string) *Record {
-	f, err := os.OpenFile(path, os.O_RDONLY|noFollow|nonBlock, 0)
+	f, err := openLockFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil
 	}

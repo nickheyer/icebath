@@ -39,8 +39,13 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 			}
 		}
 		set := func(assignments string, args ...any) error {
-			_, err := tx.ExecContext(ctx, `UPDATE sessions SET `+assignments+` WHERE id IN (`+marks(len(scope))+`)`, append(args, strings2any(scope)...)...)
-			return err
+			for _, batch := range chunks(scope) {
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+assignments+` WHERE id IN (`+marks(len(batch))+`)`,
+					append(slices.Clone(args), strings2any(batch)...)...); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		if mark.Pinned != nil {
 			if err := set(`pinned = ?`, boolInt(mark.GetPinned())); err != nil {
@@ -376,6 +381,11 @@ func (s *store) moveFamily(ctx context.Context, tx *sql.Tx, id, profile string) 
 		if err := s.check(ctx, tx, member, false); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := s.requireIdle(ctx, tx, moved...); err != nil {
+		return nil, nil, err
+	}
+	for _, member := range moved {
 		var title sql.NullString
 		var was string
 		if err := tx.QueryRowContext(ctx, `SELECT title, profile FROM sessions WHERE id = ?`, member).Scan(&title, &was); err != nil {

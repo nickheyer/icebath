@@ -5,6 +5,7 @@ package describe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -100,8 +101,14 @@ func (d *Describer) Describe(ctx context.Context, asker *config.Config, name str
 	if why != "" {
 		return Outcome{Profile: canon, Reason: why}
 	}
-	generated := true
-	if err := profile.WriteMeta(dir, profile.MetaUpdate{Description: &described, Generated: &generated}); err != nil {
+	if err := d.profiles.SetGeneratedDescription(canon, described, overwrite); err != nil {
+		var (
+			notFound *profile.NotFoundError
+			valErr   *profile.ValueError
+		)
+		if errors.As(err, &notFound) || errors.As(err, &valErr) {
+			return Outcome{Profile: canon, Reason: strings.TrimSpace(err.Error())}
+		}
 		return Outcome{Profile: canon, Reason: "Could not save the description: " + strings.TrimSpace(err.Error())}
 	}
 	return Outcome{Profile: canon, OK: true, Description: described}

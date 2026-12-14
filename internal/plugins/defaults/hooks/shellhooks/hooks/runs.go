@@ -202,6 +202,25 @@ func (b *book) keep(p *page, profile string) {
 	b.mu.Unlock()
 }
 
+// evict stops any pending debounce timer and removes the cached run page for path, optionally flushing pending changes first.
+func (b *book) evict(path string, flush bool) {
+	b.mu.Lock()
+	p := b.pages[path]
+	delete(b.pages, path)
+	var dirty bool
+	if p != nil {
+		if p.timer != nil {
+			p.timer.Stop()
+			p.timer = nil
+		}
+		dirty = flush && len(p.changed) > 0
+	}
+	b.mu.Unlock()
+	if dirty {
+		b.keep(p, filepath.Dir(p.path))
+	}
+}
+
 // close flushes all pending hook run records to disk on shutdown.
 func (b *book) close() error {
 	b.mu.Lock()

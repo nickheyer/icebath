@@ -133,15 +133,18 @@ func (s *service) Redirect(ctx context.Context, request *agentv1.RedirectRequest
 	if strings.TrimSpace(request.GetText()) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "The correction is empty. Type what the reply should do instead.")
 	}
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(request.GetSessionId()) != nil {
-		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if s.agent.here(id) != nil {
+		r, err := s.agent.gate(ctx, request.GetProfile(), id)
+		if err != nil {
 			return nil, err
 		}
+		id = r.sessionID()
 	}
-	status, err := s.agent.Redirect(ctx, request.GetSessionId(), request.GetText())
+	status, err := s.agent.Redirect(ctx, id, request.GetText())
 	if err != nil {
 		return nil, err
 	}

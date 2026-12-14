@@ -274,6 +274,7 @@ type SpotterOptions struct {
 
 // Spotter detects keywords using a streaming transducer model.
 type Spotter struct {
+	mu     sync.Mutex
 	api    *api
 	handle uintptr
 }
@@ -318,6 +319,8 @@ func (m *Module) NewSpotter(o SpotterOptions) (*Spotter, error) {
 }
 
 func (k *Spotter) Close() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.handle != 0 {
 		k.api.destroyKeywordSpotter(k.handle)
 		k.handle = 0
@@ -326,15 +329,23 @@ func (k *Spotter) Close() {
 
 // Stream is a spotter's decoding stream.
 type Stream struct {
+	mu     sync.Mutex
 	api    *api
 	handle uintptr
 }
 
 func (k *Spotter) Stream() *Stream {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.handle == 0 {
+		return &Stream{api: k.api}
+	}
 	return &Stream{api: k.api, handle: k.api.createKeywordStream(k.handle)}
 }
 
 func (s *Stream) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.handle != 0 {
 		s.api.destroyOnlineStream(s.handle)
 		s.handle = 0
@@ -346,18 +357,69 @@ func (s *Stream) Accept(rate int, samples []float32) {
 	if len(samples) == 0 {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == 0 {
+		return
+	}
 	s.api.onlineAcceptWaveform(s.handle, int32(rate), &samples[0], int32(len(samples)))
 	runtime.KeepAlive(samples)
 }
 
-func (k *Spotter) Ready(s *Stream) bool { return k.api.isKeywordStreamReady(k.handle, s.handle) != 0 }
+func (k *Spotter) Ready(s *Stream) bool {
+	if s == nil {
+		return false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k.handle == 0 || s.handle == 0 {
+		return false
+	}
+	return k.api.isKeywordStreamReady(k.handle, s.handle) != 0
+}
 
-func (k *Spotter) Decode(s *Stream) { k.api.decodeKeywordStream(k.handle, s.handle) }
+func (k *Spotter) Decode(s *Stream) {
+	if s == nil {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k.handle == 0 || s.handle == 0 {
+		return
+	}
+	k.api.decodeKeywordStream(k.handle, s.handle)
+}
 
-func (k *Spotter) Reset(s *Stream) { k.api.resetKeywordStream(k.handle, s.handle) }
+func (k *Spotter) Reset(s *Stream) {
+	if s == nil {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k.handle == 0 || s.handle == 0 {
+		return
+	}
+	k.api.resetKeywordStream(k.handle, s.handle)
+}
 
 // Keyword returns the detected keyword, or empty if none was detected.
 func (k *Spotter) Keyword(s *Stream) string {
+	if s == nil {
+		return ""
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k.handle == 0 || s.handle == 0 {
+		return ""
+	}
 	result := k.api.getKeywordResult(k.handle, s.handle)
 	if result == 0 {
 		return ""

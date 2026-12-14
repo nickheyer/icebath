@@ -57,7 +57,7 @@ type bindings struct {
 
 // where returns the localized heading for a key context.
 func where(context string) string {
-	return lang.Window().Capital(cmp.Or(lang.Copy("context", context, "about", keys.ContextDocs[context]), context))
+	return lang.Window().Capital(cmp.Or(lang.Copy("context", context, "about", keys.ContextDoc(context)), context))
 }
 
 // keysCommand dispatches /keys subcommands (edit, export, import, reset, reload, option, vi) or opens the shortcuts list.

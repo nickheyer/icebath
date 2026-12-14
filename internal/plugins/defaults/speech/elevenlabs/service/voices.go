@@ -197,9 +197,12 @@ func find(ctx context.Context, job *speech.Job, query map[string]any) (map[strin
 		return nil, fmt.Errorf("ElevenLabs voice search failed: %v", err)
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(response.Body)
+	raw, err := io.ReadAll(io.LimitReader(response.Body, speech.BodyCap+1))
 	if err != nil {
 		return nil, fmt.Errorf("ElevenLabs voice search failed: %v", err)
+	}
+	if len(raw) > speech.BodyCap {
+		return nil, fmt.Errorf("ElevenLabs voice search response exceeds %d bytes", speech.BodyCap)
 	}
 	if response.StatusCode != http.StatusOK {
 		log.Warn().Msgf("ElevenLabs %s returned HTTP %d", path, response.StatusCode)

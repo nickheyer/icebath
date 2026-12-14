@@ -11,10 +11,11 @@ import (
 
 // Frame represents a single parsed Server-Sent Events block.
 type Frame struct {
-	Event string
-	Data  string
-	ID    string
-	Retry string
+	Event   string
+	Data    string
+	HasData bool
+	ID      string
+	Retry   string
 	// Comment lines and non-standard SSE fields.
 	Comments []string
 	Fields   map[string]string
@@ -24,7 +25,7 @@ type Frame struct {
 
 // Empty reports whether the frame has no event, ID, retry, data, or custom fields (such as a keepalive comment).
 func (f *Frame) Empty() bool {
-	return f.Event == "" && f.ID == "" && f.Retry == "" && len(f.Fields) == 0 && f.Data == ""
+	return f.Event == "" && f.ID == "" && f.Retry == "" && len(f.Fields) == 0 && !f.HasData && f.Data == ""
 }
 
 // Events decodes SSE frames sequentially from an io.Reader.
@@ -87,6 +88,7 @@ func (e *Events) Next() (*Frame, error) {
 		case field == "event":
 			frame.Event = strings.TrimSpace(value)
 		case field == "data":
+			frame.HasData = true
 			data = append(data, value)
 		case field == "id":
 			frame.ID = value

@@ -174,11 +174,12 @@ func (s *store) vacuumBlockers(path string) []holder {
 // writerElsewhere checks whether external holders hold path after closing this store's connections (failed closes count as active).
 func (s *store) writerElsewhere(ctx context.Context) bool {
 	live := true
+	path := s.currentPath()
 	if err := s.exclusively(func() error {
-		live = liveWriter(ctx, s.path)
+		live = liveWriter(ctx, path)
 		return nil
 	}); err != nil {
-		log.Debug().Err(err).Str("path", s.path).Msg("Session store could not close connections for pre-vacuum check")
+		log.Debug().Err(err).Str("path", path).Msg("Session store could not close connections for pre-vacuum check")
 		return true
 	}
 	return live

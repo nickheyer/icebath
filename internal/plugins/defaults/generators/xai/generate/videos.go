@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
 	xaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -77,6 +79,9 @@ func (s *Services) media(job *generation.Job, source, kind, fallback string) (st
 	lower := strings.ToLower(ref)
 	if ref == "" || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:"+kind+"/") {
 		return ref, nil
+	}
+	if refusal := job.Unreadable(fsx.ExpandHome(ref)); refusal != "" {
+		return "", &generation.Refusal{Text: refusal}
 	}
 	if !fileExists(ref) {
 		return "", nil
@@ -228,21 +233,12 @@ func usable(address string) bool {
 	return address != "" && (strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:image/"))
 }
 
-// mutate submits an xAI video edit or extension request for a public URL or local video file.
+// mutate submits an xAI video edit or extension request for a public HTTPS MP4 URL.
 func (s *Services) mutate(ctx context.Context, job *generation.Job, bearer web.Bearer, prompt, video, endpoint, operation string, seconds *int) (generation.Result, error) {
 	prompt = strings.TrimSpace(prompt)
 	ref := strings.TrimSpace(video)
 	var input map[string]any
-	switch {
-	case fileExists(ref):
-		u, err := s.media(job, ref, "video", "video/mp4")
-		if err != nil {
-			return generation.Result{}, err
-		}
-		if u != "" {
-			input = map[string]any{"url": u}
-		}
-	case strings.HasPrefix(strings.ToLower(ref), "http://") || strings.HasPrefix(strings.ToLower(ref), "https://"):
+	if strings.HasPrefix(strings.ToLower(ref), "https://") {
 		input = map[string]any{"url": ref}
 	}
 	call := generation.Call{Provider: xaiconfig.Name, Prompt: prompt}
@@ -306,11 +302,11 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.B
 			return generation.Result{}, err
 		}
 		var status int
-		status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
+		status, raw, err = sendWithHeaders(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, s.routeHeaders(cfg, bearer), body, 60*time.Second)
 		if err == nil && status == 401 && bearer.OAuth && web.RenewBorrowed(ctx, s.providers, s.creds, cfg, xaiprovider.Name) == nil {
 			if renewed, ok := s.bearer(ctx, cfg); ok {
 				bearer = renewed
-				status, raw, err = send(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, bearer.Key, body, 60*time.Second)
+				status, raw, err = sendWithHeaders(ctx, cfg.Getenv, http.MethodPost, bearer.BaseURL+"/videos/"+endpoint, s.routeHeaders(cfg, bearer), body, 60*time.Second)
 			}
 		}
 		if err != nil {
@@ -350,15 +346,19 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.B
 	if submitted["request_id"] == nil || id == "" {
 		return generation.Result{}, fmt.Errorf("xAI video response did not include request_id")
 	}
+	safeID, err := validVideoID(id)
+	if err != nil {
+		return generation.Result{}, err
+	}
 	var reply map[string]any
 	state, finished := "queued", false
 	for waited := time.Duration(0); waited < pollFor; waited += pollEvery {
-		status, raw, err := send(ctx, cfg.Getenv, http.MethodGet, bearer.BaseURL+"/videos/"+id, bearer.Key, nil, 30*time.Second)
+		status, raw, err := sendWithHeaders(ctx, cfg.Getenv, http.MethodGet, bearer.BaseURL+"/videos/"+safeID, s.routeHeaders(cfg, bearer), nil, 30*time.Second)
 		if err != nil {
 			return generation.Result{}, httpx.Said(err, bearer.BaseURL, bearer.Shown)
 		}
 		if status < 200 || status > 299 {
-			return generation.Result{}, generation.Status(status, bearer.Shown+"/videos/"+id)
+			return generation.Result{}, generation.Status(status, bearer.Shown+"/videos/"+safeID)
 		}
 		if err := json.Unmarshal(raw, &reply); err != nil {
 			return generation.Result{}, err
@@ -434,8 +434,22 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.B
 	return made, nil
 }
 
+// validVideoID rejects empty or path-traversing xAI video request IDs and returns a URL-path-escaped segment.
+func validVideoID(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%\r\n") {
+		return "", fmt.Errorf("xAI returned an invalid video request_id %q", id)
+	}
+	return url.PathEscape(id), nil
+}
+
 // send executes an xAI videos API request without following redirects so credentials never leave the xAI host.
 func send(ctx context.Context, env httpx.Env, method, address, key string, body []byte, limit time.Duration) (int, []byte, error) {
+	return sendWithHeaders(ctx, env, method, address, headers(key), body, limit)
+}
+
+// sendWithHeaders executes an xAI videos API request with precomputed headers without following redirects.
+func sendWithHeaders(ctx context.Context, env httpx.Env, method, address string, hdrs map[string]string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var reader io.Reader
@@ -446,7 +460,7 @@ func send(ctx context.Context, env httpx.Env, method, address, key string, body 
 	if err != nil {
 		return 0, nil, err
 	}
-	for name, value := range headers(key) {
+	for name, value := range hdrs {
 		request.Header.Set(name, value)
 	}
 	if method == http.MethodPost {

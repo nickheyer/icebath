@@ -54,7 +54,14 @@ func (s *screens) companion(conn *connect.Client) *companion {
 	if c, ok := s.pets[conn]; ok {
 		return c
 	}
-	c := newCompanion(conn)
+	var c *companion
+	c = newCompanion(conn, func() {
+		s.mu.Lock()
+		if s.pets[conn] == c {
+			delete(s.pets, conn)
+		}
+		s.mu.Unlock()
+	})
 	s.pets[conn] = c
 	return c
 }

@@ -267,18 +267,15 @@ func (p *page) watch() tea.Cmd {
 
 // Schedules the next refresh tick while the screen stays visible
 func (p *page) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !p.hub.Shown():
-				p.watching = false
-				return nil
-			case p.hub.Waiting():
-				return p.tick()
-			}
-			return tea.Batch(p.load(nil), p.tick())
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !p.hub.Shown():
+			p.watching = false
+			return nil
+		case p.hub.Waiting():
+			return p.tick()
 		}
+		return tea.Batch(p.load(nil), p.tick())
 	})
 }
 

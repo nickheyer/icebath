@@ -87,6 +87,7 @@ func (s *Service) Drop(ctx context.Context, cfg *config.Config, name string) (bo
 	if err != nil || !dropped {
 		return false, err
 	}
+	s.dropHook(cfg.Profile(), name, "The webhook subscription ended before coalesced events ran.")
 	s.host.CancelOf(cfg.Profile(), Source, name, "The webhook subscription ended.")
 	return true, journalOf(cfg).forget(ctx, name)
 }

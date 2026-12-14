@@ -92,10 +92,10 @@
 "Sent the message without these attachments.": "已送出訊息，但未包含這些附件。"
 "What do you see in this image?": "你在這張圖片中看到了什麼？"
 "Enter a file path.": "請輸入檔案路徑。"
-"Choose a PNG, JPEG, GIF or WebP image.": "請選擇 PNG、JPEG、GIF 或 WebP 圖片。"
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "請選擇 PNG、JPEG、GIF、WebP、BMP 或 TIFF 圖片。"
 "File not found: %s.": "找不到檔案：%s。"
 "Permission denied: %s.": "權限不足：%s。"
-"Could not read %s.": "無法讀取 %s。"
+"File size: %s. Maximum: %s.": "檔案大小：%s。上限：%s。"
 "Attached %s, %s.": "已附加 %s，%s。"
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   other: "已附加 %[1]s 張圖片，%[2]s"

@@ -113,13 +113,18 @@ func (s *Scheduler) drive(ctx context.Context, cfg *config.Config, clock runner.
 		s.mu.Unlock()
 		return
 	}
+	var prev *drive
 	if current != nil {
 		current.cancel()
+		prev = current
 	}
 	run, cancel := context.WithCancel(ctx)
 	d := &drive{clock: clock.Name, cancel: cancel, done: make(chan struct{}), since: time.Now()}
 	s.drives[profile] = d
 	s.mu.Unlock()
+	if prev != nil {
+		<-prev.done
+	}
 	arm(cfg, clock.Name)
 	go func() {
 		defer close(d.done)
@@ -159,7 +164,7 @@ func (s *Scheduler) decide(ctx context.Context, cfg *config.Config, clock runner
 	return ""
 }
 
-// drop stops the external clock for profile.
+// drop stops the external clock for profile and waits for its driver goroutine to exit.
 func (s *Scheduler) drop(profile string) {
 	s.mu.Lock()
 	d := s.drives[profile]
@@ -167,6 +172,7 @@ func (s *Scheduler) drop(profile string) {
 	s.mu.Unlock()
 	if d != nil {
 		d.cancel()
+		<-d.done
 	}
 }
 

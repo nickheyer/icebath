@@ -23,7 +23,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return nil
 	}
 	row := status.Row{Label: "Uninstall", Value: strs.Count(len(left), "item") + " left on " + record.At.Local().Format("2 Jan 2006 15:04"),
-		Mark: status.Warn, Notes: []string{"/doctor uninstall removes them."}}
+		Mark: status.Warn, Notes: []string{"/doctor fix uninstall.leftovers removes them."}}
 	if ask.Depth != status.Brief {
 		for _, l := range left {
 			row.Rows = append(row.Rows, status.Row{Label: l.Title, Value: l.Where, Notes: []string{strs.Full(l.Why)}})

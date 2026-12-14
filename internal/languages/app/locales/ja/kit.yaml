@@ -92,10 +92,10 @@
 "Sent the message without these attachments.": "これらの添付ファイルなしでメッセージを送信しました。"
 "What do you see in this image?": "この画像に何が見えますか？"
 "Enter a file path.": "ファイルパスを入力してください。"
-"Choose a PNG, JPEG, GIF or WebP image.": "PNG、JPEG、GIF、または WebP 画像を選択してください。"
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "PNG、JPEG、GIF、WebP、BMP、または TIFF 画像を選択してください。"
 "File not found: %s.": "ファイルが見つかりません: %s。"
 "Permission denied: %s.": "アクセス権がありません: %s。"
-"Could not read %s.": "%s を読み込めませんでした。"
+"File size: %s. Maximum: %s.": "ファイルサイズ: %s（上限: %s）。"
 "Attached %s, %s.": "%s を添付しました（%s）。"
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   other: "画像 %[1]s 枚を添付、%[2]s"

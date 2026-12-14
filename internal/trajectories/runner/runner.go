@@ -13,6 +13,7 @@ type holding struct {
 
 // Register adds the trajectories background service to the runner host.
 func Register(host *runner.Runner, tj *trajectories.Trajectories) {
+	tj.Bind(host)
 	host.Register(holding{trajectories: tj})
 }
 
@@ -23,9 +24,18 @@ func (holding) Sources() []runner.Source {
 
 func (holding) Service() runner.Service {
 	return runner.Service{Name: "trajectories", Title: "Trajectories", About: "Compresses trajectories to a token budget",
-		Limit: trajectories.Stopping}
+		Limit: trajectories.Stopping, Claims: true}
 }
 
-func (h holding) Start(ctx context.Context, _ *runner.Runner) error {
+func (h holding) Start(ctx context.Context, host *runner.Runner) error {
+	h.trajectories.Bind(host)
 	return h.trajectories.Hold(ctx)
+}
+
+func (h holding) Stop(profile string) error {
+	return h.trajectories.StopProfile(profile)
+}
+
+func (h holding) Holds(profile string) string {
+	return h.trajectories.Holds(profile)
 }

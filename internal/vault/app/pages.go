@@ -11,7 +11,7 @@ import (
 func vaultPages(kit *tui.Kit, service vaultv1connect.VaultServiceClient, name string) []tui.Page {
 	key := tui.Page{Title: "Vault key", About: "Vault key storage", Words: "keychain file encryption", Argument: KeyOf,
 		Keys: []string{vaultconfig.KeyStorage}}
-	return append([]tui.Page{key}, tui.Remembered("vault:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
+	return append([]tui.Page{key}, kit.Remembered("vault:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
 }
 
 // readPages queries the vault listing to build item and manager search pages, returning nil on error.

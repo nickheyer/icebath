@@ -148,6 +148,9 @@ func decode(header http.Header, body []byte) ([]byte, error) {
 			}
 		}
 	}
+	if len(codings) > 4 {
+		return nil, fmt.Errorf("too many Content-Encoding layers (%d)", len(codings))
+	}
 	for _, coding := range slices.Backward(codings) {
 		open, ok := decoders[coding]
 		if !ok {

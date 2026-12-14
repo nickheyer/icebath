@@ -13,14 +13,20 @@ import (
 	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Auth error substrings matched in turn errors or stderr to detect expired Codex credentials.
-var signInWords = []string{"invalid_grant", "invalid grant", "refresh token", "refresh_token", "token refresh", "token_refresh", "token has expired",
-	"expired_token", "token_expired", "expired token", "not authenticated", "unauthenticated", "re-authenticate", "reauthenticate", "please log in",
-	"please login", "no auth profile", "401 unauthorized"}
+// Auth error substrings matched in turn errors or exited process stderr to detect expired Codex credentials.
+var signInWords = []string{
+	"invalid_grant", "invalid grant",
+	"refresh token failed", "token refresh failed", "failed to refresh token", "invalid refresh token",
+	"refresh token expired", "refresh_token_reused", "refresh_token_expired", "refresh_token_invalid",
+	"token has expired", "expired_token", "token_expired", "expired token",
+	"not authenticated", "unauthenticated", "re-authenticate", "reauthenticate",
+	"please log in", "please login", "no auth profile", "401 unauthorized",
+}
 
 // failureKinds maps codexErrorInfo error types to provider ErrorKind values.
 var failureKinds = map[string]provider.ErrorKind{
@@ -59,6 +65,8 @@ func (p *pass) failed(e *appserver.TurnError) error {
 	failure := &provider.APIError{Provider: p.route.Provider, Model: p.request.Model, StatusCode: status, Kind: cmp.Or(failureKinds[kind],
 		provider.ErrUnknown), Message: cmp.Or(message, "Codex failed without an error message."), Type: kind}
 	switch kind {
+	case "serverOverloaded", "flexUnavailable", "policyCapacityUnavailable":
+		failure.Kind, failure.Reason, failure.Hints = provider.ErrServer, provider.ReasonOverloaded, provider.Hints{Retry: true}
 	case "sandboxError":
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
 		failure.Message = "Codex sandbox failed: " + strs.Full(failure.Message) + " Change Sandbox in Codex app settings in /providers."
@@ -66,7 +74,20 @@ func (p *pass) failed(e *appserver.TurnError) error {
 		failure.Kind, failure.Own = provider.ErrInvalidRequest, true
 		failure.Message = "Codex stopped because too many requested actions were declined."
 	}
-	if failure.Kind == provider.ErrRateLimit {
+	if (failure.Kind == provider.ErrUnknown || kind == "httpConnectionFailed" || kind == "responseTooManyFailedAttempts" ||
+		kind == "other" || kind == "") && status >= 400 {
+		var kinds *provider.Registry
+		if p.t != nil && p.t.c != nil {
+			kinds = p.t.c.providers
+		}
+		classified := transport.Refused{Route: p.route, Model: p.request.Model, Kinds: kinds}.HTTP(status, []byte(message), nil)
+		classified.Type = kind
+		if message != "" {
+			classified.Message = message
+		}
+		failure = classified
+	}
+	if failure.Kind == provider.ErrRateLimit && failure.RetryAfter == 0 {
 		failure.RetryAfter = p.t.lifts()
 	}
 	if failure.Kind == provider.ErrUnknown && p.signInFailed(message) {
@@ -134,9 +155,12 @@ func windowName(minutes *int64, first bool) string {
 	return fmt.Sprintf("%d-minute window", *minutes)
 }
 
-// signInFailed reports whether message or recent stderr output matches known authentication failure phrases.
+// signInFailed reports whether message (or exited process stderr output) matches known authentication failure phrases.
 func (p *pass) signInFailed(message string) bool {
-	text := strings.ToLower(message + "\n" + p.prog.Tail(40))
+	text := strings.ToLower(message)
+	if p.prog != nil && !p.prog.Alive() {
+		text += "\n" + strings.ToLower(p.prog.Tail(40))
+	}
 	for _, word := range signInWords {
 		if strings.Contains(text, word) {
 			return true

@@ -30,7 +30,7 @@ const HubEmptyContext = "hub.emptying"
 func RegisterHubKeys(km *keys.Map) {
 	for name, doc := range map[string]string{HubContext: "dialog rows", HubViewContext: "dialogs", MenuAreasContext: "menu areas",
 		MenuPageContext: "menu pages", HubEmptyContext: "choices that may be left unset"} {
-		if keys.ContextDocs[name] == "" {
+		if keys.ContextDoc(name) == "" {
 			if err := keys.AddContext(name, doc); err != nil {
 				panic(err)
 			}

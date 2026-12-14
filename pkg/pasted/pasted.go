@@ -104,59 +104,71 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 	if end < rest {
 		return nil, false
 	}
-	var out []Folded
-	for i, span := range at {
-		label := shown[span[0]:span[1]]
+	out := make([]Folded, len(at))
+	var match func(i, cur int) bool
+	match = func(i, cur int) bool {
+		if i == len(at) {
+			return cur == end
+		}
+		label := shown[at[i][0]:at[i][1]]
+		next := ""
+		if i < len(at)-1 {
+			next = parts[i+1]
+		}
 		// Long-paste labels include an exact character count.
 		if n, counted := labelChars(label); counted {
-			k := rest
+			k := cur
 			for range n {
 				if k >= end {
-					return nil, false
+					return false
 				}
 				_, size := utf8.DecodeRuneInString(sent[k:end])
 				k += size
 			}
-			paste, next := sent[rest:k], ""
-			if i < len(at)-1 {
-				next = parts[i+1]
+			paste := sent[cur:k]
+			if !reads(label, paste) || k+len(next) > end || sent[k:k+len(next)] != next || (i == len(at)-1 && k != end) {
+				return false
 			}
-			if !reads(label, paste) || !strings.HasPrefix(sent[k:], next) || i == len(at)-1 && k != end {
-				return nil, false
-			}
-			out = append(out, Folded{Label: label, Text: paste})
-			rest = k + len(next)
-			continue
+			out[i] = Folded{Label: label, Text: paste}
+			return match(i+1, k+len(next))
 		}
 		// The final paste extends to the trailing literal text.
 		if i == len(at)-1 {
-			paste := sent[rest:end]
+			paste := sent[cur:end]
 			if !reads(label, paste) {
-				return nil, false
+				return false
 			}
-			out = append(out, Folded{Label: label, Text: paste})
-			break
+			out[i] = Folded{Label: label, Text: paste}
+			return true
 		}
-		// Match intermediate short pastes up to the next literal segment where line count and label match.
-		next, found := parts[i+1], false
-		lines, counted := 1, rest
-		for from := rest; from <= end; {
+		// Match intermediate short pastes up to the next literal segment with rune-safe advancement and backtracking.
+		lines, counted := 1, cur
+		for from := cur; from <= end; {
 			k := strings.Index(sent[from:end], next)
 			if k < 0 {
 				break
 			}
-			lines += strings.Count(sent[counted:from+k], "\n")
-			counted = from + k
-			if paste := sent[rest : from+k]; strings.Contains(label, "["+compact(lines)+" line") && reads(label, paste) {
-				out = append(out, Folded{Label: label, Text: paste})
-				rest, found = from+k+len(next), true
+			pos := from + k
+			lines += strings.Count(sent[counted:pos], "\n")
+			counted = pos
+			if pos+len(next) <= end {
+				if paste := sent[cur:pos]; strings.Contains(label, "["+compact(lines)+" line") && reads(label, paste) {
+					out[i] = Folded{Label: label, Text: paste}
+					if match(i+1, pos+len(next)) {
+						return true
+					}
+				}
+			}
+			if pos >= end {
 				break
 			}
-			from += k + 1
+			_, w := utf8.DecodeRuneInString(sent[pos:end])
+			from = pos + max(w, 1)
 		}
-		if !found {
-			return nil, false
-		}
+		return false
+	}
+	if !match(0, rest) {
+		return nil, false
 	}
 	return out, true
 }

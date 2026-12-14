@@ -171,7 +171,13 @@ func (c *Client) dial(ctx context.Context, env httpx.Env) (*websocket.Conn, *htt
 
 // speak sends one escaped text chunk over a new WebSocket connection and writes MP3 frames to w.
 func (c *Client) speak(ctx context.Context, env httpx.Env, voice, rate string, piece []byte, w io.Writer) error {
+	closeResp := func(r *http.Response) {
+		if r != nil && r.Body != nil {
+			_ = r.Body.Close()
+		}
+	}
 	conn, resp, err := c.dial(ctx, env)
+	closeResp(resp)
 	if err != nil {
 		if resp != nil && errors.Is(err, websocket.ErrBadHandshake) {
 			if resp.StatusCode != http.StatusForbidden {
@@ -180,7 +186,9 @@ func (c *Client) speak(ctx context.Context, env httpx.Env, voice, rate string, p
 			if err := c.correctClock(resp); err != nil {
 				return err
 			}
-			if conn, resp, err = c.dial(ctx, env); err != nil {
+			conn, resp, err = c.dial(ctx, env)
+			closeResp(resp)
+			if err != nil {
 				if resp != nil && errors.Is(err, websocket.ErrBadHandshake) {
 					return &StatusError{Code: resp.StatusCode}
 				}

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -42,22 +43,29 @@ const (
 
 // stream opens a 24 kHz PCM stream from the xAI speech socket, buffering audio.delta frames on a background goroutine until audio.done.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
-	return &speech.PCM{Rate: config.DefaultRate, Chunks: func(yield func([]byte, error) bool) {
-		queue, stop, failure := make(chan []byte, queued), make(chan struct{}), make(chan error, 1)
-		go func() {
-			defer close(queue)
-			failure <- pump(ctx, job, text, queue, stop)
-		}()
-		defer close(stop)
-		for pcm := range queue {
-			if !yield(pcm, nil) {
-				return
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	abort := func() { stopOnce.Do(func() { close(stop) }) }
+	return &speech.PCM{
+		Rate: config.DefaultRate,
+		Stop: abort,
+		Chunks: func(yield func([]byte, error) bool) {
+			queue, failure := make(chan []byte, queued), make(chan error, 1)
+			go func() {
+				defer close(queue)
+				failure <- pump(ctx, job, text, queue, stop)
+			}()
+			defer abort()
+			for pcm := range queue {
+				if !yield(pcm, nil) {
+					return
+				}
 			}
-		}
-		if err := <-failure; err != nil {
-			yield(nil, err)
-		}
-	}}, nil
+			if err := <-failure; err != nil {
+				yield(nil, err)
+			}
+		},
+	}, nil
 }
 
 // streamVoice returns the configured voice ID, falling back to the first listed xAI voice or an empty string to use the server default.
@@ -95,7 +103,7 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 	}
 	conn.SetReadLimit(messageLimit)
 	pongs, done := make(chan struct{}, 1), make(chan struct{})
-	var failed atomic.Bool
+	var failed, aborted atomic.Bool
 	peerClosed := false
 	conn.SetPongHandler(func(string) error {
 		select {
@@ -104,13 +112,34 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 		}
 		return nil
 	})
+	go func() {
+		select {
+		case <-ctx.Done():
+			aborted.Store(true)
+			_ = conn.Close()
+		case <-stop:
+			aborted.Store(true)
+			_ = conn.Close()
+		case <-done:
+		}
+	}()
 	go keepalive(conn, pongs, done, &failed)
 	defer func() {
 		close(done)
+		if aborted.Load() {
+			_ = conn.Close()
+			return
+		}
 		closeGracefully(conn, peerClosed)
 	}()
 	for _, frame := range []map[string]any{{"type": "text.delta", "delta": text}, {"type": "text.done"}} {
 		if err := conn.WriteJSON(frame); err != nil {
+			if aborted.Load() {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return nil
+			}
 			peerClosed = true
 			conn.SetReadDeadline(time.Now().Add(closeTimeout))
 			var read error
@@ -125,6 +154,12 @@ func pump(ctx context.Context, job *speech.Job, text string, queue chan<- []byte
 	for {
 		conn.SetReadDeadline(time.Now().Add(receiveTimeout))
 		kind, data, err := conn.ReadMessage()
+		if aborted.Load() {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return nil
+		}
 		if errors.Is(err, websocket.ErrReadLimit) {
 			peerClosed = true
 			return errors.New("xAI WS closed mid-stream: sent " + closeFrame(websocket.CloseMessageTooBig, "") + ", and no close frame was received")
@@ -253,6 +288,9 @@ func connect(ctx context.Context, env httpx.Env, address string, headers http.He
 		}
 		hops = append(hops, &http.Request{URL: handshake(current)})
 		conn, response, err := dialer.DialContext(dialing, address, headers)
+		if response != nil && response.Body != nil {
+			_ = response.Body.Close()
+		}
 		if err == nil {
 			return conn, nil
 		}
@@ -264,7 +302,6 @@ func connect(ctx context.Context, env httpx.Env, address string, headers http.He
 		}
 		status := response.StatusCode
 		locations, moved := response.Header["Location"]
-		response.Body.Close()
 		if !moved || status != 300 && status != 301 && status != 302 && status != 303 && status != 307 && status != 308 {
 			return nil, fmt.Errorf("server rejected WebSocket connection: HTTP %d", status)
 		}

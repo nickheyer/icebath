@@ -45,4 +45,5 @@ func Register(cfg *config.Config, enhancers func(values *config.Config, kind str
 				Help: "Leave blank for the first video enhancer Krea lists.", Default: "", NamesOf: enhancersOf("video"), Advanced: true},
 		},
 	}})
+	cfg.Register(config.Credentials{Variables: []config.CredentialVariable{{Name: "KREA_API_KEY", Title: "Krea"}}})
 }

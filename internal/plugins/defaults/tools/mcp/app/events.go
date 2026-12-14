@@ -26,12 +26,13 @@ type subscriptions struct {
 	kit     *tui.Kit
 	service mcpv1connect.McpServiceClient
 	// Target profile name. Empty uses the active profile.
-	profile string
-	hub     *cards.Hub
-	list    *cards.List
-	events  *mcpv1.EventsResponse
-	loaded  bool
-	err     error
+	profile      string
+	hub          *cards.Hub
+	list         *cards.List
+	events       *mcpv1.EventsResponse
+	loaded       bool
+	err          error
+	asked, heard uint64
 }
 
 // Shows the page, then reads the subscriptions
@@ -159,9 +160,15 @@ func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 
 // load refreshes subscriptions and shows a failure toast only on the first error after a success.
 func (s *subscriptions) load() tea.Cmd {
+	s.asked++
+	at := s.asked
 	return tui.Async(func() func() tea.Cmd {
 		events, err := s.service.Events(s.kit.Env.Ctx, &mcpv1.EventsRequest{Profile: s.profile})
 		return func() tea.Cmd {
+			if at <= s.heard {
+				return nil
+			}
+			s.heard = at
 			told := err != nil && s.err == nil
 			s.err, s.loaded = err, true
 			if err == nil {
@@ -187,7 +194,9 @@ func (s *subscriptions) send(request *mcpv1.EventActionRequest) tea.Cmd {
 	return tui.Call(s.hub, func() (*mcpv1.EventActionResponse, error) {
 		return s.service.EventAction(context.WithoutCancel(s.kit.Env.Ctx), request)
 	}, func(response *mcpv1.EventActionResponse) tea.Cmd {
-		s.events = response.GetEvents()
+		s.asked++
+		s.heard = s.asked
+		s.err, s.loaded, s.events = nil, true, response.GetEvents()
 		s.list.Refresh()
 		return s.hub.Done(response.GetSaid())
 	})

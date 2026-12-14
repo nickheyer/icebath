@@ -28,7 +28,7 @@ func (s *service) Inventory(ctx context.Context, request *sessionsv1.InventoryRe
 	if s.prompts == nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, prompt.ErrNoKeeper)
 	}
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

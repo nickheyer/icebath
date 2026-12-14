@@ -113,7 +113,9 @@ func open(_ context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		f.close()
 		return nil, err
 	}
-	return &engine{features: f, classifier: c, threshold: wake.Sensitivity, needed: max(1, wake.Frames)}, nil
+	clamped := min(1.0, max(0.0, wake.Sensitivity))
+	threshold := 0.95 - 0.90*clamped
+	return &engine{features: f, classifier: c, threshold: threshold, needed: max(1, wake.Frames)}, nil
 }
 
 // engine runs openWakeWord feature extraction and classification against a score threshold and frame streak.

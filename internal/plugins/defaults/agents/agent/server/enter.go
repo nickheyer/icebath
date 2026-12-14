@@ -143,20 +143,23 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	// A folder that changed between replies was moved by the user, so the session keeps it (workdir.go).
 	a.lookedAt(ctx, r)
 	a.mu.Lock()
+	life := a.lifeLocked()
 	// Subagent turns run within their parent's turn concurrency slot.
-	if limit := a.config.GetInt(sessionsconfig.MaxConcurrent); limit > 0 && len(a.life.turns) >= limit && r.child == nil {
-		count := len(a.life.turns)
+	if limit := a.config.GetInt(sessionsconfig.MaxConcurrent); limit > 0 && len(life.turns) >= limit && r.child == nil {
+		count := len(life.turns)
 		a.mu.Unlock()
 		a.unstarted(r, admission)
 		return nil, fmt.Errorf("icebath is already replying in %s (concurrency limit reached).", strs.Count(count, "session"))
 	}
 	id := r.sessionID()
-	a.life.turns[id] = time.Now()
+	life.turns[id] = time.Now()
 	a.mu.Unlock()
 	leave := sync.OnceFunc(func() {
 		a.mu.Lock()
-		delete(a.life.turns, id)
-		delete(a.life.turns, r.sessionID())
+		if a.life != nil {
+			delete(a.life.turns, id)
+			delete(a.life.turns, r.sessionID())
+		}
 		a.mu.Unlock()
 	})
 	// What enter took is let go on every way out but the turn it hands back, a panic included; each release runs once (crash.go).
@@ -174,7 +177,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		leave()
 	}()
 	// Wait for any prior released run's turn to finish before starting.
-	open, err := a.life.gates.enter(ctx, id)
+	open, err := life.gates.enter(ctx, id)
 	if err != nil {
 		leave()
 		a.unstarted(r, admission)

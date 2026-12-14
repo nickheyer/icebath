@@ -734,41 +734,48 @@ func (s *service) Subagents(ctx context.Context, request *agentv1.SubagentsReque
 	if err != nil {
 		return nil, err
 	}
-	return s.agent.subagentsOf(ctx, r, request.GetSessionId()), nil
+	return s.agent.subagentsOf(ctx, r, r.sessionID()), nil
 }
 
 // Interrupt stops a live subagent or dismisses a waiting auto-resume, using the store when another process owns the session.
 func (s *service) Interrupt(ctx context.Context, request *agentv1.InterruptRequest) (*agentv1.InterruptResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(request.GetSessionId()) == nil {
-		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
+	if s.agent.here(id) == nil {
+		if err := s.agent.elsewhere(id); err != nil {
 			return nil, err
 		}
-	} else if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
-		return nil, err
+	} else {
+		r, err := s.agent.gate(ctx, request.GetProfile(), id)
+		if err != nil {
+			return nil, err
+		}
+		id = r.sessionID()
 	}
-	found, outcome := s.agent.Interrupt(ctx, request.GetSessionId(), request.GetSubagentId())
+	found, outcome := s.agent.Interrupt(ctx, id, request.GetSubagentId())
 	return &agentv1.InterruptResponse{Found: found, Outcome: outcome}, nil
 }
 
 // Steer sends steering guidance to the active reply, rejecting the call when another process owns the session.
 func (s *service) Steer(ctx context.Context, request *agentv1.SteerRequest) (*agentv1.SteerResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(request.GetSessionId()) == nil {
-		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
+	if s.agent.here(id) == nil {
+		if err := s.agent.elsewhere(id); err != nil {
 			return nil, err
 		}
 		return &agentv1.SteerResponse{Reason: "No reply is running, so there is nothing to steer. Send the text as a message instead."}, nil
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), id)
+	if err != nil {
 		return nil, err
 	}
-	queued, reason := s.agent.Steer(ctx, request.GetSessionId(), request.GetSubagentId(), request.GetText())
+	queued, reason := s.agent.Steer(ctx, r.sessionID(), request.GetSubagentId(), request.GetText())
 	return &agentv1.SteerResponse{Queued: queued, Reason: reason}, nil
 }
 
@@ -786,10 +793,11 @@ func (s *service) Pause(ctx context.Context, request *agentv1.PauseRequest) (*ag
 }
 
 func (s *service) Tail(ctx context.Context, request *agentv1.TailRequest) (*agentv1.TailResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	text, ok, child, running, err := s.agent.Tail(ctx, request.GetSessionId(), request.GetSubagentId())
+	text, ok, child, running, err := s.agent.Tail(ctx, id, request.GetSubagentId())
 	if err != nil {
 		return nil, err
 	}
@@ -801,7 +809,7 @@ func (s *service) SaveTree(ctx context.Context, request *agentv1.SaveTreeRequest
 	if err != nil {
 		return nil, err
 	}
-	path, err := s.agent.saveTree(r, request.GetTree().GetSessionId(), request.GetTree())
+	path, err := s.agent.saveTree(r, r.sessionID(), request.GetTree())
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +821,7 @@ func (s *service) Trees(ctx context.Context, request *agentv1.TreesRequest) (*ag
 	if err != nil {
 		return nil, err
 	}
-	trees, counts := s.agent.treesOf(r, request.GetSessionId(), request.GetEvery(), int(request.GetLimit()))
+	trees, counts := s.agent.treesOf(r, r.sessionID(), request.GetEvery(), int(request.GetLimit()))
 	return &agentv1.TreesResponse{Trees: trees, Counts: counts}, nil
 }
 

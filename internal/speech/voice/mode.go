@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
 	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 )
@@ -61,10 +62,15 @@ type Mode struct {
 	// Probe reporting whether the agent is busy so silent cycles during a reply do not count
 	busy func() bool
 	// Active response turn, speech synthesizer, and full-duplex barge-in listener
-	reply  *Turn
-	turn   *speaker
-	duplex bool
-	spoken []rune
+	reply        *Turn
+	turn         *speaker
+	duplex       bool
+	duplexOff    bool
+	duplexStream *portaudio.Stream
+	duplexCancel context.CancelFunc
+	duplexWG     sync.WaitGroup
+	closed       bool
+	spoken       []rune
 	// True if active speech was cut off and the next message should note the interruption
 	interrupted bool
 	wake        *listener
@@ -707,6 +713,21 @@ func (m *Mode) drop() {
 	m.mu.Unlock()
 }
 
+// abortDuplex interrupts any active full-duplex barge-in recording and in-flight STT transcription.
+func (m *Mode) abortDuplex() {
+	m.mu.Lock()
+	m.duplexOff = true
+	stream := m.duplexStream
+	cancel := m.duplexCancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if stream != nil {
+		stream.Abort()
+	}
+}
+
 // TakeInterrupted cuts any active speech and returns whether speech was interrupted since the last call.
 func (m *Mode) TakeInterrupted() bool {
 	m.Cut()
@@ -719,6 +740,7 @@ func (m *Mode) TakeInterrupted() bool {
 
 // Off stops recording, silences speech, and stops thinking tones.
 func (m *Mode) Off(ctx context.Context) {
+	m.abortDuplex()
 	m.Stop(ctx, false)
 	m.drop()
 	m.player.quiet()
@@ -726,7 +748,11 @@ func (m *Mode) Off(ctx context.Context) {
 
 // Close releases microphone and speaker resources.
 func (m *Mode) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
 	m.Off(context.Background())
+	m.duplexWG.Wait()
 	m.mu.Lock()
 	rec := m.rec
 	m.rec = nil

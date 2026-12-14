@@ -3,6 +3,7 @@ package generate
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -105,6 +106,22 @@ func headers(key string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": generation.Agent}
 }
 
+// routeHeaders returns xAI API request headers including any custom headers or key formatting on the profile's xAI route.
+func (s *Services) routeHeaders(cfg *config.Config, bearer web.Bearer) map[string]string {
+	out := headers(bearer.Key)
+	if s.providers == nil || s.creds == nil || cfg == nil {
+		return out
+	}
+	if route, ok := s.creds.KindView(s.providers, cfg, xaiprovider.Name); ok {
+		maps.Copy(out, route.Headers)
+		if !bearer.OAuth && bearer.Key != "" {
+			delete(out, "Authorization")
+			maps.Copy(out, route.KeyForm().Headers(bearer.Key))
+		}
+	}
+	return out
+}
+
 // storage stores xAI remote media storage preferences.
 type storage struct {
 	enabled, public bool
@@ -155,14 +172,16 @@ func (st storage) once(cfg *config.Config, section string) string {
 		return ""
 	}
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "state")
-	if os.MkdirAll(dir, 0o755) != nil {
+	if os.MkdirAll(dir, 0o700) != nil {
 		return notice
 	}
 	marker := filepath.Join(dir, section+"_xai_storage_notice_seen")
 	if fsx.Exists(marker) {
 		return ""
 	}
-	os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+	if fsx.Write(marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600) == nil {
+		_ = fsx.TightenFile(marker)
+	}
 	return notice
 }
 

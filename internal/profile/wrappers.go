@@ -295,36 +295,53 @@ func Command(name string) (done, failed string) {
 	return "Shell command " + canon + " now opens icebath on this profile.", ""
 }
 
-// followAlias updates launcher scripts for a renamed profile within folder.
+// followAlias updates all launcher scripts for a renamed profile within folder.
 func followAlias(folder, old, renamed string) (done, failed string) {
-	aliases, err := aliasesOf(folder)
+	all, err := allAliasesOf(folder)
 	if err != nil {
 		return "", "Could not look up shell command for " + old + ": " + failure(err) + "."
 	}
-	alias, ok := aliases[old]
-	if !ok {
+	list := all[old]
+	if len(list) == 0 {
 		return "", ""
 	}
-	if alias != old {
-		if _, err := makeAlias(folder, alias, renamed); err != nil {
-			return "", strs.Sentence(err.Error())
+	renamingOwn := slices.Contains(list, old)
+	var notes, errs []string
+	for _, alias := range list {
+		if alias != old {
+			if renamingOwn && alias == renamed {
+				continue
+			}
+			target := renamed
+			if alias == renamed {
+				target = ""
+			}
+			if _, err := makeAlias(folder, alias, target); err != nil {
+				errs = append(errs, strs.Sentence(err.Error()))
+				continue
+			}
+			notes = append(notes, "Shell command "+alias+" now opens "+renamed+".")
+			continue
 		}
-		return "Shell command " + alias + " now opens " + renamed + ".", ""
+		if _, err := removeAlias(folder, old); err != nil {
+			errs = append(errs, "Could not remove shell command "+old+": "+failure(err)+".")
+			continue
+		}
+		conflict, err := collision(folder, renamed)
+		switch {
+		case err != nil:
+			errs = append(errs, "Could not create shell command "+renamed+": "+failure(err)+".")
+		case conflict != "":
+			errs = append(errs, "Shell command "+renamed+" not created because "+strs.Lower(strings.TrimSuffix(conflict, "."))+".")
+		default:
+			if _, err := makeAlias(folder, renamed, ""); err != nil {
+				errs = append(errs, strs.Sentence(err.Error()))
+			} else {
+				notes = append(notes, "Shell command renamed to "+renamed+".")
+			}
+		}
 	}
-	if _, err := removeAlias(folder, old); err != nil {
-		return "", "Could not remove shell command " + old + ": " + failure(err) + "."
-	}
-	collision, err := collision(folder, renamed)
-	switch {
-	case err != nil:
-		return "", "Could not create shell command " + renamed + ": " + failure(err) + "."
-	case collision != "":
-		return "", "Shell command " + renamed + " not created because " + strs.Lower(strings.TrimSuffix(collision, ".")) + "."
-	}
-	if _, err := makeAlias(folder, renamed, ""); err != nil {
-		return "", strs.Sentence(err.Error())
-	}
-	return "Shell command renamed to " + renamed + ".", ""
+	return strings.Join(notes, " "), strings.Join(errs, " ")
 }
 
 // dropAlias removes any launcher scripts icebath created for a deleted profile in folder.
@@ -381,9 +398,36 @@ func Aliases() (map[string]string, error) {
 	return aliasesOf(currentFolder())
 }
 
+// AllAliases returns a map from profile name to all sorted launcher aliases for the current data directory.
+func AllAliases() (map[string][]string, error) {
+	return allAliasesOf(currentFolder())
+}
+
+// AllAliasesIn returns a map from profile name to all sorted launcher aliases for folder.
+func AllAliasesIn(folder string) (map[string][]string, error) {
+	return allAliasesOf(folder)
+}
+
 // aliasesOf scans AliasDir for aliases belonging to folder, preferring custom-named aliases over profile-named aliases.
 func aliasesOf(folder string) (map[string]string, error) {
-	out := map[string]string{}
+	all, err := allAliasesOf(folder)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(all))
+	for profile, list := range all {
+		for _, alias := range list {
+			if _, have := out[profile]; alias != profile || !have {
+				out[profile] = alias
+			}
+		}
+	}
+	return out, nil
+}
+
+// allAliasesOf scans AliasDir for every alias belonging to folder, sorted alphabetically per profile.
+func allAliasesOf(folder string) (map[string][]string, error) {
+	out := map[string][]string{}
 	dir, err := AliasDir()
 	if err != nil {
 		return nil, err
@@ -411,7 +455,7 @@ func aliasesOf(folder string) (map[string]string, error) {
 		if at := strings.LastIndex(entry.Name(), "."); at > 0 {
 			ext = entry.Name()[at:]
 		}
-		if windows && ext != ".bat" || !windows && ext != "" {
+		if windows && !strings.EqualFold(ext, ".bat") || !windows && ext != "" {
 			continue
 		}
 		found, ok := readAlias(path)
@@ -422,9 +466,12 @@ func aliasesOf(folder string) (map[string]string, error) {
 		if windows {
 			alias = strings.TrimSuffix(alias, ext)
 		}
-		if _, have := out[found.profile]; alias != found.profile || !have {
-			out[found.profile] = alias
+		if !slices.Contains(out[found.profile], alias) {
+			out[found.profile] = append(out[found.profile], alias)
 		}
+	}
+	for name := range out {
+		slices.Sort(out[name])
 	}
 	return out, nil
 }

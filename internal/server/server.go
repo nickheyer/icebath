@@ -268,6 +268,7 @@ func New(cfg *config.Config) *Server {
 			}
 		}
 	}
+	s.Windows.attenders = s.attenders
 	return s
 }
 

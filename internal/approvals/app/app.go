@@ -71,17 +71,23 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				return p.open(strings.ToLower(strings.TrimSpace(target)))
 			},
 			Pages: func(kit *tui.Kit, name string) []tui.Page {
-				allowed := ""
-				if listed, err := service.List(kit.Env.Ctx, &approvalsv1.ListRequest{Profile: name}); err == nil {
-					allowed = strings.Join(listed.GetAllowed(), " ")
+				head := kit.Remembered(Screen+":"+name, func() []tui.Page {
+					listed, err := service.List(kit.Env.Ctx, &approvalsv1.ListRequest{Profile: name})
+					if err != nil {
+						return nil
+					}
+					words := strings.TrimSpace("allowlist allowed commands " + strings.Join(listed.GetAllowed(), " "))
+					return []tui.Page{{Title: allowedHeading, About: "Commands and kinds of action that run without asking", Words: words}}
+				})
+				if len(head) == 0 {
+					head = []tui.Page{{Title: allowedHeading, About: "Commands and kinds of action that run without asking", Words: "allowlist allowed commands"}}
 				}
-				return []tui.Page{
-					{Title: allowedHeading, About: "Commands and kinds of action that run without asking", Words: "allowlist allowed commands " + allowed},
-					{Title: "Command", About: "Allow a command or pattern without approval", Argument: actCommand},
-					{Title: "Kind", About: "Allow an entire risky action kind without approval", Argument: actKind},
-					{Title: "Suggest", About: "Commands you approved often that can be allowlisted", Argument: actSuggest},
-					{Title: "Check", About: "Check how rules evaluate a command without running it", Argument: actCheck},
-				}
+				return append(head,
+					tui.Page{Title: "Command", About: "Allow a command or pattern without approval", Argument: actCommand},
+					tui.Page{Title: "Kind", About: "Allow an entire risky action kind without approval", Argument: actKind},
+					tui.Page{Title: "Suggest", About: "Commands you approved often that can be allowlisted", Argument: actSuggest},
+					tui.Page{Title: "Check", About: "Check how rules evaluate a command without running it", Argument: actCheck},
+				)
 			},
 		},
 		{
@@ -102,20 +108,25 @@ func session(kit *tui.Kit) string {
 	return ""
 }
 
-// command handles /approvals: opening the page, updating Mode, or toggling --session skip state.
+// command handles /approvals: opening the page, updating Mode, or setting per-session approval overrides.
 func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, argument string) tea.Cmd {
 	name, rest := profile.Split(argument)
-	mode, chat := "", false
+	mode, chat, clearMode := "", false, false
 	for _, word := range strings.Fields(strings.ToLower(rest)) {
 		switch word {
 		case "--session":
 			chat = true
 		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
 			mode = word
+		case "default", "inherit", "reset":
+			clearMode = true
 		default:
 			return kit.WM.Toast(word+" is not a valid approval mode. Use manual, smart, or off, and --session to update only this session.", wm.Warn,
 				wm.DefaultToastTTL)
 		}
+	}
+	if clearMode && (!chat || mode != "") {
+		return kit.WM.Toast("Use manual, smart, or off, and --session to update only this session.", wm.Warn, wm.DefaultToastTTL)
 	}
 	say := func(note string, err error) tea.Cmd {
 		if err != nil {
@@ -137,7 +148,7 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		on := mode == approvalsconfig.Off
 		var note string
 		var err error
-		if mode == "" && id != "" {
+		if !clearMode && mode == "" && id != "" {
 			var listed *approvalsv1.ListResponse
 			if listed, err = service.List(kit.Env.Ctx, &approvalsv1.ListRequest{Profile: name, Session: id}); err == nil {
 				on = !listed.GetSkipped()
@@ -145,7 +156,7 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		}
 		if err == nil {
 			var response *approvalsv1.SkipResponse
-			response, err = service.Skip(kit.Env.Ctx, &approvalsv1.SkipRequest{Session: id, On: on, Profile: name})
+			response, err = service.Skip(kit.Env.Ctx, &approvalsv1.SkipRequest{Session: id, On: on, Profile: name, Mode: mode})
 			note = response.GetNote()
 		}
 		return func() tea.Cmd { return say(note, err) }
@@ -221,6 +232,8 @@ func (p *page) open(target string) tea.Cmd {
 			"hub.add": func(*cards.List, int) tea.Cmd { return p.allowCommand() },
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				switch r := shown[i]; {
+				case r.skip && p.sessionMode() != "" && !p.listed.GetLaunched():
+					return p.setSessionMode("", false)
 				case r.entry != nil:
 					return p.disallow(l, r.entry)
 				case r.setting != nil:
@@ -299,7 +312,11 @@ func (p *page) cells(r row) []string {
 	case r.setting != nil:
 		return p.options.Cells(r.setting)
 	case r.skip:
-		return []string{approvalsconfig.SkipTitle, "", strs.OnOff(p.listed.GetSkipped())}
+		mode := p.sessionMode()
+		if mode == "" {
+			return []string{"This session", "", render.Dim("Same as profile", t)}
+		}
+		return []string{"This session", "", sessionModeTitle(mode)}
 	case r.entry != nil:
 		return []string{r.entry.GetTitle(), "", render.Dim(r.entry.GetThrough(), t)}
 	case r.act == actCommand:
@@ -322,8 +339,15 @@ func (p *page) cells(r row) []string {
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
-	case r.setting != nil && r.setting.GetKey() == approvalsconfig.Mode && p.listed.GetWinning() != "":
-		return render.Blocks(p.options.Detail(r.setting), []string{render.Warm(p.listed.GetWinning(), t)})
+	case r.setting != nil && r.setting.GetKey() == approvalsconfig.Mode:
+		var overrides []string
+		if p.listed.GetWinning() != "" {
+			overrides = append(overrides, render.Warm(p.listed.GetWinning(), t))
+		}
+		if mode := p.sessionMode(); mode != "" && !p.listed.GetLaunched() {
+			overrides = append(overrides, render.Warm("This session overrides Mode to "+sessionModeTitle(mode)+".", t))
+		}
+		return render.Blocks(p.options.Detail(r.setting), overrides)
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	case r.skip:
@@ -331,7 +355,16 @@ func (p *page) detail(r row) []string {
 		if p.listed.GetLaunched() {
 			locked = []string{render.Warm("Locked by ICEBATH_YOLO_MODE.", t)}
 		}
-		return render.Blocks([]string{"Run commands in this session without asking."}, locked)
+		about := "Approval policy for commands in this session."
+		switch p.sessionMode() {
+		case approvalsconfig.Manual:
+			about = "Ask before every risky command in this session, overriding the profile Mode."
+		case approvalsconfig.Smart:
+			about = "A helper model approves clearly safe commands in this session, overriding the profile Mode."
+		case approvalsconfig.Off:
+			about = "Run commands in this session without asking."
+		}
+		return render.Blocks([]string{about}, locked)
 	case r.entry != nil:
 		return p.entryDetail(r.entry)
 	case r.act == actCommand:
@@ -349,7 +382,7 @@ func (p *page) detail(r row) []string {
 // facts returns the labeled values for the selected row: a setting's facts, or the session switch's slash command.
 func (p *page) facts(r row) []render.Fact {
 	if r.skip {
-		return []render.Fact{{Label: "Command", Value: "/yolo"}}
+		return []render.Fact{{Label: "Command", Value: "/approvals [manual|smart|off] --session · /yolo"}}
 	}
 	return p.options.Facts(r.setting)
 }
@@ -391,10 +424,10 @@ func (p *page) hints(r row) []wm.Hint {
 		return p.options.Hints(r.setting)
 	case r.skip && p.listed.GetLaunched():
 		return []wm.Hint{{Label: "locked"}}
-	case r.skip && p.listed.GetSkipped():
-		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
+	case r.skip && p.sessionMode() != "":
+		return []wm.Hint{{Action: "hub.use", Label: "change"}, {Action: "hub.remove", Label: "reset"}}
 	case r.skip:
-		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
+		return []wm.Hint{{Action: "hub.use", Label: "change"}}
 	case r.entry != nil && r.entry.GetKind() == "kind":
 		return []wm.Hint{{Action: "hub.use", Label: "remove"}, {Action: "hub.add", Label: "allow"}}
 	case r.entry != nil:
@@ -409,7 +442,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	case r.setting != nil:
 		return p.options.Change(r.setting)
 	case r.skip:
-		return p.skip(!p.listed.GetSkipped())
+		return p.pickSessionMode()
 	case r.entry != nil && r.entry.GetKind() == "kind":
 		return p.disallow(l, r.entry)
 	case r.entry != nil:
@@ -509,14 +542,54 @@ func (p *page) point(value string) {
 	}
 }
 
-// skip turns skipping approvals for the focused session on or off and shows the switch's note.
-func (p *page) skip(on bool) tea.Cmd {
+// sessionMode returns the active per-session approval mode override, or "" when inheriting the profile mode.
+func (p *page) sessionMode() string {
+	if mode := strings.ToLower(strings.TrimSpace(p.listed.GetSessionMode())); mode != "" {
+		return mode
+	}
+	if p.listed.GetSkipped() {
+		return approvalsconfig.Off
+	}
+	return ""
+}
+
+// sessionModeTitle returns the human-readable display label for a per-session approval mode.
+func sessionModeTitle(mode string) string {
+	switch mode {
+	case approvalsconfig.Manual:
+		return "Always"
+	case approvalsconfig.Smart:
+		return "Smart"
+	case approvalsconfig.Off:
+		return "Never"
+	}
+	return strs.Capital(mode)
+}
+
+// pickSessionMode opens a picker for the focused session's approval policy override.
+func (p *page) pickSessionMode() tea.Cmd {
+	if p.listed.GetLaunched() {
+		return p.hub.Fail(p.listed.GetWinning())
+	}
+	choices := []tui.Choice{
+		{ID: "", Title: "Same as profile", Detail: "Follow the profile Mode setting"},
+		{ID: approvalsconfig.Manual, Title: "Always", Detail: "Ask before every risky command in this session"},
+		{ID: approvalsconfig.Smart, Title: "Smart", Detail: "A helper model approves clearly safe commands in this session"},
+		{ID: approvalsconfig.Off, Title: "Never", Detail: "Skip approval requests in this session"},
+	}
+	return p.kit.Pick(p.hub, "This session", "Save", choices, p.sessionMode(), func(choice tui.Choice) tea.Cmd {
+		return p.setSessionMode(choice.ID, choice.ID == approvalsconfig.Off)
+	})
+}
+
+// setSessionMode updates or clears the per-session approval mode override and displays the confirmation note.
+func (p *page) setSessionMode(mode string, on bool) tea.Cmd {
 	if p.listed.GetLaunched() {
 		return p.hub.Fail(p.listed.GetWinning())
 	}
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*approvalsv1.SkipResponse, error) {
-		return p.service.Skip(p.kit.Env.Ctx, &approvalsv1.SkipRequest{Session: p.session, On: on, Profile: p.profile})
+		return p.service.Skip(p.kit.Env.Ctx, &approvalsv1.SkipRequest{Session: p.session, On: on, Profile: p.profile, Mode: mode})
 	}, func(response *approvalsv1.SkipResponse) tea.Cmd {
 		return tea.Batch(p.hub.Done(response.GetNote()), p.load(nil))
 	})
@@ -616,7 +689,7 @@ func (p *page) allowKind() tea.Cmd {
 		Detail: func(i int) []string {
 			var lines []string
 			if about := kinds[i].GetAbout(); about != "" {
-				lines = append(lines, render.Dim(strings.TrimSuffix(about, ".")+".", t))
+				lines = append(lines, render.Dim(strings.TrimSuffix(about, ".")+".", p.kit.Env.Theme))
 			}
 			return lines
 		},

@@ -128,12 +128,19 @@ func ParseWave(data []byte) (*Wave, error) {
 	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
 		return nil, errors.New("not a WAVE file")
 	}
-	end := min(len(data), 8+int(binary.LittleEndian.Uint32(data[4:8])))
+	riffSize := uint64(binary.LittleEndian.Uint32(data[4:8]))
+	end := len(data)
+	if 8+riffSize < uint64(end) {
+		end = int(8 + riffSize)
+	}
 	var w Wave
 	formatRead := false
-	for at := 12; at+8 <= end; {
-		name, size := string(data[at:at+4]), int(binary.LittleEndian.Uint32(data[at+4:at+8]))
-		body := data[at+8 : min(end, at+8+size)]
+	for at := 12; at <= end-8; {
+		name := string(data[at : at+4])
+		rawSize := uint64(binary.LittleEndian.Uint32(data[at+4 : at+8]))
+		avail := uint64(end - (at + 8))
+		take := int(min(rawSize, avail))
+		body := data[at+8 : at+8+take]
 		switch name {
 		case "fmt ":
 			if len(body) < 16 {
@@ -145,7 +152,7 @@ func ParseWave(data []byte) (*Wave, error) {
 			}
 			w.Channels, w.Rate = int(binary.LittleEndian.Uint16(body[2:4])), int(binary.LittleEndian.Uint32(body[4:8]))
 			w.Width = (int(binary.LittleEndian.Uint16(body[14:16])) + 7) / 8
-			if w.Width == 0 || w.Channels == 0 {
+			if w.Width == 0 || w.Channels == 0 || w.Rate <= 0 {
 				return nil, errors.New("bad WAVE sample width or channel count")
 			}
 			formatRead = true
@@ -154,10 +161,14 @@ func ParseWave(data []byte) (*Wave, error) {
 				return nil, errors.New("WAVE data chunk before its fmt chunk")
 			}
 			frame := w.Channels * w.Width
-			w.Frames = body[:min(len(body), size/frame*frame)]
+			w.Frames = body[:len(body)/frame*frame]
 			return &w, nil
 		}
-		at += 8 + size + size%2
+		step := rawSize + rawSize%2
+		if step > avail {
+			break
+		}
+		at += 8 + int(step)
 	}
 	return nil, errors.New("WAVE fmt chunk and/or data chunk missing")
 }

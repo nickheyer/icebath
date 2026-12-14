@@ -31,6 +31,7 @@ type remoteKey struct {
 // remoteKernel represents a detached Python kernel running inside a remote sandbox.
 type remoteKernel struct {
 	key   remoteKey
+	run   sync.Mutex
 	env   terminal.Environment
 	dir   string
 	pid   string
@@ -62,11 +63,18 @@ func (k *remoteKernel) alive() bool {
 
 // kill terminates the remote kernel process and deletes its temporary directory.
 func (k *remoteKernel) kill() {
-	pid := strs.Quote(k.pid)
-	for _, step := range [][2]string{
-		{fmt.Sprintf("pkill -TERM -P %s 2>/dev/null;kill %s 2>/dev/null;true", pid, pid), "remote kernel kill failed (transport?)"},
-		{"rm -rf " + strs.Quote(k.dir), "remote kernel dir cleanup failed"},
-	} {
+	if k.env == nil || (k.pid == "" && k.dir == "") {
+		return
+	}
+	var steps [][2]string
+	if k.pid != "" {
+		pid := strs.Quote(k.pid)
+		steps = append(steps, [2]string{fmt.Sprintf("pkill -TERM -P %s 2>/dev/null;kill %s 2>/dev/null;true", pid, pid), "remote kernel kill failed (transport?)"})
+	}
+	if k.dir != "" {
+		steps = append(steps, [2]string{"rm -rf " + strs.Quote(k.dir), "remote kernel dir cleanup failed"})
+	}
+	for _, step := range steps {
 		if _, err := k.sh(step[0], 15*time.Second); err != nil {
 			log.Debug().Err(err).Msg(step[1])
 		}
@@ -132,10 +140,10 @@ func shipLaunch(ctx context.Context, call *tools.Call, env terminal.Environment,
 	return fmt.Sprintf("cd %s && ( set -a && . ./%s && set +a && %s )", strs.Quote(dir), name, launch), nil
 }
 
-// spawnRemote launches a detached Python kernel inside the sandbox, cleaning up on failure.
-func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env terminal.Environment, k remoteKey, set []string, idle time.Duration) *remoteKernel {
+// spawnRemote launches a detached Python kernel inside the sandbox and populates target on success, cleaning up on failure.
+func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env terminal.Environment, target *remoteKernel, set []string, idle time.Duration) bool {
 	dir := sandboxTemp(env) + "/icebath_rkernel_" + strs.Random(6)
-	var kernel *remoteKernel
+	ok := false
 	err := func() error {
 		if _, err := checked(ctx, env, private(dir, dir+"/cells", dir+"/rpc"), "remote kernel dir setup", 15*time.Second, nil); err != nil {
 			return err
@@ -159,7 +167,7 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 		}
 		pid := ""
 		for _, line := range strings.Split(started.Output, "\n") {
-			if found, ok := strings.CutPrefix(strings.TrimSpace(line), "PID:"); ok {
+			if found, matched := strings.CutPrefix(strings.TrimSpace(line), "PID:"); matched {
 				pid = strings.TrimSpace(found)
 				break
 			}
@@ -168,10 +176,11 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 			log.Warn().Msg("Remote kernel spawn did not return a PID: " + strings.TrimSpace(started.Output))
 			return nil
 		}
-		candidate := &remoteKernel{key: k, env: env, dir: dir, pid: pid, token: secret, used: time.Now(), idle: idle, pinned: call.Env.Delegated != nil}
-		if candidate.alive() {
-			kernel = candidate
-		} else if text, err := candidate.sh("cat "+strs.Quote(dir)+"/runner.log", 10*time.Second); err == nil {
+		probe := &remoteKernel{env: env, dir: dir, pid: pid}
+		if probe.alive() {
+			target.env, target.dir, target.pid, target.token = env, dir, pid, secret
+			ok = true
+		} else if text, err := probe.sh("cat "+strs.Quote(dir)+"/runner.log", 10*time.Second); err == nil {
 			log.Warn().Msg("remote kernel died at spawn: " + strs.Head(text, 500))
 		}
 		return nil
@@ -179,59 +188,41 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 	if err != nil {
 		log.Warn().Err(err).Msg("remote kernel spawn failed")
 	}
-	if kernel == nil {
+	if !ok {
 		inSandbox(ctx, env, "rm -rf "+strs.Quote(dir), 15*time.Second, nil)
 	}
-	return kernel
+	return ok
 }
 
-// acquireRemote returns an existing or newly spawned remote kernel for k.
-func (r *registrant) acquireRemote(ctx context.Context, call *tools.Call, env terminal.Environment, k remoteKey, set []string, reset bool) (
-	kernel *remoteKernel, reused, reseted, lost bool) {
+// acquireRemote reserves an existing or placeholder remote kernel for k under remotes.mu and evicts idle/LRU unpinned kernels.
+func (r *registrant) acquireRemote(call *tools.Call, k remoteKey, reset bool) (*remoteKernel, bool) {
 	cfg := call.Env.Config
-	idle := cfg.GetDuration(codeconfig.KernelIdleTimeout)
+	limit, idle := cfg.GetInt(codeconfig.MaxSessionKernels), cfg.GetDuration(codeconfig.KernelIdleTimeout)
 	rs := &r.remotes
 	rs.mu.Lock()
-	var expired []*remoteKernel
+	var doomed []*remoteKernel
 	now := time.Now()
 	for other, held := range rs.held {
 		if held.attached == 0 && now.Sub(held.used) > held.idle {
-			expired = append(expired, held)
+			doomed = append(doomed, held)
 			delete(rs.held, other)
 		}
 	}
-	kernel = rs.held[k]
-	rs.mu.Unlock()
-	for _, doomed := range expired {
-		doomed.kill()
-	}
+	kernel := rs.held[k]
+	reseted := false
 	if kernel != nil && reset {
-		rs.discard(kernel)
+		delete(rs.held, k)
+		if kernel.attached == 0 {
+			doomed = append(doomed, kernel)
+		}
 		kernel, reseted = nil, true
 	}
-	if kernel != nil && (kernel.env != env || !kernel.alive()) {
-		rs.discard(kernel)
-		kernel, lost = nil, true
-	}
-	reused = kernel != nil
 	if kernel == nil {
-		if kernel = r.spawnRemote(ctx, call, env, k, set, idle); kernel != nil {
-			rs.mu.Lock()
-			rs.order++
-			kernel.order = rs.order
-			rs.held[k] = kernel
-			rs.mu.Unlock()
-		}
+		rs.order++
+		kernel = &remoteKernel{key: k, pinned: call.Env.Delegated != nil, order: rs.order}
+		rs.held[k] = kernel
 	}
-	return kernel, reused, reseted, lost
-}
-
-// attachRemote increments kernel's reference count and evicts LRU unpinned kernels past the cap.
-func (r *registrant) attachRemote(call *tools.Call, kernel *remoteKernel) {
-	limit := call.Env.Config.GetInt(codeconfig.MaxSessionKernels)
-	rs := &r.remotes
-	rs.mu.Lock()
-	kernel.used = time.Now()
+	kernel.used, kernel.idle = now, idle
 	kernel.attached++
 	var unpinned, byAge []*remoteKernel
 	for _, held := range rs.held {
@@ -242,25 +233,30 @@ func (r *registrant) attachRemote(call *tools.Call, kernel *remoteKernel) {
 			}
 		}
 	}
-	var evicted []*remoteKernel
 	if len(unpinned) > limit {
 		slices.SortFunc(byAge, func(a, b *remoteKernel) int { return cmp.Or(a.used.Compare(b.used), cmp.Compare(a.order, b.order)) })
 		for _, old := range byAge[:min(len(byAge), len(unpinned)-limit)] {
-			evicted = append(evicted, old)
+			doomed = append(doomed, old)
 			delete(rs.held, old.key)
 		}
 	}
 	rs.mu.Unlock()
-	for _, doomed := range evicted {
-		doomed.kill()
+	for _, old := range doomed {
+		old.kill()
 	}
+	return kernel, reseted
 }
 
 func (r *registrant) detachRemote(kernel *remoteKernel) {
-	r.remotes.mu.Lock()
+	rs := &r.remotes
+	rs.mu.Lock()
 	kernel.attached--
 	kernel.used = time.Now()
-	r.remotes.mu.Unlock()
+	orphaned := kernel.attached == 0 && rs.held[kernel.key] != kernel
+	rs.mu.Unlock()
+	if orphaned {
+		kernel.kill()
+	}
 }
 
 // remoteReply decodes a remote cell result JSON file.
@@ -315,12 +311,28 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	error) {
 	set := slices.Sorted(slices.Values(c.set))
 	k := remoteKey{owner: owner(call), backend: lease.Backend.Name, env: lease.Key, tools: strings.Join(set, "\x00")}
-	kernel, reused, reseted, lost := r.acquireRemote(ctx, call, lease.Env, k, set, c.reset)
-	if kernel == nil {
-		return nil, nil
-	}
-	r.attachRemote(call, kernel)
+	kernel, reseted := r.acquireRemote(call, k, c.reset)
 	defer r.detachRemote(kernel)
+	kernel.run.Lock()
+	defer kernel.run.Unlock()
+	reused := kernel.pid != ""
+	lost := false
+	if reused && (kernel.env != lease.Env || !kernel.alive()) {
+		kernel.kill()
+		kernel.env, kernel.dir, kernel.pid, kernel.token = nil, "", "", ""
+		reused, lost = false, true
+	}
+	if kernel.pid == "" {
+		idle := call.Env.Config.GetDuration(codeconfig.KernelIdleTimeout)
+		if !r.spawnRemote(ctx, call, lease.Env, kernel, set, idle) {
+			r.remotes.mu.Lock()
+			if r.remotes.held[kernel.key] == kernel {
+				delete(r.remotes.held, kernel.key)
+			}
+			r.remotes.mu.Unlock()
+			return nil, nil
+		}
+	}
 	rpc := strs.Quote(kernel.dir + "/rpc")
 	kernel.sh(fmt.Sprintf("rm -f %s/req_* %s/res_*", rpc, rpc), 10*time.Second)
 	b := newBudget(c.set, c.maxCalls)

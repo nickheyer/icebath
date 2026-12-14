@@ -31,7 +31,7 @@ if [ "$wait" -gt 0 ] 2>/dev/null;then
 		n=$((n + 1))
 	done
 fi
-{
+run_cleanup() {
 	printf 'Uninstall cleanup on %s\n' "$(date)"
 	for item in "$@";do
 		path=${item#*:}
@@ -53,7 +53,12 @@ fi
 			;;
 		esac
 	done
-} >>"$log" 2>&1
+}
+if [ -n "$log" ] && [ ! -L "$log" ];then
+	run_cleanup >>"$log" 2>&1
+else
+	run_cleanup >/dev/null 2>&1
+fi
 `
 
 // probeWait limits how long the systemd scope check may run.

@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -111,10 +112,11 @@ type row struct {
 	quiet bool
 }
 
-// table caches rendered row cells keyed by row generation and fine flag.
+// table caches rendered row cells keyed by row generation, fine flag, and theme ID.
 type table struct {
 	gen  int
 	fine bool
+	look theme.ID
 	rows [][]string
 	ok   bool
 }
@@ -227,13 +229,18 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmd, p.start(asked(p.profile, words), "Checking..."))
 }
 
-// asked parses /doctor arguments into a RunRequest.
+// asked parses /doctor arguments into a RunRequest, accepting fix/repair in any word position.
 func asked(profile, words string) *doctorv1.RunRequest {
 	request := &doctorv1.RunRequest{Profile: profile}
-	for _, word := range strings.Fields(words) {
+	tokens := strings.Fields(words)
+	for _, word := range tokens {
+		if lower := strings.ToLower(strings.TrimLeft(word, "-")); lower == "fix" || lower == "repair" {
+			request.Repair = true
+		}
+	}
+	for _, word := range tokens {
 		switch lower := strings.ToLower(strings.TrimLeft(word, "-")); {
 		case lower == "fix" || lower == "repair":
-			request.Repair = true
 		case lower == "live":
 			request.Live = true
 		case lower == "offline":
@@ -418,12 +425,12 @@ func (p *page) findKeep() int {
 	return -1
 }
 
-// cells returns cached rendered row cells, rebuilding when rows or fine changes.
+// cells returns cached rendered row cells, rebuilding when rows, fine, or theme changes.
 func (p *page) cells() [][]string {
-	if p.table.ok && p.table.gen == p.gen && p.table.fine == p.fine {
+	t := p.kit.Env.Theme
+	if p.table.ok && p.table.gen == p.gen && p.table.fine == p.fine && p.table.look == t.ID() {
 		return p.table.rows
 	}
-	t := p.kit.Env.Theme
 	counts := make(map[string]int, len(p.rows))
 	for _, r := range p.rows {
 		counts[r.check.GetName()]++
@@ -454,7 +461,7 @@ func (p *page) cells() [][]string {
 			cells[i] = []string{p.mark(r.finding), title, text}
 		}
 	}
-	p.table = table{gen: p.gen, fine: p.fine, rows: cells, ok: true}
+	p.table = table{gen: p.gen, fine: p.fine, look: t.ID(), rows: cells, ok: true}
 	return cells
 }
 

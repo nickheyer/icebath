@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
 	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -157,6 +159,41 @@ func (b *Backup) Mend(ctx context.Context, say func(line string)) ([]Damage, err
 	return found, nil
 }
 
+// MendPath checks and repairs a single registered database at path without touching sibling databases.
+// It returns false when path is already healthy.
+func (b *Backup) MendPath(ctx context.Context, path string) (Damage, bool, error) {
+	dbs, err := b.databases()
+	if err != nil {
+		return Damage{}, false, err
+	}
+	clean := filepath.Clean(path)
+	resolved := fsx.Resolved(clean)
+	var db member
+	matched := false
+	for _, candidate := range dbs {
+		if filepath.Clean(candidate.path) == clean || fsx.Resolved(candidate.path) == resolved {
+			db, matched = candidate, true
+			break
+		}
+	}
+	if !matched {
+		return Damage{Path: path}, false, nil
+	}
+	problem := b.health(ctx, db)
+	if problem == "" {
+		return Damage{Path: db.path}, false, nil
+	}
+	d := b.damage(db, problem)
+	snapshots, err := b.Snapshots()
+	if err != nil {
+		return d, true, err
+	}
+	if err := b.mendOne(ctx, db, snapshots, &d); err != nil {
+		d.Failure = strs.Sentence(err.Error())
+	}
+	return d, true, nil
+}
+
 // goodCopy finds the newest trusted snapshot containing a valid copy of db, validating copies in scratch.
 func (b *Backup) goodCopy(ctx context.Context, db member, snapshots []Snapshot, scratch string) (Snapshot, Entry, bool) {
 	for _, s := range snapshots {
@@ -186,7 +223,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 	scope := Scope{Shared: d.Profile == ""}
 	held := []string{d.Profile}
 	if d.Profile == "" {
-		if held, err = b.profiles.Names(); err != nil {
+		if held, err = b.profileNames(); err != nil {
 			return err
 		}
 	} else {

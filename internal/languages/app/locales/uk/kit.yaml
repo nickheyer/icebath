@@ -101,10 +101,10 @@
 "Sent the message without these attachments.": "Повідомлення надіслано без цих вкладень."
 "What do you see in this image?": "Що ти бачиш на цьому зображенні?"
 "Enter a file path.": "Введіть шлях до файлу."
-"Choose a PNG, JPEG, GIF or WebP image.": "Виберіть зображення PNG, JPEG, GIF або WebP."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "Виберіть зображення PNG, JPEG, GIF, WebP, BMP або TIFF."
 "File not found: %s.": "Файл не знайдено: %s."
 "Permission denied: %s.": "Немає дозволу на читання: %s."
-"Could not read %s.": "Не вдалося прочитати %s."
+"File size: %s. Maximum: %s.": "Розмір файлу: %s. Максимум: %s."
 "Attached %s, %s.": "Прикріплено: %s, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s зображення прикріплено, %[2]s"

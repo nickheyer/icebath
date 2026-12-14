@@ -210,38 +210,97 @@ var (
 // Stopping is the maximum wait time for active compression jobs during shutdown.
 const Stopping = jobStop
 
-// Hold runs the trajectories service until ctx is canceled, resuming interrupted jobs and stopping active ones cleanly.
+// Hold runs the trajectories service until ctx is canceled, resuming interrupted jobs for scheduled profiles and halting paused ones.
 func (t *Trajectories) Hold(ctx context.Context) error {
 	t.mu.Lock()
 	t.ctx = ctx
 	t.mu.Unlock()
-	t.resume()
-	t.mu.Lock()
-	t.up = ctx.Err() == nil
-	t.mu.Unlock()
-	<-ctx.Done()
-	t.mu.Lock()
-	t.ctx, t.up = nil, false
-	live := make([]*job, 0, len(t.live))
-	for _, j := range t.live {
-		live = append(live, j)
+	first := true
+	for {
+		var shifted <-chan struct{}
+		t.mu.Lock()
+		host := t.runner
+		t.mu.Unlock()
+		if host != nil {
+			shifted = host.Shifted()
+		}
+		t.reconcile()
+		if first {
+			first = false
+			t.mu.Lock()
+			t.up = ctx.Err() == nil
+			t.mu.Unlock()
+		}
+		select {
+		case <-ctx.Done():
+			t.mu.Lock()
+			t.ctx, t.up = nil, false
+			live := make([]*job, 0, len(t.live))
+			for _, j := range t.live {
+				live = append(live, j)
+			}
+			t.mu.Unlock()
+			for _, j := range live {
+				j.halt("Stopped because icebath exited. The job will resume on next startup.")
+			}
+			t.group.Wait()
+			return nil
+		case <-shifted:
+		}
 	}
-	t.mu.Unlock()
-	for _, j := range live {
-		j.halt("Stopped because icebath exited. The job will resume on next startup.")
-	}
-	t.group.Wait()
-	return nil
 }
 
-// resume restarts jobs across all profiles that were marked for auto-resume on shutdown.
+// held reports the active emergency-stop pause reason for profile, or empty if unpaused.
+func (t *Trajectories) held(profileName string) string {
+	t.mu.Lock()
+	host := t.runner
+	t.mu.Unlock()
+	if host == nil || profileName == "" {
+		return ""
+	}
+	return host.Held(profileName)
+}
+
+// reconcile halts active jobs in paused profiles and auto-resumes interrupted jobs in scheduled profiles.
+func (t *Trajectories) reconcile() {
+	t.mu.Lock()
+	host := t.runner
+	var paused []struct {
+		job *job
+		why string
+	}
+	if host != nil {
+		for k, j := range t.live {
+			name, _, _ := strings.Cut(k, "/")
+			if why := host.Held(name); why != "" {
+				paused = append(paused, struct {
+					job *job
+					why string
+				}{job: j, why: why})
+			}
+		}
+	}
+	t.mu.Unlock()
+	for _, p := range paused {
+		p.job.halt(p.why)
+	}
+	t.resume()
+}
+
+// resume restarts jobs across scheduled profiles that were marked for auto-resume on shutdown or pause.
 func (t *Trajectories) resume() {
+	t.mu.Lock()
+	host := t.runner
+	t.mu.Unlock()
 	names, err := profile.Names(t.config)
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to read profiles; skipping auto-resume of interrupted compressions")
 		return
 	}
 	for _, name := range names {
+		if host != nil && !host.Starts(name) {
+			continue
+		}
 		cfg := t.config.In(name)
 		for _, stopped := range t.Jobs(cfg) {
 			if stopped.State != Stopped || !stopped.Resume {
@@ -252,6 +311,62 @@ func (t *Trajectories) resume() {
 			}
 		}
 	}
+}
+
+// StopProfile halts and waits for all active trajectory compression jobs belonging to profileName before folder moves or deletion.
+func (t *Trajectories) StopProfile(profileName string) error {
+	if profileName == "" {
+		return nil
+	}
+	prefix := profileName + "/"
+	t.mu.Lock()
+	var jobs []*job
+	for k, j := range t.live {
+		if strings.HasPrefix(k, prefix) {
+			jobs = append(jobs, j)
+		}
+	}
+	t.mu.Unlock()
+	for _, j := range jobs {
+		j.halt("Stopped because the profile folder was moved or deleted.")
+	}
+	deadline := time.NewTimer(jobStop)
+	defer deadline.Stop()
+	for _, j := range jobs {
+		select {
+		case <-j.over:
+		case <-deadline.C:
+			return errors.New("A trajectory compression job for this profile did not stop in time.")
+		}
+	}
+	return nil
+}
+
+// Delete stops any active trajectory compression jobs for profileName when the profile is deleted.
+func (t *Trajectories) Delete(profileName string) error {
+	return t.StopProfile(profileName)
+}
+
+// Holds returns a reason if any trajectory compression job is currently running for profileName.
+func (t *Trajectories) Holds(profileName string) string {
+	if profileName == "" {
+		return ""
+	}
+	prefix := profileName + "/"
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for k, j := range t.live {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		select {
+		case <-j.over:
+			continue
+		default:
+		}
+		return "A trajectory compression job is running for profile " + profileName + ". Stop it in Trajectories, or wait for it to finish."
+	}
+	return ""
 }
 
 // Defaults returns default compression options from the profile configuration.
@@ -282,6 +397,9 @@ func (t *Trajectories) helpers(cfg *config.Config) *auxiliary.Client {
 
 // Compress validates options and starts a background trajectory compression job.
 func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
+	if why := t.held(cfg.Profile()); why != "" {
+		return nil, errors.New(why)
+	}
 	o.Input = filepath.Clean(fsx.ExpandHome(strings.TrimSpace(o.Input)))
 	info, err := os.Stat(o.Input)
 	switch {
@@ -330,6 +448,9 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 
 // Continue resumes a stopped, failed, or cut compression job from its last checkpoint.
 func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
+	if why := t.held(cfg.Profile()); why != "" {
+		return nil, errors.New(why)
+	}
 	record, err := readJob(filepath.Join(jobsFolder(cfg), filepath.Base(strings.TrimSpace(id))))
 	if err != nil {
 		return nil, ErrNoJob
@@ -349,6 +470,9 @@ func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
 
 // spawn acquires the job lock, writes the record, and launches the background compression worker.
 func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
+	if why := t.held(cfg.Profile()); why != "" {
+		return errors.New(why)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.ctx == nil {

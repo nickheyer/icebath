@@ -162,13 +162,15 @@ type ticketed struct {
 	window   *Window
 	next     http.RoundTripper
 
-	mu       sync.Mutex
-	current  string
-	until    time.Time
-	redeemed bool
-	conns    uint64
-	latest   uint64
-	live     map[uint64]bool
+	mu         sync.Mutex
+	current    string
+	until      time.Time
+	pending    bool
+	usedOn     uint64
+	redeemedOn uint64
+	conns      uint64
+	latest     uint64
+	live       map[uint64]bool
 	// minting is closed when an in-flight ticket request ends, or nil while idle.
 	minting chan struct{}
 }
@@ -179,8 +181,11 @@ func (t *ticketed) track(conn net.Conn) net.Conn {
 	id := t.conns
 	t.latest = id
 	t.live[id] = true
-	if t.redeemed {
-		t.current, t.redeemed = "", false
+	if t.pending && t.usedOn == 0 && t.redeemedOn == 0 {
+		t.usedOn = id
+		t.pending = false
+	} else if t.usedOn != 0 || t.redeemedOn != 0 {
+		t.current, t.pending, t.usedOn, t.redeemedOn = "", false, 0, 0
 	}
 	t.mu.Unlock()
 	return &trackedConn{Conn: conn, tickets: t, id: id}
@@ -189,8 +194,14 @@ func (t *ticketed) track(conn net.Conn) net.Conn {
 func (t *ticketed) dropped(id uint64) {
 	t.mu.Lock()
 	delete(t.live, id)
-	if id == t.latest || len(t.live) == 0 {
-		t.current, t.redeemed = "", false
+	if id == t.redeemedOn {
+		t.redeemedOn = 0
+	}
+	if id == t.latest || id == t.usedOn || len(t.live) == 0 {
+		t.current, t.pending, t.usedOn, t.redeemedOn = "", false, 0, 0
+		if id == t.latest {
+			t.latest = 0
+		}
 	}
 	t.mu.Unlock()
 }
@@ -201,7 +212,7 @@ func (t *ticketed) invalidate(text string) {
 	}
 	t.mu.Lock()
 	if t.current == text {
-		t.current, t.redeemed = "", false
+		t.current, t.pending, t.usedOn, t.redeemedOn = "", false, 0, 0
 	}
 	t.mu.Unlock()
 }
@@ -211,21 +222,15 @@ func (t *ticketed) noteRedeemed(text string) {
 		return
 	}
 	t.mu.Lock()
-	if t.current == text && len(t.live) > 0 {
-		t.redeemed = true
+	if t.current == text && t.usedOn != 0 && t.live[t.usedOn] && t.latest == t.usedOn {
+		t.redeemedOn = t.usedOn
 	}
 	t.mu.Unlock()
 }
 
-func (t *ticketed) hasRedeemed() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.redeemed
-}
-
 func (t *ticketed) RoundTrip(request *http.Request) (*http.Response, error) {
 	streaming := request.Body != nil && request.Body != http.NoBody && request.GetBody == nil
-	if streaming && t.hasRedeemed() {
+	if streaming {
 		if err := t.ensure(request); err != nil {
 			return nil, err
 		}
@@ -237,20 +242,35 @@ func (t *ticketed) RoundTrip(request *http.Request) (*http.Response, error) {
 func (t *ticketed) ensure(request *http.Request) error {
 	probe, err := http.NewRequestWithContext(request.Context(), http.MethodHead, request.URL.String(), nil)
 	if err != nil {
-		return nil
-	}
-	if profile := request.Header.Get(server.ProfileHeader); profile != "" {
-		probe.Header.Set(server.ProfileHeader, profile)
+		return err
 	}
 	response, err := t.roundTrip(probe, false)
 	if err != nil {
-		if request.Context().Err() != nil {
-			return err
-		}
-		return nil
+		return err
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
 	response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return errors.New("The local connection ticket could not be redeemed.")
+	}
+	return nil
+}
+
+// redeemHost binds text as a host-scoped grant on the active HTTP/2 connection without sending a profile header that might have been removed.
+func (t *ticketed) redeemHost(ctx context.Context, targetURL, text string) error {
+	probe, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
+	if err != nil {
+		return err
+	}
+	response, err := t.send(probe, text)
+	if err != nil {
+		return err
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
+	response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return errors.New("The local connection ticket could not be redeemed.")
+	}
 	return nil
 }
 
@@ -279,6 +299,11 @@ func (t *ticketed) roundTrip(request *http.Request, streaming bool) (*http.Respo
 	if text, err = t.ticket(request.Context(), text); err != nil {
 		return nil, err
 	}
+	if request.Header.Get(server.ProfileHeader) != "" {
+		if err := t.redeemHost(request.Context(), request.URL.String(), text); err == nil {
+			t.noteRedeemed(text)
+		}
+	}
 	retry := request.Clone(request.Context())
 	if request.GetBody != nil {
 		if retry.Body, err = request.GetBody(); err != nil {
@@ -300,8 +325,18 @@ func (t *ticketed) roundTrip(request *http.Request, streaming bool) (*http.Respo
 	return response, nil
 }
 
-// send sends request with the ticket header set.
+// send sends request with the ticket header set, claiming the ticket on the latest live connection or marking it pending for the next dial.
 func (t *ticketed) send(request *http.Request, text string) (*http.Response, error) {
+	t.mu.Lock()
+	if t.current == text && t.usedOn == 0 {
+		if t.latest != 0 && t.live[t.latest] {
+			t.usedOn = t.latest
+			t.pending = false
+		} else {
+			t.pending = true
+		}
+	}
+	t.mu.Unlock()
 	request = request.Clone(request.Context())
 	request.Header.Set(server.TicketHeader, text)
 	return t.next.RoundTrip(request)
@@ -312,7 +347,9 @@ func (t *ticketed) send(request *http.Request, text string) (*http.Response, err
 func (t *ticketed) ticket(ctx context.Context, spent string) (string, error) {
 	for {
 		t.mu.Lock()
-		if t.current != "" && t.current != spent && (t.redeemed || time.Now().Before(t.until)) {
+		redeemed := t.redeemedOn != 0 && t.live[t.redeemedOn] && t.latest == t.redeemedOn
+		unclaimed := t.usedOn == 0 && !t.pending && time.Now().Before(t.until)
+		if t.current != "" && t.current != spent && (redeemed || unclaimed) {
 			current := t.current
 			t.mu.Unlock()
 			return current, nil
@@ -328,20 +365,41 @@ func (t *ticketed) ticket(ctx context.Context, spent string) (string, error) {
 		}
 		done := make(chan struct{})
 		t.minting = done
+		identity := t.identity
 		t.mu.Unlock()
-		profile := t.window.Profile()
-		if !slices.Contains(t.identity.Profiles, profile) && len(t.identity.Profiles) > 0 {
-			profile = t.identity.Profiles[0]
+		profile := ""
+		if t.window != nil {
+			profile = t.window.Profile()
 		}
-		text, err := Ticket(ctx, t.dir, t.identity, profile, server.PurposeInteractive, server.ScopeHost)
-		if err != nil && len(t.identity.Profiles) > 0 && profile != t.identity.Profiles[0] && ctx.Err() == nil {
-			text, err = Ticket(ctx, t.dir, t.identity, t.identity.Profiles[0], server.PurposeInteractive, server.ScopeHost)
+		var text string
+		var err error
+		if profile != "" {
+			text, err = Ticket(ctx, t.dir, identity, profile, server.PurposeInteractive, server.ScopeHost)
+		}
+		if (profile == "" || err != nil) && ctx.Err() == nil {
+			var now server.Identity
+			if qErr := server.Query(ctx, t.dir, server.VerbIdentify, nil, &now); qErr == nil && now.Instance == identity.Instance &&
+				len(now.Profiles) > 0 {
+				t.mu.Lock()
+				t.identity.Profiles = slices.Clone(now.Profiles)
+				identity = t.identity
+				t.mu.Unlock()
+				fallback := now.Profiles[0]
+				if slices.Contains(now.Profiles, profile) {
+					fallback = profile
+				}
+				text, err = Ticket(ctx, t.dir, identity, fallback, server.PurposeInteractive, server.ScopeHost)
+			} else if profile == "" && len(identity.Profiles) > 0 {
+				text, err = Ticket(ctx, t.dir, identity, identity.Profiles[0], server.PurposeInteractive, server.ScopeHost)
+			} else if err == nil {
+				err = errors.New("The icebath server has no hosted profiles to mint a ticket for.")
+			}
 		}
 		t.mu.Lock()
 		if err == nil {
 			t.current = text
 			t.until = time.Now().Add(ticketFresh)
-			t.redeemed = false
+			t.pending, t.usedOn, t.redeemedOn = false, 0, 0
 		}
 		t.minting = nil
 		close(done)

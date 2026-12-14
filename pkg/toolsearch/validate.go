@@ -361,7 +361,7 @@ func bestMatch(errs []*jsonschema.ValidationError) *jsonschema.ValidationError {
 		for _, cause := range best.Causes {
 			context = append(context, flatten(cause)...)
 		}
-		slices.SortStableFunc(context, func(a, b *jsonschema.ValidationError) int { return compare(relevance(a), relevance(b)) })
+		slices.SortStableFunc(context, func(a, b *jsonschema.ValidationError) int { return compare(relevance(b), relevance(a)) })
 		if len(context) >= 2 && compare(relevance(context[0]), relevance(context[1])) == 0 {
 			return best
 		}

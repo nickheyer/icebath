@@ -115,7 +115,9 @@ func (r *registrant) release(session string) {
 	if session == "" {
 		return
 	}
-	owns := func(owner string) bool { return owner == session || strings.HasSuffix(owner, childQualifier+session) }
+	owns := func(owner string) bool {
+		return owner == session || strings.HasSuffix(owner, childQualifier+session) || strings.HasPrefix(owner, session+childQualifier)
+	}
 	r.kernels.shutdown(owns)
 	r.remotes.shutdown(owns)
 }

@@ -91,11 +91,15 @@ func (a *Agent) serving(ctx context.Context, session string) *run {
 	if err != nil {
 		return nil
 	}
-	target, err := store.ResumeTarget(ctx, session)
-	if err != nil || target == "" || target == session {
-		return nil
+	if target, err := store.ResumeTarget(ctx, session); err == nil && target != "" && target != session {
+		if r := a.here(target); r != nil {
+			return r
+		}
 	}
-	return a.here(target)
+	if tip, err := store.Tip(ctx, session); err == nil && tip != "" && tip != session {
+		return a.here(tip)
+	}
+	return nil
 }
 
 // postCards writes the cards that waited for the reply to end, in the order they came.

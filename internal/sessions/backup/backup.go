@@ -20,11 +20,11 @@ func Register(host *backup.Backup, s *sessions.Sessions) {
 	host.Register(kept{sessions: s})
 }
 
-// Keeps registers exported sessions and stashed messages in the backup scope.
+// Keeps registers exported sessions and set-aside messages in the backup scope.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "exports", Title: "Session exports"},
-		{Path: "sessions", Shared: true, Kind: backup.State, Title: "Stashed messages"},
+		{Path: "set-aside", Shared: true, Kind: backup.State, Title: "Set-aside messages"},
 	}
 }
 

@@ -163,7 +163,15 @@ func (s *splash) picture(c *chat, t theme.Theme, w, room int) (cells [][]mosaic.
 		turn := s.asking.Add(1)
 		kit, surface := c.kit, t.Surface
 		go func() {
-			time.Sleep(settle)
+			if kit != nil && kit.Env != nil && kit.Env.Ctx != nil {
+				select {
+				case <-kit.Env.Ctx.Done():
+					return
+				case <-time.After(settle):
+				}
+			} else {
+				time.Sleep(settle)
+			}
 			if s.asking.Load() != turn {
 				return
 			}

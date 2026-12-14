@@ -479,7 +479,7 @@ func forgetKeys(source *config.Config, dir string) error {
 	if err != nil {
 		return err
 	}
-	stripped, err := config.Without(data, func(settings *yaml.Node) { stripSecrets(source, settings, "") })
+	stripped, err := config.Without(data, func(settings *yaml.Node) { stripSecrets(source, settings, nil) })
 	if err != nil {
 		return err
 	}

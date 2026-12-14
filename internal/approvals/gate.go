@@ -472,9 +472,9 @@ func (a *Approvals) Command(ctx context.Context, c Context, command, cwd string,
 	if blocked := floor(r, cfg, command, cwd, cfg.GetString(terminalconfig.SudoPassword) != ""); blocked != nil {
 		return tools.Verdict{Refusal: blocked}
 	}
-	mode := Mode(cfg)
+	mode := a.EffectiveMode(cfg, c.Session)
 	unread := r.ScanIncomplete(command)
-	if a.Skips(c.Session) || mode == approvalsconfig.Off {
+	if mode == approvalsconfig.Off {
 		if unread {
 			return tools.Verdict{Refusal: scanIncomplete(noReviewerBypass)}
 		}
@@ -607,7 +607,7 @@ func (a *Approvals) Gate(ctx context.Context, c Context, g tools.Gate) error {
 		}
 		return nil
 	}
-	if a.Skips(c.Session) || Mode(cfg) == approvalsconfig.Off || a.approved(cfg, c.Session, key) {
+	if a.EffectiveMode(cfg, c.Session) == approvalsconfig.Off || a.approved(cfg, c.Session, key) {
 		return nil
 	}
 	var through *unattended
@@ -647,7 +647,8 @@ var codeSpec = spec{noun: "code", user: true,
 // code enforces approval policy for code-execution tools, auto-allowing user-submitted local viewer turns unless ICEBATH_EXEC_ASK is set.
 func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, description string) error {
 	cfg := c.Config
-	if a.Skips(c.Session) || Mode(cfg) == approvalsconfig.Off {
+	mode := a.EffectiveMode(cfg, c.Session)
+	if mode == approvalsconfig.Off {
 		return nil
 	}
 	asked := a.present(c)
@@ -671,7 +672,7 @@ func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, desc
 	for _, text := range []*string{&s.refused, &s.transportDenied, &s.smartLog} {
 		*text = strings.ReplaceAll(*text, "{tool}", key)
 	}
-	q := ask{target: g.Target, description: description, reviewed: g.Reviewed, keys: []string{key}, smart: Mode(cfg) == approvalsconfig.Smart,
+	q := ask{target: g.Target, description: description, reviewed: g.Reviewed, keys: []string{key}, smart: mode == approvalsconfig.Smart,
 		lasting: true, unwatched: through}
 	if d := a.decide(ctx, c, s, q); d.refusal != nil {
 		return d.refusal
@@ -784,7 +785,7 @@ func (a *Approvals) Evaluate(cfg *config.Config, session, command, backend strin
 		return result(UserDeny, pattern, "Matches a rule in Blocked, which still applies even when approvals are skipped or Mode is Never.")
 	}
 	unread := r.ScanIncomplete(command)
-	if a.Skips(session) || Mode(cfg) == approvalsconfig.Off {
+	if a.EffectiveMode(cfg, session) == approvalsconfig.Off {
 		if unread {
 			return result(Hardline, detect.ScanIncomplete, "Command is too long or complex for the approval guard to scan completely, so only "+
 				"interactive human approval can allow it, and prompts are disabled because approvals are skipped or Mode is Never.")

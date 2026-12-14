@@ -537,7 +537,7 @@ func (a *Agent) endUnheld(ctx context.Context, id string) (messages []string, he
 		return nil, false, connect.NewError(connect.CodeFailedPrecondition, sessions.KanbanRefusal(id).Error())
 	}
 	// Serialize with take and release, so the claim below is never dropped under a run that opens the session meanwhile.
-	unlock := a.life.owning.lock(id)
+	unlock := a.ensureLife().owning.lock(id)
 	defer unlock()
 	if a.here(id) != nil {
 		return nil, true, nil

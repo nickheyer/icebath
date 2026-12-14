@@ -48,12 +48,19 @@ func (s *Services) imageList(cfg *config.Config, route provider.Route) generatio
 		Read: func(ctx context.Context) ([]generation.Model, error) { return readImages(ctx, cfg, route) }}
 }
 
-// authorized returns auth headers for route if an API key is configured.
+// authorized returns auth and custom route headers for route if an API key is configured.
 func authorized(route provider.Route) map[string]string {
-	if route.APIKey == "" {
+	if route.APIKey == "" && len(route.Headers) == 0 {
 		return nil
 	}
-	return route.ModelsKeyForm().Headers(route.APIKey)
+	headers := maps.Clone(route.Headers)
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	if route.APIKey != "" {
+		maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
+	}
+	return headers
 }
 
 // readImages fetches OpenRouter's /images/models and /models listings and tags each model with its endpoint surface.
@@ -405,6 +412,17 @@ func requestHeaders(key string) map[string]string {
 	return headers
 }
 
+// routeHeaders builds JSON request headers for route, preserving custom route headers and KeyForm formatting.
+func routeHeaders(route provider.Route) map[string]string {
+	headers := map[string]string{"Content-Type": "application/json"}
+	maps.Copy(headers, provider.Attribution())
+	maps.Copy(headers, route.Headers)
+	if route.APIKey != "" {
+		maps.Copy(headers, route.KeyForm().Headers(route.APIKey))
+	}
+	return headers
+}
+
 // surface determines whether to route model through "images" or "chat".
 func surface(cfg *config.Config, row generation.Model) string {
 	if forced := strings.ToLower(text(cfg, openrouterconfig.Surface)); forced == "images" || forced == "chat" {
@@ -486,7 +504,7 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 			notes = append([]string{"dropped " + strs.Count(len(a.unreadable), "unreadable reference image") + ": " + strings.Join(a.unreadable, ", ")}, notes...)
 		}
 		var failure *generation.Failure
-		reply, failure = generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/images/generations", requestHeaders(a.route.APIKey), payload,
+		reply, failure = generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/images/generations", routeHeaders(a.route), payload,
 			min(connectLimit, limit), limit, label, rawBody)
 		if failure == nil {
 			break
@@ -610,7 +628,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 		payload := map[string]any{"model": a.model, "modalities": []any{"image", "text"}, "messages": []any{map[string]any{"role": "user", "content": content}},
 			"image_config": imageConfig}
 		var failure *generation.Failure
-		reply, failure = generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/chat/completions", requestHeaders(a.route.APIKey), payload,
+		reply, failure = generation.Post(ctx, cfg.Getenv, a.route.BaseURL+"/chat/completions", routeHeaders(a.route), payload,
 			requestLimit, requestLimit, label, rawBody)
 		if failure == nil {
 			break
@@ -680,6 +698,9 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	shape := generation.Aspect(request.Aspect)
+	if strings.TrimSpace(request.Prompt) == "" {
+		return generation.Call{Provider: openrouterconfig.Name, Aspect: shape}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
+	}
 	route, ok := s.route(ctx, cfg)
 	if !ok {
 		return generation.Call{Provider: openrouterconfig.Name, Aspect: shape}.Fail(

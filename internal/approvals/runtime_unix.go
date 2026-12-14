@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // enterable reports whether path resolves to an existing directory searchable by this process.
@@ -32,21 +34,13 @@ func processSession() int {
 // errKind indicates a path is neither a regular file nor a directory.
 var errKind = errors.New("not a regular file or folder")
 
-// openRegular opens a regular file without blocking on FIFOs or device nodes, rechecking file type after open.
-func openRegular(path string) (*os.File, os.FileInfo, error) {
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+// openRegular opens a regular file without blocking on FIFOs or device nodes and without dropping process-wide POSIX fcntl SQLite locks.
+func openRegular(path string) (*sqlitex.RegularFile, os.FileInfo, error) {
+	f, info, err := sqlitex.OpenRegular(path)
+	if errors.Is(err, sqlitex.ErrNotRegular) {
 		return nil, nil, errKind
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		f.Close()
-		return nil, nil, errKind
-	}
-	return f, info, nil
+	return f, info, err
 }
 
 // openFolder opens a directory without blocking on FIFOs or device nodes.

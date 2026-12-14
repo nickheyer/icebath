@@ -23,6 +23,11 @@ const sharedMode = 0o660
 // nonBlock opens a file without waiting, so a FIFO planted at a lock path cannot stall a reader.
 const nonBlock = unix.O_NONBLOCK
 
+// openLockFile opens or creates a lock file without following symbolic links or blocking on special files.
+func openLockFile(path string, flags int, perm os.FileMode) (*os.File, error) {
+	return os.OpenFile(path, flags|noFollow|nonBlock, perm)
+}
+
 // tighten checks the lock file f opened at path before anything is written into it. It refuses a file that is not regular or has other
 // hard links, because stamping the holder truncates whatever file sits at the lock path, and a file another account owns unless the
 // folder is shared with its group and the file is closed to accounts outside it. It sets this account's own lock file to lockMode, or
@@ -139,6 +144,16 @@ func unsafeCause(cause error, unsafe *UnsafeLockError) error {
 		return cause
 	}
 	return unsafe
+}
+
+// sameFile reports whether path still resolves to the same underlying file as f.
+func sameFile(f *os.File, path string) bool {
+	mine, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Lstat(path)
+	return err == nil && os.SameFile(mine, named)
 }
 
 // stillNames reports whether path still names the file f locked. Replacing a stale lock unlinks the old file, so a process that

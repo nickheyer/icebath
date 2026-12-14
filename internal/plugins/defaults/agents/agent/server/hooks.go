@@ -744,6 +744,9 @@ func (a *Agent) stored(ctx context.Context, id string) (*sessionsv1.Session, *co
 // endSession runs on_session_finalize hooks once per session, optionally recording its replacement ID.
 func (a *Agent) endSession(ctx context.Context, id, reason, replaced string) []string {
 	a.mu.Lock()
+	if a.ended == nil {
+		a.ended = map[string]bool{}
+	}
 	done := a.ended[id]
 	a.ended[id] = true
 	a.mu.Unlock()
@@ -848,6 +851,9 @@ func (a *Agent) precommand(ctx context.Context, id, name, alias, args string) (<
 		}
 	}
 	a.mu.Lock()
+	if a.commands == nil {
+		a.commands = map[string]*observing{}
+	}
 	q := a.commands[id]
 	if q == nil {
 		q = &observing{}

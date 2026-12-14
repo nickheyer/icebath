@@ -145,6 +145,7 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 	if account.Spec() != qwenoauthconfig.Name {
 		return credentials.Credential{}, false
 	}
+	configured := account.Name != "" || account.Provider.Settings.Prefix() != ""
 	if account.Name != "" {
 		if token := strings.TrimSpace(account.Fields.GetString(qwenoauthconfig.AccessToken)); token != "" {
 			base := ""
@@ -161,7 +162,7 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 		found.Auth = provider.AuthAPIKey
 		return found, true
 	}
-	if !adopts(account) {
+	if !configured || !adopts(account) {
 		return credentials.Credential{}, false
 	}
 	tokens, err := readCLI()

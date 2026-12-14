@@ -43,6 +43,10 @@ var (
 		"service may be temporarily overloaded", "server is overloaded", "server overloaded",
 		"server overload", "server_overload",
 		"service overloaded", "service is overloaded", "upstream overloaded", "currently overloaded", "at capacity", "over capacity",
+		"model capacity", "no capacity", "insufficient capacity",
+		"is saturated", "model saturated", "server saturated", "saturated, retry", "retry shortly", "try again shortly",
+		"request shed", "load shed", "timed out in queue", "queue timeout", "queue is full", "queue full",
+		"server busy", "service busy", "system is busy", "high demand", "traffic spike",
 	}
 	usageLimit          = []string{"usage limit", "quota", "limit exceeded", "key limit exceeded"}
 	usageLimitTransient = []string{

@@ -1,6 +1,8 @@
 package termsetup
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"path/filepath"
 	"strings"
 )
@@ -28,16 +30,32 @@ func plistOf(sys System, domain string) string {
 	return underHome(sys, "Library", "Preferences", domain+".plist")
 }
 
-// throughCopy exports domain to a timestamped backup and a temporary copy, edits the copy with PlistBuddy,
+// tempToken returns an unpredictable 16-hex-char suffix for temporary plist copies.
+func tempToken() string {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+// plistKey formats a dictionary key segment for a PlistBuddy -c keypath, returning false if key contains control characters.
+func plistKey(key string) (string, bool) {
+	if key == "" || strings.ContainsAny(key, "\x00\r\n") {
+		return "", false
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, `'`, `\'`, `"`, `\"`, `:`, `\:`).Replace(key)
+	return "'" + escaped + "'", true
+}
+
+// throughCopy exports domain to a timestamped backup and an unpredictable temporary copy, edits the copy with PlistBuddy,
 // imports it back via defaults, and removes the temporary copy.
 func throughCopy(sys System, domain string, commands []string, gives []string) []Change {
+	plist := plistOf(sys, domain)
 	dir := sys.Env("TMPDIR")
 	if dir == "" {
-		dir = "/tmp"
+		dir = filepath.Dir(plist)
 	}
-	plist := plistOf(sys, domain)
 	backup := backupOf(plist, sys.Now)
-	copied := filepath.Join(dir, "icebath-"+domain+".plist")
+	copied := filepath.Join(dir, "icebath-"+domain+"-"+tempToken()+".plist")
 	edit := []string{plistBuddy}
 	for _, command := range commands {
 		edit = append(edit, "-c", command)
@@ -118,11 +136,13 @@ func appleProfile(sys System) string {
 func applePlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	profile := appleProfile(sys)
-	at := ":'Window Settings':'" + profile + "'"
-	said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":useOptionAsMetaKey", plistOf(sys, appleApp))
-	if err == nil && strings.TrimSpace(said) == "true" {
-		plan.Notes = append(plan.Notes, "Terminal sends Alt with every key. It sends shift+enter as enter, so use option+return or ctrl+j for a newline.")
-		return plan
+	if quoted, ok := plistKey(profile); ok {
+		at := ":'Window Settings':" + quoted
+		said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":useOptionAsMetaKey", plistOf(sys, appleApp))
+		if err == nil && strings.TrimSpace(said) == "true" {
+			plan.Notes = append(plan.Notes, "Terminal sends Alt with every key. It sends shift+enter as enter, so use option+return or ctrl+j for a newline.")
+			return plan
+		}
 	}
 	plan.Notes = append(plan.Notes,
 		"icebath does not modify Terminal's global "+profile+" profile (useOptionAsMetaKey), because enabling it changes how Option types characters across Terminal.",
@@ -134,7 +154,12 @@ func applePlan(t Terminal, sys System) Plan {
 func appleUndo(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	profile := appleProfile(sys)
-	at := ":'Window Settings':'" + profile + "'"
+	quoted, ok := plistKey(profile)
+	if !ok {
+		plan.Notes = append(plan.Notes, "/terminal-setup did not enable Option as Meta in Terminal, so your setting stays unchanged.")
+		return plan
+	}
+	at := ":'Window Settings':" + quoted
 	if said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":"+appleMark, plistOf(sys, appleApp)); err != nil || strings.TrimSpace(said) != "true" {
 		plan.Notes = append(plan.Notes, "/terminal-setup did not enable Option as Meta in Terminal, so your setting stays unchanged.")
 		return plan

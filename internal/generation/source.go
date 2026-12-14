@@ -119,8 +119,11 @@ func (j *Job) Fetch(ctx context.Context, address string, timeout time.Duration, 
 	if err != nil {
 		return nil, err
 	}
-	if response.StatusCode >= 400 {
+	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return nil, Status(response.StatusCode, response.Request.URL.String())
+	}
+	if len(data) == 0 {
+		return nil, errors.New("Image URL returned 0 bytes: " + address)
 	}
 	if int64(len(data)) > max {
 		return nil, fmt.Errorf("Image URL exceeds %dMB cap: %s", max>>20, address)

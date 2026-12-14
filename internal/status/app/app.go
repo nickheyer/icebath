@@ -101,9 +101,10 @@ type row struct {
 	depth   int
 }
 
-// table caches rendered row cells for a given source generation.
+// table caches rendered row cells for a given source generation and theme.
 type table struct {
 	gen  int
+	look theme.ID
 	ok   bool
 	rows [][]string
 }
@@ -323,12 +324,12 @@ func (p *page) remake() {
 	p.list.Refresh()
 }
 
-// cells returns cached row cells, rebuilding them when the source generation changes.
+// cells returns cached row cells, rebuilding them when the source generation or theme changes.
 func (p *page) cells() [][]string {
-	if p.table.ok && p.table.gen == p.gen {
+	t := p.kit.Env.Theme
+	if p.table.ok && p.table.gen == p.gen && p.table.look == t.ID() {
 		return p.table.rows
 	}
-	t := p.kit.Env.Theme
 	cells := make([][]string, len(p.rows))
 	for i, r := range p.rows {
 		value := r.row.GetValue()
@@ -337,7 +338,7 @@ func (p *page) cells() [][]string {
 		}
 		cells[i] = []string{mark(r.row.GetMark(), t), render.Nested(r.depth, r.row.GetLabel()), value}
 	}
-	p.table = table{gen: p.gen, ok: true, rows: cells}
+	p.table = table{gen: p.gen, look: t.ID(), ok: true, rows: cells}
 	return cells
 }
 

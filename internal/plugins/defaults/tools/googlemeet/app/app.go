@@ -207,7 +207,7 @@ func (p *page) view(w int) []string {
 	if call == nil {
 		head = append(head, render.Dim(t.Glyphs.Hollow+" No call yet", t))
 	} else {
-		top := stateOf(call) + ": " + call.GetUrl()
+		top := render.CleanLine(stateOf(call)) + ": " + render.CleanLine(call.GetUrl())
 		switch call.GetState() {
 		case "in_call":
 			head = append(head, render.Good(t.Glyphs.Live+" "+top, t))
@@ -216,10 +216,10 @@ func (p *page) view(w int) []string {
 		default:
 			head = append(head, render.Warm(t.Glyphs.Warn+" "+top, t))
 		}
-		facts = append(facts, render.Fact{Label: "Name", Value: call.GetName()})
+		facts = append(facts, render.Fact{Label: "Name", Value: render.CleanLine(call.GetName())})
 		switch state := call.GetState(); {
 		case p.status.GetNode() != "":
-			facts = append(facts, render.Fact{Label: "Peer", Value: p.status.GetNode()})
+			facts = append(facts, render.Fact{Label: "Peer", Value: render.CleanLine(p.status.GetNode())})
 		case state != "left" && state != "waiting" && !p.status.GetStanding().GetDriving() && call.GetPid() > 0:
 			// Call is driven by another local icebath process.
 			runner := "another icebath"
@@ -235,7 +235,7 @@ func (p *page) view(w int) []string {
 			case meetconfig.Page:
 				mode += " through the call page"
 			case meetconfig.Device:
-				mode += " through " + call.GetDevice()
+				mode += " through " + render.CleanLine(call.GetDevice())
 			}
 			mode += ", " + strs.Count(int(call.GetSpoken()), "utterance") + " spoken"
 			if last := timeOf(call.GetLastSpoke()); !last.IsZero() {
@@ -261,7 +261,7 @@ func (p *page) view(w int) []string {
 			}
 			facts = append(facts, render.Fact{Label: "Captions", Value: captions}, render.Fact{Label: "In the chat", Value: introduced})
 			if call.GetMode() == meetconfig.Speak {
-				facts = append(facts, render.Fact{Label: "Microphone", Value: call.GetMic()})
+				facts = append(facts, render.Fact{Label: "Microphone", Value: render.CleanLine(call.GetMic())})
 			}
 		}
 		facts = append(facts, render.Fact{Label: "Transcribed", Value: strs.Count(int(call.GetLines()), "line")})
@@ -278,19 +278,19 @@ func (p *page) view(w int) []string {
 			facts = append(facts, render.Fact{Label: "Ended", Value: strs.Relative(ended)})
 		}
 		if call.GetReason() != "" {
-			facts = append(facts, render.Fact{Label: "End reason", Value: strs.Capital(words.Reason(call.GetReason()))})
+			facts = append(facts, render.Fact{Label: "End reason", Value: strs.Capital(render.CleanLine(words.Reason(call.GetReason())))})
 		}
 		if call.GetSummaryOwed() {
 			facts = append(facts, render.Fact{Label: "Summary", Value: "Being written"})
 		} else {
-			facts = append(facts, render.Fact{Label: "Summary", Value: call.GetSummarySaid()})
+			facts = append(facts, render.Fact{Label: "Summary", Value: render.CleanLine(call.GetSummarySaid())})
 		}
-		facts = append(facts, render.Fact{Label: "Transcript", Value: call.GetTranscriptPath()})
-		if call.GetError() != "" {
-			after = append(after, render.Warm(call.GetError(), t))
+		facts = append(facts, render.Fact{Label: "Transcript", Value: render.CleanLine(call.GetTranscriptPath())})
+		if errText := render.CleanLine(call.GetError()); errText != "" {
+			after = append(after, render.Warm(errText, t))
 		}
-		if p.status.GetSaid() != "" {
-			after = append(after, render.Warm(p.status.GetSaid(), t))
+		if saidText := render.CleanLine(p.status.GetSaid()); saidText != "" {
+			after = append(after, render.Warm(saidText, t))
 		}
 		said = p.lines
 	}
@@ -308,24 +308,28 @@ func (p *page) view(w int) []string {
 		identity += ", signed in " + strs.Relative(at)
 	}
 	speaking := "A virtual microphone is ready"
-	if standing.GetDeviceMissing() != "" {
-		speaking = "Through the call page. " + standing.GetDeviceMissing()
+	if missing := render.CleanLine(standing.GetDeviceMissing()); missing != "" {
+		speaking = "Through the call page. " + missing
+	}
+	peers := make([]string, len(standing.GetPeers()))
+	for i, peer := range standing.GetPeers() {
+		peers[i] = render.CleanLine(peer)
 	}
 	bot := render.Facts([]render.Fact{{Label: "Account", Value: identity}, {Label: "Speaking", Value: speaking},
-		{Label: "Peers", Value: strs.And(standing.GetPeers())}}, w, t)
+		{Label: "Peers", Value: strs.And(peers)}}, w, t)
 	if !standing.GetLaunches() {
 		bot = append(bot, render.Warm("No browser can be started here, so the bot can only join calls on a peer. Turn the browser tools on to "+
 			"run it here.", t))
 	}
 	for _, followed := range standing.GetFollowed() {
-		line := "Following " + followed.GetUrl() + " on " + followed.GetPeer() + " for its summary"
-		if followed.GetProblem() != "" {
-			line += ". " + followed.GetProblem()
+		line := "Following " + render.CleanLine(followed.GetUrl()) + " on " + render.CleanLine(followed.GetPeer()) + " for its summary"
+		if prob := render.CleanLine(followed.GetProblem()); prob != "" {
+			line += ". " + prob
 		}
 		bot = append(bot, render.Dim(line, t))
 	}
-	if standing.GetUnserved() != "" {
-		bot = append(bot, render.Warm(standing.GetUnserved(), t))
+	if unserved := render.CleanLine(standing.GetUnserved()); unserved != "" {
+		bot = append(bot, render.Warm(unserved, t))
 	}
 	if !standing.GetFromChats() {
 		bot = append(bot, render.Dim("Chat apps can only read the call status.", t))
@@ -342,7 +346,9 @@ func (p *page) load() tea.Cmd {
 		if err == nil && got.GetCall() != nil {
 			if read, err := p.service.Transcript(p.kit.Env.Ctx, &googlemeetv1.TranscriptRequest{Profile: p.profile, Node: got.GetNode(),
 				Id: got.GetCall().GetId(), Last: shownLines}); err == nil {
-				said = read.GetLines()
+				for _, line := range read.GetLines() {
+					said = append(said, render.CleanLine(line))
+				}
 			}
 		}
 		return func() tea.Cmd {
@@ -376,18 +382,15 @@ func (p *page) watch() tea.Cmd {
 }
 
 func (p *page) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !p.hub.Shown():
-				p.watching = false
-				return nil
-			case p.hub.Waiting():
-				return p.tick()
-			}
-			return tea.Batch(p.load(), p.tick())
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !p.hub.Shown():
+			p.watching = false
+			return nil
+		case p.hub.Waiting():
+			return p.tick()
 		}
+		return tea.Batch(p.load(), p.tick())
 	})
 }
 
@@ -399,7 +402,7 @@ func (p *page) command(line string) tea.Cmd {
 		if first, _, _ := strings.Cut(line, " "); strings.HasPrefix(first, "@") {
 			p.node = strings.TrimPrefix(first, "@")
 		}
-		said := strings.TrimSpace(response.GetSaid())
+		said := strings.TrimSpace(render.Clean(response.GetSaid()))
 		if !strings.Contains(said, "\n") {
 			return tea.Batch(p.hub.Done(said), p.load())
 		}
@@ -409,7 +412,7 @@ func (p *page) command(line string) tea.Cmd {
 
 // text builds a simple scrollable text page.
 func (p *page) text(title string, lines []string) *cards.Page {
-	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
+	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: render.CleanLine(title), Key: Screen + ":said", Lines: func(int) []string { return lines }})
 }
 
 // join loads Meet defaults and opens the join-call form.
@@ -559,7 +562,11 @@ func (p *page) transcript() tea.Cmd {
 	return tui.Call(p.hub, func() (*googlemeetv1.TranscriptResponse, error) {
 		return p.service.Transcript(p.kit.Env.Ctx, request)
 	}, func(read *googlemeetv1.TranscriptResponse) tea.Cmd {
-		lines := read.GetLines()
+		raw := read.GetLines()
+		lines := make([]string, 0, len(raw))
+		for _, line := range raw {
+			lines = append(lines, render.CleanLine(line))
+		}
 		if len(lines) == 0 {
 			lines = []string{"The transcript is empty."}
 		}
@@ -581,14 +588,14 @@ func (p *page) calls() tea.Cmd {
 			}
 			var blocks [][]string
 			for _, call := range calls {
-				state := stateOf(call)
+				state := render.CleanLine(stateOf(call))
 				if call.GetState() == "left" && call.GetReason() != "" {
-					state += ": " + words.Reason(call.GetReason())
+					state += ": " + render.CleanLine(words.Reason(call.GetReason()))
 				}
-				blocks = append(blocks, append([]string{render.Heading(call.GetUrl(), t)}, render.Facts([]render.Fact{
+				blocks = append(blocks, append([]string{render.Heading(render.CleanLine(call.GetUrl()), t)}, render.Facts([]render.Fact{
 					{Label: "Requested", Value: timeOf(call.GetAsked()).Local().Format("2006-01-02 15:04")}, {Label: "State", Value: state},
 					{Label: "Transcribed", Value: strs.Count(int(call.GetLines()), "line")},
-					{Label: "Summary", Value: call.GetSummarySaid()}}, w, t)...))
+					{Label: "Summary", Value: render.CleanLine(call.GetSummarySaid())}}, w, t)...))
 			}
 			return render.Blocks(blocks...)
 		}}))

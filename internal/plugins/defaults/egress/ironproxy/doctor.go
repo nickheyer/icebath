@@ -3,6 +3,7 @@ package ironproxy
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -37,7 +38,8 @@ func (c checks) proxy(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Key proxy is enabled but not running", Key: "stopped",
 			Fix: "Start it in /proxy before launching Docker sandboxes, or run doctor repair.",
 			Repair: func(ctx context.Context) (string, error) {
-				started, err := c.egress.Start(ctx, cfg, terminal.Start{Install: true})
+				bitwarden := strings.EqualFold(strings.TrimSpace(cfg.GetString(ironconfig.Source)), ironconfig.FromBitwarden)
+				started, err := c.egress.Start(ctx, cfg, terminal.Start{Install: true, Bitwarden: bitwarden, Fallback: cfg.GetBool(ironconfig.Fallback)})
 				if err != nil {
 					return "", err
 				}

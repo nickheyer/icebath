@@ -608,8 +608,12 @@ func envelope(model, object string, choice map[string]any, usage map[string]any)
 	return out
 }
 
-func toolCall(name, arguments string, index int, id string, extra map[string]any) map[string]any {
-	call := map[string]any{"id": id, "type": "function", "index": float64(index), "function": map[string]any{"name": name, "arguments": arguments}}
+func toolCall(name, arguments string, index int, id string, extra map[string]any, replace bool) map[string]any {
+	fn := map[string]any{"name": name, "arguments": arguments}
+	if replace {
+		fn["replace"] = true
+	}
+	call := map[string]any{"id": id, "type": "function", "index": float64(index), "function": fn}
 	if extra != nil {
 		call["extra_content"] = extra
 	}
@@ -630,9 +634,11 @@ func candidate(payload map[string]any) map[string]any {
 
 // slot tracks incremental state for one streamed function call.
 type slot struct {
-	index int
-	id    string
-	last  string
+	index      int
+	id         string
+	name       string
+	last       string
+	continuing bool
 }
 
 // slots tracks streamed tool calls across a turn and stores stripped schema placeholders.
@@ -653,23 +659,31 @@ func (s *slots) set(key string, sl *slot) {
 	s.slots[key] = sl
 }
 
-// of finds or allocates the streaming slot for a function call part.
-func (s *slots) of(fc, part map[string]any, at int, args string) (string, *slot) {
+// hasContinuing reports whether an open progressive function call slot awaits further frames.
+func (s *slots) hasContinuing() bool {
+	for _, key := range s.keys {
+		if sl := s.slots[key]; sl != nil && sl.continuing {
+			return true
+		}
+	}
+	return false
+}
+
+// of finds an existing slot for an ID-matched or in-flight progressive function call, or returns a fresh key and nil slot.
+func (s *slots) of(fc map[string]any) (string, *slot) {
 	if id := transport.Text(fc["id"]); id != "" {
 		key := "id:" + id
 		return key, s.slots[key]
 	}
-	key := fmt.Sprintf("part:%d:%s:%s", at, transport.Text(fc["name"]), transport.Text(part["thoughtSignature"]))
-	existing := s.slots[key]
-	if existing == nil || strings.HasPrefix(args, existing.last) {
-		return key, existing
-	}
-	for _, other := range s.keys {
-		if strings.HasPrefix(other, key+"#") && strings.HasPrefix(args, s.slots[other].last) {
-			return other, s.slots[other]
+	name := transport.Text(fc["name"])
+	for i := len(s.keys) - 1; i >= 0; i-- {
+		key := s.keys[i]
+		sl := s.slots[key]
+		if sl != nil && sl.continuing && (name == "" || sl.name == "" || sl.name == name) {
+			return key, sl
 		}
 	}
-	return fmt.Sprintf("%s#%d", key, len(s.keys)), nil
+	return fmt.Sprintf("call:%d", len(s.keys)), nil
 }
 
 func chunk(model string, delta map[string]any, finish string) map[string]any {
@@ -684,8 +698,33 @@ func chunk(model string, delta map[string]any, finish string) map[string]any {
 	return envelope(model, "chat.completion.chunk", choice, nil)
 }
 
-// translate converts a single Gemini stream event into Chat Completion chunk payloads, or returns a prompt-blocked StreamError.
+// inStreamError converts a top-level Gemini error object inside a 200 payload or SSE frame into a StreamError.
+func inStreamError(event map[string]any) error {
+	rawErr, ok := event["error"]
+	if !ok || rawErr == nil {
+		return nil
+	}
+	inner, isMap := rawErr.(map[string]any)
+	if isMap && len(inner) == 0 {
+		return nil
+	}
+	if !isMap {
+		text := strings.TrimSpace(fmt.Sprint(rawErr))
+		if text == "" {
+			return nil
+		}
+		inner = map[string]any{"message": text}
+	}
+	status := transport.PayloadStatus(event)
+	raw, _ := json.Marshal(event)
+	return &transport.StreamError{Status: status, Body: transport.ErrorBody(inner, status), Text: string(raw)}
+}
+
+// translate converts a single Gemini stream event into Chat Completion chunk payloads, or returns a StreamError.
 func translate(event map[string]any, model string, s *slots) ([]map[string]any, error) {
+	if err := inStreamError(event); err != nil {
+		return nil, err
+	}
 	if list, _ := event["candidates"].([]any); len(list) == 0 {
 		return nil, blocked(event)
 	}
@@ -694,7 +733,7 @@ func translate(event map[string]any, model string, s *slots) ([]map[string]any, 
 	content, _ := cand["content"].(map[string]any)
 	partList, _ := content["parts"].([]any)
 	var out []map[string]any
-	for at, p := range partList {
+	for _, p := range partList {
 		part, ok := p.(map[string]any)
 		if !ok {
 			continue
@@ -714,24 +753,42 @@ func translate(event map[string]any, model string, s *slots) ([]map[string]any, 
 			out = append(out, chunk(model, map[string]any{"extra_content": extraOf(part)}, ""))
 		}
 		fc, _ := part["functionCall"].(map[string]any)
-		if fc == nil || transport.Text(fc["name"]) == "" {
+		if fc == nil || transport.Text(fc["name"]) == "" && !s.hasContinuing() {
 			continue
 		}
-		if declared, ok := s.placed[transport.Text(fc["name"])]; ok {
+		key, sl := s.of(fc)
+		name := transport.Text(fc["name"])
+		if name == "" && sl != nil {
+			name = sl.name
+		}
+		if name == "" {
+			continue
+		}
+		if declared, ok := s.placed[name]; ok {
 			if given, isObject := fc["args"].(map[string]any); isObject {
 				fc = maps.Clone(fc)
 				fc["args"] = schema.Unplaced(declared, given)
 			}
 		}
+		_, hasArgs := fc["args"]
+		_, hasPartial := fc["partialArgs"]
+		willContinue, _ := fc["willContinue"].(bool)
 		args := callArguments(fc)
-		key, sl := s.of(fc, part, at, args)
-		if sl == nil {
-			sl = &slot{index: len(s.keys), id: newCallID(fc)}
-			s.set(key, sl)
+		if !hasArgs && sl != nil && sl.last != "" {
+			args = sl.last
 		}
-		piece := strings.TrimPrefix(args, sl.last)
-		sl.last = args
-		out = append(out, chunk(model, map[string]any{"tool_calls": []any{toolCall(transport.Text(fc["name"]), piece, sl.index, sl.id, extraOf(part))}}, ""))
+		replace := sl != nil
+		if sl == nil {
+			sl = &slot{index: len(s.keys), id: newCallID(fc), name: name, last: args, continuing: willContinue || hasPartial && !hasArgs}
+			s.set(key, sl)
+		} else {
+			if name != "" {
+				sl.name = name
+			}
+			sl.last = args
+			sl.continuing = willContinue
+		}
+		out = append(out, chunk(model, map[string]any{"tool_calls": []any{toolCall(sl.name, args, sl.index, sl.id, extraOf(part), replace)}}, ""))
 	}
 	if raw := transport.Text(cand["finishReason"]); raw != "" {
 		finish := "stop"

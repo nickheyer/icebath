@@ -21,7 +21,7 @@ func terminalName() string {
 
 // backgroundsPath returns the path to the terminal backgrounds file.
 func (a *App) backgroundsPath() string {
-	return filepath.Join(a.config.Dir(), backgroundsFile)
+	return filepath.Join(a.hostDir(), backgroundsFile)
 }
 
 // background returns the previously saved background (tui.LookLight or tui.LookDark) for the current terminal, or empty if unknown.

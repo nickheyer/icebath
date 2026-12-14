@@ -45,6 +45,9 @@ func Tekken(data []byte) (Tokenizer, error) {
 	}
 	special := doc.Config.DefaultNumSpecialTokens
 	size := doc.Config.DefaultVocabSize
+	if special < 0 || special > 1<<20 || size < special {
+		return nil, fmt.Errorf("tokenizers: tekken.json has invalid vocab/special counts (%d, %d)", size, special)
+	}
 	if size > len(doc.Vocab)+special {
 		return nil, fmt.Errorf("tokenizers: tekken.json declares %d IDs, exceeding %d vocab tokens plus %d special tokens", size, len(doc.Vocab), special)
 	}

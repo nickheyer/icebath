@@ -173,9 +173,42 @@ func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout ti
 // Maximum wait per session-store read so lock checks never stall worktree cleanup.
 const treeReadWait = 2 * time.Second
 
-// inside returns all deduplicated sessions with a working directory at or under tree.
+// stores returns deduplicated session stores across all configured profiles.
+func (w *Worktrees) stores() ([]sessions.Store, error) {
+	if w.config == nil {
+		store, err := w.sessions.Current()
+		if err != nil {
+			return nil, err
+		}
+		return []sessions.Store{store}, nil
+	}
+	var out []sessions.Store
+	names := append([]string{w.config.Profile()}, w.config.Profiles()...)
+	var firstErr error
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		store, err := w.sessions.Of(w.config.In(name))
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if !slices.Contains(out, store) {
+			out = append(out, store)
+		}
+	}
+	if len(out) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return out, nil
+}
+
+// inside returns all deduplicated sessions with a working directory at or under tree across profile stores.
 func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Session, error) {
-	store, err := w.sessions.Current()
+	stores, err := w.stores()
 	if err != nil {
 		return nil, err
 	}
@@ -187,16 +220,18 @@ func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Sess
 	}
 	var found []*sessionsv1.Session
 	seen := map[string]bool{}
-	for _, folder := range folders {
-		listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Directory: listedUnder(folder), IncludeArchived: true,
-			IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
-		if err != nil {
-			return nil, err
-		}
-		for _, session := range listed {
-			if insideTree(session.GetDirectory(), folder) && !seen[session.GetId()] {
-				seen[session.GetId()] = true
-				found = append(found, session)
+	for _, store := range stores {
+		for _, folder := range folders {
+			listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Directory: listedUnder(folder), IncludeArchived: true,
+				IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
+			if err != nil {
+				return nil, err
+			}
+			for _, session := range listed {
+				if insideTree(session.GetDirectory(), folder) && !seen[session.GetId()] {
+					seen[session.GetId()] = true
+					found = append(found, session)
+				}
 			}
 		}
 	}
@@ -231,7 +266,7 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 		log.Debug().Err(err).Msg("retained worktree session check failed, keeping tree")
 		return true
 	}
-	store, err := w.sessions.Current()
+	stores, err := w.stores()
 	if err != nil {
 		return true
 	}
@@ -245,11 +280,17 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 	if len(ids) == 0 {
 		return false
 	}
-	// Retain if any session has queued, running, or interrupted ledger input.
+	// Retain if any session has queued, running, or interrupted ledger input in any store.
 	ctx, cancel := context.WithTimeout(ctx, treeReadWait)
 	defer cancel()
-	pending, err := store.Ledger().HasPending(ctx, ids, authority.PendingStatuses())
-	return err != nil || pending
+	statuses := authority.PendingStatuses()
+	for _, store := range stores {
+		pending, err := store.Ledger().HasPending(ctx, ids, statuses)
+		if err != nil || pending {
+			return true
+		}
+	}
+	return false
 }
 
 // served reports why tree is still active (subagent pin, remote owner, active turn, non-TUI/CLI surface, or plugin hook).
@@ -447,19 +488,20 @@ type treePin struct {
 	path, reason string
 }
 
-// pins collects all pinned worktrees across configured profiles from the session store.
+// pins collects all pinned worktrees across configured profiles from their session stores.
 func (w *Worktrees) pins(ctx context.Context) []treePin {
 	var out []treePin
 	seen := map[string]bool{}
-	store, err := w.sessions.Current()
-	if err != nil {
-		return out
-	}
 	ctx, cancel := context.WithTimeout(ctx, treeReadWait)
 	defer cancel()
 	now := time.Now()
 	for _, profile := range w.config.Profiles() {
-		records, err := store.Subagents().PinnedSubagents(ctx, profile, w.config.In(profile).GetInt(delegationconfig.MaxResumable), now)
+		cfg := w.config.In(profile)
+		store, err := w.sessions.Of(cfg)
+		if err != nil {
+			continue
+		}
+		records, err := store.Subagents().PinnedSubagents(ctx, profile, cfg.GetInt(delegationconfig.MaxResumable), now)
 		if err != nil {
 			log.Debug().Str("profile", profile).Err(err).Msg("Failed to read resumable subagent pins")
 			continue

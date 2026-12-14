@@ -167,8 +167,15 @@ type bot struct {
 	seeded map[string]string
 	// Multi-part messages awaiting debounce flush, keyed by chat and sender.
 	gathering map[string]*gathered
+	closed    bool
 	stop      context.CancelFunc
+	ready     chan struct{}
 	done      chan struct{}
+}
+
+// Ready returns a channel closed once QR provisioning completes and the WeCom WebSocket connects.
+func (b *bot) Ready() <-chan struct{} {
+	return b.ready
 }
 
 // connect initializes the WeCom WebSocket bot, provisioning credentials via QR scan if unconfigured.
@@ -176,20 +183,29 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	cfg := link.Config
 	b := &bot{link: link, client: link.Client(0), device: "icebath-" + strs.Random(12), pending: map[string]chan frame{},
 		requests: map[string]string{}, last: map[string]string{}, used: map[string]bool{}, streams: map[string]*stream{},
-		seeded: map[string]string{}, gathering: map[string]*gathered{}, done: make(chan struct{})}
+		seeded: map[string]string{}, gathering: map[string]*gathered{}, ready: make(chan struct{}), done: make(chan struct{})}
 	b.address = strings.TrimSpace(cfg.GetString(wecomconfig.SocketURL))
 	b.textWait, b.longWait = cfg.GetDuration(wecomconfig.TextWait), cfg.GetDuration(wecomconfig.LongTextWait)
 	b.id, b.secret = strings.TrimSpace(cfg.GetString(wecomconfig.BotID)), strings.TrimSpace(cfg.GetString(wecomconfig.Secret))
-	if b.id == "" || b.secret == "" {
+	if (b.id == "") != (b.secret == "") {
+		if b.id == "" {
+			return nil, gateway.Stop(errors.New("WeCom Bot ID is missing. Set bot_id in WeCom settings, or clear secret to create a bot by QR scan."))
+		}
+		return nil, gateway.Stop(errors.New("WeCom Secret is missing. Set secret in WeCom settings, or clear bot_id to create a bot by QR scan."))
+	}
+	if b.id == "" && b.secret == "" {
 		var kept made
-		b.made, b.id, b.secret = true, "", ""
+		b.made = true
 		if data, err := os.ReadFile(b.kept()); err == nil && json.Unmarshal(data, &kept) == nil {
-			b.id, b.secret = strings.TrimSpace(kept.ID), strings.TrimSpace(kept.Secret)
+			id, secret := strings.TrimSpace(kept.ID), strings.TrimSpace(kept.Secret)
+			if id != "" && secret != "" {
+				b.id, b.secret = id, secret
+			}
 		}
 	}
 	running, stop := context.WithCancel(link.Context())
 	b.stop = stop
-	if b.id == "" || b.secret == "" {
+	if b.id == "" && b.secret == "" {
 		code, err := b.code(ctx)
 		if err != nil {
 			stop()
@@ -198,6 +214,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		go func() {
 			defer close(b.done)
 			if !b.await(running, code) {
+				close(b.ready)
 				return
 			}
 			conn, err := b.dial(running)
@@ -205,8 +222,10 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 				if running.Err() == nil {
 					b.link.Lost(b.refused(err))
 				}
+				close(b.ready)
 				return
 			}
+			close(b.ready)
 			b.listen(running, conn)
 		}()
 		return b, nil
@@ -216,6 +235,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		stop()
 		return nil, b.refused(err)
 	}
+	close(b.ready)
 	go func() {
 		defer close(b.done)
 		b.listen(running, conn)
@@ -566,12 +586,8 @@ func (b *bot) Identity() gateway.Person {
 }
 
 func (b *bot) Close() error {
-	b.stop()
-	select {
-	case <-b.done:
-	case <-time.After(5 * time.Second):
-	}
 	b.mu.Lock()
+	b.closed = true
 	for _, one := range b.streams {
 		if one.timer != nil {
 			one.timer.Stop()
@@ -580,7 +596,13 @@ func (b *bot) Close() error {
 	for _, batch := range b.gathering {
 		batch.timer.Stop()
 	}
+	clear(b.gathering)
 	b.mu.Unlock()
+	b.stop()
+	select {
+	case <-b.done:
+	case <-time.After(5 * time.Second):
+	}
 	return nil
 }
 
@@ -691,6 +713,10 @@ type gathered struct {
 func (b *bot) gather(message gateway.Message) {
 	key := message.Chat.ID + "\n" + message.From.ID
 	b.mu.Lock()
+	if b.closed || b.link.Context().Err() != nil {
+		b.mu.Unlock()
+		return
+	}
 	batch := b.gathering[key]
 	if batch == nil {
 		batch = &gathered{message: message}
@@ -714,18 +740,24 @@ func (b *bot) gather(message gateway.Message) {
 	if wait <= 0 {
 		delete(b.gathering, key)
 		b.mu.Unlock()
+		if b.link.Context().Err() != nil {
+			return
+		}
 		b.link.Receive(batch.message)
 		return
 	}
 	b.gathering[key] = batch
 	batch.timer = time.AfterFunc(wait, func() {
 		b.mu.Lock()
-		if b.gathering[key] != batch {
+		if b.closed || b.gathering[key] != batch {
 			b.mu.Unlock()
 			return
 		}
 		delete(b.gathering, key)
 		b.mu.Unlock()
+		if b.link.Context().Err() != nil {
+			return
+		}
 		b.link.Receive(batch.message)
 	})
 	b.mu.Unlock()

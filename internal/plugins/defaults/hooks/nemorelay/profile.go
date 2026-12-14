@@ -1,0 +1,26 @@
+package nemorelay
+
+import (
+	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
+	"github.com/nickheyer/icebath/v2/internal/profile"
+)
+
+type profileHost struct {
+	runtimes *runtimes.Runtimes
+}
+
+func registerProfile(registry *profile.Registry, rt *runtimes.Runtimes) {
+	registry.Register(profileHost{runtimes: rt})
+}
+
+func (p profileHost) Stop(name string) error {
+	return p.runtimes.StopProfile(name)
+}
+
+func (p profileHost) Delete(name string) error {
+	return p.runtimes.StopProfile(name)
+}
+
+func (p profileHost) Move(old, _ string) ([]string, error) {
+	return nil, p.runtimes.StopProfile(old)
+}

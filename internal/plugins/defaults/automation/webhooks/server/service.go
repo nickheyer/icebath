@@ -36,9 +36,12 @@ type Service struct {
 	groups *coalescer
 
 	mu sync.Mutex
-	// public is the shared HTTP listener and lease releases its lock when this process owns the listener.
-	public *http.Server
-	lease  func()
+	// public is the shared HTTP listener, publicAddr is its bound socket address, boundWanted is the wanted setting it bound for,
+	// and lease releases its lock when this process owns the listener.
+	public      *http.Server
+	publicAddr  string
+	boundWanted string
+	lease       func()
 	// inbox is this process's local HTTP server for active profile events; boxes maps each profile to its inbox lock release func.
 	inbox        *http.Server
 	inboxAddress string
@@ -437,9 +440,12 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 		return nil, invalid(err)
 	}
 	if original != "" && original != hook.Name {
+		s.hooks.dropHook(cfg.Profile(), original, "Webhook was renamed before coalesced events ran.")
 		if err := journalOf(cfg).rename(ctx, original, hook.Name); err != nil {
 			return nil, err
 		}
+	} else if hook.Disabled {
+		s.hooks.dropHook(cfg.Profile(), hook.Name, "Webhook was disabled before coalesced events ran.")
 	}
 	// Sync external kind state such as Microsoft Graph subscriptions.
 	if kind := s.hooks.of(hook); kind.Changed != nil {
@@ -471,6 +477,7 @@ func (s service) Remove(ctx context.Context, request *webhooksv1.NameRequest) (*
 	if err != nil {
 		return nil, invalid(err)
 	}
+	s.hooks.dropHook(cfg.Profile(), name, "The webhook was removed before coalesced events ran.")
 	s.hooks.host.CancelOf(cfg.Profile(), Source, name, "The webhook was removed.")
 	if err := journalOf(cfg).forget(ctx, name); err != nil {
 		return nil, err

@@ -7,7 +7,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
@@ -43,11 +42,49 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 		}
 		return &sessionsv1.PruneResponse{Estimate: estimate, Counts: counts}, nil
 	}
+	var blocked []string
+	if s.sessions.Guarded() && !request.GetDryRun() {
+		preview := proto.Clone(request).(*sessionsv1.PruneRequest)
+		preview.DryRun = true
+		planned, err := store.Prune(ctx, preview)
+		if err != nil {
+			return nil, failure(err)
+		}
+		var allowed []string
+		for _, session := range planned.GetSessions() {
+			if s.guardDelete(ctx, store, session.GetId()) == nil {
+				allowed = append(allowed, session.GetId())
+			} else {
+				blocked = append(blocked, session.GetId())
+			}
+		}
+		if len(blocked) > 0 {
+			slices.Sort(blocked)
+			blocked = slices.Compact(blocked)
+			if len(allowed) == 0 {
+				return &sessionsv1.PruneResponse{Counts: counts, Owned: planned.GetOwned() + int32(len(blocked)),
+					Pinned: planned.GetPinned(), Skipped: blocked}, nil
+			}
+			narrow := proto.Clone(filter).(*sessionsv1.Filter)
+			narrow.Ids = allowed
+			if request.NeverActiveDays != nil {
+				narrow.IncludeArchived, narrow.IncludeHidden, narrow.IncludeEmpty, narrow.IncludeChildren = true, true, true, true
+				request.NeverActiveDays = nil
+			}
+			request.Filter = narrow
+		}
+	}
 	response, err := store.Prune(ctx, request)
 	if response == nil {
 		return nil, failure(err)
 	}
 	response.Counts = counts
+	if len(blocked) > 0 {
+		response.Owned += int32(len(blocked))
+		skipped := append(slices.Clone(response.GetSkipped()), blocked...)
+		slices.Sort(skipped)
+		response.Skipped = slices.Compact(skipped)
+	}
 	// Release every deleted session (listed heads and any dependent rows), even if a later delete fails partway through.
 	if !request.GetDryRun() {
 		gone := slices.Clone(response.GetDeletedIds())
@@ -71,29 +108,43 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	if err != nil {
 		return nil, err
 	}
-	// Only archive sessions this server can write, excluding sessions locked by other windows.
-	if filter.GetIncludeOwned() && !request.GetDryRun() {
+	// Exclude sessions guarded by active windows on this server before mutating.
+	var blocked int32
+	if (s.sessions.Guarded() || filter.GetIncludeOwned()) && !request.GetDryRun() {
 		planned, err := store.Archive(ctx, filter, true)
 		if err != nil {
 			return nil, failure(err)
 		}
 		var ids []string
 		for _, session := range planned.GetSessions() {
-			if s.sessions.Guard(ctx, session.GetId()) == nil {
+			if s.guardConversation(ctx, store, session.GetId()) == nil {
 				ids = append(ids, session.GetId())
+			} else {
+				blocked++
 			}
 		}
-		if len(ids) == 0 {
+		replaying := request.GetRequestId() != "" && filter.GetIncludeArchived() && len(filter.GetIds()) > 0
+		if len(ids) == 0 && !replaying {
 			planned.Sessions = nil
+			planned.Owned += blocked
 			return planned, nil
 		}
-		filter = proto.Clone(filter).(*sessionsv1.Filter)
-		filter.Ids = ids
+		if blocked > 0 {
+			filter = proto.Clone(filter).(*sessionsv1.Filter)
+			filter.Ids = ids
+		}
 	}
 	if request.GetRequestId() != "" && !request.GetDryRun() {
-		return s.archiveReceipted(ctx, store, filter, request)
+		response, err := s.archiveReceipted(ctx, store, filter, request)
+		if response != nil {
+			response.Owned += blocked
+		}
+		return response, err
 	}
 	response, err := store.Archive(ctx, filter, request.GetDryRun())
+	if response != nil {
+		response.Owned += blocked
+	}
 	return response, failure(err)
 }
 
@@ -114,7 +165,7 @@ func (s *service) archiveReceipted(ctx context.Context, store sessions.Store, fi
 		}
 		for _, session := range named {
 			listed := slices.ContainsFunc(targets, func(t *sessionsv1.Session) bool { return t.GetId() == session.GetId() })
-			if !listed && session.GetArchived() && session.GetProfile() == filter.GetProfile() && s.sessions.Guard(ctx, session.GetId()) == nil {
+			if !listed && session.GetArchived() && session.GetProfile() == filter.GetProfile() && s.guardConversation(ctx, store, session.GetId()) == nil {
 				targets = append(targets, session)
 			}
 		}
@@ -137,7 +188,7 @@ func (s *service) archiveReceipted(ctx context.Context, store sessions.Store, fi
 }
 
 func (s *service) Stats(ctx context.Context, request *sessionsv1.StatsRequest) (*sessionsv1.StatsResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}

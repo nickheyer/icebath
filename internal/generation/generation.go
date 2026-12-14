@@ -2,6 +2,7 @@ package generation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -403,8 +404,21 @@ func Chosen(cfg *config.Config, kind Kind) string {
 
 // Active returns the selected or first ready service for kind, or an error if unavailable.
 func (r *Registry) Active(cfg *config.Config, kind Kind) (Service, error) {
+	if !On(cfg, kind) {
+		if kind == Video {
+			return Service{}, errors.New("Video generation is disabled. Enable it with /videos.")
+		}
+		return Service{}, errors.New("Image generation is disabled. Enable it with /images.")
+	}
 	making, chosen := r.Making(cfg, kind), Chosen(cfg, kind)
 	if i := pick(making, chosen, func(at int) bool { return making[at].Set(cfg) }); i >= 0 {
+		if !making[i].Set(cfg) {
+			msg := r.Standing(cfg, kind).Hindrance()
+			if msg == "" {
+				msg = making[i].Title + " is not configured."
+			}
+			return Service{}, &Unconfigured{Kind: kind, Service: making[i], Message: msg}
+		}
 		return making[i], nil
 	}
 	if chosen != "" {
@@ -416,6 +430,15 @@ func (r *Registry) Active(cfg *config.Config, kind Kind) (Service, error) {
 	return Service{}, fmt.Errorf("Image generation is unavailable: no image service is configured. Select a service with /images (%s).",
 		names(making))
 }
+
+// Unconfigured indicates the selected service is registered without required credentials or settings.
+type Unconfigured struct {
+	Kind    Kind
+	Service Service
+	Message string
+}
+
+func (e *Unconfigured) Error() string { return e.Message }
 
 // Unregistered indicates the configured provider name is not registered by any plugin.
 type Unregistered struct {

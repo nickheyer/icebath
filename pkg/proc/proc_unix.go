@@ -22,5 +22,8 @@ func HideWindow(*exec.Cmd) {}
 
 // Gone reports whether no process with pid exists (returns false on EPERM).
 func Gone(pid int) bool {
+	if pid <= 0 {
+		return true
+	}
 	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }

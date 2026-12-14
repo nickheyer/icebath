@@ -34,10 +34,10 @@ const (
 	readWait    = 5 * time.Minute
 )
 
-// hopHeaders are dropped from a forwarded request and response. Host and Content-Length are set again for the next hop, the app's
-// Authorization is replaced with the sign-in, and the rest belong to one connection only.
+// hopHeaders are dropped from a forwarded request and response. Host and Content-Length are set again for the next hop, client auth
+// headers and cookies are stripped before attaching the upstream sign-in, and the rest belong to one connection only.
 var hopHeaders = []string{"Host", "Content-Length", "Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
-	"Trailers", "Transfer-Encoding", "Upgrade", "Authorization"}
+	"Trailers", "Transfer-Encoding", "Upgrade", "Authorization", "X-Api-Key", "Api-Key", "X-Goog-Api-Key", "Cookie"}
 
 // retried lists the upstream statuses that earn one retry with a renewed or other sign-in: a refused or expired sign-in, a plan that
 // lacks access, and a rate or spending limit on one account.

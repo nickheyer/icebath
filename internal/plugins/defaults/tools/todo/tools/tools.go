@@ -122,7 +122,7 @@ func (r registrant) handle(_ context.Context, call *tools.Call) string {
 	if err := json.Unmarshal([]byte(cmp.Or(call.RawArgs, "{}")), &args); err != nil {
 		return tools.ErrorResult(err)
 	}
-	items, revision, err := r.current(call.SessionID)
+	items, revision, err := r.current(call.Env, call.SessionID)
 	if err != nil {
 		return tools.ErrorResult(err)
 	}
@@ -193,8 +193,12 @@ func kind(value any) string {
 }
 
 // current loads the latest valid task list and revision from the session's tool result history.
-func (r registrant) current(session string) ([]Item, int, error) {
-	store, err := r.sessions.Of(r.config)
+func (r registrant) current(env *tools.Env, session string) ([]Item, int, error) {
+	cfg := r.config
+	if env != nil && env.Config != nil {
+		cfg = env.Config
+	}
+	store, err := r.sessions.Of(cfg)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -243,8 +247,8 @@ const carriedHeader = "[Your active task list was preserved across context compr
 var marks = map[string]string{"completed": "[x]", "in_progress": "[>]", "pending": "[ ]", "cancelled": "[~]"}
 
 // Carried formats active (pending/in_progress) tasks and their ancestor items for post-compaction context injection.
-func (r registrant) Carried(_ *tools.Env, session string) string {
-	items, _, err := r.current(session)
+func (r registrant) Carried(env *tools.Env, session string) string {
+	items, _, err := r.current(env, session)
 	if err != nil || len(items) == 0 {
 		return ""
 	}

@@ -566,6 +566,7 @@ func (m *Model) Switch(i int) tea.Cmd {
 		dir = -1
 	}
 	var cmds []tea.Cmd
+	cmds = append(cmds, m.closeTray())
 	if old != nil {
 		cmds = append(cmds, m.letGo())
 		m.pointAt(nil, 0, 0)
@@ -591,7 +592,9 @@ func (m *Model) Switch(i int) tea.Cmd {
 	}
 	if ws.focus != nil {
 		ws.focus.decode = 0
-		cmds = append(cmds, m.send(ws.focus, FocusMsg{Focused: true}))
+		if m.overlay == nil {
+			cmds = append(cmds, m.send(ws.focus, FocusMsg{Focused: true}))
+		}
 	}
 	m.retarget(ws)
 	m.layoutBar()
@@ -638,8 +641,14 @@ func (m *Model) OpenFrom(ws *Workspace, c Card, origin Box) tea.Cmd {
 	if have := ws.find(keyOf(c)); have != nil {
 		if g, grouped := have.card.(*Tabs); grouped && keyOf(g) != keyOf(c) {
 			if held := g.held(keyOf(c)); held != nil {
+				wasShowing := showing(have)
 				have.dirty = true
-				return tea.Batch(g.Select(slices.Index(g.cards, held)), m.focusEntry(have))
+				sel := g.Select(slices.Index(g.cards, held))
+				var arm tea.Cmd
+				if now := showing(have); now != nil && now != wasShowing {
+					arm = m.showSheet(have)
+				}
+				return tea.Batch(sel, arm, m.focusEntry(have))
 			}
 		}
 		return m.focusEntry(have)
@@ -720,8 +729,12 @@ func (m *Model) Focus(c Card) tea.Cmd {
 	var cmds []tea.Cmd
 	if g, grouped := e.card.(*Tabs); grouped && e.card != c {
 		if i := slices.Index(g.cards, c); i >= 0 && i != g.active {
+			wasShowing := showing(e)
 			e.dirty = true
 			cmds = append(cmds, g.Select(i))
+			if now := showing(e); now != nil && now != wasShowing {
+				cmds = append(cmds, m.showSheet(e))
+			}
 		}
 	}
 	return tea.Batch(append(cmds, m.focusEntry(e))...)
@@ -1180,7 +1193,7 @@ func (m *Model) SetTheme(t theme.Theme) {
 	m.look++
 	m.rings = map[int][]color.Color{}
 	// Solid borders do not allocate per-length gradient caches or animate rotation.
-	m.flowing = !t.Plain && len(t.Ring) > 1 && slices.ContainsFunc(t.Ring[1:], func(c color.Color) bool { return c != t.Ring[0] })
+	m.flowing = !t.Plain && len(t.Ring) > 1 && slices.ContainsFunc(t.Ring[1:], func(c color.Color) bool { return !sameColor(c, t.Ring[0]) })
 	m.stillRing = []color.Color{t.Ice}
 	if !t.Plain && len(t.Ring) > 0 && t.Ring[0] != nil {
 		m.stillRing = []color.Color{t.Ring[0]}
@@ -1407,7 +1420,9 @@ func (m *Model) focusEntry(e *entry) tea.Cmd {
 		ws.zoom = nil
 		m.retarget(ws)
 	}
-	cmds = append(cmds, m.send(e, FocusMsg{Focused: true}))
+	if ws == m.Active() && m.overlay == nil {
+		cmds = append(cmds, m.send(e, FocusMsg{Focused: true}))
+	}
 	return tea.Batch(append(cmds, m.wake())...)
 }
 
@@ -1441,7 +1456,7 @@ func (m *Model) closeEntry(e *entry) tea.Cmd {
 		if next := m.nextFocus(ws, e); next != nil {
 			ws.focus = next
 			next.decode = 0
-			if ws == m.Active() {
+			if ws == m.Active() && m.overlay == nil {
 				cmds = append(cmds, m.send(next, FocusMsg{Focused: true}))
 			}
 		}
@@ -1715,6 +1730,7 @@ func (m *Model) send(e *entry, msg tea.Msg) tea.Cmd {
 	if g, grouped := e.card.(*Tabs); grouped {
 		shown = g.active
 	}
+	wasSheet := showing(e)
 	// Preserve card replacement if Update invoked Model.Replace.
 	was := e.card
 	c, cmd := was.Update(msg)
@@ -1723,6 +1739,9 @@ func (m *Model) send(e *entry, msg tea.Msg) tea.Cmd {
 	}
 	if g, grouped := e.card.(*Tabs); grouped && g.active != shown {
 		m.reshape()
+		if now := showing(e); now != nil && now != wasSheet {
+			cmd = tea.Batch(cmd, m.showSheet(e))
+		}
 	}
 	e.dirty = true
 	return cmd

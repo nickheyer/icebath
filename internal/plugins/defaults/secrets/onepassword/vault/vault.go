@@ -2,6 +2,7 @@
 package vault
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,9 +25,18 @@ const timeout = 30 * time.Second
 func Register(registry *vault.Registry) {
 	registry.Register(vault.Backends{{Name: onepasswordconfig.Name, Title: "1Password",
 		Installed: func(cfg *config.Config) bool {
-			return onepasswordsecrets.Find(cfg.GetString(onepasswordconfig.VaultBinary), cfg.Getenv("PATH")) != ""
+			return onepasswordsecrets.Find(pinnedBinary(cfg), cfg.Getenv("PATH")) != ""
 		},
 		Open: open}})
+}
+
+// pinnedBinary returns the configured vault op binary path or program name, expanding home-relative paths.
+func pinnedBinary(cfg *config.Config) string {
+	raw := strings.TrimSpace(cfg.GetString(onepasswordconfig.VaultBinary))
+	if raw == "" {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(cfg.GetPath(onepasswordconfig.VaultBinary)), raw)
 }
 
 func open(cfg *config.Config) vault.Manager {
@@ -55,14 +65,14 @@ func (m *manager) op() (string, error) {
 	if away := m.cfg.Away(); away != nil {
 		return "", errors.New(away.Error())
 	}
-	if found := onepasswordsecrets.Find(m.cfg.GetString(onepasswordconfig.VaultBinary), m.cfg.Getenv("PATH")); found != "" {
+	if found := onepasswordsecrets.Find(pinnedBinary(m.cfg), m.cfg.Getenv("PATH")); found != "" {
 		return found, nil
 	}
 	return "", errors.New("The 1Password CLI (op) is not installed. Install it or set Program in /settings under Autofill vault › 1Password.")
 }
 
-// env builds the child environment for op with allowed variables, account, and token or session.
-func (m *manager) env(session string) map[string]string {
+// env builds the child environment for op with allowed variables, account, and optional service account token.
+func (m *manager) env() map[string]string {
 	env := map[string]string{"NO_COLOR": "1"}
 	for _, name := range onepasswordsecrets.Allowed {
 		if value, ok := m.cfg.LookupEnv(name); ok && value != "" {
@@ -72,21 +82,18 @@ func (m *manager) env(session string) map[string]string {
 	if m.account != "" {
 		env["OP_ACCOUNT"] = m.account
 	}
-	switch {
-	case m.service != "":
+	if m.service != "" {
 		env["OP_SERVICE_ACCOUNT_TOKEN"] = m.service
-	case session != "":
-		name := "OP_SESSION"
-		if m.account != "" {
-			name += "_" + m.account
-		}
-		env[name] = session
 	}
 	return env
 }
 
-// Unlock exchanges the master password on stdin for an op session token.
+// Unlock exchanges the master password on stdin for an op session token and verifies sign-in.
 func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
+	if m.service != "" {
+		_, err := m.run(ctx, "", "whoami")
+		return "", err
+	}
 	op, err := m.op()
 	if err != nil {
 		return "", err
@@ -95,7 +102,7 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	if m.account != "" {
 		argv = append(argv, "--account", m.account)
 	}
-	out, err := secrets.Run(ctx, argv, m.env(""), timeout, "op", fmt.Sprintf("op timed out after %s while unlocking.", strs.Span(timeout)),
+	out, err := secrets.Run(ctx, argv, m.env(), timeout, "op", fmt.Sprintf("op timed out after %s while unlocking.", strs.Span(timeout)),
 		strings.NewReader(master+"\n"))
 	if err != nil {
 		return "", err
@@ -103,6 +110,9 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	token := strings.TrimSpace(out.Stdout)
 	if out.Code != 0 || token == "" {
 		return "", unlockError(out.Stderr)
+	}
+	if _, err := m.run(ctx, token, "whoami"); err != nil {
+		return "", err
 	}
 	return token, nil
 }
@@ -125,7 +135,16 @@ func (m *manager) run(ctx context.Context, session string, args ...string) (stri
 	if err != nil {
 		return "", err
 	}
-	out, err := secrets.Run(ctx, append([]string{op}, args...), m.env(session), timeout, "op", "op timed out after "+strs.Span(timeout)+".", nil)
+	argv := make([]string, 0, 1+len(args)+4)
+	argv = append(argv, op)
+	argv = append(argv, args...)
+	if m.account != "" {
+		argv = append(argv, "--account", m.account)
+	}
+	if m.service == "" && session != "" {
+		argv = append(argv, "--session", session)
+	}
+	out, err := secrets.Run(ctx, argv, m.env(), timeout, "op", "op timed out after "+strs.Span(timeout)+".", nil)
 	if err != nil {
 		return "", err
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -101,62 +102,135 @@ func (k *Kit) Pages(profile string) map[string][]Page {
 
 // Still returns a thread-safe snapshot of the kit for background work such as Pages.
 func (k *Kit) Still() *Kit {
-	env := *k.Env
-	if env.WorkDir != nil {
-		dir := env.WorkDir()
-		env.WorkDir = func() string { return dir }
+	if k == nil {
+		return nil
 	}
-	if env.Settings != nil {
-		values := env.Settings()
-		env.Settings = func() map[string]string { return maps.Clone(values) }
-	}
-	// Pre-populate pickers on the UI loop so background callers only read.
-	k.pickers()
-	common := *k.shared
-	common.screens = slices.Clone(k.screens)
 	still := *k
-	still.Env, still.shared = &env, &common
+	if k.Env != nil {
+		env := *k.Env
+		if env.WorkDir != nil {
+			dir := env.WorkDir()
+			env.WorkDir = func() string { return dir }
+		}
+		if env.Settings != nil {
+			values := env.Settings()
+			env.Settings = func() map[string]string { return maps.Clone(values) }
+		}
+		if env.Screen != nil {
+			w, h := env.Screen()
+			env.Screen = func() (int, int) { return w, h }
+		}
+		still.Env = &env
+	}
+	if k.shared != nil {
+		// Pre-populate pickers and page cache pointer on the UI loop so Still copies share the per-Kit pageCache.
+		k.pickers()
+		k.pageCache()
+		common := *k.shared
+		common.screens = slices.Clone(k.screens)
+		common.values = maps.Clone(k.values)
+		common.settings = maps.Clone(k.settings)
+		if k.saved != nil {
+			common.saved = make(map[string][]string, len(k.saved))
+			for id, chords := range k.saved {
+				common.saved[id] = slices.Clone(chords)
+			}
+		}
+		still.shared = &common
+	}
+	still.WM = nil
 	return &still
 }
 
-// remembered caches Pages results by screen key and tracks in-flight refreshes.
-var remembered struct {
-	sync.Mutex
-	pages   map[string][]Page
-	reading map[string]bool
+type pageSlot struct {
+	pages []Page
+	ready bool
+	busy  bool
+	wait  chan struct{}
+}
+
+// pageCache caches Pages results by screen key and tracks in-flight refreshes.
+type pageCache struct {
+	mu    sync.Mutex
+	slots map[string]*pageSlot
+}
+
+var (
+	globalRemembered pageCache
+	pageCacheMu      sync.Mutex
+)
+
+func (k *Kit) pageCache() *pageCache {
+	if k == nil || k.shared == nil {
+		return &globalRemembered
+	}
+	pageCacheMu.Lock()
+	c := k.shared.remembered
+	if c == nil {
+		c = &pageCache{}
+		k.shared.remembered = c
+	}
+	pageCacheMu.Unlock()
+	return c
+}
+
+// Remembered returns cached pages for key on this Kit and refreshes them asynchronously if idle; the first call waits for the cold read.
+func (k *Kit) Remembered(key string, read func() []Page) []Page {
+	return k.pageCache().get(key, read)
 }
 
 // Remembered returns cached pages for key and refreshes them asynchronously if not already running; the first call blocks.
 func Remembered(key string, read func() []Page) []Page {
-	remembered.Lock()
-	if remembered.pages == nil {
-		remembered.pages, remembered.reading = map[string][]Page{}, map[string]bool{}
-	}
-	known, ok := remembered.pages[key]
-	busy := remembered.reading[key]
-	remembered.reading[key] = true
-	remembered.Unlock()
-	switch {
-	case ok && !busy:
-		go remember(key, read)
-		return known
-	case ok, busy:
-		return known
-	}
-	return remember(key, read)
+	return globalRemembered.get(key, read)
 }
 
-// remember runs read and updates the remembered cache unless read returns nil.
-func remember(key string, read func() []Page) []Page {
-	pages := read()
-	remembered.Lock()
-	defer remembered.Unlock()
-	remembered.reading[key] = false
-	if pages == nil {
-		return remembered.pages[key]
+func (c *pageCache) get(key string, read func() []Page) []Page {
+	c.mu.Lock()
+	if c.slots == nil {
+		c.slots = map[string]*pageSlot{}
 	}
-	remembered.pages[key] = pages
-	return pages
+	slot := c.slots[key]
+	if slot == nil {
+		slot = &pageSlot{busy: true, wait: make(chan struct{})}
+		c.slots[key] = slot
+		c.mu.Unlock()
+		return slices.Clone(c.fill(key, slot, read, true))
+	}
+	if slot.ready {
+		known := slices.Clone(slot.pages)
+		if !slot.busy {
+			slot.busy = true
+			go c.fill(key, slot, read, false)
+		}
+		c.mu.Unlock()
+		return known
+	}
+	wait := slot.wait
+	c.mu.Unlock()
+	<-wait
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(slot.pages)
+}
+
+func (c *pageCache) fill(key string, slot *pageSlot, read func() []Page, cold bool) (out []Page) {
+	var pages []Page
+	defer func() {
+		c.mu.Lock()
+		slot.busy = false
+		if pages != nil {
+			slot.pages, slot.ready = pages, true
+		} else if !slot.ready && c.slots[key] == slot {
+			delete(c.slots, key)
+		}
+		out = slot.pages
+		if cold {
+			close(slot.wait)
+		}
+		c.mu.Unlock()
+	}()
+	pages = read()
+	return out
 }
 
 // Shows reports whether the page covers key.
@@ -305,6 +379,8 @@ type shared struct {
 	}
 	// presence tracks input and focus for presence reports, the pane's resume record, and the server's tips.
 	presence presence
+	// remembered caches searchable settings pages per Kit instance.
+	remembered *pageCache
 }
 
 // mount records the hub receiving a mounted area page's first view until Open returns.
@@ -662,7 +738,7 @@ func actionsOf(screen Screen) []string {
 // ready registers screen's contexts, open action, and custom actions in the keymap.
 func (k *Kit) ready(screen Screen) ([]string, error) {
 	for context, where := range screen.Where {
-		if keys.ContextDocs[context] != "" {
+		if keys.ContextDoc(context) != "" {
 			continue
 		}
 		if err := keys.AddContext(context, where); err != nil {
@@ -821,6 +897,12 @@ func (k *Kit) TerminalProgram(argv []string, done func(cards.TerminalEnd) tea.Cm
 
 // Move changes the working directory for terminal views and new sessions without changing the process cwd.
 func (k *Kit) Move(folder string) error {
+	folder = strings.TrimSpace(folder)
+	if folder != "" {
+		if resolved, err := filepath.Abs(folder); err == nil {
+			folder = resolved
+		}
+	}
 	info, err := os.Stat(folder)
 	if err != nil {
 		return err
@@ -830,6 +912,12 @@ func (k *Kit) Move(folder string) error {
 	}
 	k.Env.WorkDir = func() string { return folder }
 	k.Env.ProjectDir, k.Env.Root = folder, folder
+	k.presence.folder = folder
+	if k.Env.Send != nil {
+		k.ApplyBehind(func() tea.Cmd {
+			return tea.Batch(k.reportPresence(true), k.syncResume(false))
+		})
+	}
 	return nil
 }
 
@@ -1054,7 +1142,8 @@ func Run(ctx context.Context, screens []Screen, options Options) error {
 func (w *Window) Run() error {
 	m, options, ctx := w.model, w.options, w.model.kit.Env.Ctx
 	program := tty.NewProgram(context.WithoutCancel(ctx), m)
-	m.queued = m.outbox.attach(program.Send)
+	stopOutbox := m.outbox.attach(program.Send)
+	defer stopOutbox()
 	// Write pending image sequences ahead of frames and notify when decoded.
 	m.kit.Env.Graphics.Writing(program, program.Send)
 	// Attach placed images per frame and delete terminal images on exit.
@@ -1080,51 +1169,78 @@ func (w *Window) Run() error {
 	frames.start(program.Send)
 	defer context.AfterFunc(ctx, func() { program.Send(endMsg{}) })()
 	_, err := program.Run()
-	// Save layout only on clean exit.
-	if m.ended && options.Keep != nil {
+	// Save layout only on clean exit after any saved layout was restored.
+	if err == nil && m.ended && m.kept == nil && options.Keep != nil {
 		options.Keep(m.kit.WM.Layout())
 	}
-	if m.ended || ctx.Err() != nil {
-		return nil
+	if err != nil {
+		return err
 	}
-	return err
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return nil
 }
 
-// outbox buffers messages sent before the Bubble Tea program starts, then forwards directly once attached.
+// outbox buffers messages in FIFO order and drains them serially into the attached program sender.
 type outbox struct {
 	mu      sync.Mutex
-	send    func(tea.Msg)
+	cond    *sync.Cond
+	closed  bool
 	pending []tea.Msg
 }
 
-// put delivers msg through the attached sender, or queues it until the program attaches.
+// put appends msg to the FIFO queue and wakes any attached drain worker.
 func (o *outbox) put(msg tea.Msg) {
 	o.mu.Lock()
-	send := o.send
-	if send == nil {
-		o.pending = append(o.pending, msg)
+	if o.closed {
 		o.mu.Unlock()
 		return
 	}
+	if o.cond == nil {
+		o.cond = sync.NewCond(&o.mu)
+	}
+	o.pending = append(o.pending, msg)
+	o.cond.Signal()
 	o.mu.Unlock()
-	send(msg)
 }
 
-// attach wires send for future messages and returns a command that replays any messages queued before startup.
-func (o *outbox) attach(send func(tea.Msg)) tea.Cmd {
+// attach starts a serialized FIFO drain worker forwarding messages to send until the returned stop function runs.
+func (o *outbox) attach(send func(tea.Msg)) func() {
 	o.mu.Lock()
-	o.send = send
-	queued := o.pending
-	o.pending = nil
+	if o.cond == nil {
+		o.cond = sync.NewCond(&o.mu)
+	}
+	o.closed = false
 	o.mu.Unlock()
-	if len(queued) == 0 {
-		return nil
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			o.mu.Lock()
+			for len(o.pending) == 0 && !o.closed {
+				o.cond.Wait()
+			}
+			if len(o.pending) == 0 && o.closed {
+				o.mu.Unlock()
+				return
+			}
+			batch := slices.Clone(o.pending)
+			clear(o.pending)
+			o.pending = o.pending[:0]
+			o.mu.Unlock()
+			for _, msg := range batch {
+				send(msg)
+			}
+		}
+	}()
+	return func() {
+		o.mu.Lock()
+		o.closed = true
+		o.cond.Broadcast()
+		o.mu.Unlock()
+		<-done
 	}
-	cmds := make([]tea.Cmd, len(queued))
-	for i, msg := range queued {
-		cmds[i] = func() tea.Msg { return msg }
-	}
-	return tea.Batch(cmds...)
 }
 
 type model struct {
@@ -1141,9 +1257,10 @@ type model struct {
 	// present reports whether presence reports or the resume record follow the shown sessions, so window changes are watched even
 	// without layout persistence.
 	present bool
-	// followed batches startup setting-follower commands; queued replays messages sent before Window.Run attached program.Send.
+	// shown records the open sessions from the last keepLayout check so in-place session ID assignments also sync presence and layout.
+	shown []Shown
+	// followed batches startup setting-follower commands.
 	followed tea.Cmd
-	queued   tea.Cmd
 	// frames drives the optional FPS readout and frame log.
 	frames *meter
 	// pictures tracks placed terminal images per frame.
@@ -1184,7 +1301,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 	}
 	m := &model{kept: options.Layout, keep: options.Keep, present: options.Presence != nil || options.Resume != nil, kit: &Kit{
 		shared: &shared{screens: screens, settings: map[string]string{}, saved: maps.Clone(options.Keys), values: values,
-			read: options.Read, shown: options.Shown, own: options.Own},
+			read: options.Read, shown: options.Shown, own: options.Own, remembered: &pageCache{}},
 		History: new(history),
 		Env: &cards.Env{
 			Theme:      look,
@@ -1241,7 +1358,7 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 			m.kit.restatus = false
 			clear(m.kit.status.Cards)
 			m.kit.status.Notice, m.kit.status.Dials = wm.Notice{}, m.kit.status.Dials[:0]
-			m.kit.status.Sessions, m.kit.status.Open, m.kit.status.More = nil, nil, ""
+			m.kit.status.Sessions, m.kit.status.Hidden, m.kit.status.Open, m.kit.status.More = nil, 0, nil, ""
 			for _, report := range m.kit.reports {
 				report(&m.kit.status)
 			}
@@ -1253,7 +1370,11 @@ func newModel(ctx context.Context, screens []Screen, options Options) (*model, e
 
 // Init starts screens, initial settings, and the terminal color/graphics probes.
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.kit.WM.Init(), m.followed, m.queued, m.space(), m.startup(), m.kit.askLook(), m.kit.Env.Graphics.Probe(),
+	init := m.kit.WM.Init()
+	space := m.space()
+	startup := m.startup()
+	m.shown = m.kit.Shown()
+	return tea.Batch(init, m.followed, space, startup, m.kit.askLook(), m.kit.Env.Graphics.Probe(),
 		m.kit.reportPresence(true), m.kit.syncResume(false))
 }
 
@@ -1265,12 +1386,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, m.keepLayout())
 }
 
-// keepLayout debounces layout persistence off the UI loop, and after windows change reports the shown sessions to the server and
-// to the terminal's resume record.
+// keepLayout debounces layout persistence off the UI loop, and after windows or shown sessions change reports the shown sessions to
+// the server and to the terminal's resume record.
 func (m *model) keepLayout() tea.Cmd {
-	if m.keep == nil && !m.present || m.keeping || m.ended || !m.kit.WM.Reshaped() {
+	if m.keep == nil && !m.present || m.keeping || m.ended {
 		return nil
 	}
+	now := m.kit.Shown()
+	changed := !slices.Equal(now, m.shown)
+	if !m.kit.WM.Reshaped() && !changed {
+		return nil
+	}
+	m.shown = now
 	m.keeping = true
 	return After(m.kit.Env.Ctx, layoutRest, func() tea.Cmd {
 		m.keeping = false
@@ -1278,6 +1405,7 @@ func (m *model) keepLayout() tea.Cmd {
 			return nil
 		}
 		m.kit.WM.Reshaped()
+		m.shown = m.kit.Shown()
 		shown := tea.Batch(m.kit.reshown(), m.kit.syncResume(false))
 		if m.keep == nil {
 			return shown
@@ -1413,8 +1541,11 @@ func (m *model) space() tea.Cmd {
 	return tea.Batch(open, m.kit.WM.Switch(m.kit.WM.IndexOf(workspace)))
 }
 
-// startup runs screen Start hooks, restores saved workspaces, and opens Startup screens.
+// startup restores global window preferences, runs screen Start hooks, restores saved workspaces, and opens Startup screens.
 func (m *model) startup() tea.Cmd {
+	if m.kept != nil {
+		m.kit.WM.Restore(*m.kept)
+	}
 	var cmds []tea.Cmd
 	for _, screen := range m.kit.screens {
 		if screen.Start != nil {

@@ -956,13 +956,17 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 	if c == nil {
 		return nil
 	}
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{m.closeTray()}
 	if m.overlay != nil && m.overlay.card == c {
 		m.covered = slices.DeleteFunc(m.covered, func(h *entry) bool { return h.card == c })
 		m.placeOverlay()
-		return tea.Batch(m.send(m.overlay, FocusMsg{Focused: true}), m.wake())
+		return tea.Batch(append(cmds, m.send(m.overlay, FocusMsg{Focused: true}), m.wake())...)
 	}
-	m.covered = slices.DeleteFunc(m.covered, func(h *entry) bool { return h.card == c })
+	var existing *entry
+	if i := slices.IndexFunc(m.covered, func(h *entry) bool { return h.card == c }); i >= 0 {
+		existing = m.covered[i]
+		m.covered = slices.Delete(m.covered, i, i+1)
+	}
 	if m.overlay != nil {
 		if sticky(m.overlay) {
 			cmds = append(cmds, m.send(m.overlay, FocusMsg{}))
@@ -971,12 +975,21 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 			cmds = append(cmds, m.send(m.overlay, FocusMsg{}), m.send(m.overlay, ClosedMsg{}))
 			m.part(m.overlay)
 		}
+	} else if focused := m.focused(); focused != nil {
+		cmds = append(cmds, m.send(focused, FocusMsg{}))
 	}
 	cmds = append(cmds, m.letGo())
 	m.pointAt(nil, 0, 0)
 	// Opening an overlay cancels leader mode, active drags, and selections.
 	m.sel, m.leader.on = nil, false
-	e := m.newEntry(c, nil)
+	e := existing
+	if e != nil {
+		e.closing = false
+		e.open.Set(1)
+		e.dirty = true
+	} else {
+		e = m.newEntry(c, nil)
+	}
 	e.shownAt = m.now()
 	m.overlay = e
 	m.veil.Set(1)
@@ -984,7 +997,10 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 		m.veil.Snap()
 	}
 	m.placeOverlay()
-	cmds = append(cmds, c.Init(), m.send(e, FocusMsg{Focused: true}), m.wake())
+	if existing == nil {
+		cmds = append(cmds, c.Init())
+	}
+	cmds = append(cmds, m.send(e, FocusMsg{Focused: true}), m.wake())
 	return tea.Batch(cmds...)
 }
 

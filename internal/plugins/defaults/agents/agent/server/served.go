@@ -36,10 +36,11 @@ func (s *service) Command(ctx context.Context, request *agentv1.CommandRequest) 
 
 // Inject queues a message on a running session of the profile for a named sender. Agent.Inject checks that the caller may write it.
 func (s *service) Inject(ctx context.Context, request *agentv1.InjectRequest) (*agentv1.InjectResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	outcome, session, err := s.agent.Inject(ctx, request.GetSessionId(), request.GetText(), request.GetFrom(), request.GetDisplay())
+	outcome, session, err := s.agent.Inject(ctx, id, request.GetText(), request.GetFrom(), request.GetDisplay())
 	if err != nil {
 		return nil, err
 	}
@@ -65,18 +66,21 @@ func (s *service) Call(ctx context.Context, request *agentv1.CallRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
-	if session := request.GetSessionId(); session != "" {
-		if err := s.agent.scoped(ctx, request.GetProfile(), session); err != nil {
+	session := request.GetSessionId()
+	if session != "" {
+		tip, err := s.agent.scopedTip(ctx, request.GetProfile(), session)
+		if err != nil {
 			return nil, err
 		}
-		if err := s.agent.writable(ctx, session); err != nil {
+		if err := s.agent.writable(ctx, tip); err != nil {
 			return nil, err
 		}
+		session = tip
 	}
 	if s.agent.contract.methods == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, "This server runs no extensions, so no extension method can be called.")
 	}
-	result, err := s.agent.contract.methods.Call(ctx, settings, request.GetExtension(), request.GetMethod(), request.GetSessionId(),
+	result, err := s.agent.contract.methods.Call(ctx, settings, request.GetExtension(), request.GetMethod(), session,
 		request.GetParams())
 	if err != nil {
 		return nil, err
@@ -99,10 +103,11 @@ func (s *service) Changes(ctx context.Context, request *agentv1.ChangesRequest, 
 
 // Todos returns the task list of a session of the profile.
 func (s *service) Todos(ctx context.Context, request *agentv1.TodosRequest) (*agentv1.TodosResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	listed, err := s.agent.Todos(ctx, request.GetSessionId())
+	listed, err := s.agent.Todos(ctx, id)
 	if err != nil {
 		return nil, err
 	}

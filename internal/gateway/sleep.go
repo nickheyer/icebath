@@ -87,8 +87,10 @@ type sleepState struct {
 	until    time.Time
 	// Each set once its reason to stay awake was logged, and cleared when the reason goes away.
 	direct, unwoken, lever, malformed bool
-	// When the server was first seen idle for an idle exit, zero while it is not.
+	// When work was last seen active (initialized when Sleeping arms), and when the server was first seen idle for an idle exit.
+	lastBusy  time.Time
 	idleSince time.Time
+	idleLooks int
 	// due reports the work a profile starts on its own soon, such as an active loop or a task due on a board, empty when none (Dutying).
 	due func(ctx context.Context, cfg *config.Config) (string, error)
 }
@@ -106,7 +108,9 @@ func (g *Gateway) Dutying(due func(ctx context.Context, cfg *config.Config) (str
 func (g *Gateway) Sleeping(hands Sleep) {
 	g.lifecycle.mu.Lock()
 	defer g.lifecycle.mu.Unlock()
+	now := time.Now()
 	g.lifecycle.sleep.hands, g.lifecycle.sleep.armed = hands, true
+	g.lifecycle.sleep.lastBusy, g.lifecycle.sleep.idleSince, g.lifecycle.sleep.idleLooks = now, time.Time{}, 0
 }
 
 // sleepArmed reports whether the idle watcher was handed over.
@@ -151,9 +155,13 @@ func (s Sleeper) Start(ctx context.Context, _ *runner.Runner) error {
 func (g *Gateway) awake(window time.Duration) string {
 	g.lifecycle.mu.Lock()
 	hands := g.lifecycle.sleep.hands
+	lastBusy := g.lifecycle.sleep.lastBusy
 	g.lifecycle.mu.Unlock()
 	if hands.Busy != nil {
 		if why := hands.Busy(); why != "" {
+			g.lifecycle.mu.Lock()
+			g.lifecycle.sleep.lastBusy = time.Now()
+			g.lifecycle.mu.Unlock()
 			return why
 		}
 	}
@@ -171,6 +179,9 @@ func (g *Gateway) awake(window time.Duration) string {
 	}
 	if heard := g.lastHeard(); !heard.IsZero() && time.Since(heard) < window {
 		return "a message arrived " + strs.Rounded(time.Since(heard)) + " ago"
+	}
+	if !lastBusy.IsZero() && time.Since(lastBusy) < window {
+		return "recent work"
 	}
 	return ""
 }
@@ -488,24 +499,31 @@ func (g *Gateway) idleExit() {
 	g.lifecycle.mu.Unlock()
 	if window <= 0 || end == nil || install.Supervised().Kind != "" {
 		g.lifecycle.mu.Lock()
-		g.lifecycle.sleep.idleSince = time.Time{}
+		g.lifecycle.sleep.idleSince, g.lifecycle.sleep.idleLooks = time.Time{}, 0
 		g.lifecycle.mu.Unlock()
 		return
 	}
-	why := g.awake(window)
-	if why == "" && !g.ServesSessionsOnly() {
-		why = g.duties()
+	activeNow := g.awake(0)
+	if activeNow == "" && !g.ServesSessionsOnly() {
+		activeNow = g.duties()
 	}
+	why := activeNow
+	if why == "" {
+		why = g.awake(window)
+	}
+	now := time.Now()
 	g.lifecycle.mu.Lock()
-	since := g.lifecycle.sleep.idleSince
-	switch {
-	case why != "":
-		g.lifecycle.sleep.idleSince = time.Time{}
-	case since.IsZero():
-		g.lifecycle.sleep.idleSince = time.Now()
+	if activeNow != "" {
+		g.lifecycle.sleep.idleSince, g.lifecycle.sleep.idleLooks = time.Time{}, 0
+	} else {
+		if g.lifecycle.sleep.idleSince.IsZero() {
+			g.lifecycle.sleep.idleSince = now
+		}
+		g.lifecycle.sleep.idleLooks++
 	}
+	since, looks := g.lifecycle.sleep.idleSince, g.lifecycle.sleep.idleLooks
 	g.lifecycle.mu.Unlock()
-	if why != "" || since.IsZero() {
+	if why != "" || since.IsZero() || looks < 2 || time.Since(since) < window {
 		return
 	}
 	said := fmt.Sprintf("This icebath server exited after %s with nothing to do (Exit when idle in /settings).", strs.Rounded(window))

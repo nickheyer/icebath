@@ -72,8 +72,9 @@ var errArchivePinned = errors.New("Conversation was pinned after listing, so it 
 // are marked auto_archived while existing auto_archived flags are preserved.
 func (s *store) archive(ctx context.Context, id string, automatic bool) (map[string][]string, error) {
 	var hidden map[string][]string
+	var chain []string
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		hidden = nil
+		hidden, chain = nil, nil
 		if err := s.check(ctx, tx, id, false); err != nil {
 			return err
 		}
@@ -84,7 +85,8 @@ func (s *store) archive(ctx context.Context, id string, automatic bool) (map[str
 		case err != nil:
 			return err
 		}
-		chain, err := lineage(ctx, tx, id)
+		var err error
+		chain, err = lineage(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -101,14 +103,18 @@ func (s *store) archive(ctx context.Context, id string, automatic bool) (map[str
 		if automatic {
 			provenance = `CASE WHEN archived = 0 THEN 1 ELSE auto_archived END`
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET archived = 1, auto_archived = `+provenance+` WHERE id IN (`+marks(len(chain))+`)`,
-			strings2any(chain)...)
-		return err
+		for _, batch := range chunks(chain) {
+			if _, err = tx.ExecContext(ctx, `UPDATE sessions SET archived = 1, auto_archived = `+provenance+` WHERE id IN (`+marks(len(batch))+`)`,
+				strings2any(batch)...); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.changed(id)
+	s.changed(chain...)
 	return hidden, nil
 }
 

@@ -136,7 +136,7 @@ func later(a, b time.Time) time.Time {
 func (r *Reporter) Run(ctx context.Context, ending func() bool) error {
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	r.mu.Lock()
-	r.life, r.done = life, false
+	r.life, r.done, r.stopping, r.parting = life, false, false, nil
 	r.mu.Unlock()
 	defer func() {
 		// Goodbyes still on the wire would report for a loop that ended.
@@ -625,20 +625,39 @@ func replied(outcome Outcome) string {
 	return fmt.Sprint(outcome.Code)
 }
 
+// currentTarget returns the effective raw report address, whether it is valid, and its parsed Target, reading directly from config when
+// the loop is not running or has not yet observed the latest setting value. The caller holds r.mu.
+func (r *Reporter) currentTarget() (string, bool, Target) {
+	raw, enabled, target := r.raw, r.enabled, r.target
+	if r.config == nil {
+		return raw, enabled, target
+	}
+	configured := strings.TrimSpace(r.config.GetString(statusconfig.ReportURL))
+	if r.life != nil && !r.polled.IsZero() && configured == raw {
+		return raw, enabled, target
+	}
+	if configured == "" {
+		return "", false, Target{}
+	}
+	parsed, ok := Parse(configured)
+	return configured, ok, parsed
+}
+
 // Delivery returns a snapshot of report delivery for health reads.
 func (r *Reporter) Delivery() *status.Delivery {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	d := &status.Delivery{Enabled: r.enabled, Sender: r.isSender, Outcome: r.last.Kind, Code: r.last.Code, Last: r.lastAt,
+	raw, enabled, _ := r.currentTarget()
+	d := &status.Delivery{Enabled: enabled, Sender: r.isSender, Outcome: r.last.Kind, Code: r.last.Code, Last: r.lastAt,
 		Interval: r.interval, Boot: r.boot, Seq: r.seq}
-	if r.enabled && r.life != nil && !r.stopping {
+	if enabled && r.life != nil && !r.stopping {
 		d.Next = r.due
 	}
 	now := wall()
 	switch {
-	case r.raw == "":
+	case raw == "":
 		d.Note = "No report address is set."
-	case !r.enabled:
+	case !enabled:
 		d.Note, d.Malformed = "The report address is malformed. It must be an https address whose t parameter holds the access token.", true
 	case r.life == nil:
 		d.Note = "Reports start when the status report service runs."
@@ -672,8 +691,9 @@ func (r *Reporter) Running() bool {
 func (r *Reporter) Host() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.enabled {
+	_, enabled, target := r.currentTarget()
+	if !enabled {
 		return ""
 	}
-	return r.target.Host()
+	return target.Host()
 }

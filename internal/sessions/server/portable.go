@@ -144,11 +144,33 @@ func (s *service) held(ctx context.Context, store sessions.Store, kept map[[2]st
 	return id, found, nil
 }
 
+// localHostClient reports whether ctx originates in-process or from a local control-channel ticket with host-wide interactive reach.
+func localHostClient(ctx context.Context) bool {
+	if !server.Remote(ctx) {
+		return true
+	}
+	grant, ticketed := server.Granted(ctx)
+	return ticketed && grant.Purpose == server.PurposeInteractive && grant.Scope == server.ScopeHost &&
+		!strings.HasPrefix(grant.Subject, server.LoginSubjectPrefix)
+}
+
 // Save streams session export progress, stdout chunks, or dry-run matches for the requested profile.
 func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, stream sessionsv1connect.SessionServiceSaveServerStream) error {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return err
+	}
+	if f := request.GetFilter(); f != nil && f.GetProfile() != "" {
+		if _, err := s.profileConfig(ctx, f.GetProfile()); err != nil {
+			return err
+		}
+	}
+	if !localHostClient(ctx) && !request.GetUpload() && !request.GetDryRun() {
+		out := strings.TrimSpace(request.GetOutput())
+		if strings.TrimSpace(request.GetBase()) != "" || (out != "" && out != "-") {
+			return connect.NewError(connect.CodePermissionDenied,
+				"Remote clients can stream exports with output \"-\" or write to the default profile exports folder by leaving output blank.")
+		}
 	}
 	store, err := s.store()
 	if err != nil {
@@ -192,7 +214,7 @@ func (s *service) Save(ctx context.Context, request *sessionsv1.SaveRequest, str
 
 // Importers lists registered third-party session importers and their configured directories.
 func (s *service) Importers(ctx context.Context, request *sessionsv1.ImportersRequest) (*sessionsv1.ImportersResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +232,7 @@ func described(importer sessions.Importer, cfg *config.Config) *sessionsv1.Impor
 
 // Importable lists discoverable sessions for the named importer in the requested profile.
 func (s *service) Importable(ctx context.Context, request *sessionsv1.ImportableRequest) (*sessionsv1.ImportableResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +271,7 @@ const (
 
 // Adopt imports a session file using the specified or matching importer, returning Choices if ambiguous.
 func (s *service) Adopt(ctx context.Context, request *sessionsv1.AdoptRequest) (*sessionsv1.AdoptResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +317,7 @@ func (s *service) foreign(ctx context.Context, cfg *config.Config, handle, writt
 	}
 	path := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(written)))
 	// The remote check runs before the file is looked at, so a remote client cannot learn whether a file outside the folders exists.
-	if server.Remote(ctx) && !slices.ContainsFunc(s.sessions.Importers(), func(importer sessions.Importer) bool {
+	if !localHostClient(ctx) && !slices.ContainsFunc(s.sessions.Importers(), func(importer sessions.Importer) bool {
 		return importer.Listing(path, importer.Root(cfg.Getenv))
 	}) {
 		return sessions.Importer{}, nil, nil, connect.NewError(connect.CodePermissionDenied, "A remote client can only read session files "+
@@ -352,7 +374,7 @@ const (
 // the file was imported into the profile before. Pages are bounded and long messages are cut, so a client never has to hold a whole
 // foreign transcript to show a preview. A negative offset counts from the end.
 func (s *service) Preview(ctx context.Context, request *sessionsv1.PreviewRequest) (*sessionsv1.PreviewResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -409,9 +431,28 @@ func (s *service) Preview(ctx context.Context, request *sessionsv1.PreviewReques
 // Restore validates a JSONL backup in a first streaming pass, then imports missing sessions in dependency-ordered
 // batches during a second pass while streaming progress to the client.
 func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreRequest, stream sessionsv1connect.SessionServiceRestoreServerStream) error {
-	profile, err := s.profile(ctx, request.GetProfile())
+	if _, ticketed := server.Granted(ctx); ticketed && !localHostClient(ctx) {
+		return connect.NewError(connect.CodePermissionDenied,
+			"Restoring from a server path is not permitted for scoped tickets. Use SessionService.Import instead.")
+	}
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return err
+	}
+	profile := cfg.Profile()
+	target := strings.TrimSpace(request.GetPath())
+	if target == "" {
+		return connect.NewError(connect.CodeInvalidArgument, "Provide the JSONL backup file path to restore.")
+	}
+	path := filepath.Clean(fsx.ExpandHome(target))
+	if !localHostClient(ctx) {
+		allowed := fsx.Resolved(export.Exports(cfg.ProfileDir(profile)))
+		resolved := fsx.Resolved(path)
+		if allowed == "" || !fsx.Within(resolved, allowed) {
+			return connect.NewError(connect.CodePermissionDenied,
+				"Remote clients can only restore backups inside the profile exports folder. Use SessionService.Import to upload local files.")
+		}
+		path = resolved
 	}
 	store, err := s.store()
 	if err != nil {
@@ -420,7 +461,6 @@ func (s *service) Restore(ctx context.Context, request *sessionsv1.RestoreReques
 	fail := func(text string) error {
 		return stream.Send(&sessionsv1.RestoreResponse{Line: text, Done: true, Failed: true})
 	}
-	path := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(request.GetPath())))
 	if err := stream.Send(&sessionsv1.RestoreResponse{Status: "Reading " + filepath.Base(path)}); err != nil {
 		return err
 	}

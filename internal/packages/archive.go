@@ -54,35 +54,42 @@ func Extract(archive, dest string) error {
 				return err
 			}
 			defer f.Close()
-			r, err := decompressed(f, suffix)
+			r, closeDecomp, err := decompressed(f, suffix)
 			if err != nil {
 				return fmt.Errorf("could not unpack archive %s: %w", filepath.Base(archive), err)
 			}
+			defer closeDecomp()
 			return extractTar(r, dest)
 		}
 	}
 	return fmt.Errorf("unsupported archive format for %s", filepath.Base(archive))
 }
 
-// decompressed wraps r in the decompressor matching suffix.
-func decompressed(r io.Reader, suffix string) (io.Reader, error) {
+// decompressed wraps r in the decompressor matching suffix and returns a cleanup callback.
+func decompressed(r io.Reader, suffix string) (io.Reader, func(), error) {
+	noop := func() {}
 	switch {
 	case strings.HasSuffix(suffix, "gz"):
-		return gzip.NewReader(r)
-	case strings.HasSuffix(suffix, "xz"):
-		return xz.NewReader(r)
-	case strings.HasSuffix(suffix, "bz2"):
-		return bzip2.NewReader(r), nil
-	case strings.HasSuffix(suffix, "zst"):
-		dec, err := zstd.NewReader(r)
+		gr, err := gzip.NewReader(r)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return dec.IOReadCloser(), nil
+		return gr, func() { _ = gr.Close() }, nil
+	case strings.HasSuffix(suffix, "xz"):
+		xr, err := xz.NewReader(r)
+		return xr, noop, err
+	case strings.HasSuffix(suffix, "bz2"):
+		return bzip2.NewReader(r), noop, nil
+	case strings.HasSuffix(suffix, "zst"):
+		dec, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return nil, nil, err
+		}
+		return dec, dec.Close, nil
 	case strings.HasSuffix(suffix, ".lzma"):
-		return nil, errors.New("lzma compression is not supported")
+		return nil, nil, errors.New("lzma compression is not supported")
 	}
-	return r, nil
+	return r, noop, nil
 }
 
 // UnsafeMember reports an archive entry rejected because it escapes dest or has an unsupported file type.
@@ -334,14 +341,20 @@ func extractZip(archive, dest string) error {
 		}
 		mode := fs.FileMode(f.ExternalAttrs >> 16)
 		if mode&0o170000 == 0o120000 {
+			if f.UncompressedSize64 > 4096 {
+				return &UnsafeMember{Member: f.Name, Reason: "has an oversized symbolic link target"}
+			}
 			rc, err := f.Open()
 			if err != nil {
 				return err
 			}
-			data, err := io.ReadAll(rc)
+			data, err := io.ReadAll(io.LimitReader(rc, 4097))
 			rc.Close()
 			if err != nil {
 				return err
+			}
+			if len(data) > 4096 {
+				return &UnsafeMember{Member: f.Name, Reason: "has an oversized symbolic link target"}
 			}
 			links = append(links, link{name, string(data)})
 			continue
@@ -379,15 +392,21 @@ func extractZip(archive, dest string) error {
 	}
 	for _, l := range links {
 		name := zipName(l.member)
-		if name == "" || filepath.IsAbs(l.target) || strings.HasPrefix(l.target, "/") {
+		if name == "" {
 			continue
 		}
+		if filepath.IsAbs(l.target) || strings.HasPrefix(l.target, "/") || filepath.VolumeName(l.target) != "" {
+			return &UnsafeMember{Member: l.member, Reason: "is a link to an absolute path"}
+		}
 		target, err := place(root, name)
-		if err != nil || target == "" {
+		if err != nil {
+			return err
+		}
+		if target == "" {
 			continue
 		}
 		if !fsx.Within(fsx.Resolved(linkSource(target, l.target)), root) {
-			continue
+			return &UnsafeMember{Member: l.member, Reason: "would link outside the destination"}
 		}
 		os.Remove(target)
 		if err := os.Symlink(filepath.FromSlash(l.target), target); err != nil {
@@ -429,11 +448,13 @@ func extractDeb(archive, dest string) error {
 		return err
 	}
 	suffix := strings.TrimPrefix(member, "data")
-	r, err := decompressed(bytes.NewReader(data), suffix)
+	r, closeDecomp, err := decompressed(bytes.NewReader(data), suffix)
 	if err != nil {
 		return fmt.Errorf("cannot unpack %s in %s: unsupported compression", member, filepath.Base(archive))
 	}
-	if err := extractTar(r, dest); err != nil {
+	err = extractTar(r, dest)
+	closeDecomp()
+	if err != nil {
 		return err
 	}
 	root := fsx.Resolved(dest)
@@ -463,22 +484,22 @@ func debData(archive string) ([]byte, string, error) {
 	if len(raw) < 8 || string(raw[:8]) != "!<arch>\n" {
 		return nil, "", fmt.Errorf("%s is not a valid ar archive", base)
 	}
-	for offset := 8; offset+60 <= len(raw); {
+	for offset := int64(8); offset+60 <= int64(len(raw)); {
 		header := raw[offset : offset+60]
 		member := strings.TrimRight(string(header[0:16]), " /")
-		size, err := strconv.Atoi(strings.TrimSpace(string(header[48:58])))
-		if err != nil || size < 0 {
-			return nil, "", fmt.Errorf("%s contains an archive member with an invalid size", base)
-		}
+		size, err := strconv.ParseInt(strings.TrimSpace(string(header[48:58])), 10, 64)
 		start := offset + 60
-		end := min(start+size, len(raw))
+		if err != nil || size < 0 || size > int64(len(raw))-start {
+			return nil, "", fmt.Errorf("%s contains an archive member with an invalid or truncated size", base)
+		}
+		end := start + size
 		if strings.HasPrefix(member, "data.tar") {
 			if strings.HasSuffix(member, ".lzma") {
 				return nil, "", fmt.Errorf("cannot unpack %s in %s: unsupported compression", member, base)
 			}
 			return raw[start:end], member, nil
 		}
-		offset = start + size + size%2
+		offset = end + size%2
 	}
 	return nil, "", fmt.Errorf("%s is missing a data.tar member", base)
 }

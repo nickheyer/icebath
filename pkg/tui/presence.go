@@ -3,6 +3,7 @@ package tui
 import (
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -40,6 +41,44 @@ type presence struct {
 	// tips are the startup tips; placeholder is the example prompt chosen once for empty message boxes.
 	tips        []string
 	placeholder string
+	// seq numbers presence reports monotonically so background sends never land out of order.
+	seq   uint64
+	queue *presenceQueue
+}
+
+// presenceQueue serializes outbound presence RPCs, coalescing intermediate states to the newest report.
+type presenceQueue struct {
+	mu      sync.Mutex
+	latest  uint64
+	pending *Presence
+	sending bool
+}
+
+func (q *presenceQueue) send(tell func(Presence), seq uint64, state Presence) {
+	q.mu.Lock()
+	if seq > q.latest {
+		cp := state
+		cp.Sessions = slices.Clone(state.Sessions)
+		q.latest = seq
+		q.pending = &cp
+	}
+	if q.sending {
+		q.mu.Unlock()
+		return
+	}
+	q.sending = true
+	for {
+		next := q.pending
+		q.pending = nil
+		if next == nil {
+			q.sending = false
+			q.mu.Unlock()
+			return
+		}
+		q.mu.Unlock()
+		tell(*next)
+		q.mu.Lock()
+	}
 }
 
 // touched records input from the person.
@@ -76,9 +115,15 @@ func (k *Kit) reportPresence(always bool) tea.Cmd {
 		return nil
 	}
 	k.presence.sessions = sessions
-	report := Presence{Sessions: sessions, Idle: time.Since(k.presence.input), Focused: k.presence.focused}
+	k.presence.seq++
+	seq := k.presence.seq
+	if k.presence.queue == nil {
+		k.presence.queue = &presenceQueue{}
+	}
+	q := k.presence.queue
+	report := Presence{Sessions: slices.Clone(sessions), Idle: time.Since(k.presence.input), Focused: k.presence.focused}
 	return Behind(func() func() tea.Cmd {
-		tell(report)
+		q.send(tell, seq, report)
 		return nil
 	})
 }

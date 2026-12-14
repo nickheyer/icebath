@@ -315,8 +315,13 @@ type bridge struct {
 	arrived chan struct{}
 	stop    func()
 	// Pending approval prompts keyed by approval ID.
-	approvals *approvals.Approvals
-	pending   map[string]seenApproval
+	approvals  *approvals.Approvals
+	pending    map[string]seenApproval
+	decisions  map[string]string
+	dirtyMu    sync.Mutex
+	dirty      map[string]bool
+	dirtyOrder []string
+	notify     chan struct{}
 	// Optional gateway registry for listing targets and sending messages.
 	chats *gateway.Registry
 }
@@ -333,10 +338,18 @@ func (s *service) bridge(cfg *config.Config) (*bridge, error) {
 		return b, nil
 	}
 	b := &bridge{store: store, profile: cfg.Profile(), started: time.Now(), seen: map[string]int64{}, arrived: make(chan struct{}), approvals: s.approvals,
-		pending: map[string]seenApproval{}, chats: s.chats}
+		pending: map[string]seenApproval{}, decisions: map[string]string{}, dirty: map[string]bool{}, notify: make(chan struct{}, 1), chats: s.chats}
 	changes, stop := store.Subscribe()
 	ctx, cancel := context.WithCancel(context.Background())
-	unobserve := s.approvals.Observe(func(session string, prompts []approvals.Prompt) { b.prompted(ctx, session, prompts) })
+	unobserve := func() {}
+	if s.approvals != nil {
+		unobserve = s.approvals.Observe(func(session string, _ []approvals.Prompt) { b.markDirty(session) })
+		for session := range s.approvals.Waiting() {
+			b.markDirty(session)
+		}
+		b.drainApprovals(ctx)
+		go b.watchApprovals(ctx)
+	}
 	b.stop = func() {
 		cancel()
 		stop()
@@ -441,15 +454,70 @@ func (b *bridge) enqueue(kind, key string, data map[string]any) {
 	b.arrived = make(chan struct{})
 }
 
-// prompted reconciles active approval prompts for a session and queues approval_requested or approval_resolved events.
-func (b *bridge) prompted(ctx context.Context, id string, prompts []approvals.Prompt) {
-	session, err := b.store.Get(ctx, id)
-	if err != nil || session.GetProfile() != b.profile {
+// markDirty schedules asynchronous approval reconciliation for session without blocking approval broadcasts.
+func (b *bridge) markDirty(id string) {
+	if id == "" {
 		return
 	}
-	key := cmp.Or(session.GetPeer().GetSessionKey(), id)
+	b.dirtyMu.Lock()
+	if !b.dirty[id] {
+		b.dirty[id] = true
+		b.dirtyOrder = append(b.dirtyOrder, id)
+	}
+	b.dirtyMu.Unlock()
+	select {
+	case b.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (b *bridge) popDirty() (string, bool) {
+	b.dirtyMu.Lock()
+	defer b.dirtyMu.Unlock()
+	if len(b.dirtyOrder) == 0 {
+		return "", false
+	}
+	id := b.dirtyOrder[0]
+	b.dirtyOrder = b.dirtyOrder[1:]
+	delete(b.dirty, id)
+	return id, true
+}
+
+func (b *bridge) watchApprovals(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-b.notify:
+			b.drainApprovals(ctx)
+		}
+	}
+}
+
+func (b *bridge) drainApprovals(ctx context.Context) {
+	for ctx.Err() == nil {
+		id, ok := b.popDirty()
+		if !ok {
+			return
+		}
+		b.reconcileSession(ctx, id)
+	}
+}
+
+// reconcileSession reconciles active approval prompts for a session and queues approval_requested or approval_resolved events.
+func (b *bridge) reconcileSession(ctx context.Context, id string) {
+	session, err := b.store.Get(ctx, id)
+	hasSession := err == nil && session.GetProfile() == b.profile
+	key := id
+	if hasSession {
+		key = cmp.Or(session.GetPeer().GetSessionKey(), id)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	var prompts []approvals.Prompt
+	if hasSession {
+		prompts = b.approvals.Pending(id)
+	}
 	waiting := map[string]bool{}
 	for _, p := range prompts {
 		waiting[p.ID] = true
@@ -463,7 +531,12 @@ func (b *bridge) prompted(ctx context.Context, id string, prompts []approvals.Pr
 	for approvalID, seen := range b.pending {
 		if seen.session == id && !waiting[approvalID] {
 			delete(b.pending, approvalID)
-			b.enqueue("approval_resolved", key, map[string]any{"approval_id": approvalID})
+			payload := map[string]any{"approval_id": approvalID}
+			if decision, ok := b.decisions[approvalID]; ok {
+				delete(b.decisions, approvalID)
+				payload["decision"] = decision
+			}
+			b.enqueue("approval_resolved", seen.key, payload)
 		}
 	}
 }
@@ -484,15 +557,31 @@ func (b *bridge) open() []map[string]any {
 
 // respond resolves a pending approval prompt and queues an approval_resolved event.
 func (b *bridge) respond(id, decision string) map[string]any {
+	choice, valid := decisions[decision]
+	if !valid {
+		return map[string]any{"error": fmt.Sprintf("Invalid decision: %s. Must be allow-once, allow-always, or deny", decision)}
+	}
 	b.mu.Lock()
 	seen, ok := b.pending[id]
+	if ok {
+		b.decisions[id] = decision
+	}
 	b.mu.Unlock()
-	if !ok || b.approvals.Resolve(seen.session, approvals.Answer{ID: id, Choice: decisions[decision]}) == 0 {
+	if !ok {
+		return map[string]any{"error": "Approval not found: " + id}
+	}
+	if b.approvals.Resolve(seen.session, approvals.Answer{ID: id, Choice: choice}) == 0 {
+		b.mu.Lock()
+		delete(b.decisions, id)
+		b.mu.Unlock()
 		return map[string]any{"error": "Approval not found: " + id}
 	}
 	b.mu.Lock()
-	delete(b.pending, id)
-	b.enqueue("approval_resolved", seen.key, map[string]any{"approval_id": id, "decision": decision})
+	if _, still := b.pending[id]; still {
+		delete(b.pending, id)
+		delete(b.decisions, id)
+		b.enqueue("approval_resolved", seen.key, map[string]any{"approval_id": id, "decision": decision})
+	}
 	b.mu.Unlock()
 	return map[string]any{"resolved": true, "approval_id": id, "decision": decision}
 }

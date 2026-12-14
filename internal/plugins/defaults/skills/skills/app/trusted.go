@@ -31,11 +31,12 @@ func (s *screen) trusted() tea.Cmd {
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
+			cur := s.kit.Env.Theme
 			rows := make([][]string, 0, len(folders())+2)
 			for _, folder := range folders() {
 				rows = append(rows, []string{plain(folder), "", ""})
 			}
-			rows = append(rows, []string{"Add a folder", render.Dim(t.Glyphs.Forward, t), ""})
+			rows = append(rows, []string{"Add a folder", render.Dim(cur.Glyphs.Forward, cur), ""})
 			if a := s.trustThis(); a != nil {
 				rows = append(rows, []string{a.title, "", ""})
 			}

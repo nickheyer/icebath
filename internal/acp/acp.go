@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	acpconfig "github.com/nickheyer/icebath/v2/internal/acp/config"
@@ -285,6 +286,10 @@ type ACP struct {
 	commands *slash.Registry
 	// Executes session commands and tracks working directory changes.
 	terminal *terminal.Terminal
+
+	mu       sync.Mutex
+	attached int
+	last     time.Time
 }
 
 // New creates an ACP host over the given session stores, toolset, slash commands, and terminal.
@@ -336,8 +341,27 @@ func (a *ACP) Ready(cfg *config.Config) error {
 	return err
 }
 
+// Attached returns the count of active editor connections and when one was last connected.
+func (a *ACP) Attached() (int, time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.attached > 0 {
+		return a.attached, time.Now()
+	}
+	return 0, a.last
+}
+
 // Serve handles a single editor connection over the given stream until EOF or context cancellation, detaching all followed sessions on exit.
 func (a *ACP) Serve(ctx context.Context, cfg *config.Config, reader io.Reader, writer io.Writer) error {
+	a.mu.Lock()
+	a.attached++
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.attached--
+		a.last = time.Now()
+		a.mu.Unlock()
+	}()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	e := &editor{host: a, cfg: cfg, ctx: ctx, name: "editor-" + strs.Random(8), sessions: map[string]*following{}}

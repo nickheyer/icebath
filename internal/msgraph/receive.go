@@ -302,9 +302,30 @@ func (g *Graph) Serve(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	g.count(cfg.Profile(), received, undecrypted)
 	if len(received.Lifecycle) > 0 {
 		news := received.Lifecycle
-		go g.lifecycle(cfg, news)
+		g.spawnLifecycle(cfg, news)
 	}
 	w.WriteHeader(received.Status)
+}
+
+func (g *Graph) spawnLifecycle(cfg *config.Config, news []graph.Notification) {
+	profileName := cfg.Profile()
+	if !g.config.Exists(profileName) {
+		return
+	}
+	g.mu.Lock()
+	pl := g.lifecycles[profileName]
+	if pl == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		pl = &profileLifecycle{ctx: ctx, cancel: cancel}
+		g.lifecycles[profileName] = pl
+	}
+	pl.wg.Add(1)
+	baseCtx := pl.ctx
+	g.mu.Unlock()
+	go func() {
+		defer pl.wg.Done()
+		g.lifecycle(baseCtx, cfg, news)
+	}()
 }
 
 // noticed updates subscription LastNotice and MissedAt timestamps.
@@ -324,8 +345,8 @@ func (g *Graph) noticed(cfg *config.Config, received graph.Received) {
 }
 
 // lifecycle processes asynchronous reauthorization and removal notices from Graph.
-func (g *Graph) lifecycle(cfg *config.Config, news []graph.Notification) {
-	ctx, cancel := context.WithTimeout(context.Background(), lifecycleLimit)
+func (g *Graph) lifecycle(parent context.Context, cfg *config.Config, news []graph.Notification) {
+	ctx, cancel := context.WithTimeout(parent, lifecycleLimit)
 	defer cancel()
 	removed := false
 	for _, n := range news {

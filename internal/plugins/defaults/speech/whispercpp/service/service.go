@@ -140,11 +140,30 @@ type missingError struct{ name string }
 
 func (e *missingError) Error() string { return "missing placeholder: " + e.name }
 
-// format substitutes {name} placeholders in template and unescapes doubled braces.
+// quoteForShell escapes value for the active quote context in strs.Shell.
+func quoteForShell(value string, quote byte) string {
+	switch quote {
+	case '\'':
+		return strings.ReplaceAll(value, "'", `'\''`)
+	case '"':
+		return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value)
+	default:
+		return strs.Quote(value)
+	}
+}
+
+// format substitutes {name} placeholders in template using quote-aware escaping for strs.Shell and unescapes doubled braces.
 func format(template string, values map[string]string) (string, error) {
 	var out strings.Builder
+	quote := byte(0)
+	esc := false
 	for i := 0; i < len(template); i++ {
 		c := template[i]
+		if esc {
+			esc = false
+			out.WriteByte(c)
+			continue
+		}
 		switch {
 		case c == '{' && i+1 < len(template) && template[i+1] == '{':
 			out.WriteByte('{')
@@ -162,9 +181,28 @@ func format(template string, values map[string]string) (string, error) {
 			if !ok {
 				return "", &missingError{name: name}
 			}
-			out.WriteString(value)
+			out.WriteString(quoteForShell(value, quote))
 			i += end
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+			out.WriteByte(c)
+		case quote == '"':
+			switch c {
+			case '"':
+				quote = 0
+			case '\\':
+				esc = true
+			}
+			out.WriteByte(c)
 		default:
+			switch c {
+			case '\'', '"':
+				quote = c
+			case '\\':
+				esc = true
+			}
 			out.WriteByte(c)
 		}
 	}
@@ -232,8 +270,8 @@ func (w *whisper) run(ctx context.Context, job *speech.Job, path string, c comma
 			return "", "Failed to convert audio for local STT: " + detail, nil
 		}
 	}
-	line, err := format(template, map[string]string{"input_path": strs.Quote(audio), "output_dir": strs.Quote(output),
-		"language": strs.Quote(language), "model": strs.Quote(model)})
+	line, err := format(template, map[string]string{"input_path": audio, "output_dir": output,
+		"language": language, "model": model})
 	if err != nil {
 		return "", "", err
 	}

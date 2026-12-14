@@ -32,17 +32,18 @@ const Screen = "server"
 type ConnectionState interface {
 	Profile() string
 	Running() string
+	Local() bool
 	Unreached() string
 	Backend(profile string) (string, error)
 	SetBackend(profile, address string) error
 }
 
 type screens struct {
-	state ConnectionState
+	state func() ConnectionState
 }
 
 // Register adds the Server screen to the terminal app.
-func Register(host *app.App, st ConnectionState) {
+func Register(host *app.App, st func() ConnectionState) {
 	host.Register(screens{state: st})
 }
 
@@ -63,9 +64,13 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			if canon, err := profile.Canon(name); name != "" && err == nil {
 				name = canon
 			}
-			named := cmp.Or(name, s.state.Profile())
-			return (&page{kit: kit, state: s.state, settings: settings, profile: name, named: named, using: s.state.Running(),
-				unreached: s.state.Unreached()}).open()
+			st := s.state()
+			if st == nil {
+				return nil
+			}
+			named := cmp.Or(name, st.Profile())
+			return (&page{kit: kit, state: st, settings: settings, profile: name, named: named, using: st.Running(),
+				local: st.Local(), unreached: st.Unreached()}).open()
 		},
 	}}
 }
@@ -81,8 +86,9 @@ type page struct {
 	hub     *cards.Hub
 	list    *cards.List
 	options *configapp.Rows
-	// using is the connected server URL (empty for built-in), and unreached is the startup error if unreachable
+	// using is the connected server URL (empty for built-in), local marks this computer's server, and unreached is the startup error
 	using, unreached string
+	local            bool
 	// saved is the configured server URL for new terminals on this profile
 	saved  string
 	loaded bool
@@ -118,7 +124,7 @@ func (p *page) open() tea.Cmd {
 		},
 		Group: func(i int) string {
 			switch {
-			case p.rows[i].setting != nil && p.using != "":
+			case p.rows[i].setting != nil && p.using != "" && !p.local:
 				// Settings belong to the remote server currently in use
 				return "Server at " + backendAddress(p.using)
 			case p.rows[i].setting != nil || p.rows[i].copy:
@@ -200,22 +206,28 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 func (p *page) intro() []string {
 	t := p.kit.Env.Theme
 	switch {
-	case p.unreached != "" && p.using == "":
-		return []string{render.Warm(p.unreached+" Using icebath's built-in server until restart.", t)}
+	case p.unreached != "" && (p.using == "" || p.local):
+		return []string{render.Warm(p.unreached+" Using icebath's local server until restart.", t)}
 	case p.using == "":
 		return []string{"Using icebath's built-in server."}
+	case p.local:
+		return []string{"Connected to this computer's icebath server at " + backendAddress(p.using) + "."}
 	}
 	return []string{"Connected to server at " + backendAddress(p.using) + "."}
 }
 
 // status returns the footer text when the saved server differs from the current terminal's server.
 func (p *page) status() string {
+	current := p.using
+	if p.local {
+		current = ""
+	}
 	switch {
 	case !p.loaded || p.err != nil:
 		return ""
 	case p.named != p.state.Profile():
 		return p.named + " terminals use " + serverWords(p.saved)
-	case p.saved != p.using:
+	case p.saved != current:
 		return "Next start uses " + serverWords(p.saved)
 	}
 	return ""
@@ -243,7 +255,7 @@ func (p *page) order() []row {
 	if p.saved != "" {
 		rows = append(rows, row{own: true})
 	}
-	if p.using == "" {
+	if p.using == "" || p.local {
 		rows = append(rows, row{copy: true})
 	}
 	everyday, rare := p.options.Own(serverconfig.Key)

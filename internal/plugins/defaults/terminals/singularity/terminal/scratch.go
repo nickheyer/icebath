@@ -21,28 +21,22 @@ import (
 // usageTTL is how long a cached scratch disk usage check remains valid.
 const usageTTL = 5 * time.Minute
 
-// scratchDir returns the directory for overlays and image caches from settings, a writable /scratch/$USER/icebath-agent path, or the singularity sandbox directory.
+// scratchDir returns the directory for overlays and image caches from settings, a verified private /scratch/$USER/icebath-agent path,
+// or the singularity sandbox directory.
 func scratchDir(cfg *config.Config) (string, error) {
 	scratch := cfg.GetPath(singularityconfig.ScratchDir)
-	if scratch == "" {
-		sandboxes, err := terminal.SandboxDir(cfg)
-		if err != nil {
-			return "", err
-		}
-		scratch = filepath.Join(sandboxes, "singularity")
-		if fsx.IsDir("/scratch") && terminal.Writable("/scratch") {
-			user, ok := cfg.LookupEnv("USER")
-			if !ok {
-				user = "icebath"
-			}
-			scratch = filepath.Join("/scratch", user, "icebath-agent")
-			if err := os.MkdirAll(scratch, 0o755); err != nil {
-				return "", err
-			}
-			log.Info().Msgf("Using /scratch for sandboxes: %s", scratch)
-		}
+	if scratch != "" {
+		return scratch, os.MkdirAll(scratch, 0o700)
 	}
-	return scratch, os.MkdirAll(scratch, 0o755)
+	if shared, ok := sharedScratchDir(cfg); ok {
+		return shared, nil
+	}
+	sandboxes, err := terminal.SandboxDir(cfg)
+	if err != nil {
+		return "", err
+	}
+	scratch = filepath.Join(sandboxes, "singularity")
+	return scratch, os.MkdirAll(scratch, 0o700)
 }
 
 // cacheDir returns the .sif image cache directory from settings, or .apptainer inside the scratch directory.
@@ -55,7 +49,7 @@ func cacheDir(cfg *config.Config) (string, error) {
 		}
 		cache = filepath.Join(scratch, ".apptainer")
 	}
-	return cache, os.MkdirAll(cache, 0o755)
+	return cache, os.MkdirAll(cache, 0o700)
 }
 
 // Made returns existing Singularity overlays and icebath-built .sif images or cache directories on disk without creating anything.
@@ -63,11 +57,7 @@ func Made(cfg *config.Config) (overlays, images []string) {
 	scratches := []string{cfg.GetPath(singularityconfig.ScratchDir)}
 	if scratches[0] == "" {
 		scratches = []string{filepath.Join(cfg.GetPath(terminalconfig.SandboxDir), "singularity")}
-		user, ok := cfg.LookupEnv("USER")
-		if !ok {
-			user = "icebath"
-		}
-		if shared := filepath.Join("/scratch", user, "icebath-agent"); fsx.IsDir(shared) {
+		if shared := sharedScratchCandidate(cfg); shared != "" && verifiedScratchDir(shared) {
 			scratches = append([]string{shared}, scratches...)
 		}
 	}
@@ -99,18 +89,18 @@ func (r *registrant) remember(scratch string) {
 	}
 }
 
-// treeBytes returns the total byte size of regular files under root, following symlinks.
+// treeBytes returns the total byte size of regular files under root without following symlinks.
 func treeBytes(root string) int64 {
 	var total int64
-	if !fsx.IsDir(root) {
+	if st, err := os.Lstat(root); err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
 		return 0
 	}
-	filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
-		if err != nil || p == root {
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == root || !d.Type().IsRegular() {
 			return nil
 		}
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-			total += st.Size()
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
 		}
 		return nil
 	})

@@ -56,7 +56,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title:   "Debug report",
 		Short:   "Share a diagnostic report with secrets redacted",
 		Slash:   []string{"debug"},
-		Usage:   "[lines] | pending | delete <address>... [@profile]",
+		Usage:   "[full] [lines] | pending | delete <address>... [@profile]",
 		Actions: debugKeys,
 		Where:   map[string]string{reportContext: "the debug report", pastesContext: "the shared reports"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -65,11 +65,26 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			fields := strings.Fields(words)
 			switch verb := strings.ToLower(strs.First(fields)); {
 			case verb == "pending" || verb == "pastes":
+				if len(fields) > 1 {
+					return kit.WM.Toast("Usage: /debug [full] [lines] | pending | delete <address>... [@profile]", wm.Warn, wm.DefaultToastTTL)
+				}
 				return r.openPastes()
-			case verb == "delete" && len(fields) > 1:
+			case verb == "delete":
+				if len(fields) < 2 {
+					return kit.WM.Toast("Usage: /debug delete <address>... [@profile]", wm.Warn, wm.DefaultToastTTL)
+				}
 				return r.deleteNow(fields[1:])
-			case verb != "":
-				r.lines, _ = strconv.Atoi(verb)
+			}
+			for _, field := range fields {
+				if strings.EqualFold(field, "full") {
+					r.full = true
+					continue
+				}
+				n, err := strconv.Atoi(field)
+				if err != nil || n < 0 {
+					return kit.WM.Toast("Usage: /debug [full] [lines] | pending | delete <address>... [@profile]", wm.Warn, wm.DefaultToastTTL)
+				}
+				r.lines = n
 			}
 			return r.open()
 		},
@@ -115,7 +130,11 @@ func (r *report) open() tea.Cmd {
 				if r.collected == nil || len(r.collected.GetParts()) == 0 {
 					return nil
 				}
-				return tea.Batch(clip.Copy(r.collected.GetParts()[0].GetText()), r.hub.Done("Copied the report."))
+				parts := make([]string, len(r.collected.GetParts()))
+				for i, part := range r.collected.GetParts() {
+					parts[i] = strings.TrimRight(part.GetText(), "\n")
+				}
+				return tea.Batch(clip.Copy(strings.Join(parts, "\n")+"\n"), r.hub.Done("Copied the report."))
 			},
 			"debug.pastes": func(*cards.Page) tea.Cmd { return r.pastes() },
 			"hub.refresh":  func(*cards.Page) tea.Cmd { return r.collect() },
@@ -125,7 +144,11 @@ func (r *report) open() tea.Cmd {
 			if r.collected != nil && r.shared == nil {
 				hints = append(hints, wm.Hint{Action: "debug.share", Label: "share"})
 			}
-			return append(hints, wm.Hint{Action: "debug.pastes", Label: "pastes"},
+			toggle := "full report"
+			if r.full {
+				toggle = "summary"
+			}
+			return append(hints, wm.Hint{Action: "debug.full", Label: toggle}, wm.Hint{Action: "debug.pastes", Label: "pastes"},
 				wm.Hint{Action: "hub.refresh", Label: "refresh"})
 		},
 	})
@@ -137,7 +160,11 @@ func (r *report) open() tea.Cmd {
 // collect collects the report again in its uploaded form and forgets the share result for the previous report
 func (r *report) collect() tea.Cmd {
 	r.reading, r.shared = true, nil
-	r.hub.Busy("Collecting the report and masking its secrets...")
+	if r.full {
+		r.hub.Busy("Collecting the full report and masking its secrets...")
+	} else {
+		r.hub.Busy("Collecting a redacted diagnostic summary...")
+	}
 	full := r.full
 	return tui.AsyncTo(r.hub, func() func() tea.Cmd {
 		collected, err := r.service.Collect(r.kit.Env.Ctx, &debugv1.CollectRequest{Profile: r.profile, Lines: int32(r.lines), Full: full})

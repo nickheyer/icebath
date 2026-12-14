@@ -43,16 +43,17 @@ func (s *screen) changed() tea.Cmd {
 		Status:  func() string { return strs.Count(len(s.yours()), "skill") + " changed" },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
-			if look := s.kit.Env.Theme.ID(); !made.ok || made.gen != s.gen || made.look != look {
+			cur := s.kit.Env.Theme
+			if look := cur.ID(); !made.ok || made.gen != s.gen || made.look != look {
 				shown, acts = s.yours(), s.keepActs()
 				rows := make([][]string, 0, len(shown)+len(acts))
 				for _, skill := range shown {
-					rows = append(rows, []string{plain(skill.GetName()), "", skillState(skill.GetShown(), t)})
+					rows = append(rows, []string{plain(skill.GetName()), "", skillState(skill.GetShown(), cur)})
 				}
 				for _, a := range acts {
 					mark := ""
 					if a.opens {
-						mark = render.Dim(t.Glyphs.Forward, t)
+						mark = render.Dim(cur.Glyphs.Forward, cur)
 					}
 					rows = append(rows, []string{a.title, mark, ""})
 				}

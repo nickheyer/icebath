@@ -118,16 +118,17 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 		Intro:   func() []string { return []string{about} },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
+			cur := s.kit.Env.Theme
 			shown = names()
 			rows := make([][]string, len(shown))
 			for i, value := range shown {
 				// Missing values show a warning icon; stored values show masked dots.
-				mark, state := render.Warm(t.Glyphs.Warn, t), ""
+				mark, state := render.Warm(cur.Glyphs.Warn, cur), ""
 				switch s.valueState(value) {
 				case valueKept:
 					mark, state = "", "••••••••"
 				case valueEnvironment:
-					mark, state = "", render.Dim("env", t)
+					mark, state = "", render.Dim("env", cur)
 				}
 				rows[i] = []string{plain(value), mark, state}
 			}
@@ -330,7 +331,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 					desc = []string{strs.Full(strs.Fit(text, 120, "..."))}
 				}
 				if size := r.GetSchemaChars()[found[i].GetName()]; size > 0 {
-					sizeLine = []string{render.Dim("Schema size: "+strs.Count(int(size), "character")+".", t)}
+					sizeLine = []string{render.Dim("Schema size: "+strs.Count(int(size), "character")+".", s.kit.Env.Theme)}
 				}
 				return render.Blocks(desc, sizeLine)
 			},

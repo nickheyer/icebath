@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -55,8 +56,8 @@ type StreamParams struct {
 // StdioTransport runs an MCP server as a child process over newline-delimited JSON-RPC on stdin/stdout, or talks to one over the pipes
 // of a process started elsewhere.
 type StdioTransport struct {
-	// The local child, nil for a stream transport.
-	cmd *exec.Cmd
+	// Supervised local child process, or nil when wrapping external stream pipes.
+	proc *terminal.HostProc
 	// Stops a stream transport's process and closes its stdout, nil for a local child.
 	stop   func()
 	stdout io.Closer
@@ -64,6 +65,7 @@ type StdioTransport struct {
 	recv   chan *Message
 	done   chan struct{}
 	exited chan struct{}
+	pumped chan struct{}
 	owner  Owner
 
 	writeMu sync.Mutex
@@ -85,24 +87,38 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 	cmd.Env = proc.Environ(env)
 	cmd.Stderr = cmp.Or(p.Stderr, io.Discard)
 	terminal.NewSession(cmd)
-	stdin, err := cmd.StdinPipe()
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
+		stdinR.Close()
+		stdinW.Close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	cmd.Stdin = stdinR
+	cmd.Stdout = stdoutW
+	proc.HideWindow(cmd)
+	err = cmd.Start()
+	stdinR.Close()
+	stdoutW.Close()
+	if err != nil {
+		stdinW.Close()
+		stdoutR.Close()
 		return nil, err
 	}
-	t := &StdioTransport{cmd: cmd, stdin: stdin, recv: make(chan *Message, 64), done: make(chan struct{}), exited: make(chan struct{}), owner: p.Owner}
-	if t.owner != nil {
-		t.owner.Own(cmd.Process.Pid)
+	watched := terminal.Watch(cmd)
+	t := &StdioTransport{proc: watched, stdout: stdoutR, stdin: stdinW, recv: make(chan *Message, 64), done: make(chan struct{}),
+		exited: make(chan struct{}), pumped: make(chan struct{}), owner: p.Owner}
+	if sup, ok := p.Owner.(*terminal.Supervisor); ok && sup != nil {
+		watched.Own(sup)
+	} else if t.owner != nil {
+		t.owner.Own(watched.Pid())
 	}
-	go t.pump(stdout)
+	go t.pump(stdoutR)
 	go func() {
-		cmd.Wait()
+		<-watched.Done()
 		close(t.exited)
 	}()
 	return t, nil
@@ -111,7 +127,8 @@ func StartStdio(p StdioParams) (*StdioTransport, error) {
 // StartStream returns a transport over the pipes of a process started elsewhere. Closing the transport closes stdin, waits for the
 // process to exit, and stops it when it does not.
 func StartStream(p StreamParams) *StdioTransport {
-	t := &StdioTransport{stop: p.Stop, stdout: p.Stdout, stdin: p.Stdin, recv: make(chan *Message, 64), done: make(chan struct{}), exited: make(chan struct{})}
+	t := &StdioTransport{stop: p.Stop, stdout: p.Stdout, stdin: p.Stdin, recv: make(chan *Message, 64), done: make(chan struct{}),
+		exited: make(chan struct{}), pumped: make(chan struct{})}
 	go t.pump(p.Stdout)
 	go func() {
 		<-p.Done
@@ -121,8 +138,10 @@ func StartStream(p StreamParams) *StdioTransport {
 }
 
 // pump reads stdout lines and decodes JSON-RPC messages until stdout closes.
-func (t *StdioTransport) pump(stdout io.Reader) {
+func (t *StdioTransport) pump(stdout io.ReadCloser) {
+	defer close(t.pumped)
 	defer close(t.recv)
+	defer stdout.Close()
 	reader := bufio.NewReaderSize(stdout, 1<<20)
 	for {
 		line, err := longLine(reader)
@@ -201,10 +220,10 @@ func (t *StdioTransport) Err() error {
 func (t *StdioTransport) Label() string { return "stdio" }
 
 func (t *StdioTransport) PID() int {
-	if t.cmd == nil {
+	if t.proc == nil {
 		return 0
 	}
-	return t.cmd.Process.Pid
+	return t.proc.Pid()
 }
 
 func (t *StdioTransport) Alive() bool {
@@ -216,7 +235,7 @@ func (t *StdioTransport) Alive() bool {
 	}
 }
 
-// Close closes stdin, waits 2 seconds for exit, then terminates the process group.
+// Close closes stdin, waits 2 seconds for exit, then terminates the process tree.
 func (t *StdioTransport) Close() error {
 	t.writeMu.Lock()
 	if t.closed {
@@ -229,34 +248,43 @@ func (t *StdioTransport) Close() error {
 	close(t.done)
 	t.stdin.Close()
 	t.writeMu.Unlock()
-	if t.cmd == nil {
+	if t.proc == nil {
+		timer := time.NewTimer(2 * time.Second)
 		select {
 		case <-t.exited:
-		case <-time.After(2 * time.Second):
+			timer.Stop()
+		case <-timer.C:
 			if t.stop != nil {
 				t.stop()
 			}
 		}
 		// The reader may still block on a pipe the stopped process left open.
 		t.stdout.Close()
+		<-t.pumped
 		return nil
 	}
 	pid := t.PID()
-	select {
-	case <-t.exited:
-	case <-time.After(2 * time.Second):
-		terminal.SignalGroup(pid, false)
+	if _, exited := t.proc.Poll(); !exited {
+		timer := time.NewTimer(2 * time.Second)
 		select {
 		case <-t.exited:
-		case <-time.After(2 * time.Second):
-			terminal.SignalGroup(pid, true)
+			timer.Stop()
+		case <-timer.C:
+			t.proc.KillTree()
 			<-t.exited
 		}
 	}
-	if !terminal.GroupGone(pid) {
-		terminal.SignalGroup(pid, true)
+	t.proc.KillTree()
+	drainTimer := time.NewTimer(500 * time.Millisecond)
+	select {
+	case <-t.pumped:
+		drainTimer.Stop()
+	case <-drainTimer.C:
+		t.stdout.Close()
+		<-t.pumped
 	}
-	if t.owner != nil {
+	t.proc.Release()
+	if _, sup := t.owner.(*terminal.Supervisor); !sup && t.owner != nil && pid != 0 {
 		t.owner.Release(pid)
 	}
 	return nil

@@ -132,10 +132,19 @@ func (c checks) targets(cfg *config.Config) []target {
 		if via, err := proxy(&http.Request{Method: http.MethodGet, URL: parsed}); err == nil && via != nil {
 			t = target{host: via.Hostname(), port: via.Port(), shown: "proxy " + via.Host, proxy: true}
 			if t.port == "" {
-				t.port = map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}[strings.ToLower(via.Scheme)]
+				switch strings.ToLower(via.Scheme) {
+				case "http":
+					t.port = "80"
+				case "https":
+					t.port = "443"
+				case "socks4", "socks4a", "socks5", "socks5h":
+					t.port = "1080"
+				default:
+					continue
+				}
 			}
 		}
-		if t.host == "" || slices.ContainsFunc(out, func(o target) bool { return o.host == t.host && o.port == t.port }) {
+		if t.host == "" || t.port == "" || slices.ContainsFunc(out, func(o target) bool { return o.host == t.host && o.port == t.port }) {
 			continue
 		}
 		out = append(out, t)

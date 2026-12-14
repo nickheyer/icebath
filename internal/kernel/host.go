@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -11,7 +12,9 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/client"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
@@ -44,6 +47,8 @@ type sharing struct {
 	left *leaving
 	// claiming ends the claim under way, nil while the window claims nothing.
 	claiming context.CancelFunc
+	// unhosted prevents background claims from publishing after shutdown or leaveHost begins.
+	unhosted bool
 	// closing tracks the hand-over watchers, the claims and the publications closing in the background.
 	closing sync.WaitGroup
 }
@@ -101,7 +106,7 @@ func (p *Program) host(ctx context.Context, conn *connect.Client) (*connect.Clie
 			p.settled(false)
 			return conn, nil
 		}
-		hosting, err := p.publish(ctx)
+		hosting, err := p.publish(ctx, ctx)
 		switch {
 		case hosting:
 			p.settled(true)
@@ -151,16 +156,19 @@ func (p *Program) host(ctx context.Context, conn *connect.Client) (*connect.Clie
 // fails with server.ErrControlConflict while another process holds it. A publication the window handed over to a server keeps serving
 // the terminals attached to it until the window publishes again, which moves them to the new one. ctx is the window's run, which the
 // notice of a later hand-over to a server lives as long as.
-func (p *Program) publish(ctx context.Context) (bool, error) {
+func (p *Program) publish(runCtx, gateCtx context.Context) (bool, error) {
 	p.share.mu.Lock()
 	defer p.share.mu.Unlock()
+	if p.share.unhosted || gateCtx.Err() != nil || p.st.Running() != "" {
+		return false, gateCtx.Err()
+	}
 	earlier := p.share.hosted
 	if earlier != nil && earlier.Publishing() {
 		return true, nil
 	}
 	// An earlier publication that is not publishing holds the control channel no more: a server it handed the folder over to took it,
 	// which keeps this one from opening it while that server lives.
-	hosted, err := p.Server.Host(ctx)
+	hosted, err := p.Server.Host(runCtx)
 	if err != nil {
 		return false, err
 	}
@@ -170,7 +178,7 @@ func (p *Program) publish(ctx context.Context) (bool, error) {
 		p.share.closing.Go(earlier.Close)
 	}
 	p.share.hosted = hosted
-	p.share.closing.Go(func() { p.handOver(ctx, hosted) })
+	p.share.closing.Go(func() { p.handOver(runCtx, hosted) })
 	return true, nil
 }
 
@@ -182,8 +190,17 @@ func (p *Program) publish(ctx context.Context) (bool, error) {
 func (p *Program) claim(ctx context.Context, holder int) {
 	watch, cancel := context.WithCancel(ctx)
 	p.share.mu.Lock()
+	if p.share.unhosted {
+		p.share.mu.Unlock()
+		cancel()
+		return
+	}
+	prev := p.share.claiming
 	p.share.claiming = cancel
 	p.share.mu.Unlock()
+	if prev != nil {
+		prev()
+	}
 	p.share.closing.Go(func() {
 		defer cancel()
 		for {
@@ -196,15 +213,16 @@ func (p *Program) claim(ctx context.Context, holder int) {
 			case watch.Err() != nil:
 				return
 			case seen.State == client.StateAbsent:
-				hosting, err := p.publish(ctx)
+				hosting, err := p.publish(ctx, watch)
 				switch {
 				case hosting:
 					log.Info().Msg("The process that held this settings folder is gone, so this window hosts it")
 					p.say("The process that held this settings folder is gone, so this window shares its sessions with the other " +
 						"terminals of this computer now.")
+				case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), watch.Err() != nil:
 				case !errors.Is(err, server.ErrControlConflict):
 					log.Warn().Err(err).Msg("This window could not share its sessions with the other terminals of this computer")
-				default:
+				case !p.fallen():
 					// Another terminal took the folder at the same moment: the window moves to it.
 					p.move(p.window.Profile())
 				}
@@ -212,7 +230,9 @@ func (p *Program) claim(ctx context.Context, holder int) {
 			case seen.State == client.StateReady, seen.State == client.StateHosted,
 				seen.State == client.StateStarting && seen.Reason != client.ReasonControlTimeout:
 				// A host that takes terminals came up, or is coming up: the window moves to it.
-				p.move(p.window.Profile())
+				if !p.fallen() {
+					p.move(p.window.Profile())
+				}
 				return
 			case waited && (seen.State == client.StateDraining || seen.Reason == client.ReasonControlTimeout):
 				// Another holder closes or does not answer now: wait for that one in turn.
@@ -337,10 +357,29 @@ func (p *Program) handOver(ctx context.Context, hosted *server.Hosted) {
 		return
 	case <-hosted.Yielded():
 	}
+	sessionsOnly := false
+	if conn, _, err := client.Local(ctx, p.Config.Dir(), nil); err == nil {
+		features := hello(ctx, conn, false, p.clientInfo())
+		sessionsOnly = slices.Contains(features, gateway.SessionsOnlyFeature)
+	}
+	p.rn.Schedules(sessionsOnly)
 	log.Info().Int("attached", hosted.Attached()).
 		Msg("This window handed its settings folder over to the icebath server that started for it")
 	p.say("An icebath server started for this settings folder, and new terminals attach to it. This window keeps serving its own " +
 		"sessions and the terminals attached to it until it closes.")
+}
+
+// otherLocalHost reports whether another live icebath server or window hosts this settings folder right now.
+func (p *Program) otherLocalHost(ctx context.Context) bool {
+	seen := client.Observe(ctx, p.Config.Dir())
+	if seen.Identity.PID == os.Getpid() {
+		return false
+	}
+	switch seen.State {
+	case client.StateReady, client.StateHosted, client.StateStarting:
+		return true
+	}
+	return false
 }
 
 // unshare stops publishing the window's in-process server once the window uses another server. The terminals attached here move to the
@@ -362,10 +401,11 @@ func (p *Program) unshare() {
 // leaveHost tells the terminals attached to this window that it is closing, once its last run ended. They wait until this process has
 // finished closing, then one of them hosts the folder and the others attach to it.
 func (p *Program) leaveHost() {
-	p.unclaim()
 	p.share.mu.Lock()
+	p.share.unhosted = true
 	hosted := p.share.hosted
 	p.share.mu.Unlock()
+	p.unclaim()
 	if hosted != nil {
 		hosted.Leave()
 	}
@@ -374,11 +414,12 @@ func (p *Program) leaveHost() {
 // unhost drains attached terminals and stops the shared-session HTTP listener while stores, config and logs are open, returning a
 // function that closes the control channel once sessions and the process record have closed.
 func (p *Program) unhost() func() {
-	p.unclaim()
 	p.share.mu.Lock()
+	p.share.unhosted = true
 	hosted := p.share.hosted
 	p.share.hosted = nil
 	p.share.mu.Unlock()
+	p.unclaim()
 	if hosted != nil {
 		hosted.Drain()
 	}
@@ -476,7 +517,36 @@ func (p *Program) sameHost(ctx context.Context) bool {
 	p.share.mu.Lock()
 	joined := p.share.joined
 	p.share.mu.Unlock()
-	var now server.Identity
-	err := server.Query(ctx, p.Config.Dir(), server.VerbIdentify, nil, &now)
-	return err == nil && joined.Instance != "" && now.Instance == joined.Instance && now.State == server.StateReady
+	if joined.Instance == "" {
+		return false
+	}
+	wait := max(p.Config.GetDuration(appconfig.RequestWait), localFloor)
+	for range 2 {
+		if ctx.Err() != nil {
+			return false
+		}
+		asked, cancel := context.WithTimeout(ctx, wait)
+		var now server.Identity
+		err := server.Query(asked, p.Config.Dir(), server.VerbIdentify, nil, &now)
+		cancel()
+		if err == nil {
+			return now.Instance == joined.Instance && now.State == server.StateReady
+		}
+		if !hostProcessAlive(p.Config.Dir(), joined.PID) {
+			return false
+		}
+	}
+	return hostProcessAlive(p.Config.Dir(), joined.PID) && client.Observe(ctx, p.Config.Dir()).Reason == client.ReasonControlTimeout
+}
+
+func hostProcessAlive(dir string, pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	for _, proc := range install.OfSettings(install.Processes(), dir) {
+		if proc.PID == pid {
+			return true
+		}
+	}
+	return false
 }

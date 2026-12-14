@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"testing"
 	"unicode/utf8"
 
@@ -129,5 +130,51 @@ func TestRemakePreservesSelectionAcrossRerun(t *testing.T) {
 	p.remake()
 	if p.list.Index() != 1 {
 		t.Fatalf("after rerun index = %d, want 1 (stayed on dismissed finding)", p.list.Index())
+	}
+}
+
+func TestAskedParsesFixAndTargetInEitherOrder(t *testing.T) {
+	tests := []struct {
+		words   string
+		repair  bool
+		finding string
+		only    []string
+		live    bool
+		offline bool
+	}{
+		{"fix", true, "", nil, false, false},
+		{"fix models.dev", true, "", []string{"models.dev"}, false, false},
+		{"models.dev fix", true, "", []string{"models.dev"}, false, false},
+		{"fix models.dev/unreachable", true, "models.dev/unreachable", nil, false, false},
+		{"models.dev/unreachable fix", true, "models.dev/unreachable", nil, false, false},
+		{"install.command/command --repair", true, "install.command/command", nil, false, false},
+		{"models.dev/unreachable", false, "", []string{"models.dev"}, false, false},
+		{"--live offline", false, "", nil, true, true},
+	}
+	for _, tc := range tests {
+		got := asked("work", tc.words)
+		if got.GetProfile() != "work" || got.GetRepair() != tc.repair || got.GetFinding() != tc.finding ||
+			!slices.Equal(got.GetOnly(), tc.only) || got.GetLive() != tc.live || got.GetOffline() != tc.offline {
+			t.Errorf("asked(%q) = {Repair:%v Finding:%q Only:%v Live:%v Offline:%v}, want {Repair:%v Finding:%q Only:%v Live:%v Offline:%v}",
+				tc.words, got.GetRepair(), got.GetFinding(), got.GetOnly(), got.GetLive(), got.GetOffline(),
+				tc.repair, tc.finding, tc.only, tc.live, tc.offline)
+		}
+	}
+}
+
+func TestCellsRebuildOnThemeChange(t *testing.T) {
+	env := &cards.Env{Theme: theme.Blackwall(), Keys: keys.Default()}
+	check := &doctorv1.Check{Name: "models.dev", Title: "Model details"}
+	p := &page{
+		kit:     &tui.Kit{Env: env},
+		plan:    []*doctorv1.Check{check},
+		results: map[string]*doctorv1.Result{check.Name: {Check: check, Findings: []*doctorv1.Finding{{Status: doctorv1.Status_STATUS_WARN, Text: "unreachable", Ref: "models.dev/unreachable"}}}},
+	}
+	p.remake()
+	first := p.cells()[0][0]
+	env.Theme = theme.Plain()
+	second := p.cells()[0][0]
+	if first == second {
+		t.Fatalf("cells did not rebuild when theme changed: both rendered mark %q", first)
 	}
 }

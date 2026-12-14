@@ -27,6 +27,14 @@ func (r *Runner) Held(profile string) string {
 	return held(profile)
 }
 
+// heldLocked returns the pause reason for profile while r.mu is already held.
+func (r *Runner) heldLocked(profile string) string {
+	if r.holding == nil {
+		return ""
+	}
+	return r.holding(profile)
+}
+
 // Starts reports whether this process owns schedules for profile and the profile is not paused.
 func (r *Runner) Starts(profile string) bool {
 	return r.Scheduling(profile) && r.Held(profile) == ""

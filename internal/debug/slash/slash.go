@@ -16,8 +16,8 @@ import (
 // usage lists supported /debug subcommands.
 const usage = "[full | share | local | pending | delete <address>...]"
 
-// here reports whether call comes from the terminal app or an interactive shell session, where /debug local shows the report on the
-// person's own screen instead of posting it into a chat.
+// here reports whether call comes from the terminal app or an interactive shell session, where /debug local shows the report locally
+// instead of posting it into a chat.
 func here(call *slash.Call) bool {
 	return call.Platform == "tui" || call.Platform == "cli"
 }
@@ -141,7 +141,6 @@ func (c *commands) collect(ctx context.Context, call *slash.Call) string {
 func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) {
 	c.mu.Lock()
 	token, ok := c.made[call.SessionID]
-	delete(c.made, call.SessionID)
 	c.mu.Unlock()
 	if !ok {
 		return "Nothing was uploaded. Run /debug to prepare the summary, or /debug full for the full report, and see its contents " +
@@ -149,11 +148,23 @@ func (c *commands) share(ctx context.Context, call *slash.Call) (string, error) 
 	}
 	shared, err := c.debug.Share(ctx, call.Config, token)
 	if err != nil {
+		if strings.Contains(err.Error(), "expired") {
+			c.mu.Lock()
+			if c.made[call.SessionID] == token {
+				delete(c.made, call.SessionID)
+			}
+			c.mu.Unlock()
+		}
 		if here(call) {
 			return "", fmt.Errorf("%w Use /debug local to view the report on this computer without uploading it.", err)
 		}
 		return "", err
 	}
+	c.mu.Lock()
+	if c.made[call.SessionID] == token {
+		delete(c.made, call.SessionID)
+	}
+	c.mu.Unlock()
 	var out strings.Builder
 	if shared.Full {
 		out.WriteString("**Debug report shared**\n\n")

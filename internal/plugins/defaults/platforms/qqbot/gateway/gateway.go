@@ -138,7 +138,13 @@ type bot struct {
 	typed   map[string]time.Time
 	counter int
 	stop    context.CancelFunc
+	ready   chan struct{}
 	done    chan struct{}
+}
+
+// Ready returns a channel closed once QR provisioning completes and the QQ WebSocket connects.
+func (b *bot) Ready() <-chan struct{} {
+	return b.ready
 }
 
 // connect loads or provisions QQ bot credentials and opens the gateway WebSocket.
@@ -148,20 +154,30 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		tokenURL: cfg.GetString(qqbotconfig.TokenURL),
 		portal:   strings.TrimRight(cfg.GetString(qqbotconfig.PortalURL), "/"),
 		client:   link.Client(0), markdown: cfg.GetBool(qqbotconfig.Markdown), last: map[string]string{}, typed: map[string]time.Time{},
-		counter: int(time.Now().UnixMilli() % sequences), done: make(chan struct{})}
+		counter: int(time.Now().UnixMilli() % sequences), ready: make(chan struct{}), done: make(chan struct{})}
 	if cfg.GetBool(qqbotconfig.Sandbox) {
 		b.api = strings.TrimRight(cfg.GetString(qqbotconfig.SandboxURL), "/")
 	}
 	b.App, b.Secret = strings.TrimSpace(cfg.GetString(qqbotconfig.AppID)), strings.TrimSpace(cfg.GetString(qqbotconfig.ClientSecret))
-	if b.App == "" || b.Secret == "" {
+	if (b.App == "") != (b.Secret == "") {
+		if b.App == "" {
+			return nil, gateway.Stop(errors.New("QQ App ID is missing. Set app_id in QQ settings, or clear client_secret to create a bot by QR scan."))
+		}
+		return nil, gateway.Stop(errors.New("QQ Client secret is missing. Set client_secret in QQ settings, or clear app_id to create a bot by QR scan."))
+	}
+	if b.App == "" && b.Secret == "" {
 		if data, err := os.ReadFile(b.kept()); err == nil {
 			json.Unmarshal(data, &b.credentials)
+			b.App, b.Secret = strings.TrimSpace(b.App), strings.TrimSpace(b.Secret)
+			if (b.App == "") != (b.Secret == "") {
+				b.App, b.Secret = "", ""
+			}
 		}
 	}
 	b.token = &wire.Token{Fetch: b.signIn}
 	running, stop := context.WithCancel(link.Context())
 	b.stop = stop
-	if b.App == "" || b.Secret == "" {
+	if b.App == "" && b.Secret == "" {
 		task, key, err := b.bind(ctx)
 		if err != nil {
 			stop()
@@ -170,13 +186,16 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		go func() {
 			defer close(b.done)
 			if !b.await(running, task, key) {
+				close(b.ready)
 				return
 			}
 			conn, err := b.dial(running)
 			if err != nil {
 				b.lost(err)
+				close(b.ready)
 				return
 			}
+			close(b.ready)
 			b.listen(running, conn)
 		}()
 		return b, nil
@@ -189,6 +208,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		}
 		return nil, err
 	}
+	close(b.ready)
 	go func() {
 		defer close(b.done)
 		b.listen(running, conn)
@@ -506,6 +526,12 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
+	var beatStop context.CancelFunc
+	defer func() {
+		if beatStop != nil {
+			beatStop()
+		}
+	}()
 	go func() {
 		<-serving.Done()
 		// Unblock ReadJSON when context is canceled.
@@ -543,13 +569,18 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 			if err != nil {
 				return err
 			}
+			if beatStop != nil {
+				beatStop()
+			}
+			var beating context.Context
+			beating, beatStop = context.WithCancel(serving)
 			every := time.Duration(max(hello.Interval, 5000)) * time.Millisecond * 4 / 5
-			go func() {
+			go func(done <-chan struct{}) {
 				ticker := time.NewTicker(every)
 				defer ticker.Stop()
 				for {
 					select {
-					case <-serving.Done():
+					case <-done:
 						return
 					case <-ticker.C:
 						b.mu.Lock()
@@ -558,7 +589,7 @@ func (b *bot) serve(ctx context.Context, conn *websocket.Conn) error {
 						write(opHeartbeat, sequence)
 					}
 				}
-			}()
+			}(beating.Done())
 		case opReconnect:
 			return nil
 		case opInvalid:

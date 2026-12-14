@@ -25,7 +25,7 @@ type Log struct {
 	Paths []string
 	// Own is true for structured JSON logs written by icebath itself.
 	Own bool
-	// Size is the current total bytes across Paths; Written is the newest mtime; Older is the retained rotated file count.
+	// Size is the current total bytes across Paths, Written is the newest non-empty write time, and Older is the retained rotated file count.
 	Size    int64
 	Written time.Time
 	Older   int
@@ -52,12 +52,12 @@ func (l *Logs) Catalog(cfg *config.Config) []Log {
 			return
 		}
 		file.Paths = paths
+		for _, at := range paths {
+			listed[at] = true
+		}
 		measure(&file, keep)
 		if !always && file.Written.IsZero() {
 			return
-		}
-		for _, at := range paths {
-			listed[at] = true
 		}
 		name := file.Name
 		for i := 2; slices.ContainsFunc(out, func(f Log) bool { return strings.EqualFold(f.Name, file.Name) }); i++ {
@@ -85,17 +85,23 @@ func (l *Logs) Catalog(cfg *config.Config) []Log {
 	return out
 }
 
-// measure computes total size, latest modification time, and rotated file count across file.Paths.
+// measure computes total size, latest non-empty modification time, and rotated file count across file.Paths.
 func measure(file *Log, keep int) {
 	file.Size, file.Written, file.Older = 0, time.Time{}, 0
 	for _, at := range file.Paths {
 		if info, err := os.Stat(at); err == nil && info.Mode().IsRegular() {
 			file.Size += info.Size()
-			if info.ModTime().After(file.Written) {
+			if info.Size() > 0 && info.ModTime().After(file.Written) {
 				file.Written = info.ModTime()
 			}
 		}
-		file.Older += len(logx.Older(at, keep))
+		older := logx.Older(at, keep)
+		file.Older += len(older)
+		for _, path := range older {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.ModTime().After(file.Written) {
+				file.Written = info.ModTime()
+			}
+		}
 	}
 }
 

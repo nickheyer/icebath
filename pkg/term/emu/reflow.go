@@ -1,4 +1,4 @@
-package term
+package emu
 
 import (
 	uv "github.com/charmbracelet/ultraviolet"
@@ -104,8 +104,11 @@ func wrapCells(out []Line, cells []uv.Cell, guard []bool, w int, marks uint8, ex
 		if c.Width == 0 {
 			continue
 		}
-		if x+c.Width > w {
+		if x > 0 && x+c.Width > w {
 			emit(true)
+		}
+		if c.Width > w {
+			c.Width = w
 		}
 		if !placed && k >= curOff {
 			curAt, curX, placed = len(out), x, true
@@ -118,9 +121,6 @@ func wrapCells(out []Line, cells []uv.Cell, guard []bool, w int, marks uint8, ex
 			row.setGuard(x, true)
 		}
 		x += c.Width
-		if x >= w && k+1 < len(cells) {
-			emit(true)
-		}
 	}
 	if !placed {
 		extra := curOff - len(cells)

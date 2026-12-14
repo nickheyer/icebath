@@ -341,24 +341,108 @@ func RepairTree(root string) (Repair, error) {
 // Protect sets a protected DACL on path granting full control to the current user, Administrators, and SYSTEM.
 // When readable is true, Users also receive read and execute access; directories propagate inheritance to descendants.
 func Protect(path string, dir, readable bool) error {
+	acl, pinner, err := protectedACL(dir, readable)
+	if err != nil {
+		return err
+	}
+	defer pinner.Unpin()
+	return writeDACL(0, path, acl, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION)
+}
+
+// TightenFile applies a protected DACL to path without traversing reparse points, granting access only to the current user,
+// Administrators, and SYSTEM. Volumes without DACL support return nil.
+func TightenFile(path string) error {
+	h, err := openEntry(path, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES)
+	if err != nil {
+		if noSecuritySupport(err) {
+			return nil
+		}
+		return err
+	}
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DEVICE) != 0 {
+		return &UnsafeLockError{Path: path}
+	}
+	dir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	acl, pinner, err := protectedACL(dir, false)
+	if err != nil {
+		return err
+	}
+	defer pinner.Unpin()
+	err = writeDACL(h, "", acl, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	if noSecuritySupport(err) {
+		return nil
+	}
+	return err
+}
+
+// tightenLockACL ensures f restricts write access to the current user, Administrators, and SYSTEM before lock metadata is written.
+func tightenLockACL(f *os.File, path string) error {
+	self, err := tokenUser()
+	if err != nil {
+		return err
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	switch {
+	case noSecuritySupport(err):
+		return nil
+	case err != nil:
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	switch {
+	case errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND):
+		return nil
+	case err != nil:
+		return err
+	case dacl != nil:
+		who, err := daclOtherWriter(dacl, self)
+		if err != nil {
+			return err
+		}
+		if who == "" {
+			return nil
+		}
+	}
+	if err := TightenFile(path); err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return &UnsafeLockError{Path: path}
+		}
+		return err
+	}
+	return nil
+}
+
+// noSecuritySupport reports whether err indicates a filesystem that does not store per-object Windows DACLs (for example FAT32 or exFAT).
+func noSecuritySupport(err error) bool {
+	return errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) ||
+		errors.Is(err, windows.ERROR_INVALID_FUNCTION) ||
+		errors.Is(err, windows.ERROR_NOT_SUPPORTED)
+}
+
+// protectedACL builds an explicit DACL for the current user, Administrators, and SYSTEM (plus read/execute for Users when readable).
+func protectedACL(dir, readable bool) (*windows.ACL, *runtime.Pinner, error) {
 	inheritance := uint32(windows.NO_INHERITANCE)
 	if dir {
 		inheritance = windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT
 	}
 	user, err := tokenUser()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	machine, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	var pinner runtime.Pinner
-	defer pinner.Unpin()
+	pinner := new(runtime.Pinner)
 	var entries []windows.EXPLICIT_ACCESS
 	for _, sid := range []*windows.SID{user, admins, machine} {
 		pinner.Pin(sid)
@@ -369,7 +453,8 @@ func Protect(path string, dir, readable bool) error {
 	if readable {
 		users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
 		if err != nil {
-			return err
+			pinner.Unpin()
+			return nil, nil, err
 		}
 		pinner.Pin(users)
 		entries = append(entries, windows.EXPLICIT_ACCESS{AccessPermissions: windows.GENERIC_READ | windows.GENERIC_EXECUTE,
@@ -378,7 +463,8 @@ func Protect(path string, dir, readable bool) error {
 	}
 	acl, err := windows.ACLFromEntries(entries, nil)
 	if err != nil {
-		return err
+		pinner.Unpin()
+		return nil, nil, err
 	}
-	return writeDACL(0, path, acl, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION)
+	return acl, pinner, nil
 }

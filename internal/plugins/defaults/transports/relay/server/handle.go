@@ -61,6 +61,7 @@ type dialect interface {
 
 // streaming writes incremental stream events and terminal status.
 type streaming interface {
+	started() bool
 	event(event provider.StreamEvent) error
 	end(response *provider.Response)
 	fail(f *failure)
@@ -123,8 +124,9 @@ func browserRefusal(r *http.Request, bound string) string {
 
 // keyOf extracts the bearer or x-api-key token from r.
 func keyOf(r *http.Request) string {
-	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		return strings.TrimSpace(bearer)
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
 	}
 	return strings.TrimSpace(r.Header.Get("x-api-key"))
 }
@@ -197,14 +199,14 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 	}
 	asked, model, stream, err := d.read(body)
 	if err != nil {
-		d.fail(w, failed(err))
+		d.fail(w, failed(err, ""))
 		r.count(cfg, client.Name, nil, 0, true)
 		r.told(Served{Profile: profile, Dialect: name, Outcome: "denied"})
 		return
 	}
 	route, made, shown, err := r.resolve(request.Context(), cfg, client, model)
 	if err != nil {
-		d.fail(w, failed(err))
+		d.fail(w, failed(err, route.Provider))
 		r.count(cfg, client.Name, nil, 0, true)
 		r.told(Served{Profile: profile, Dialect: name, Outcome: "denied"})
 		return
@@ -216,14 +218,18 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 		out := d.stream(w, shown)
 		response, err = made.Stream(ctx, asked, out.event)
 		if err != nil {
-			out.fail(failed(err))
+			if !out.started() {
+				d.fail(w, failed(err, route.Provider))
+			} else {
+				out.fail(failed(err, route.Provider))
+			}
 		} else {
 			out.end(response)
 		}
 	} else {
 		response, err = made.Stream(ctx, asked, func(provider.StreamEvent) error { return nil })
 		if err != nil {
-			d.fail(w, failed(err))
+			d.fail(w, failed(err, route.Provider))
 		} else {
 			for header, values := range response.Header {
 				if limitHeader(header) {
@@ -254,7 +260,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 }
 
 // failed converts a provider or transport error into a dialect failure.
-func failed(err error) *failure {
+func failed(err error, providerName string) *failure {
 	if f, ok := errors.AsType[*failure](err); ok {
 		return f
 	}
@@ -273,7 +279,8 @@ func failed(err error) *failure {
 	case provider.ErrServer:
 		f.Status, f.Kind = http.StatusBadGateway, "overloaded"
 	case provider.ErrAuth:
-		f.Message = "Provider authentication failed for " + refused.Provider + ": " + f.Message + " Re-authenticate in icebath."
+		who := cmp.Or(strings.TrimSpace(refused.Provider), strings.TrimSpace(providerName), "the provider")
+		f.Message = "Provider authentication failed for " + who + ": " + f.Message + " Re-authenticate in icebath."
 	}
 	if refused.RetryAfter > 0 {
 		f.Headers = map[string]string{"Retry-After": strconv.Itoa(max(1, int(refused.RetryAfter.Round(time.Second).Seconds())))}

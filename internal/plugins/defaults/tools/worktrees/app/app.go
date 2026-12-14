@@ -258,13 +258,13 @@ func (w *worktree) status() string {
 	case !w.repo:
 		return "Not inside a git repository"
 	}
-	status := w.audit.GetRepo() + " · active in "
+	status := render.CleanLine(w.audit.GetRepo()) + " · active in "
 	active := w.trees.Active()
 	if active == nil {
 		return status + "the repository"
 	}
-	status += filepath.Base(active.GetPath())
-	if branch := active.GetBranch(); branch != "" {
+	status += render.CleanLine(filepath.Base(active.GetPath()))
+	if branch := render.CleanLine(active.GetBranch()); branch != "" {
 		status += " on " + branch
 	}
 	return status
@@ -312,7 +312,7 @@ func (w *worktree) cells(e entry, active *worktreesv1.Tree) []string {
 		case strings.HasPrefix(e.tree.GetVerdict(), "reap"):
 			state = render.Dim("Can be pruned", t)
 		}
-		return []string{e.tree.GetName(), render.Dim(e.tree.GetBranch(), t), state}
+		return []string{render.CleanLine(e.tree.GetName()), render.Dim(render.CleanLine(e.tree.GetBranch()), t), state}
 	case e.external != nil:
 		state := ""
 		switch {
@@ -323,9 +323,9 @@ func (w *worktree) cells(e entry, active *worktreesv1.Tree) []string {
 		case e.external.GetLocked():
 			state = render.Dim("Locked", t)
 		}
-		return []string{e.external.GetPath(), render.Dim(e.external.GetBranch(), t), state}
+		return []string{render.CleanLine(e.external.GetPath()), render.Dim(render.CleanLine(e.external.GetBranch()), t), state}
 	}
-	return []string{e.archive.GetName(), render.Dim(e.archive.GetBranch(), t), render.Dim("Archived "+strs.When(e.archive.GetCreated().AsTime()), t)}
+	return []string{render.CleanLine(e.archive.GetName()), render.Dim(render.CleanLine(e.archive.GetBranch()), t), render.Dim("Archived "+strs.When(e.archive.GetCreated().AsTime()), t)}
 }
 
 // detail returns detail lines for the selected worktree or archive row.
@@ -333,7 +333,7 @@ func (w *worktree) detail(e entry) []string {
 	t := w.kit.Env.Theme
 	switch {
 	case e.tree != nil:
-		lines := []string{e.tree.GetPath()}
+		lines := []string{render.CleanLine(e.tree.GetPath())}
 		facts := []string{strs.Rounded(time.Duration(e.tree.GetAgeDays()*float64(24*time.Hour))) + " old"}
 		if e.tree.SizeMb != nil {
 			facts = append(facts, strs.Size(float64(e.tree.GetSizeMb())*1024*1024))
@@ -342,20 +342,20 @@ func (w *worktree) detail(e entry) []string {
 			facts = append(facts, strs.Count(n, "untracked file"))
 		}
 		lines = append(lines, render.Dim(strings.Join(facts, " · "), t))
-		if reason := e.tree.GetReason(); reason != "" {
+		if reason := render.CleanLine(e.tree.GetReason()); reason != "" {
 			lines = append(lines, strs.Full(reason))
 		}
 		return lines
 	case e.external != nil && e.external.GetMissing():
-		return []string{e.external.GetPath(), render.Warm("Folder is missing, though git still tracks it. Pruning removes the stale entry.", t)}
+		return []string{render.CleanLine(e.external.GetPath()), render.Warm("Folder is missing, though git still tracks it. Pruning removes the stale entry.", t)}
 	case e.external != nil:
-		return []string{e.external.GetPath(), "Registered outside .worktrees; pruning will not touch it."}
+		return []string{render.CleanLine(e.external.GetPath()), "Registered outside .worktrees; pruning will not touch it."}
 	}
-	lines := []string{"Archived worktree " + e.archive.GetName() + ". Restore to recreate it."}
-	if reason := e.archive.GetReason(); reason != "" {
+	lines := []string{"Archived worktree " + render.CleanLine(e.archive.GetName()) + ". Restore to recreate it."}
+	if reason := render.CleanLine(e.archive.GetReason()); reason != "" {
 		lines = append(lines, strs.Full("Archived because "+reason))
 	}
-	if path := e.archive.GetPath(); path != "" {
+	if path := render.CleanLine(e.archive.GetPath()); path != "" {
 		lines = append(lines, render.Dim("Was in "+path, t))
 	}
 	if n := len(e.archive.GetSkipped()); n > 0 {
@@ -439,9 +439,18 @@ func (w *worktree) folder(window string) string {
 var prunes = cards.Question{Text: "Delete clean worktrees and merged branches? Worktrees with unsaved changes are kept.", Verb: "Prune",
 	Deletes: true}
 
+// cleanLines sanitizes raw external git output lines for terminal display.
+func cleanLines(in []string) []string {
+	var out []string
+	for _, line := range in {
+		out = append(out, strings.Split(render.Clean(line), "\n")...)
+	}
+	return out
+}
+
 // page pushes a text page onto the hub.
 func (w *worktree) page(title string, lines []string) tea.Cmd {
-	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{Title: title, Key: "worktree:" + w.session + ":" + title,
+	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{Title: render.CleanLine(title), Key: "worktree:" + w.session + ":" + title,
 		Lines: func(int) []string { return lines }}))
 }
 
@@ -477,7 +486,7 @@ func (w *worktree) listed() tea.Cmd {
 			return w.hub.Say("git did not list any worktrees.", cards.NoteInfo)
 		}
 		w.hub.Quiet()
-		return w.page("As git lists them", listed.GetLines())
+		return w.page("As git lists them", cleanLines(listed.GetLines()))
 	})
 }
 
@@ -516,7 +525,7 @@ func (w *worktree) create(name string) tea.Cmd {
 		if tree == nil {
 			return func() tea.Cmd {
 				w.hub.Quiet()
-				return w.page("Add a worktree", lines)
+				return w.page("Add a worktree", cleanLines(lines))
 			}
 		}
 		entered, err := w.service.Enter(ctx, &worktreesv1.EnterRequest{SessionId: w.session, Tree: tree, Profile: w.profile})
@@ -533,7 +542,7 @@ func (w *worktree) create(name string) tea.Cmd {
 			}
 			return func() tea.Cmd {
 				w.hub.Quiet()
-				return tea.Batch(w.page("Add a worktree", lines), w.hub.Fail(said), w.load(nil, func() tea.Cmd {
+				return tea.Batch(w.page("Add a worktree", cleanLines(lines)), w.hub.Fail(said), w.load(nil, func() tea.Cmd {
 					for i, row := range w.rows {
 						if kept && row.tree != nil && row.tree.GetPath() == tree.GetPath() {
 							w.list.Select(i)
@@ -554,7 +563,7 @@ func (w *worktree) create(name string) tea.Cmd {
 			} else {
 				said = w.hub.Done("Session moved to worktree " + filepath.Base(path) + ".")
 			}
-			return tea.Batch(w.page("Add a worktree", lines), said, w.load(nil, nil))
+			return tea.Batch(w.page("Add a worktree", cleanLines(lines)), said, w.load(nil, nil))
 		}
 	})
 }
@@ -602,8 +611,8 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 				return w.hub.Fail("Could not prune. " + strs.Full(lang.Reason(err)))
 			}
 			w.hub.Quiet()
-			actions := pruned.GetActions()
-			n := len(actions)
+			actions := cleanLines(pruned.GetActions())
+			n := len(pruned.GetActions())
 			var count []string
 			switch {
 			case n > 0 && dryRun:
@@ -615,7 +624,7 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 			}
 			var kept []string
 			for _, each := range pruned.GetPreserved() {
-				kept = append(kept, each.GetName()+": "+each.GetReason())
+				kept = append(kept, render.CleanLine(each.GetName())+": "+render.CleanLine(each.GetReason()))
 			}
 			lines := render.Blocks(actions, count, render.Section("Preserved", kept, w.kit.Env.Theme))
 			if dryRun && n > 0 {

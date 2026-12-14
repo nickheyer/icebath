@@ -373,17 +373,27 @@ func (h *Secrets) unresolved(c *config.Config, name string, spec Spec) {
 	h.tell(profile, text)
 }
 
-// Environ returns the complete resolved environment map for the profile.
+// Environ returns the complete resolved environment map for the profile,
+// omitting unresolved store references used as header credentials.
 func (h *Secrets) Environ(c *config.Config) map[string]string {
 	report, gaps := h.scoped(c)
 	dotenv := c.Loaded()
 	env := h.unscoped(c, gaps)
+	applied := map[string]bool{}
 	for name := range report.Applied {
 		if value, _, ok := h.shown(c, report, dotenv, name); ok {
 			env[name] = value
+			applied[name] = true
 		}
 	}
 	for name, value := range env {
+		if !applied[name] {
+			if source, referenced := h.resolver(c, value); referenced && h.header(c, name) {
+				h.unresolved(c, name, source.Spec())
+				delete(env, name)
+				continue
+			}
+		}
 		env[name] = h.clean(c, name, value)
 	}
 	return env
@@ -458,7 +468,8 @@ func (h *Secrets) Export(c *config.Config, source string, values map[string]stri
 	defer h.exporting.Unlock()
 	report, gaps := h.scoped(c)
 	// Allocate non-nil maps when copying an empty report.
-	pinned := Report{Sources: report.Sources, Conflicts: report.Conflicts, Values: map[string]string{}, Applied: map[string]Applied{}}
+	pinned := Report{Sources: report.Sources, Conflicts: report.Conflicts, ConflictNames: report.ConflictNames,
+		Values: map[string]string{}, Applied: map[string]Applied{}}
 	maps.Copy(pinned.Values, report.Values)
 	maps.Copy(pinned.Applied, report.Applied)
 	for name, value := range values {

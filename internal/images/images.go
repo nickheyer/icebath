@@ -15,6 +15,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"math/bits"
 	"regexp"
 	"slices"
@@ -101,8 +102,8 @@ func brand(data []byte) string {
 	}
 	head := data[:min(len(data), 64)]
 	limit := 16
-	if size := int(binary.BigEndian.Uint32(head)); size >= 16 {
-		limit = min(size, len(head))
+	if size := uint64(binary.BigEndian.Uint32(head)); size >= 16 {
+		limit = int(min(size, uint64(len(head))))
 	}
 	brands := []string{string(head[8:12])}
 	for at := 16; at+4 <= limit; at += 4 {
@@ -173,8 +174,11 @@ func unknown(mime string) error {
 	return fmt.Errorf("cannot identify image file (%s)", cmp.Or(mime, "unknown type"))
 }
 
-// bounded returns *Bomb if width*height exceeds MaxPixels.
+// bounded returns an error if dimensions are non-positive or *Bomb if width*height exceeds MaxPixels.
 func bounded(width, height int) error {
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("invalid image dimensions %dx%d", width, height)
+	}
 	if pixels := int64(width) * int64(height); pixels > MaxPixels {
 		return &Bomb{Pixels: pixels}
 	}
@@ -249,17 +253,23 @@ type chunk struct {
 	data []byte
 }
 
-// webpChunks parses RIFF chunks from a WebP container.
+// webpChunks parses RIFF chunks from a WebP container without 32-bit overflow.
 func webpChunks(data []byte) []chunk {
 	var chunks []chunk
-	for at := 12; at+8 <= len(data); {
-		size := int(binary.LittleEndian.Uint32(data[at+4:]))
-		end := at + 8 + size
-		if size < 0 || end > len(data) {
+	for at := 12; at <= len(data)-8; {
+		size := uint64(binary.LittleEndian.Uint32(data[at+4:]))
+		if size > uint64(len(data)-at-8) {
 			break
 		}
+		end := at + 8 + int(size)
 		chunks = append(chunks, chunk{kind: string(data[at : at+4]), data: data[at+8 : end]})
-		at = end + size%2
+		if size%2 == 1 {
+			if end >= len(data) {
+				break
+			}
+			end++
+		}
+		at = end
 	}
 	return chunks
 }
@@ -404,13 +414,14 @@ func fileBitmap(data []byte) (*bitmap, error) {
 
 // readBitmap parses a DIB header starting at offset at. For ICO entries, height is halved (mask excluded) and 32-bit pixels retain alpha.
 func readBitmap(data []byte, at, pixels int, icon bool) (*bitmap, error) {
-	if at+4 > len(data) {
+	if at < 0 || at > len(data)-4 {
 		return nil, errors.New("bmp: truncated header")
 	}
-	size := int(le32(data[at:]))
-	if size < 12 || size > len(data)-at {
-		return nil, fmt.Errorf("bmp: unsupported header size %d", size)
+	rawSize := uint64(le32(data[at:]))
+	if rawSize < 12 || rawSize > uint64(len(data)-at) {
+		return nil, fmt.Errorf("bmp: unsupported header size %d", rawSize)
 	}
+	size := int(rawSize)
 	h := data[at : at+size]
 	b := &bitmap{}
 	entry, used := 4, 0
@@ -427,11 +438,23 @@ func readBitmap(data []byte, at, pixels int, icon bool) (*bitmap, error) {
 			}
 			return 0
 		}
-		b.width, b.height, b.depth = int(int32(le32(h[4:]))), int(int32(le32(h[8:]))), le16(h[14:])
-		if b.height < 0 {
-			b.topDown, b.height = true, -b.height
+		rawW, rawH := int64(int32(le32(h[4:]))), int64(int32(le32(h[8:])))
+		if rawH < 0 {
+			b.topDown, rawH = true, -rawH
 		}
-		b.compression, b.length, used = field(16), int(field(20)), int(field(32))
+		if rawW <= 0 || rawH <= 0 || rawW > math.MaxInt32 || rawH > math.MaxInt32 {
+			return nil, fmt.Errorf("bmp: invalid size %dx%d", rawW, rawH)
+		}
+		b.width, b.height, b.depth = int(rawW), int(rawH), le16(h[14:])
+		b.compression = field(16)
+		if rawLen := uint64(field(20)); rawLen <= uint64(len(data)) {
+			b.length = int(rawLen)
+		}
+		if rawUsed := uint64(field(32)); rawUsed <= 256 {
+			used = int(rawUsed)
+		} else {
+			used = 257
+		}
 		if os2 := size == 16 || size == 64; os2 && (b.compression == 3 || b.compression == 4) {
 			return nil, errors.New("bmp: OS/2 Huffman and RLE24 compression are not supported")
 		}
@@ -525,10 +548,14 @@ func (b *bitmap) decode(data []byte) (image.Image, bool, error) {
 	default:
 		return nil, false, fmt.Errorf("bmp: unsupported compression %d", b.compression)
 	}
-	stride := (b.width*b.depth + 31) / 32 * 4
-	if len(pix) < stride*b.height {
+	if err := bounded(b.width, b.height); err != nil {
+		return nil, false, err
+	}
+	stride64 := (int64(b.width)*int64(b.depth) + 31) / 32 * 4
+	if stride64 <= 0 || stride64*int64(b.height) > int64(len(pix)) {
 		return nil, false, errors.New("bmp: truncated pixel data")
 	}
+	stride := int(stride64)
 	row := func(y int) []byte {
 		if b.topDown {
 			return pix[y*stride : (y+1)*stride]
@@ -693,13 +720,14 @@ func pick(data []byte) (entry, error) {
 	found := false
 	for i := range count {
 		record := data[6+16*i:]
-		start, length := int(le32(record[12:])), int(le32(record[8:]))
-		if start < 6+16*count || start >= len(data) {
+		rawStart, rawLen := uint64(le32(record[12:])), uint64(le32(record[8:]))
+		if rawStart < uint64(6+16*count) || rawStart >= uint64(len(data)) {
 			continue
 		}
+		start := int(rawStart)
 		end := len(data)
-		if length > 0 && length <= len(data)-start {
-			end = start + length
+		if rawLen > 0 && rawLen <= uint64(len(data)-start) {
+			end = start + int(rawLen)
 		}
 		one := entry{start: start, end: end}
 		part := data[start:end]
@@ -716,7 +744,7 @@ func pick(data []byte) (entry, error) {
 			}
 			one.width, one.height, one.depth = b.width, b.height, b.depth
 		}
-		area, bestArea := one.width*one.height, best.width*best.height
+		area, bestArea := int64(one.width)*int64(one.height), int64(best.width)*int64(best.height)
 		if !found || area > bestArea || area == bestArea && one.depth > best.depth {
 			best, found = one, true
 		}
@@ -746,14 +774,17 @@ func decodeIcon(data []byte) (image.Image, error) {
 		return img, err
 	}
 	out := nrgba(img)
-	stride := (b.width + 31) / 32 * 4
-	at, colors := len(part)-stride*b.height, 0
+	stride64 := (int64(b.width) + 31) / 32 * 4
+	maskBytes := stride64 * int64(b.height)
+	var colors int64
 	if b.compression == biRGB || b.compression == biBitfields || b.compression == biAlphaBitfields {
-		colors = (b.width*b.depth + 31) / 32 * 4 * b.height
+		colors = (int64(b.width)*int64(b.depth) + 31) / 32 * 4 * int64(b.height)
 	}
-	if at < b.pixels+colors {
+	if maskBytes > int64(len(part)) || int64(len(part))-maskBytes < int64(b.pixels)+colors {
 		return out, nil
 	}
+	stride := int(stride64)
+	at := len(part) - int(maskBytes)
 	for y := range b.height {
 		row := part[at+(b.height-1-y)*stride:]
 		if b.topDown {
@@ -829,30 +860,33 @@ func readIFD(data []byte) (*ifd, error) {
 	default:
 		return nil, errors.New("tiff: malformed header")
 	}
-	at := int(order.Uint32(data[4:]))
-	if at < 8 || at > len(data)-2 {
+	rawAt := uint64(order.Uint32(data[4:]))
+	if rawAt < 8 || rawAt > uint64(len(data)-2) {
 		return nil, errors.New("tiff: first IFD offset out of bounds")
 	}
+	at := int(rawAt)
 	count := int(order.Uint16(data[at:]))
-	if at+2+12*count > len(data) {
+	if uint64(count)*12 > uint64(len(data)-at-2) {
 		return nil, errors.New("tiff: truncated directory")
 	}
 	d := &ifd{data: data, order: order, values: map[uint16][]int{}, raw: map[uint16][]byte{}}
 	for i := range count {
 		record := data[at+2+12*i:]
-		tag, form, n := order.Uint16(record), order.Uint16(record[2:]), int(order.Uint32(record[4:]))
+		tag, form, rawN := order.Uint16(record), order.Uint16(record[2:]), uint64(order.Uint32(record[4:]))
 		width, ok := fieldWidths[form]
-		if !ok || n < 0 || n > len(data)/width {
+		if !ok || rawN > uint64(len(data)/width) {
 			continue
 		}
+		n := int(rawN)
 		var value []byte
 		if size := width * n; size <= 4 {
 			value = record[8 : 8+size]
 		} else {
-			offset := int(order.Uint32(record[8:]))
-			if offset < 0 || offset > len(data)-size {
+			rawOffset := uint64(order.Uint32(record[8:]))
+			if rawOffset > uint64(len(data)-size) {
 				continue
 			}
+			offset := int(rawOffset)
 			value = data[offset : offset+size]
 		}
 		d.raw[tag] = value
@@ -890,6 +924,9 @@ func (d *ifd) first(tag uint16) int {
 func decodeTIFF(data []byte) (image.Image, error) {
 	d, err := readIFD(data)
 	if err != nil {
+		return nil, err
+	}
+	if err := bounded(d.first(tagWidth), d.first(tagHeight)); err != nil {
 		return nil, err
 	}
 	switch d.first(tagCompression) {
@@ -932,7 +969,8 @@ func (d *ifd) samples() (image.Image, error) {
 	if tiled {
 		offsets, lengths = d.values[tagTiles], d.values[tagTileBytes]
 		blockWidth, blockHeight = d.first(tagTileWidth), d.first(tagTileHeight)
-		if blockWidth <= 0 || blockHeight <= 0 {
+		if blockWidth <= 0 || blockHeight <= 0 || blockWidth > max(width, 4096)*2 || blockHeight > max(height, 4096)*2 ||
+			bounded(blockWidth, blockHeight) != nil {
 			return nil, errors.New("tiff: invalid tile dimensions")
 		}
 		across = (width + blockWidth - 1) / blockWidth
@@ -986,7 +1024,11 @@ func (d *ifd) samples() (image.Image, error) {
 		}
 		if photometric == 6 {
 			unitsAcross, unitsDown, unit := (blockWidth+wide-1)/wide, (rows+tall-1)/tall, wide*tall+2
-			block, err := d.block(offset, lengths[i], unitsAcross*unitsDown*unit)
+			need64 := int64(unitsAcross) * int64(unitsDown) * int64(unit)
+			if need64 <= 0 || need64 > int64(MaxPixels)*16 {
+				return nil, errors.New("tiff: invalid tile dimensions")
+			}
+			block, err := d.block(offset, lengths[i], int(need64))
 			if err != nil {
 				return nil, err
 			}
@@ -999,8 +1041,13 @@ func (d *ifd) samples() (image.Image, error) {
 			}
 			continue
 		}
-		stride := (blockWidth*perPixel*depth + 7) / 8
-		block, err := d.block(offset, lengths[i], rows*stride)
+		stride64 := (int64(blockWidth)*int64(perPixel)*int64(depth) + 7) / 8
+		need64 := int64(rows) * stride64
+		if stride64 <= 0 || need64 <= 0 || need64 > int64(MaxPixels)*16 {
+			return nil, errors.New("tiff: invalid tile dimensions")
+		}
+		stride := int(stride64)
+		block, err := d.block(offset, lengths[i], int(need64))
 		if err != nil {
 			return nil, err
 		}
@@ -1132,12 +1179,16 @@ func (d *ifd) jpeg() (image.Image, error) {
 	}
 	width, height := d.first(tagWidth), d.first(tagHeight)
 	offsets, lengths := d.values[tagStrips], d.values[tagStripBytes]
-	across, tileWidth, tileHeight := 1, width, cmp.Or(d.first(tagRowsPerStrip), height)
+	across, tileWidth, tileHeight := 1, width, height
+	if rows := d.first(tagRowsPerStrip); rows > 0 && rows < height {
+		tileHeight = rows
+	}
 	if tiles := d.values[tagTiles]; len(tiles) > 0 {
 		offsets, lengths = tiles, d.values[tagTileBytes]
 		tileWidth, tileHeight = d.first(tagTileWidth), d.first(tagTileHeight)
-		if tileWidth <= 0 {
-			return nil, errors.New("tiff: invalid tile width")
+		if tileWidth <= 0 || tileHeight <= 0 || tileWidth > max(width, 4096)*2 || tileHeight > max(height, 4096)*2 ||
+			bounded(tileWidth, tileHeight) != nil {
+			return nil, errors.New("tiff: invalid tile dimensions")
 		}
 		across = (width + tileWidth - 1) / tileWidth
 	}
@@ -1146,6 +1197,9 @@ func (d *ifd) jpeg() (image.Image, error) {
 	}
 	canvas := image.NewNRGBA(image.Rect(0, 0, width, height))
 	for i, offset := range offsets {
+		if i/across*tileHeight >= height {
+			break
+		}
 		if offset < 0 || lengths[i] <= 0 || offset > len(d.data)-lengths[i] {
 			return nil, errors.New("tiff: truncated pixel data")
 		}

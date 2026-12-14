@@ -703,7 +703,7 @@ func ruleLine(plain string) bool {
 	if utf8.RuneCountInString(plain) < ruleLeast || !strings.HasPrefix(plain, "─") && !strings.HasPrefix(plain, "-") {
 		return false
 	}
-	return strings.IndexFunc(plain, func(r rune) bool { return !strings.ContainsRune("─-┼+|", r) }) < 0
+	return strings.IndexFunc(plain, func(r rune) bool { return !strings.ContainsRune("─-", r) }) < 0
 }
 
 // ruleLeast is the minimum character count for a line to count as a horizontal rule.

@@ -126,7 +126,26 @@ func (v Voice) bind() (*binding, error) {
 		Streams: v.Stream != nil, Rate: count(v.Rate), Lists: v.Voices != nil, Picks: v.Picks, Models: speechModels(v.Models),
 		DefaultModel: v.Default, Warms: v.Warm != nil}
 	made := &speakings{running: map[string]*speaking{}}
-	return &binding{noun: "voice", key: name, spec: spec, release: made.close,
+	var (
+		warmMu sync.Mutex
+		warmed bool
+	)
+	releaseVoice := func() {
+		made.close()
+		if v.Release == nil {
+			return
+		}
+		warmMu.Lock()
+		shouldRelease := warmed
+		warmed = false
+		warmMu.Unlock()
+		if shouldRelease {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = v.Release(ctx)
+		}
+	}
+	return &binding{noun: "voice", key: name, spec: spec, release: releaseVoice,
 		serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
 			switch asked := request.(type) {
 			case *protocolv1.Speak:
@@ -173,12 +192,22 @@ func (v Voice) bind() (*binding, error) {
 				if v.Warm == nil {
 					break
 				}
-				return nil, v.Warm(ctx)
+				warmMu.Lock()
+				err := v.Warm(ctx)
+				if err == nil {
+					warmed = true
+				}
+				warmMu.Unlock()
+				return nil, err
 			case *protocolv1.VoiceRelease:
 				if v.Release == nil {
 					break
 				}
-				return nil, v.Release(ctx)
+				warmMu.Lock()
+				warmed = false
+				err := v.Release(ctx)
+				warmMu.Unlock()
+				return nil, err
 			}
 			return nil, unserved("voice", name, request)
 		}}, nil
@@ -548,9 +577,44 @@ type listening struct {
 	mu         sync.Mutex
 	next       int64
 	finishing  bool
+	finished   bool
+	closing    bool
+	closed     bool
 	done       chan struct{}
 	transcript Transcript
 	err        error
+}
+
+// stopLocked marks l as closing under l.mu and reports whether the caller owns calling l.listener.Close() after unlocking.
+func (l *listening) stopLocked() bool {
+	l.cancel()
+	l.closing = true
+	if (!l.finishing || l.finished) && !l.closed {
+		l.closed = true
+		return true
+	}
+	return false
+}
+
+// stop cancels l.ctx and closes l.listener once no Push or Finish call is active.
+func (l *listening) stop(waitFinish bool) {
+	l.cancel()
+	l.mu.Lock()
+	wasFinishing := l.finishing && !l.finished
+	closeNow := l.stopLocked()
+	l.mu.Unlock()
+	if closeNow {
+		l.listener.Close()
+		return
+	}
+	if waitFinish && wasFinishing {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-l.done:
+		case <-timer.C:
+		}
+	}
 }
 
 func (m *listenings) start(listen func(context.Context, Listening, *Hearing) (Listener, error), asked Listening) (string, error) {
@@ -580,6 +644,12 @@ func (m *listenings) start(listen func(context.Context, Listening, *Hearing) (Li
 	return handle, nil
 }
 
+func (m *listenings) forget(handle string) {
+	m.mu.Lock()
+	delete(m.running, handle)
+	m.mu.Unlock()
+}
+
 func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*protocolv1.ListenHeard, error) {
 	m.mu.Lock()
 	l := m.running[asked.GetHandle()]
@@ -587,15 +657,25 @@ func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*p
 	if l == nil {
 		return nil, wire.Unknown("live transcription %s is not active", asked.GetHandle())
 	}
+	closeAfterUnlock := false
+	defer func() {
+		if closeAfterUnlock {
+			l.listener.Close()
+		}
+	}()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closing || l.closed {
+		return nil, wire.Unknown("live transcription %s is not active", asked.GetHandle())
+	}
 	if asked.GetNumber() != l.next {
 		return nil, fmt.Errorf("received audio chunk %d, expected %d", asked.GetNumber(), l.next)
 	}
 	l.next++
 	if pcm := asked.GetPcm(); len(pcm) > 0 && !l.finishing {
 		if err := l.listener.Push(pcm); err != nil {
-			m.cancel(asked.GetHandle())
+			m.forget(asked.GetHandle())
+			closeAfterUnlock = l.stopLocked()
 			return &protocolv1.ListenHeard{Done: true, Failure: strings.TrimSpace(err.Error())}, nil
 		}
 	}
@@ -608,6 +688,17 @@ func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*p
 			close(l.done)
 			l.hearing.wake()
 			l.hearing.mu.Unlock()
+
+			l.mu.Lock()
+			l.finished = true
+			closeNow := l.closing && !l.closed
+			if closeNow {
+				l.closed = true
+			}
+			l.mu.Unlock()
+			if closeNow {
+				l.listener.Close()
+			}
 		}()
 	}
 	if asked.GetEnd() {
@@ -625,12 +716,16 @@ func (m *listenings) feed(ctx context.Context, asked *protocolv1.ListenFeed) (*p
 	select {
 	case <-l.done:
 		later, stopped := l.hearing.take()
+		l.hearing.mu.Lock()
+		transcript, finishErr := l.transcript, l.err
+		l.hearing.mu.Unlock()
 		out.Words, out.Ended = append(out.Words, later...), out.Ended || stopped
-		out.Done, out.Text, out.NoSpeech = true, l.transcript.Text, l.transcript.NoSpeech
-		if l.err != nil {
-			out.Failure = strings.TrimSpace(l.err.Error())
+		out.Done, out.Text, out.NoSpeech = true, transcript.Text, transcript.NoSpeech
+		if finishErr != nil {
+			out.Failure = strings.TrimSpace(finishErr.Error())
 		}
-		m.cancel(asked.GetHandle())
+		m.forget(asked.GetHandle())
+		closeAfterUnlock = l.stopLocked()
 	default:
 	}
 	return out, nil
@@ -642,8 +737,7 @@ func (m *listenings) cancel(handle string) {
 	delete(m.running, handle)
 	m.mu.Unlock()
 	if l != nil {
-		l.cancel()
-		l.listener.Close()
+		l.stop(false)
 	}
 }
 
@@ -653,7 +747,6 @@ func (m *listenings) close() {
 	m.running, m.closed = map[string]*listening{}, true
 	m.mu.Unlock()
 	for _, l := range running {
-		l.cancel()
-		l.listener.Close()
+		l.stop(true)
 	}
 }

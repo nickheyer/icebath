@@ -228,35 +228,28 @@ func readTail(path string) string {
 	return strings.TrimSpace(strings.ToValidUTF8(string(data), "�"))
 }
 
-// launchDebug tries each Chromium binary with remote debugging enabled until one stays running.
-func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string, port int) (bool, []*attempt) {
+// launchDebug tries candidate Chromium binaries until one opens port or stays alive past the initial 2-second startup check.
+func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string, port int) (*terminal.HostProc, []*attempt) {
 	dir := debugDir(cfg)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		log.Info().Msgf("browser debug launch: could not create %s: %s", dir, err)
-		return false, nil
+		return nil, nil
 	}
 	candidates := debugCandidates(searchPath(env))
 	if len(candidates) == 0 {
 		log.Info().Msgf("browser debug launch: no Chromium-family binary found (system=%s)", runtime.GOOS)
-		return false, nil
+		return nil, nil
 	}
 	logPath := filepath.Join(dir, stderrLog)
 	var attempts []*attempt
 	for _, candidate := range candidates {
-		cmd, err := spawnDebug(cfg, env, candidate, port, logPath)
+		hp, err := spawnDebug(cfg, env, candidate, port, logPath)
 		if err != nil {
 			attempts = append(attempts, &attempt{binary: candidate, state: "spawn-failed"})
 			log.Info().Msgf("browser debug launch: failed to spawn %s: %s", candidate, err)
 			continue
 		}
-		log.Info().Msgf("browser debug launch: spawned %s (pid=%d) with --remote-debugging-port=%d", candidate, cmd.Process.Pid, port)
-		exited := make(chan struct{})
-		var code int
-		go func() {
-			cmd.Wait()
-			code = proc.ExitCode(cmd.ProcessState)
-			close(exited)
-		}()
+		log.Info().Msgf("browser debug launch: spawned %s (pid=%d) with --remote-debugging-port=%d", candidate, hp.Pid(), port)
 		state := "starting"
 		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
 			if discoverLocal(ctx, port, 100*time.Millisecond) != "" {
@@ -264,8 +257,11 @@ func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string,
 				break
 			}
 			select {
-			case <-exited:
+			case <-hp.Done():
 				state = "exited"
+			case <-ctx.Done():
+				hp.KillTree()
+				return nil, attempts
 			case <-time.After(100 * time.Millisecond):
 			}
 			if state == "exited" {
@@ -275,9 +271,9 @@ func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string,
 		a := &attempt{binary: candidate, state: state}
 		attempts = append(attempts, a)
 		if state != "exited" {
-			return true, attempts
+			return hp, attempts
 		}
-		<-exited
+		code, _ := hp.Wait(0)
 		a.code, a.tail = &code, readTail(logPath)
 		tail := ""
 		if a.tail != "" {
@@ -285,11 +281,11 @@ func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string,
 		}
 		log.Warn().Msgf("browser debug launch: %s exited (code=%d) before port %d opened%s", candidate, code, port, tail)
 	}
-	return false, attempts
+	return nil, attempts
 }
 
-// spawnDebug launches program detached with stderr redirected to a rotated log file via logs.Capture.
-func spawnDebug(cfg *config.Config, env map[string]string, program string, port int, logPath string) (*exec.Cmd, error) {
+// spawnDebug launches program detached under terminal.Watch with stderr redirected to a rotated log file via logs.Capture.
+func spawnDebug(cfg *config.Config, env map[string]string, program string, port int, logPath string) (*terminal.HostProc, error) {
 	f, err := logs.Capture(cfg, logPath)
 	if err != nil {
 		return nil, err
@@ -302,7 +298,7 @@ func spawnDebug(cfg *config.Config, env map[string]string, program string, port 
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return cmd, nil
+	return terminal.Watch(cmd), nil
 }
 
 // defaultLocal reports whether u is the default local debugging discovery URL.
@@ -356,17 +352,23 @@ func (b *Browser) localDefault(ctx context.Context, cfg *config.Config, port int
 		say("No browser with remote debugging is running; starting a local browser.", "info")
 	}
 	env := b.r.personalEnv(cfg)
-	launched, attempts := launchDebug(ctx, cfg, env, launch)
+	spawned, attempts := launchDebug(ctx, cfg, env, launch)
 	found := ""
-	if launched {
+	if spawned != nil {
 		for deadline := time.Now().Add(10 * time.Second); found == "" && time.Now().Before(deadline); {
 			if found = discoverLocal(ctx, launch, time.Second); found == "" {
 				select {
 				case <-ctx.Done():
+					spawned.KillTree()
 					return ""
+				case <-spawned.Done():
+					deadline = time.Time{}
 				case <-time.After(500 * time.Millisecond):
 				}
 			}
+		}
+		if found == "" {
+			spawned.KillTree()
 		}
 	}
 	if found != "" {

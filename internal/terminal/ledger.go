@@ -77,6 +77,20 @@ func RegisterChild(cfg *config.Config, pid int, purpose string) {
 	}
 }
 
+// UnregisterChild removes an exited child process from the active process record and prunes dead entries.
+func UnregisterChild(pid int) {
+	s := self.Load()
+	if pid <= 0 || s == nil {
+		return
+	}
+	err := s.Update(func(p *running.Process) {
+		p.Children = slices.DeleteFunc(p.Children, func(c running.Child) bool { return c.PID == pid || !ChildRunning(c) })
+	})
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to remove child process record")
+	}
+}
+
 // cmdline returns a host PID's argument list via /proc or ps, or nil on failure.
 func cmdline(pid int) []string {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))

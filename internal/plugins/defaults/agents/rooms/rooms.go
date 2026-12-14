@@ -31,7 +31,7 @@ func Register(registries *plugins.Registries) {
 	seated := seats.New(registries.Config, store, host, registries.Terminal.Host(), registries.Approvals.Host())
 	registerSlash(registries.Slash, verbs)
 	api.Register(registries.API, verbs, seated)
-	profile.Register(registries.Profile, registries.Config, store)
+	profile.Register(registries.Profile, registries.Config, store, runtime, seated)
 	registerPeers(registries.Peers, store)
 	doctor.Register(registries.Doctor, store, host)
 	status.Register(registries.Status, store)

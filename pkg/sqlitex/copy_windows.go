@@ -2,15 +2,46 @@
 
 package sqlitex
 
-import "os"
+import (
+	"os"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
+)
+
+// openNew creates a new private writable file at path without traversing reparse points, failing if an entry or symlink already exists.
+func openNew(path string) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.CREATE_NEW,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(h), path)
+	if err := fsx.TightenFile(path); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return f, nil
+}
 
 // create creates a private writable file at path, failing if an entry or symlink already exists.
 func create(path string) error {
-	made, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	made, err := openNew(path)
 	if err != nil {
 		return err
 	}
-	return made.Close()
+	if err := made.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 // headerOf reads up to n bytes from path; Windows locks are per-handle, so opening a temporary handle preserves SQLite locks.

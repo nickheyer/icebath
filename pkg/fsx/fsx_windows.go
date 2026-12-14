@@ -20,9 +20,6 @@ import (
 // stillActive is the GetExitCodeProcess status code for a running Windows process.
 const stillActive = 259
 
-// noFollow is 0 on Windows because lock files do not traverse symlinks during open.
-const noFollow = 0
-
 // lockSys stores an Overlapped struct on the heap inside lockWait because Windows writes to it asynchronously after LockFileEx returns.
 type lockSys struct {
 	overlapped windows.Overlapped

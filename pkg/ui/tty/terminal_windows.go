@@ -94,10 +94,14 @@ func (p *Program) signals() func() {
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		select {
-		case <-quit:
-		case s := <-ch:
-			p.terminate(s.(syscall.Signal))
+		defer signal.Stop(ch)
+		for {
+			select {
+			case <-quit:
+				return
+			case s := <-ch:
+				p.terminate(s.(syscall.Signal))
+			}
 		}
 	}()
 	return func() {

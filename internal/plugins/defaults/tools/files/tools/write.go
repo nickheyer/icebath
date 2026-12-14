@@ -2,7 +2,6 @@ package tools
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 
@@ -223,8 +222,8 @@ func (o *ops) before(resolved string) string {
 	if !o.host {
 		return ""
 	}
-	data, err := os.ReadFile(resolved)
-	if err != nil || !utf8.Valid(data) {
+	data, ok := nativeRead(resolved)
+	if !ok || !utf8.Valid(data) {
 		return ""
 	}
 	return strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")

@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -95,6 +96,26 @@ func (s *service) repository(ctx context.Context, dir string, read bool) (string
 		return repo, nil
 	}
 	return "", connect.NewError(connect.CodeFailedPrecondition, "This folder is not inside a git repository.")
+}
+
+// here reports whether the caller is connected locally on the machine running icebath.
+func here(ctx context.Context) bool {
+	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+		return true
+	}
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
+}
+
+// guardLocal refuses mutating host git worktree operations from remote callers or hosted profiles.
+func guardLocal(ctx context.Context, cfg *config.Config) error {
+	if !here(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer can only be modified from a local client.")
+	}
+	if tools.HostedProfile(cfg) {
+		return connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer are not available for a hosted profile.")
+	}
+	return nil
 }
 
 // profile resolves the target profile configuration for the RPC request.
@@ -223,15 +244,18 @@ func preserved(r worktrees.TreeRecord) bool {
 
 // Prune reclaims safe worktrees and merged branches after deepening shallow clones, running to completion once started.
 func (s *service) Prune(ctx context.Context, request *worktreesv1.PruneRequest) (*worktreesv1.PruneResponse, error) {
+	cfg, err := s.profile(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if err := guardLocal(ctx, cfg); err != nil {
+		return nil, err
+	}
 	repo, err := s.repository(ctx, request.GetDirectory(), false)
 	if err != nil {
 		return nil, err
 	}
 	if err := olderThan(request.OlderThan); err != nil {
-		return nil, err
-	}
-	cfg, err := s.profile(ctx, request.GetProfile())
-	if err != nil {
 		return nil, err
 	}
 	steps := git.Remembering(context.WithoutCancel(ctx))
@@ -315,9 +339,6 @@ func (s *service) attended(cfg *config.Config, records []worktrees.TreeRecord, p
 			paths = append(paths, r.Path)
 		}
 	}
-	if !sweep || s.worktrees.Settings(cfg).Classic() {
-		return free
-	}
 	live := worktrees.Live(paths)
 	var out []worktrees.TreeRecord
 	for _, r := range free {
@@ -329,16 +350,19 @@ func (s *service) attended(cfg *config.Config, records []worktrees.TreeRecord, p
 }
 
 func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreRequest) (*worktreesv1.RestoreResponse, error) {
+	cfg, err := s.profile(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if err := guardLocal(ctx, cfg); err != nil {
+		return nil, err
+	}
 	repo, err := s.repository(ctx, request.GetDirectory(), false)
 	if err != nil {
 		return nil, err
 	}
 	if request.GetName() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify the archived worktree name to restore.")
-	}
-	cfg, err := s.profile(ctx, request.GetProfile())
-	if err != nil {
-		return nil, err
 	}
 	restored, err := s.worktrees.Restore(ctx, cfg, repo, request.GetName(), request.GetPath())
 	if failure, ok := errors.AsType[*worktrees.ArchiveError](err); ok {
@@ -352,14 +376,17 @@ func (s *service) Restore(ctx context.Context, request *worktreesv1.RestoreReque
 }
 
 func (s *service) Create(ctx context.Context, request *worktreesv1.CreateRequest) (*worktreesv1.CreateResponse, error) {
+	cfg, err := s.profile(ctx, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	if err := guardLocal(ctx, cfg); err != nil {
+		return nil, err
+	}
 	response := &worktreesv1.CreateResponse{Repo: git.Root(ctx, request.GetDirectory(), nil)}
 	say := func(line string) { response.Lines = append(response.Lines, line) }
 	if response.Repo == "" && !request.GetLaunch() {
 		return response, nil
-	}
-	cfg, err := s.profile(ctx, request.GetProfile())
-	if err != nil {
-		return nil, err
 	}
 	if request.GetLaunch() && response.Repo != "" {
 		if err := s.worktrees.PruneStale(ctx, cfg, response.Repo, 24); err != nil {
@@ -397,6 +424,9 @@ func (s *service) session(ctx context.Context, profile, id string) (*config.Conf
 }
 
 func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) (*worktreesv1.EnterResponse, error) {
+	if !here(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Git worktrees on the server computer can only be modified from a local client.")
+	}
 	made := from(request.GetTree())
 	if !fsx.IsDir(made.Path) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "Worktree "+made.Path+" no longer exists.")
@@ -407,12 +437,18 @@ func (s *service) Enter(ctx context.Context, request *worktreesv1.EnterRequest) 
 		if err != nil {
 			return nil, err
 		}
+		if err := guardLocal(ctx, cfg); err != nil {
+			return nil, err
+		}
 		s.worktrees.Record(cfg, made)
 		response.Lines = append(response.Lines, "New sessions in this terminal start in the worktree.")
 		return response, nil
 	}
 	cfg, _, _, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
+		return nil, err
+	}
+	if err := guardLocal(ctx, cfg); err != nil {
 		return nil, err
 	}
 	// Move the session directory through projects.Move so terminal cwd and subscribers stay synchronized.
@@ -440,6 +476,9 @@ func (s *service) Settle(ctx context.Context, request *worktreesv1.SettleRequest
 	if err != nil {
 		return nil, err
 	}
+	if err := guardLocal(ctx, cfg); err != nil {
+		return nil, err
+	}
 	made := from(request.GetTree())
 	response := &worktreesv1.SettleResponse{}
 	say := func(line string) { response.Lines = append(response.Lines, line) }
@@ -455,6 +494,9 @@ func (s *service) Settle(ctx context.Context, request *worktreesv1.SettleRequest
 func (s *service) Recreate(ctx context.Context, request *worktreesv1.RecreateRequest) (*worktreesv1.RecreateResponse, error) {
 	cfg, _, dir, err := s.session(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
+		return nil, err
+	}
+	if err := guardLocal(ctx, cfg); err != nil {
 		return nil, err
 	}
 	return &worktreesv1.RecreateResponse{Path: s.worktrees.Recreate(cfg, dir, request.GetSessionId())}, nil

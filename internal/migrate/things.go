@@ -290,7 +290,7 @@ func (t Thing) Shown() string {
 	case Provider:
 		line := strs.Filled(v.Title, v.Name)
 		if v.Address != "" {
-			line += ", " + v.Address
+			line += ", " + redact.Shapes(v.Address, redact.Mode{Force: true, URLs: true})
 		}
 		switch {
 		case v.SignIn != "":
@@ -330,9 +330,9 @@ func (t Thing) Shown() string {
 		return strs.Filled(v.Description, v.Name)
 	case Server:
 		if v.URL != "" {
-			return v.URL
+			return redact.Shapes(v.URL, redact.Mode{Force: true, URLs: true})
 		}
-		return strs.Quote(append([]string{v.Command}, v.Args...)...)
+		return redact.Shapes(strs.Quote(append([]string{v.Command}, v.Args...)...), redact.Mode{Force: true, URLs: true})
 	case Rule:
 		if v.Deny {
 			return "never " + v.Pattern

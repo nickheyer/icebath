@@ -444,7 +444,7 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 	values, said := a.sessionValues(settings)
 	if said != "" {
 		a.mu.Lock()
-		a.life.adopted[settings.Profile()] = said
+		a.lifeLocked().adopted[settings.Profile()] = said
 		a.mu.Unlock()
 	}
 	r := &run{profile: settings.Profile(), watchers: map[chan *agentv1.WatchResponse]*backlog{},
@@ -489,16 +489,17 @@ func (s *service) Chat(ctx context.Context, request *agentv1.ChatRequest) (*agen
 }
 
 func (s *service) SetModel(ctx context.Context, request *agentv1.SetModelRequest) (*agentv1.SetModelResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
+	id := r.sessionID()
 	ctx = pickedBy(ctx, request.GetConfirm(), request.GetUnattended())
 	var said string
-	var err error
 	if request.GetClear() {
-		said, err = s.agent.SetModel(ctx, request.GetSessionId(), "", "", true)
+		said, err = s.agent.SetModel(ctx, id, "", "", true)
 	} else {
-		said, err = s.agent.SwitchModel(ctx, request.GetSessionId(), request.GetProvider(), request.GetModel(), request.GetEffort(),
+		said, err = s.agent.SwitchModel(ctx, id, request.GetProvider(), request.GetModel(), request.GetEffort(),
 			cmp.Or(request.GetReach(), reach.Session))
 	}
 	if err != nil {
@@ -508,14 +509,15 @@ func (s *service) SetModel(ctx context.Context, request *agentv1.SetModelRequest
 }
 
 func (s *service) SetEffort(ctx context.Context, request *agentv1.SetEffortRequest) (*agentv1.SetEffortResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
 	set := s.agent.SetEffort
 	if request.GetForModel() {
 		set = s.agent.SetModelEffort
 	}
-	said, err := set(ctx, request.GetSessionId(), request.GetEffort(), request.GetClear())
+	said, err := set(ctx, r.sessionID(), request.GetEffort(), request.GetClear())
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -523,10 +525,11 @@ func (s *service) SetEffort(ctx context.Context, request *agentv1.SetEffortReque
 }
 
 func (s *service) SetBusy(ctx context.Context, request *agentv1.SetBusyRequest) (*agentv1.SetBusyResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, err := s.agent.SetBusy(ctx, request.GetSessionId(), request.GetMode(), request.GetClear())
+	said, err := s.agent.SetBusy(ctx, r.sessionID(), request.GetMode(), request.GetClear())
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -534,14 +537,15 @@ func (s *service) SetBusy(ctx context.Context, request *agentv1.SetBusyRequest) 
 }
 
 func (s *service) SetSpeed(ctx context.Context, request *agentv1.SetSpeedRequest) (*agentv1.SetSpeedResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
 	set := s.agent.SetSpeed
 	if request.GetGlobal() {
 		set = s.agent.SetProfileSpeed
 	}
-	said, err := set(ctx, request.GetSessionId(), request.GetSpeed(), request.GetClear())
+	said, err := set(ctx, r.sessionID(), request.GetSpeed(), request.GetClear())
 	if err != nil {
 		return nil, refusal(err)
 	}
@@ -549,10 +553,11 @@ func (s *service) SetSpeed(ctx context.Context, request *agentv1.SetSpeedRequest
 }
 
 func (s *service) SetMixture(ctx context.Context, request *agentv1.SetMixtureRequest) (*agentv1.SetMixtureResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	said, err := s.agent.SetMixture(ctx, request.GetSessionId(), request.GetMixture(), request.GetClear())
+	said, err := s.agent.SetMixture(ctx, r.sessionID(), request.GetMixture(), request.GetClear())
 	if err != nil {
 		return nil, refusal(err)
 	}

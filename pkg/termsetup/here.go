@@ -36,6 +36,12 @@ func Apply(ctx context.Context, plan Plan) error {
 		var err error
 		switch {
 		case len(change.Run) > 0:
+			if len(change.Run) == 4 && change.Run[0] == "defaults" && change.Run[1] == "export" {
+				if info, statErr := os.Lstat(change.Run[3]); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+					err = errors.New("refusing to overwrite symbolic link " + change.Run[3])
+					break
+				}
+			}
 			ctx, cancel := context.WithTimeout(ctx, programWait)
 			out, runErr := exec.CommandContext(ctx, change.Run[0], change.Run[1:]...).CombinedOutput()
 			cancel()

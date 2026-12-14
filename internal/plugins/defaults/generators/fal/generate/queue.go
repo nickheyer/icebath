@@ -157,12 +157,29 @@ func hidden(text, key string) string {
 	return redact.Known(text, known...)
 }
 
+const (
+	// maxWait bounds total queue polling for a single FAL job.
+	maxWait = 30 * time.Minute
+	// pollTimeout bounds each individual status or result HTTP poll.
+	pollTimeout = 30 * time.Second
+	// maxReplyBytes bounds HTTP response bodies read from FAL endpoints.
+	maxReplyBytes = 64 << 20
+)
+
 // wait polls the queue until the job completes and returns its result.
 func (h *handle) wait(ctx context.Context) (map[string]any, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, maxWait)
+	defer cancel()
 	for {
-		raw, err := send(ctx, h.env, h.key, http.MethodGet, polled(h.status), nil, 0, nil)
+		raw, err := send(waitCtx, h.env, h.key, http.MethodGet, polled(h.status), nil, pollTimeout, nil)
 		if err != nil {
-			return nil, h.stopped(ctx, err)
+			if ctx.Err() != nil {
+				return nil, h.stopped(ctx, ctx.Err())
+			}
+			if waitCtx.Err() != nil {
+				return nil, fmt.Errorf("FAL job timed out after %s", maxWait)
+			}
+			return nil, err
 		}
 		var state struct {
 			Status string `json:"status"`
@@ -172,9 +189,12 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 		}
 		switch state.Status {
 		case "COMPLETED":
-			raw, err := send(ctx, h.env, h.key, http.MethodGet, h.response, nil, 0, nil)
+			raw, err := send(waitCtx, h.env, h.key, http.MethodGet, h.response, nil, pollTimeout, nil)
 			if err != nil {
-				return nil, h.stopped(ctx, err)
+				if ctx.Err() != nil {
+					return nil, h.stopped(ctx, ctx.Err())
+				}
+				return nil, err
 			}
 			var result map[string]any
 			if err := json.Unmarshal(raw, &result); err != nil {
@@ -191,6 +211,8 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 		select {
 		case <-ctx.Done():
 			return nil, h.stopped(ctx, ctx.Err())
+		case <-waitCtx.Done():
+			return nil, fmt.Errorf("FAL job timed out after %s", maxWait)
 		case <-time.After(pollEvery):
 		}
 	}
@@ -304,9 +326,12 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 		return reply{}, err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(response.Body)
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxReplyBytes+1))
 	if err != nil {
 		return reply{}, err
+	}
+	if len(raw) > maxReplyBytes {
+		return reply{}, fmt.Errorf("FAL response exceeded %d MiB limit", maxReplyBytes>>20)
 	}
 	got := reply{status: response.StatusCode, kind: strings.ToLower(response.Header.Get("Content-Type")), after: retryAfter(response.Header.Get("Retry-After")),
 		raw: raw}

@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
@@ -449,15 +450,15 @@ func (s *settings) cleared(setting *configv1.Setting) string {
 	if table == nil {
 		return "null"
 	}
-	// Extract the entry name and field path after "<table_key>.". Entry names with declared fields contain no dots.
+	// Extract the unescaped entry name and remaining field path after "<table_key>.".
 	rest, below := strings.CutPrefix(setting.GetKey(), table.GetKey()+".")
-	name, field, ok := strings.Cut(rest, ".")
+	name, field, ok := config.Cut(rest)
 	if !below || !ok {
 		return "null"
 	}
 	entries, _ := decode(s.current(table).GetValue()).(map[string]any)
 	node := entries[name]
-	for part := range strings.SplitSeq(field, ".") {
+	for _, part := range config.Parts(field) {
 		held, ok := node.(map[string]any)
 		if !ok || len(held) != 1 {
 			return "null"

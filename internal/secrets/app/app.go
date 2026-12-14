@@ -446,15 +446,11 @@ func (p *page) own(name string) Store {
 	return Store{Source: name}
 }
 
-// change runs a store mutation with a busy indicator, displays its note, and reloads store state.
+// change runs a store mutation with a busy indicator, displays its note, and reloads store state before running then.
 func (p *page) change(call func() (*secretsv1.ChangeResponse, error), then func() tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, call, func(response *secretsv1.ChangeResponse) tea.Cmd {
-		cmds := []tea.Cmd{p.hub.Done(response.GetNote()), p.load(nil)}
-		if then != nil {
-			cmds = append(cmds, then())
-		}
-		return tea.Batch(cmds...)
+		return tea.Batch(p.hub.Done(response.GetNote()), p.load(then))
 	})
 }
 

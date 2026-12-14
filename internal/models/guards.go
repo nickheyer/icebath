@@ -143,7 +143,7 @@ func (g Guarded) Never() []Warning {
 
 // Stopping returns warnings that block unattended runs.
 func (g Guarded) Stopping() []Warning {
-	return slices.DeleteFunc(slices.Clone(g.Warnings), func(w Warning) bool { return w.Unasked && !w.Never })
+	return slices.DeleteFunc(slices.Clone(g.Warnings), func(w Warning) bool { return !w.Unasked || w.Never })
 }
 
 // Picked formats the selected model and provider for display.

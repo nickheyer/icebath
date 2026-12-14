@@ -217,6 +217,8 @@ type StreamableHTTP struct {
 	client   *Client
 	endpoint string
 	headers  map[string]string
+	ctx      context.Context
+	cancel   context.CancelFunc
 	recv     chan *Message
 	done     chan struct{}
 	once     sync.Once
@@ -224,6 +226,7 @@ type StreamableHTTP struct {
 	get      sync.Once
 
 	mu        sync.Mutex
+	closing   bool
 	sessionID string
 	protocol  string
 	err       error
@@ -235,8 +238,9 @@ func StartStreamableHTTP(opts HTTPOptions) (*StreamableHTTP, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &StreamableHTTP{client: client, endpoint: opts.URL, headers: map[string]string{}, recv: make(chan *Message, 64), done: make(chan struct{}),
-		protocol: HandshakeVersion}
+	ctx, cancel := context.WithCancel(context.Background())
+	t := &StreamableHTTP{client: client, endpoint: opts.URL, headers: map[string]string{}, ctx: ctx, cancel: cancel,
+		recv: make(chan *Message, 64), done: make(chan struct{}), protocol: HandshakeVersion}
 	for k, v := range opts.Headers {
 		if strings.EqualFold(k, "mcp-protocol-version") {
 			t.protocol = v
@@ -280,14 +284,31 @@ func (t *StreamableHTTP) stamp(req *http.Request) {
 	}
 }
 
+// enterStream registers an active sender or SSE pump under t.mu while the transport remains open.
+func (t *StreamableHTTP) enterStream() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closing {
+		return false
+	}
+	t.streams.Add(1)
+	return true
+}
+
 // send executes a request with auth headers and retries once if HandleUnauthorized requests it.
 func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, accept string) (*http.Response, error) {
+	reqCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(t.ctx, cancel)
+	defer func() {
+		stop()
+		cancel()
+	}()
 	for attempt := 0; ; attempt++ {
 		var reader io.Reader
 		if body != nil {
 			reader = bytes.NewReader(body)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, t.endpoint, reader)
+		req, err := http.NewRequestWithContext(reqCtx, method, t.endpoint, reader)
 		if err != nil {
 			return nil, err
 		}
@@ -298,7 +319,7 @@ func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, a
 		t.stamp(req)
 		auth := t.client.opts.Auth
 		if auth != nil {
-			if err := auth.Prepare(ctx, req); err != nil {
+			if err := auth.Prepare(reqCtx, req); err != nil {
 				return nil, err
 			}
 		}
@@ -306,7 +327,7 @@ func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, a
 		if err != nil {
 			return nil, err
 		}
-		resp, asked := unchallenged(ctx, auth, attempt, req, resp)
+		resp, asked := unchallenged(reqCtx, auth, attempt, req, resp)
 		if auth == nil || attempt > 0 || resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 			return resp, nil
 		}
@@ -316,7 +337,7 @@ func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, a
 			t.client.rejected.record(resp, peek)
 			resp.Body = io.NopCloser(bytes.NewReader(peek))
 		}
-		retry, err := auth.HandleUnauthorized(ctx, req, resp)
+		retry, err := auth.HandleUnauthorized(reqCtx, req, resp)
 		if err != nil {
 			return nil, err
 		}
@@ -327,11 +348,10 @@ func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, a
 }
 
 func (t *StreamableHTTP) Send(ctx context.Context, msg *Message) error {
-	select {
-	case <-t.done:
+	if !t.enterStream() {
 		return errors.New("connection closed")
-	default:
 	}
+	defer t.streams.Done()
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return err
@@ -376,7 +396,10 @@ func (t *StreamableHTTP) Send(ctx context.Context, msg *Message) error {
 		}
 		return nil
 	case "text/event-stream":
-		t.streams.Add(1)
+		if !t.enterStream() {
+			resp.Body.Close()
+			return errors.New("connection closed")
+		}
 		go t.pump(resp.Body, msg.ID, false)
 		return nil
 	default:
@@ -389,6 +412,11 @@ func (t *StreamableHTTP) Send(ctx context.Context, msg *Message) error {
 }
 
 func (t *StreamableHTTP) deliver(m *Message) {
+	select {
+	case <-t.done:
+		return
+	default:
+	}
 	select {
 	case t.recv <- m:
 	case <-t.done:
@@ -436,6 +464,10 @@ func (t *StreamableHTTP) pump(body io.ReadCloser, awaiting json.RawMessage, stan
 // OpenStream opens the optional GET SSE stream for server-initiated requests.
 func (t *StreamableHTTP) OpenStream(ctx context.Context) {
 	t.get.Do(func() {
+		if !t.enterStream() {
+			return
+		}
+		defer t.streams.Done()
 		resp, err := t.send(ctx, http.MethodGet, nil, "text/event-stream")
 		if err != nil {
 			return
@@ -444,7 +476,10 @@ func (t *StreamableHTTP) OpenStream(ctx context.Context) {
 			drain(resp.Body)
 			return
 		}
-		t.streams.Add(1)
+		if !t.enterStream() {
+			resp.Body.Close()
+			return
+		}
 		go t.pump(resp.Body, nil, true)
 	})
 }
@@ -470,7 +505,11 @@ func (t *StreamableHTTP) Label() string { return "HTTP" }
 // Close terminates the server session, stops active streams, and closes recv.
 func (t *StreamableHTTP) Close() error {
 	t.once.Do(func() {
+		t.mu.Lock()
+		t.closing = true
 		close(t.done)
+		t.mu.Unlock()
+		t.cancel()
 		if sid := t.SessionID(); sid != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if req, err := http.NewRequestWithContext(ctx, http.MethodDelete, t.endpoint, nil); err == nil {

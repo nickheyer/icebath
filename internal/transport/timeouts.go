@@ -195,7 +195,7 @@ func (l Limits) Stream(ctx context.Context) Timeouts {
 	}
 	t.Connect = 30 * time.Second
 	if l.Config.Present(transportconfig.StreamReadTimeout) {
-		t.Read = l.Config.GetDuration(transportconfig.StreamReadTimeout)
+		t.Read = silence(l.Config.GetDuration(transportconfig.StreamReadTimeout))
 		return t
 	}
 	switch {

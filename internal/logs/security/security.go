@@ -2,9 +2,11 @@ package security
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/logs"
@@ -48,11 +50,18 @@ func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) 
 	var open []string
 	var reach security.Reach
 	err = filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.Type()&fs.ModeSymlink != 0 {
+		if err != nil {
+			return nil
+		}
+		name := entry.Name()
+		if entry.Type()&fs.ModeSymlink != 0 || strings.HasPrefix(name, ".probe-") || strings.HasPrefix(name, ".icebath-probe-") {
 			return nil
 		}
 		found, err := security.Others(at)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if found.Read {
@@ -76,7 +85,7 @@ func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) 
 		Fix: "Restrict " + dir + " and its contents to your user.", Repairs: "Restricts " + dir + " and all logs inside to owner-only access.",
 		Repair: func(context.Context) (string, error) {
 			for _, at := range open {
-				if err := security.Private(at); err != nil {
+				if err := security.Private(at); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					return "", err
 				}
 			}

@@ -224,10 +224,11 @@ func (a *Agent) Events(id string, cursor replayCursor) *agentv1.EventsResponse {
 }
 
 func (s *service) Events(ctx context.Context, request *agentv1.EventsRequest) (*agentv1.EventsResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return s.agent.Events(request.GetSessionId(), replayCursor{sequence: request.GetAfter(), epoch: request.GetEpoch()}), nil
+	return s.agent.Events(id, replayCursor{sequence: request.GetAfter(), epoch: request.GetEpoch()}), nil
 }
 
 func (s *service) EventStats(context.Context, *agentv1.EventStatsRequest) (*agentv1.EventStatsResponse, error) {

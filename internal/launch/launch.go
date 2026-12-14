@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -122,7 +123,7 @@ func (r *Registry) Take(args []string) ([]string, Given) {
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "--" {
+		if arg == "--" || !strings.HasPrefix(arg, "-") {
 			rest = append(rest, args[i:]...)
 			break
 		}
@@ -138,7 +139,7 @@ func (r *Registry) Take(args []string) ([]string, Given) {
 				given[flag.Names[0]] = given[flag.Names[0]]
 			case inline:
 				given[flag.Names[0]] = append(given[flag.Names[0]], value)
-			case i+1 < len(args):
+			case i+1 < len(args) && !strings.HasPrefix(args[i+1], "-"):
 				i++
 				given[flag.Names[0]] = append(given[flag.Names[0]], args[i])
 			default:
@@ -149,6 +150,12 @@ func (r *Registry) Take(args []string) ([]string, Given) {
 		}
 		if !taken {
 			rest = append(rest, arg)
+			name, _, inline := strings.Cut(arg, "=")
+			if !inline && (name == "-r" || name == "--resume" || name == "-c" || name == "--continue") &&
+				i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				rest = append(rest, args[i])
+			}
 		}
 	}
 	return rest, given
@@ -182,14 +189,37 @@ func New(cfg *config.Config) *Launch {
 }
 
 // Signaled arms a 2x exit watchdog when ctx is canceled unless cleanup starts first, using kill to terminate child commands.
-func (l *Launch) Signaled(ctx context.Context, kill func()) {
-	context.AfterFunc(ctx, func() { l.watchdog(2*l.config.GetDuration(launchconfig.ExitWatchdog), true, kill) })
+func (l *Launch) Signaled(ctx context.Context, kill func(), code func() int) (disarm func()) {
+	var mu sync.Mutex
+	var timer *time.Timer
+	var stopped bool
+	stopAfter := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			timer = l.watchdog(2*l.config.GetDuration(launchconfig.ExitWatchdog), true, kill, code)
+		}
+	})
+	return func() {
+		stopAfter()
+		mu.Lock()
+		stopped = true
+		if timer != nil {
+			timer.Stop()
+		}
+		mu.Unlock()
+	}
 }
 
 // Cleaning marks shutdown as active and arms the exit watchdog, using kill to terminate child commands.
-func (l *Launch) Cleaning(kill func()) {
+func (l *Launch) Cleaning(kill func(), code func() int) (disarm func()) {
 	l.cleaning.Store(true)
-	l.watchdog(l.config.GetDuration(launchconfig.ExitWatchdog), false, kill)
+	timer := l.watchdog(l.config.GetDuration(launchconfig.ExitWatchdog), false, kill, code)
+	return func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}
 }
 
 // Backstopped makes the exit watchdog wait at least as long as backstop returns, so it never cuts short a watchdog that records why a
@@ -200,20 +230,26 @@ func (l *Launch) Backstopped(backstop func() time.Duration) {
 
 // watchdog ends the process after after unless it is zero: a stop whose cleanup step is wedged still exits. A signal-armed watchdog
 // yields to the one cleanup arms, and neither fires before the backstop handed over by Backstopped.
-func (l *Launch) watchdog(after time.Duration, signaled bool, kill func()) {
+func (l *Launch) watchdog(after time.Duration, signaled bool, kill func(), code func() int) *time.Timer {
 	if after <= 0 {
-		return
+		return nil
 	}
 	if backstop := l.backstop.Load(); backstop != nil {
 		after = max(after, (*backstop)())
 	}
-	time.AfterFunc(after, func() {
+	return time.AfterFunc(after, func() {
 		if signaled && l.cleaning.Load() {
 			return
 		}
 		log.Warn().
 			Msgf("Exit watchdog fired after %.0fs, forcing process exit (a cleanup step or non-daemon thread is wedged).", after.Seconds())
-		kill()
-		proc.Exit(0)
+		if kill != nil {
+			kill()
+		}
+		status := 1
+		if code != nil {
+			status = code()
+		}
+		proc.Exit(status)
 	})
 }

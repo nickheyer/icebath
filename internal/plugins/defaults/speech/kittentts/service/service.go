@@ -52,7 +52,10 @@ func Register(registry *speech.Registry) {
 		Synthesize: k.synthesize,
 		Opus:       speech.TranscodedOpus,
 		Warm: func(ctx context.Context, job *speech.Job) (speech.Warmth, error) {
-			_, _, cached, err := k.load(ctx, job)
+			_, _, cached, release, err := k.acquire(ctx, job)
+			if release != nil {
+				release()
+			}
 			return speech.Cached(cached), err
 		},
 		Release: func(context.Context, *speech.Job) error {
@@ -97,16 +100,16 @@ func (a answer) err() error {
 	return speech.Raised(a.Type, a.Error)
 }
 
-// load returns the active Python worker and model name, initializing the model on first use and reporting whether it was already loaded.
-func (k *kitten) load(ctx context.Context, job *speech.Job) (*speech.Worker, string, bool, error) {
+// acquire returns the active Python worker, model name, cache hit status, and a release callback keeping the worker alive during use.
+func (k *kitten) acquire(ctx context.Context, job *speech.Job) (*speech.Worker, string, bool, func(), error) {
 	if !job.Provisioned(config.Extra) {
-		return nil, "", false, speech.Absent("KittenTTS is not installed. Install it in Settings › Voice › Text to speech › KittenTTS.")
+		return nil, "", false, nil, speech.Absent("KittenTTS is not installed. Install it in Settings › Voice › Text to speech › KittenTTS.")
 	}
 	name, err := model(ctx, job)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", false, nil, err
 	}
-	w, cached, err := k.models.Get(name, func() (*speech.Worker, error) {
+	w, cached, release, err := k.models.Acquire(name, func() (*speech.Worker, error) {
 		log.Info().Msg("[KittenTTS] Loading model: " + name)
 		w, err := job.Worker(config.Extra, "import os\n"+speech.ShortEspeak+script, nil)
 		if err != nil {
@@ -127,15 +130,16 @@ func (k *kitten) load(ctx context.Context, job *speech.Job) (*speech.Worker, str
 		log.Info().Msg("[KittenTTS] Model loaded successfully")
 		return w, nil
 	})
-	return w, name, cached, err
+	return w, name, cached, release, err
 }
 
 // synthesize renders speech to a 24 kHz WAV file and converts it to request.Path.
 func (k *kitten) synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
-	w, name, _, err := k.load(ctx, job)
+	w, name, _, release, err := k.acquire(ctx, job)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 	spoken, err := voice(ctx, job, request, name)
 	if err != nil {
 		return "", err
@@ -145,6 +149,7 @@ func (k *kitten) synthesize(ctx context.Context, job *speech.Job, request speech
 	var reply answer
 	if err := w.Ask(map[string]any{"text": request.Text, "wav_path": wav, "voice": spoken, "speed": speed,
 		"clean_text": job.Config.GetBool(config.CleanText)}, &reply); err != nil {
+		k.models.Evict(name, w)
 		return "", err
 	}
 	if err := reply.err(); err != nil {

@@ -114,6 +114,10 @@ func (s *service) Turn(ctx context.Context, request *gatewayv1.TurnRequest) (*ga
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("Unknown chat app %s.", request.GetApp()))
 	}
+	if request.GetOn() && platform.Ready != nil && !platform.Ready(cfg) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Sprintf("Configure %s credentials in /settings %s before enabling it.", platform.Title, gatewayconfig.Platform(platform.Name)))
+	}
 	if err := cfg.Set(gatewayconfig.Enabled(platform.Name), request.GetOn()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}

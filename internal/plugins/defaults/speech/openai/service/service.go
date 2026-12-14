@@ -137,13 +137,18 @@ func audioKey(job *speech.Job) string {
 	return job.KeyAuth(config.KeyEnv, provider.AuthAPIKey, config.Name)
 }
 
-// speakRoute resolves the API key and base URL for OpenAI TTS, allowing unauthenticated requests to private-network addresses.
+// speakRoute resolves the API key and base URL for OpenAI TTS, sending the main OpenAI key only to OpenAI hosts.
 func speakRoute(job *speech.Job) (string, string, error) {
 	base := job.Text(config.TTSBaseURL, openaiprovider.BaseURL)
-	if key := audioKey(job); key != "" {
-		return key, base, nil
+	if dedicated := strings.TrimSpace(job.Getenv(config.AudioKeyEnv)); dedicated != "" {
+		return dedicated, base, nil
 	}
-	if private(base) {
+	if httpx.BaseHostMatches(base, openaiprovider.Host) {
+		if key := audioKey(job); key != "" {
+			return key, base, nil
+		}
+	}
+	if private(base) || !httpx.BaseHostMatches(base, openaiprovider.Host) {
 		return compatible.Keyless, base, nil
 	}
 	return "", "", speech.Misconfigured(fmt.Sprintf(noKey, "Text to speech"))

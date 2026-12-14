@@ -109,6 +109,14 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 				r.print("No session was opened.")
 				return nil
 			}
+			if idx := slices.IndexFunc(listed, func(s *sessionsv1.Session) bool { return s.GetId() == chosen }); idx >= 0 &&
+				listed[idx].GetSource() == sessions.SourceKanban {
+				return sessions.KanbanRefusal(chosen)
+			}
+			if resolved, err := r.service.Resolve(r.ctx(), &sessionsv1.ResolveRequest{Ref: chosen, Tip: true}); err == nil &&
+				resolved.GetSession().GetSource() == sessions.SourceKanban {
+				return sessions.KanbanRefusal(resolved.GetSession().GetId())
+			}
 			r.print("Opening session " + plain(chosen) + "...")
 			return openApp(r.ctx(), r.conn, r.app, chosen)
 		}}

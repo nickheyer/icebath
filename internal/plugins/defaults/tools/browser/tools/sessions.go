@@ -286,7 +286,10 @@ func (r *registrant) createLocal(ctx context.Context, cfg *config.Config, key st
 // createCloud starts a cloud browser session, falling back to local Chromium if creation fails.
 func (r *registrant) createCloud(ctx context.Context, cfg *config.Config, key string, p *browser.Provider) (*session, error) {
 	opened, err := p.Create(ctx, cfg, key)
-	if err == nil && (opened == nil || opened.CDP == "" && opened.ID == "") {
+	if err == nil && (opened == nil || opened.CDP == "" || opened.ID == "") {
+		if opened != nil && opened.ID != "" && p.Close != nil {
+			r.quietly("Cloud browser close", func() { p.Close(ctx, cfg, opened.ID) })
+		}
 		err = fmt.Errorf("Cloud provider returned invalid session: %v", opened)
 	}
 	if err != nil {
@@ -434,12 +437,24 @@ func (r *registrant) touch(cfg *config.Config, key string) {
 	}
 }
 
-// ownerCfg returns the config associated with key, falling back to cfg.
+// ownerCfg returns the config associated with key, falling back to any @profile suffix or cfg.
 func (r *registrant) ownerCfg(cfg *config.Config, key string) *config.Config {
 	r.sessions.mu.Lock()
-	defer r.sessions.mu.Unlock()
-	if owner := r.sessions.owners[key]; owner != nil {
+	owner := r.sessions.owners[key]
+	if owner == nil {
+		if s := r.sessions.byKey[key]; s != nil {
+			owner = s.cfg
+		}
+	}
+	r.sessions.mu.Unlock()
+	if owner != nil {
 		return owner
+	}
+	trimmed := strings.TrimSuffix(key, localSuffix)
+	if i := strings.LastIndex(trimmed, "@"); i >= 0 && r.config != nil {
+		if resolved, err := r.config.Of(trimmed[i+1:]); err == nil {
+			return resolved
+		}
 	}
 	return cfg
 }
@@ -523,9 +538,47 @@ func (r *registrant) cleanupTask(ctx context.Context, cfg *config.Config, task s
 	r.sessions.mu.Unlock()
 	for _, key := range keys {
 		r.cleanupOne(ctx, r.ownerCfg(cfg, key), key)
+		r.exec.forget(key)
 	}
 	if len(keys) == 0 {
+		r.supervisors.stop(task)
 		r.forgetKey(task, true, false)
+		r.exec.forget(task)
+	}
+}
+
+// releaseSession tears down browser sessions owned by session across every profile holding state for it.
+func (r *registrant) releaseSession(ctx context.Context, session string) {
+	task := cmp.Or(session, "default")
+	seen := map[string]*config.Config{}
+	r.sessions.mu.Lock()
+	for _, key := range r.sessions.order {
+		if key != task && ownerOf(key) != task {
+			continue
+		}
+		owner := r.sessions.owners[key]
+		if owner == nil {
+			if s := r.sessions.byKey[key]; s != nil {
+				owner = s.cfg
+			}
+		}
+		if owner == nil {
+			trimmed := strings.TrimSuffix(key, localSuffix)
+			if i := strings.LastIndex(trimmed, "@"); i >= 0 && r.config != nil {
+				owner, _ = r.config.Of(trimmed[i+1:])
+			}
+		}
+		if owner != nil {
+			seen[owner.Profile()] = owner
+		}
+	}
+	r.sessions.mu.Unlock()
+	if len(seen) == 0 {
+		r.cleanupTask(ctx, r.config, session)
+		return
+	}
+	for _, cfg := range seen {
+		r.cleanupTask(ctx, cfg, session)
 	}
 }
 

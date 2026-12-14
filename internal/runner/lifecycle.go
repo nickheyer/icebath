@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -113,6 +114,20 @@ func (r *Runner) Serve() {
 	r.mu.Unlock()
 }
 
+// Dedicated marks whether this process may request schedule handoffs from a serving host before Serve runs.
+func (r *Runner) Dedicated(on bool) {
+	r.mu.Lock()
+	r.dedicated = on
+	if !on && !r.serving {
+		for profile, release := range r.wants {
+			delete(r.blocked, profile)
+			release()
+			delete(r.wants, profile)
+		}
+	}
+	r.mu.Unlock()
+}
+
 // Using registers a predicate reporting whether this process actively uses a profile and should claim its schedules.
 func (r *Runner) Using(using func(profile string) bool) {
 	r.mu.Lock()
@@ -210,7 +225,7 @@ func (r *Runner) Scheduling(profile string) bool {
 	}
 	delete(r.blocked, profile)
 	if !ok {
-		if !r.serving {
+		if !r.serving && r.dedicated {
 			r.want(profile)
 		}
 		return false
@@ -360,9 +375,17 @@ func (r *Runner) Holds(profile string) string {
 			return "The profile has active runs. Stop them in Runs, or wait for them to finish."
 		}
 	}
+	registrants := slices.Clone(r.registrants)
 	r.mu.Unlock()
 	if running {
 		return "The profile has active background work, such as a scheduled job script. Wait for it to finish."
+	}
+	for _, registrant := range registrants {
+		if holder, ok := registrant.(interface{ Holds(string) string }); ok {
+			if why := holder.Holds(profile); why != "" {
+				return why
+			}
+		}
 	}
 	return ""
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // hostPlace serves a workspace whose files are on this computer.
@@ -82,20 +83,14 @@ func (h *hostPlace) list(_ context.Context, path string) ([]entry, error) {
 	return out, nil
 }
 
-// open opens path and checks that it is a regular file, judging the opened file so a swapped path never reaches the read.
-func open(path string) (*os.File, os.FileInfo, error) {
-	f, err := os.Open(path)
+// open opens path and checks that it is a regular file without blocking on FIFOs or dropping in-process SQLite POSIX locks.
+func open(path string) (*sqlitex.RegularFile, os.FileInfo, error) {
+	f, info, err := sqlitex.OpenRegular(path)
 	if err != nil {
+		if errors.Is(err, sqlitex.ErrNotRegular) {
+			return nil, nil, failure(codeNotFile, "")
+		}
 		return nil, nil, hostCode(err)
-	}
-	info, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, nil, hostCode(err)
-	}
-	if !info.Mode().IsRegular() {
-		f.Close()
-		return nil, nil, failure(codeNotFile, "")
 	}
 	return f, info, nil
 }
@@ -168,7 +163,7 @@ func (h *hostPlace) write(_ context.Context, path, text string) (string, int64, 
 	if err != nil || !parent.IsDir() {
 		return "", 0, failure(codeMissing, "The folder that should hold the file does not exist.")
 	}
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0 {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return "", 0, failure(codeNotFile, "")
 	}
 	if err := fsx.Replace(path, []byte(text), 0o644); err != nil {
@@ -242,7 +237,58 @@ func (h *hostPlace) gitRoot(_ context.Context, path string) string {
 	}
 }
 
-func (h *hostPlace) resolve(_ context.Context, path string) string { return fsx.Resolved(path) }
+// resolve resolves symlinks along path (including dangling symlinks whose target does not yet exist), returning "" on link loops.
+func (h *hostPlace) resolve(_ context.Context, path string) string {
+	if fsx.Loops(path) {
+		return ""
+	}
+	cur := path
+	for range 40 {
+		if !filepath.IsAbs(cur) {
+			if abs, err := filepath.Abs(cur); err == nil {
+				cur = abs
+			}
+		}
+		cur = filepath.Clean(cur)
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			return real
+		}
+		var suffix []string
+		probe := cur
+		advanced := false
+		for {
+			info, err := os.Lstat(probe)
+			if err == nil {
+				if info.Mode()&fs.ModeSymlink != 0 {
+					link, rerr := os.Readlink(probe)
+					if rerr != nil {
+						return ""
+					}
+					if !filepath.IsAbs(link) {
+						link = filepath.Join(filepath.Dir(probe), link)
+					}
+					parts := append([]string{link}, suffix...)
+					cur = filepath.Join(parts...)
+					advanced = true
+					break
+				}
+				resolved := fsx.Resolved(probe)
+				parts := append([]string{resolved}, suffix...)
+				return filepath.Join(parts...)
+			}
+			parent := filepath.Dir(probe)
+			if parent == probe {
+				return fsx.Resolved(cur)
+			}
+			suffix = append([]string{filepath.Base(probe)}, suffix...)
+			probe = parent
+		}
+		if !advanced {
+			return fsx.Resolved(cur)
+		}
+	}
+	return ""
+}
 
 func (h *hostPlace) gitHead(_ context.Context, root string) string {
 	dir := filepath.Join(root, ".git")

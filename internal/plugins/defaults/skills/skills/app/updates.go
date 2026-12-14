@@ -113,7 +113,8 @@ func (s *screen) updates() tea.Cmd {
 		cells        [][]string
 	}
 	fill := func() [][]string {
-		look := s.kit.Env.Theme.ID()
+		cur := s.kit.Env.Theme
+		look := cur.ID()
 		if made.ok && made.gen == s.gen && made.answers == answers && made.loaded == loaded && made.look == look {
 			return made.cells
 		}
@@ -121,7 +122,7 @@ func (s *screen) updates() tea.Cmd {
 		gone = left(shown)
 		rows := make([][]string, 0, len(shown)+len(gone)+len(acts))
 		for _, skill := range shown {
-			state := render.Dim("Checking...", t)
+			state := render.Dim("Checking...", cur)
 			if loaded {
 				state = s.checkState(recordOf[skill.GetName()].GetStatus())
 			}

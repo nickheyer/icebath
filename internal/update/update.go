@@ -285,14 +285,14 @@ func (u *Updater) Follow(ctx context.Context) <-chan Event {
 	return events
 }
 
-// Told returns the latest notice from another process update as an event.
+// Told returns the latest active notice from another process update as an event.
 func (u *Updater) Told() (Event, bool) {
 	here := u.presence()
 	if here == nil {
 		return Event{}, false
 	}
 	told, _ := here.Heard()
-	if told.Words == "" {
+	if told.Words == "" || told.Done {
 		return Event{}, false
 	}
 	return Event{Kind: Heard, Text: told.Words, Until: told.Until}, true

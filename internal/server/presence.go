@@ -95,6 +95,34 @@ func (p *presence) forget(session string) {
 	p.reported = slices.DeleteFunc(p.reported, func(m mark) bool { return m.session == session })
 }
 
+// move carries input and report timestamps from one session to its continuation after compaction.
+func (p *presence) move(oldProfile, from, newProfile, to string, dropOldSeen, dropOldReported bool) {
+	if i := slices.IndexFunc(p.seen, func(m mark) bool { return m.profile == oldProfile && m.session == from }); i >= 0 {
+		at := p.seen[i].at
+		p.saw(newProfile, to, at)
+		if dropOldSeen {
+			p.seen = slices.DeleteFunc(p.seen, func(m mark) bool { return m.profile == oldProfile && m.session == from })
+		}
+	}
+	if i := slices.IndexFunc(p.reported, func(m mark) bool { return m.session == from }); i >= 0 {
+		prev := p.reported[i]
+		var alert *bool
+		if prev.canAlert != nil {
+			copied := *prev.canAlert
+			alert = &copied
+		}
+		same := func(m mark) bool { return m.session == to }
+		at, basis := prev.at, prev.basis
+		if j := slices.IndexFunc(p.reported, same); j >= 0 && p.reported[j].at.After(at) {
+			at, basis, alert = p.reported[j].at, p.reported[j].basis, p.reported[j].canAlert
+		}
+		p.reported = keep(p.reported, mark{session: to, at: at, basis: basis, canAlert: alert}, same)
+		if dropOldReported {
+			p.forget(from)
+		}
+	}
+}
+
 // read returns the newer of the input seen for session of profile and, when reported, the last report naming it.
 func (p *presence) read(profile, session string, reported bool) (mark, *bool, bool) {
 	var seen, told *mark
@@ -115,9 +143,10 @@ func (p *presence) read(profile, session string, reported bool) (mark, *bool, bo
 	return *told, told.canAlert, true
 }
 
-// view is one session a window shows.
-type view struct {
+// watchedView is one active view stream a window holds open on a session.
+type watchedView struct {
 	profile, session string
+	attend           bool
 }
 
 // client is what the server keeps about one window.
@@ -129,8 +158,8 @@ type client struct {
 	// The window proved it is the desktop app on this machine.
 	desktop bool
 	device  *Device
-	// Open view streams per session.
-	views    map[view]int
+	// Open view handles for this window.
+	views    map[*watchedView]struct{}
 	presence presence
 }
 
@@ -140,7 +169,7 @@ func (w *Windows) with(window string, fn func(*client)) {
 	defer w.mu.Unlock()
 	c := w.clients[window]
 	if c == nil {
-		c = &client{views: map[view]int{}}
+		c = &client{views: map[*watchedView]struct{}{}}
 		w.clients[window] = c
 		// A window that never opens a stream still expires, so its record does not outlive it.
 		if w.open[window] == 0 && !w.own[window] && w.leaving[window] == nil {
@@ -215,28 +244,101 @@ func (w *Windows) Seen(window, profile, session string) {
 // ID in any profile, its report for the ID is dropped, so it never counts for another profile's same-ID session shown later. A report
 // sent before the first view still counts.
 func (w *Windows) Viewing(window, profile, session string) (stop func()) {
+	_, stop = w.viewing(window, profile, session, false, nil)
+	return stop
+}
+
+func (w *Windows) viewing(window, profile, session string, attend bool, attenders []Attender) (*watchedView, func()) {
 	if window == "" || !presenceID(session) {
-		return func() {}
+		return nil, func() {}
 	}
-	shown := view{profile: profile, session: session}
-	w.with(window, func(c *client) { c.views[shown]++ })
+	entry := &watchedView{profile: profile, session: session, attend: attend}
+	w.with(window, func(c *client) { c.views[entry] = struct{}{} })
+	if attend {
+		for _, a := range attenders {
+			a.Showing(window, profile, session, true)
+		}
+	}
 	var once sync.Once
-	return func() {
+	return entry, func() {
 		once.Do(func() {
 			w.mu.Lock()
-			defer w.mu.Unlock()
-			c := w.clients[window]
-			if c == nil {
-				return
+			curProfile, curSession, wasAttend := entry.profile, entry.session, entry.attend
+			if c := w.clients[window]; c != nil {
+				delete(c.views, entry)
+				if !c.showing(curSession, "") {
+					c.presence.forget(curSession)
+				}
 			}
-			if c.views[shown]--; c.views[shown] <= 0 {
-				delete(c.views, shown)
-			}
-			if !c.showing(session, "") {
-				c.presence.forget(session)
+			w.mu.Unlock()
+			if wasAttend {
+				for _, a := range attenders {
+					a.Showing(window, curProfile, curSession, false)
+				}
 			}
 		})
 	}
+}
+
+// MoveViews carries every open window view on from in profile to to when a live session compacts onto a continuation ID.
+func (w *Windows) MoveViews(profile, from, to string) {
+	if w == nil || !presenceID(from) || !presenceID(to) || from == to {
+		return
+	}
+	type transition struct {
+		window string
+		count  int
+	}
+	var moved []transition
+	w.mu.Lock()
+	for _, winID := range slices.Sorted(maps.Keys(w.clients)) {
+		c := w.clients[winID]
+		matched := false
+		attendCount := 0
+		for entry := range c.views {
+			if entry.profile == profile && entry.session == from {
+				entry.session = to
+				matched = true
+				if entry.attend {
+					attendCount++
+				}
+			}
+		}
+		if !matched {
+			continue
+		}
+		c.presence.move(profile, from, profile, to, c.viewCount(profile, from) == 0, !c.showing(from, ""))
+		if attendCount > 0 {
+			moved = append(moved, transition{window: winID, count: attendCount})
+		}
+	}
+	attendersFn := w.attenders
+	w.mu.Unlock()
+	if len(moved) == 0 || attendersFn == nil {
+		return
+	}
+	attenders := attendersFn()
+	for _, t := range moved {
+		for range t.count {
+			for _, a := range attenders {
+				a.Showing(t.window, profile, to, true)
+			}
+			for _, a := range attenders {
+				a.Showing(t.window, profile, from, false)
+			}
+		}
+	}
+}
+
+// viewCount returns how many view streams the window holds open for session in profile.
+func (c *client) viewCount(profile, session string) int {
+	n := 0
+	for shown := range c.views {
+		if shown.profile == profile && shown.session == session {
+			n++
+		}
+	}
+	return n
 }
 
 // showing reports whether the window shows a session with id in a profile other than except, or in any profile when except is "".
@@ -270,7 +372,7 @@ func (w *Windows) Viewers(profile, session string) []Viewer {
 	var out []Viewer
 	for _, id := range slices.Sorted(maps.Keys(w.clients)) {
 		c := w.clients[id]
-		if c.views[view{profile: profile, session: session}] <= 0 {
+		if c.viewCount(profile, session) <= 0 {
 			continue
 		}
 		viewer := Viewer{}
@@ -349,6 +451,16 @@ func (s *Server) attenders() []Attender {
 	return out
 }
 
+type witnessKey struct{}
+
+// RetargetView updates the current view stream's session registration when watching an archived segment redirects to its continuation tip.
+func RetargetView(ctx context.Context, profile, session string) {
+	watched, _ := ctx.Value(witnessKey{}).(*witnessed)
+	if watched != nil {
+		watched.retarget(profile, session)
+	}
+}
+
 // presenced records input and views for procedures registrants declared, reading the session from the request's session_id field and
 // the profile from its profile field, the window's profile, or the active profile. Attenders hear which window shows or submits in which
 // session.
@@ -363,7 +475,7 @@ func (s *Server) presenced(roles map[string]presenceRole, attenders []Attender) 
 			watched := &witnessed{ServerStream: stream, ctx: ctx, role: role, window: window, windows: s.Windows,
 				profile: cmp.Or(Window(ctx), s.config.Profile()), attenders: attenders}
 			defer watched.release()
-			return next(ctx, spec, watched)
+			return next(context.WithValue(ctx, witnessKey{}, watched), spec, watched)
 		}
 	}
 }
@@ -378,9 +490,8 @@ type witnessed struct {
 	windows         *Windows
 	attenders       []Attender
 	once            sync.Once
+	entry           *watchedView
 	stop            func()
-	// Tells the attenders the window stopped showing the session, or nil.
-	hidden func()
 }
 
 func (w *witnessed) Receive(msg any) error {
@@ -406,30 +517,46 @@ func (w *witnessed) Receive(msg any) error {
 	}
 	if w.role&roleView != 0 {
 		w.once.Do(func() {
-			w.stop = w.windows.Viewing(w.window, profile, session)
-			if !attend {
-				return
-			}
-			for _, a := range w.attenders {
-				a.Showing(w.window, profile, session, true)
-			}
-			w.hidden = func() {
-				for _, a := range w.attenders {
-					a.Showing(w.window, profile, session, false)
-				}
-			}
+			w.entry, w.stop = w.windows.viewing(w.window, profile, session, attend, w.attenders)
 		})
 	}
 	return nil
+}
+
+func (w *witnessed) retarget(profile, session string) {
+	if w.windows == nil || !presenceID(session) {
+		return
+	}
+	profile = cmp.Or(profile, w.profile)
+	nowAttend := len(w.attenders) > 0 && Reaches(w.ctx, profile)
+	w.windows.mu.Lock()
+	entry := w.entry
+	if entry == nil || entry.profile == profile && entry.session == session {
+		w.windows.mu.Unlock()
+		return
+	}
+	oldProfile, oldSession, wasAttend := entry.profile, entry.session, entry.attend
+	entry.profile, entry.session, entry.attend = profile, session, nowAttend
+	if c := w.windows.clients[w.window]; c != nil {
+		c.presence.move(oldProfile, oldSession, profile, session, c.viewCount(oldProfile, oldSession) == 0, !c.showing(oldSession, ""))
+	}
+	w.windows.mu.Unlock()
+	if nowAttend {
+		for _, a := range w.attenders {
+			a.Showing(w.window, profile, session, true)
+		}
+	}
+	if wasAttend {
+		for _, a := range w.attenders {
+			a.Showing(w.window, oldProfile, oldSession, false)
+		}
+	}
 }
 
 func (w *witnessed) release() {
 	w.once.Do(func() {})
 	if w.stop != nil {
 		w.stop()
-	}
-	if w.hidden != nil {
-		w.hidden()
 	}
 }
 

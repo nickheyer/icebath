@@ -176,6 +176,11 @@ func TestAnsweredRefusalsAreReadIntoTheirReasonAndCure(t *testing.T) {
 			`{"error":{"message":"server overload, please try again later","type":"server_overload"}}`, nil, provider.ReasonOverloaded, onlyRetry},
 		{"429 upstream outage", 429,
 			"Upstream model provider is temporarily unavailable. Please try again in a moment.", nil, provider.ReasonOverloaded, onlyRetry},
+		{"429 model saturated queue shed", 429,
+			`{"error":{"message":"model acme/fast-1 is saturated, retry shortly: request shed: request timed out in queue"}}`, nil,
+			provider.ReasonOverloaded, onlyRetry},
+		{"503 queue timeout shed", 503,
+			`{"error":{"message":"request shed: request timed out in queue"}}`, nil, provider.ReasonOverloaded, onlyRetry},
 		{"429 aggregator upstream rate limit", 429,
 			`{"error":{"message":"Provider returned error","code":429,"metadata":{"provider_name":"Upstream-A",` +
 				`"raw":"{\"error\":{\"message\":\"Rate limit exceeded\"}}"}}}`, nil,
@@ -430,6 +435,9 @@ func TestFailuresWithNoStatusAreReadIntoTheirReasonAndCure(t *testing.T) {
 			provider.ReasonContentPolicy, elsewhere},
 		{"stream error with body status", map[string]any{"error": map[string]any{"code": 503.0, "status": "UNAVAILABLE",
 			"message": "Service unavailable."}}, 503, provider.ReasonOverloaded, onlyRetry},
+		{"stream saturation queue shed", map[string]any{"error": map[string]any{
+			"message": "model acme/fast-1 is saturated, retry shortly: request shed: request timed out in queue"}}, 0,
+			provider.ReasonOverloaded, onlyRetry},
 		{"stream error with 403 ban", map[string]any{"error": map[string]any{"code": 403.0,
 			"message": "Your account has been banned by the upstream provider", "metadata": map[string]any{"provider_name": "acme"}}}, 403,
 			provider.ReasonAuth, elsewhere},
@@ -549,6 +557,15 @@ func TestTheWaitARefusalStates(t *testing.T) {
 	}
 	if past := answered(429, `{"error":{"message":"Rate limit.","resets_at":"2001-01-01T00:00:00Z"}}`, nil); past.RetryAfter != 0 {
 		t.Errorf("past reset produced RetryAfter=%s", past.RetryAfter)
+	}
+	if shed := answered(503, `{"error":{"message":"model acme/fast-1 is saturated: request shed: request timed out in queue"}}`,
+		http.Header{"X-Ratelimit-Remaining-Requests": {"499"}, "X-Ratelimit-Reset-Requests": {"4h59m"}}); shed.RetryAfter != 0 ||
+		shed.Transport != "" {
+		t.Errorf("503 queue shed got RetryAfter=%s Transport=%q, want 0 and empty", shed.RetryAfter, shed.Transport)
+	}
+	if unexhausted := answered(429, "Rate limit exceeded.",
+		http.Header{"X-Ratelimit-Remaining": {"12"}, "X-Ratelimit-Reset": {"3600"}}); unexhausted.RetryAfter != 0 {
+		t.Errorf("unexhausted x-ratelimit-reset produced RetryAfter=%s", unexhausted.RetryAfter)
 	}
 }
 

@@ -114,15 +114,16 @@ func (s *search) open(words string) tea.Cmd {
 		title += " · " + s.profile
 	}
 	s.list = cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   title,
-		Glyph:   t.Glyphs.Grep,
-		Key:     Search,
-		Context: searchContext,
-		Shared:  []string{cards.HubContext},
-		Primary: "hub.use",
-		Pick:    true,
-		Columns: []render.Column{{}, {}, {Flex: 1}},
-		Rows:    s.rows,
+		Title:    title,
+		Glyph:    t.Glyphs.Grep,
+		Key:      Search,
+		Context:  searchContext,
+		Shared:   []string{cards.HubContext},
+		Primary:  "hub.use",
+		Pick:     true,
+		Unranked: true,
+		Columns:  []render.Column{{}, {}, {Flex: 1}},
+		Rows:     s.rows,
 		// Pass the query through so list filtering keeps server-matched hits.
 		Words: func(int) string { return s.list.Query() },
 		Detail: func(i int) []string {

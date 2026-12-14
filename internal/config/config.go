@@ -1191,6 +1191,31 @@ func brokenCopy(path string, data []byte, kept bool) string {
 	return ""
 }
 
+// SecretAt returns a predicate reporting whether a path of unescaped key segments and list indices points to a declared Secret or
+// credential-named field.
+func (c *Config) SecretAt() func(path []string) bool {
+	if c == nil {
+		return credentialNamed
+	}
+	return c.secretAt(c.lookup())
+}
+
+// DeclaredSecretAt returns a predicate reporting whether a path of unescaped key segments and list indices is marked Secret by the schema.
+func (c *Config) DeclaredSecretAt() func(path []string) bool {
+	if c == nil {
+		return func([]string) bool { return false }
+	}
+	look := c.lookup()
+	var tree *declared
+	return func(path []string) bool {
+		if tree == nil {
+			tree = look.schema()
+		}
+		_, above := declaredAt(tree, path)
+		return above
+	}
+}
+
 // secretAt returns a predicate checking whether a config path points to a declared Secret or credential-named field.
 func (c *Config) secretAt(look *finder) func(path []string) bool {
 	var tree *declared

@@ -30,7 +30,7 @@ func Register(cfg *config.Config) {
 				Empty: true, Min: config.Bound(time.Second), Advanced: true},
 			{Key: StreamReadTimeout, Title: "Stream read timeout", About: "Maximum wait for data from a stream connection.",
 				Help:    "Leave blank to wait at least 2 minutes, or the Stream idle timeout if longer. Local models use the full request timeout.",
-				Default: time.Duration(0), Nullable: true, Min: config.Bound(time.Second), Env: []string{StreamReadTimeoutEnv}, Advanced: true},
+				Default: time.Duration(0), Nullable: true, Min: config.Bound(0), Env: []string{StreamReadTimeoutEnv}, Advanced: true},
 			{Key: StreamDrainTimeout, Title: "Stream close timeout", About: "Maximum time to keep a stream open after the final response.",
 				Default: 2 * time.Second, Min: config.Bound(0), Advanced: true},
 			{Key: StreamRetries, Title: "Stream retries", About: "Maximum retries for streams that fail before sending data.",

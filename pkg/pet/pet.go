@@ -13,6 +13,9 @@ const (
 	FrameH = 208
 )
 
+// MaxPixels bounds decoded image dimensions when hatching or importing pet artwork.
+const MaxPixels = 100_000_000
+
 // Frame is the duration each animation frame is displayed.
 const Frame = 160 * time.Millisecond
 

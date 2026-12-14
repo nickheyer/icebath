@@ -103,9 +103,10 @@ type Tickets struct {
 	// Reports whether profile is hosted by this server.
 	hosted func(profile string) bool
 	// window is the terminal window publication minting the tickets, nil for a server.
-	window *Hosted
-	mu     sync.Mutex
-	kept   map[[sha256.Size]byte]ticket
+	window    *Hosted
+	mu        sync.Mutex
+	kept      map[[sha256.Size]byte]ticket
+	lastSpent time.Time
 }
 
 // NewTickets returns a ticket store for the server instance, admitting tickets only for profiles hosted reports.
@@ -178,15 +179,19 @@ func (t *Tickets) Spend(text, profile string) (Grant, error) {
 		return Grant{}, ErrTicketBinding
 	}
 	delete(t.kept, key)
+	t.lastSpent = time.Now()
 	kept.grant.Capabilities = slices.Clone(kept.grant.Capabilities)
 	return kept.grant, nil
 }
 
-// Outstanding reports whether an unexpired ticket was minted and not yet redeemed: a client is attaching right now.
+// Outstanding reports whether an unexpired ticket was minted and not yet redeemed or redeemed within TicketLife while a client finishes attaching.
 func (t *Tickets) Outstanding() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
+	if !t.lastSpent.IsZero() && now.Sub(t.lastSpent) < TicketLife {
+		return true
+	}
 	for _, kept := range t.kept {
 		if kept.expires.After(now) {
 			return true
@@ -200,4 +205,5 @@ func (t *Tickets) Revoke() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	clear(t.kept)
+	t.lastSpent = time.Time{}
 }

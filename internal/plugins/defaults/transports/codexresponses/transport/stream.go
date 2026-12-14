@@ -3,6 +3,7 @@ package transport
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -10,7 +11,12 @@ import (
 
 // progressDeltas lists SSE delta event types that indicate substantive model output.
 var progressDeltas = []string{"response.output_text.delta", "response.reasoning_summary_text.delta", "response.text.delta", "response.audio.delta",
-	"response.function_call_arguments.delta", "response.reasoning_text.delta", "response.refusal.delta"}
+	"response.function_call_arguments.delta", "response.custom_tool_call_input.delta", "response.reasoning_text.delta", "response.refusal.delta"}
+
+// isToolCallKind reports whether an item type represents a function or custom tool call.
+func isToolCallKind(kind string) bool {
+	return kind == "custom_tool_call" || strings.Contains(kind, "function_call")
+}
 
 // progress reports whether an SSE event represents substantive model output.
 func progress(event map[string]any) bool {
@@ -20,8 +26,8 @@ func progress(event map[string]any) bool {
 	}
 	if kind == "response.output_item.added" {
 		item, _ := event["item"].(map[string]any)
-		if t, _ := item["type"].(string); strings.Contains(t, "function_call") {
-			for _, field := range []string{"id", "call_id", "name", "arguments"} {
+		if t, _ := item["type"].(string); isToolCallKind(t) {
+			for _, field := range []string{"id", "call_id", "name", "arguments", "input"} {
 				if v := item[field]; v != nil && v != "" {
 					return true
 				}
@@ -124,6 +130,19 @@ func sameIndex(a, b any) bool {
 	return fmt.Sprint(a) == fmt.Sprint(b)
 }
 
+// pendingKey derives a stable pending map key from item ID, call ID, or output_index.
+func pendingKey(item, event map[string]any) string {
+	id, _ := item["id"].(string)
+	callID, _ := item["call_id"].(string)
+	if key := cmp.Or(strings.TrimSpace(id), strings.TrimSpace(callID)); key != "" {
+		return key
+	}
+	if idx, ok := event["output_index"]; ok && idx != nil {
+		return fmt.Sprintf("idx:%v", idx)
+	}
+	return ""
+}
+
 func (a *assembler) added(event map[string]any) error {
 	item, _ := event["item"].(map[string]any)
 	kind, _ := item["type"].(string)
@@ -138,11 +157,16 @@ func (a *assembler) added(event map[string]any) error {
 	if id != "" && kind == "message" {
 		a.phases[id] = a.activePhase
 	}
-	if _, seen := a.announced[id]; id != "" && !seen {
-		a.announced[id] = [2]any{a.sequence, event["output_index"]}
+	pKey := pendingKey(item, event)
+	if _, seen := a.announced[pKey]; pKey != "" && !seen {
+		entry := [2]any{a.sequence, event["output_index"]}
+		a.announced[pKey] = entry
+		if id != "" && id != pKey {
+			a.announced[id] = entry
+		}
 		a.sequence++
 	}
-	if !strings.Contains(kind, "function_call") {
+	if !isToolCallKind(kind) {
 		return nil
 	}
 	a.calling = true
@@ -150,13 +174,16 @@ func (a *assembler) added(event map[string]any) error {
 	if name, _ := item["name"].(string); name != "" && a.toolStart != nil {
 		err = a.toolStart(name)
 	}
-	if id != "" {
-		order := a.announced[id]
-		if _, exists := a.pending[id]; !exists {
-			a.order = append(a.order, id)
+	if pKey != "" {
+		order := a.announced[pKey]
+		if _, exists := a.pending[pKey]; !exists {
+			a.order = append(a.order, pKey)
 		}
 		arguments, _ := item["arguments"].(string)
-		a.pending[id] = &pending{item: item, arguments: arguments, index: order[1], sequence: order[0].(int)}
+		if kind == "custom_tool_call" && arguments == "" {
+			arguments, _ = item["input"].(string)
+		}
+		a.pending[pKey] = &pending{item: item, arguments: arguments, index: order[1], sequence: order[0].(int)}
 	}
 	return err
 }
@@ -189,12 +216,28 @@ func (a *assembler) textDelta(event map[string]any) error {
 	return a.text(delta)
 }
 
-// key looks up a pending call by item ID or output index.
-func (a *assembler) key(id string, index any) (string, bool) {
-	if _, ok := a.pending[id]; ok {
-		return id, true
+// key looks up a pending call by item ID, call ID, or output index.
+func (a *assembler) key(itemID, callID string, index any) (string, bool) {
+	if itemID != "" {
+		if _, ok := a.pending[itemID]; ok {
+			return itemID, true
+		}
+	}
+	if callID != "" {
+		if _, ok := a.pending[callID]; ok {
+			return callID, true
+		}
+		for _, key := range a.order {
+			if a.pending[key].item["call_id"] == callID {
+				return key, true
+			}
+		}
 	}
 	if index != nil {
+		idxKey := fmt.Sprintf("idx:%v", index)
+		if _, ok := a.pending[idxKey]; ok {
+			return idxKey, true
+		}
 		for _, key := range a.order {
 			if sameIndex(a.pending[key].index, index) {
 				return key, true
@@ -206,17 +249,23 @@ func (a *assembler) key(id string, index any) (string, bool) {
 
 func (a *assembler) call(event map[string]any, kind string) {
 	a.calling = true
-	id, _ := event["item_id"].(string)
-	key, ok := a.key(id, event["output_index"])
+	itemID, _ := event["item_id"].(string)
+	callID, _ := event["call_id"].(string)
+	key, ok := a.key(strings.TrimSpace(itemID), strings.TrimSpace(callID), event["output_index"])
 	if !ok {
 		return
 	}
 	p := a.pending[key]
-	if strings.Contains(kind, "delta") {
+	switch {
+	case strings.Contains(kind, "delta"):
 		delta, _ := event["delta"].(string)
 		p.arguments += delta
-	} else if strings.HasSuffix(kind, "function_call_arguments.done") {
+	case strings.HasSuffix(kind, "function_call_arguments.done"):
 		if done, ok := event["arguments"].(string); ok {
+			p.arguments = done
+		}
+	case strings.HasSuffix(kind, "custom_tool_call_input.done"):
+		if done, ok := event["input"].(string); ok {
 			p.arguments = done
 		}
 	}
@@ -246,27 +295,33 @@ func (a *assembler) done(event map[string]any) {
 	if item == nil {
 		return
 	}
+	item = maps.Clone(item)
 	a.items = append(a.items, item)
 	id, _ := item["id"].(string)
+	pKey := pendingKey(item, event)
 	var sequence, index any
-	if order, ok := a.announced[id]; ok {
+	if order, ok := a.announced[pKey]; ok {
+		sequence, index = order[0], order[1]
+	} else if order, ok := a.announced[id]; ok {
 		sequence, index = order[0], order[1]
 	}
 	var keys []string
-	if kind, _ := item["type"].(string); strings.Contains(kind, "function_call") {
-		if call, _ := item["call_id"].(string); strings.TrimSpace(call) != "" {
+	if kind, _ := item["type"].(string); isToolCallKind(kind) {
+		call, _ := item["call_id"].(string)
+		call = strings.TrimSpace(call)
+		if call != "" {
 			for _, key := range a.order {
 				if a.pending[key].item["call_id"] == call {
 					keys = append(keys, key)
 				}
 			}
 			if len(keys) == 0 {
-				if key, ok := a.key(id, event["output_index"]); ok && a.pending[key].item["call_id"] == nil {
+				if key, ok := a.key(strings.TrimSpace(id), call, event["output_index"]); ok {
 					keys = []string{key}
 				}
 			}
 			sequence, index = nil, nil
-		} else if key, ok := a.key(id, event["output_index"]); ok {
+		} else if key, ok := a.key(strings.TrimSpace(id), "", event["output_index"]); ok {
 			keys = []string{key}
 		}
 		if len(keys) > 0 {
@@ -277,6 +332,15 @@ func (a *assembler) done(event map[string]any) {
 				}
 			}
 			sequence, index = first.sequence, first.index
+			if first.arguments != "" {
+				field := "arguments"
+				if kind == "custom_tool_call" {
+					field = "input"
+				}
+				if existing, _ := item[field].(string); strings.TrimSpace(existing) == "" {
+					item[field] = first.arguments
+				}
+			}
 		}
 	}
 	if sequence == nil {
@@ -301,6 +365,18 @@ func (a *assembler) end(event map[string]any, kind string) {
 		a.tier = response["service_tier"]
 		if s, ok := response["status"].(string); ok {
 			a.state = s
+		}
+		if len(a.items) == 0 && len(a.pending) == 0 {
+			if rawItems, ok := response["output"].([]any); ok {
+				for idx, rawItem := range rawItems {
+					if item, ok := rawItem.(map[string]any); ok && item != nil {
+						a.items = append(a.items, maps.Clone(item))
+						a.indexes = append(a.indexes, float64(idx))
+						a.sequences = append(a.sequences, a.sequence)
+						a.sequence++
+					}
+				}
+			}
 		}
 		switch kind {
 		case "response.incomplete":
@@ -338,7 +414,7 @@ func (a *assembler) feed(event map[string]any) (bool, error) {
 	switch {
 	case strings.Contains(kind, "output_text.delta"):
 		return false, a.textDelta(event)
-	case strings.Contains(kind, "function_call"):
+	case strings.Contains(kind, "function_call"), strings.Contains(kind, "custom_tool_call_input"):
 		a.call(event, kind)
 	case strings.Contains(kind, "reasoning") && strings.Contains(kind, "delta"):
 		return false, a.reasoningDelta(event)
@@ -359,10 +435,16 @@ func (a *assembler) settled() []map[string]any {
 	}
 	for _, key := range a.order {
 		p := a.pending[key]
-		arguments := strings.TrimSpace(p.arguments)
-		arguments = cmp.Or(arguments, "{}")
-		entries = append(entries, entry{p.index, p.sequence, map[string]any{"type": "function_call", "id": p.item["id"], "call_id": p.item["call_id"],
-			"name": p.item["name"], "status": "completed", "arguments": arguments}})
+		itemKind, _ := p.item["type"].(string)
+		itemKind = cmp.Or(itemKind, "function_call")
+		built := map[string]any{"type": itemKind, "id": p.item["id"], "call_id": p.item["call_id"],
+			"name": p.item["name"], "status": "completed"}
+		if itemKind == "custom_tool_call" {
+			built["input"] = p.arguments
+		} else {
+			built["arguments"] = cmp.Or(strings.TrimSpace(p.arguments), "{}")
+		}
+		entries = append(entries, entry{p.index, p.sequence, built})
 	}
 	indexed, comparable := true, true
 	for _, e := range entries {
@@ -414,7 +496,7 @@ func (a *assembler) result() map[string]any {
 			"content": []any{map[string]any{"type": "output_text", "text": strings.Join(a.deltas, "")}}}
 		first := slices.IndexFunc(output, func(item map[string]any) bool {
 			t, _ := item["type"].(string)
-			return strings.Contains(t, "function_call")
+			return isToolCallKind(t)
 		})
 		if first < 0 {
 			first = len(output)

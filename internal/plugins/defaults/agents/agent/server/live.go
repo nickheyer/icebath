@@ -53,7 +53,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 	for _, r := range runs {
 		id := r.sessionID()
 		r.mu.Lock()
-		if profile != "" && r.profile != profile {
+		if profile != "" && r.profile != profile || !server.Reaches(ctx, r.profile) {
 			r.mu.Unlock()
 			continue
 		}
@@ -88,6 +88,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 		live := &agentv1.LiveSession{SessionId: id, Busy: r.busy, Waiting: waiting, WaitingOn: waitingOn,
 			Watchers: int32(watchers), Holder: r.holder, Profile: r.profile, Surface: r.surface, Failed: r.failed,
 			Mine:     a.mayWrite(r, window, own) || r.holder != "" && server.Attached(ctx, id),
+			Shared:   r.holder != "" && server.SharesHost(ctx),
 			Activity: r.activityNow(), ProviderTitle: r.routed.provider, Model: r.routed.model}
 		c := r.child
 		r.mu.Unlock()
@@ -243,6 +244,7 @@ func (a *Agent) edit(ctx context.Context, id string, message int64, text string,
 	if err != nil {
 		return 0, nil, err
 	}
+	id = r.sessionID()
 	store, err := a.store()
 	if err != nil {
 		return 0, nil, err

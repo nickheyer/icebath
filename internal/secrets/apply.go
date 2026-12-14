@@ -39,6 +39,25 @@ type Report struct {
 	Applied map[string]Applied
 	// Conflicts lists messages for variables supplied by multiple stores.
 	Conflicts []string
+	// ConflictNames lists deduplicated, sorted variable names supplied by multiple stores.
+	ConflictNames []string
+}
+
+// ConflictingVariables returns deduplicated, sorted variable names claimed by multiple stores.
+func (r Report) ConflictingVariables() []string {
+	if len(r.ConflictNames) > 0 {
+		return r.ConflictNames
+	}
+	var names []string
+	for _, s := range r.Sources {
+		for _, name := range s.Claimed {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // alias strips the profile suffix from a matching secret name (for example, ACME_API_KEY_WORK -> ACME_API_KEY in profile work).
@@ -102,6 +121,7 @@ func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]
 	for i, source := range enabled {
 		a.source(source.Spec(), results[i], profile, direct)
 	}
+	slices.Sort(report.ConflictNames)
 	return report
 }
 
@@ -194,6 +214,9 @@ func (a *applier) set(report *SourceReport, spec Spec, override bool, name, valu
 	}
 	if owner, taken := a.claimed[name]; taken {
 		report.Claimed = append(report.Claimed, name)
+		if !slices.Contains(a.report.ConflictNames, name) {
+			a.report.ConflictNames = append(a.report.ConflictNames, name)
+		}
 		a.report.Conflicts = append(a.report.Conflicts, fmt.Sprintf("%s and %s both have %s, and %s comes first, so its value is used. Remove the "+
 			"variable from one store, or put the other first in Order in /secrets.", a.label(owner), spec.Label, name, a.label(owner)))
 		return false

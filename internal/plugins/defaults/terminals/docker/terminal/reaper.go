@@ -77,9 +77,15 @@ func (r *registrant) reapOrphans(ctx context.Context, cfg *config.Config, docker
 		if age < maxAge {
 			continue
 		}
-		r.stripPrivileges(ctx, cfg, docker, id, nil)
 		if idleWorkspace(ctx, docker, id) {
 			continue
+		}
+		if i := inspect(ctx, docker, id); i != nil {
+			if binds := sandboxBinds(cfg, i); len(binds) > 0 {
+				r.handBack(ctx, cfg, docker, id, binds)
+			} else {
+				r.stripPrivileges(ctx, cfg, docker, id, i)
+			}
 		}
 		captured := docker.query(ctx, 30*time.Second, "orphan reaper docker rm failed", "", "rm", id)
 		switch {

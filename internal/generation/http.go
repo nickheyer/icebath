@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -93,6 +94,9 @@ func Post(ctx context.Context, env httpx.Env, address string, headers map[string
 	defer response.Body.Close()
 	raw, err := Idle(response.Body, read, cancel)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, transportFailure(err, label, read)
+		}
 		return nil, &Failure{Kind: "connection", Error: fmt.Sprintf("%s connection error: %v", label, err), Type: "connection_error"}
 	}
 	if response.StatusCode >= 300 {
@@ -143,7 +147,13 @@ func Idle(r io.Reader, limit time.Duration, cancel context.CancelFunc) ([]byte, 
 	if limit <= 0 {
 		return io.ReadAll(r)
 	}
-	timer := time.AfterFunc(limit, cancel)
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(limit, func() {
+		timedOut.Store(true)
+		if cancel != nil {
+			cancel()
+		}
+	})
 	defer timer.Stop()
 	var out bytes.Buffer
 	chunk := make([]byte, 32<<10)
@@ -155,6 +165,9 @@ func Idle(r io.Reader, limit time.Duration, cancel context.CancelFunc) ([]byte, 
 			return out.Bytes(), nil
 		}
 		if err != nil {
+			if timedOut.Load() {
+				return nil, context.DeadlineExceeded
+			}
 			return nil, err
 		}
 	}

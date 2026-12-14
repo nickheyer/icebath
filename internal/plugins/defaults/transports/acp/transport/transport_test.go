@@ -408,8 +408,9 @@ func TestAProgramThatDoesNotAnswer(t *testing.T) {
 	}
 	fake.refuse = map[string]error{acp.MethodSessionPrompt: acp.InternalError("the model is down")}
 	_, err = c.Stream(context.Background(), request, nil)
-	if failed := failure(err); failed.Kind != provider.ErrServer || failed.Error() != "Robot rejected session/prompt: Internal error: the model is down." {
-		t.Errorf("unexpected prompt rejection %q", failed.Error())
+	if failed := failure(err); failed.Own || failed.Kind != provider.ErrServer ||
+		failed.Message != "Robot rejected session/prompt: Internal error: the model is down." {
+		t.Errorf("unexpected prompt rejection own=%v kind=%s msg=%q", failed.Own, failed.Kind, failed.Message)
 	}
 	// Early exits include stderr output and flag the retired gh-copilot extension.
 	fake.refuse = map[string]error{}

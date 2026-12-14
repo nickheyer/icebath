@@ -81,7 +81,7 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			if source == config.FromDefault {
 				continue
 			}
-			row := status.Row{Label: setting.Title, Value: shown(cfg.Written(setting.Key))}
+			row := status.Row{Label: setting.Title, Value: shown(config.Masked(setting, cfg.Written(setting.Key)))}
 			if setting.Secret {
 				row.Value, row.Secret = "", cfg.GetString(setting.Key)
 			}

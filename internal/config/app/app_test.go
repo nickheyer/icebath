@@ -1,9 +1,12 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -108,5 +111,76 @@ func TestSettingsSidebarTwoTierAndSearch(t *testing.T) {
 	}
 	if expanded[len(expanded)-1].act.verb != "hide" {
 		t.Fatalf("expected 'hide' toggle row when expanded, got %+v", expanded[len(expanded)-1].act)
+	}
+}
+
+func TestListingOfEvictsOnEnvContextCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	env := &cards.Env{Ctx: ctx, Theme: theme.Plain()}
+	kit := &tui.Kit{Env: env}
+	first := listingOf(kit, "work")
+	if again := listingOf(kit, "work"); again != first {
+		t.Fatal("listingOf returned a different listing before context cancel")
+	}
+	_ = listingOf(kit, "personal")
+	cancel()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		listingsMu.Lock()
+		_, hasWork := listings[listingKey{env, "work"}]
+		_, hasPersonal := listings[listingKey{env, "personal"}]
+		watched := watchedEnvs[env]
+		listingsMu.Unlock()
+		if !hasWork && !hasPersonal && !watched {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("listings and watchedEnvs were not evicted after env.Ctx canceled")
+}
+
+func TestDottedTableEntryFieldsAndCleared(t *testing.T) {
+	kit := &tui.Kit{Env: &cards.Env{Theme: theme.Plain()}}
+	s := newSettings(kit, nil, "")
+	escaped := config.Escape("api.prod")
+	cmdKey := "mcp_servers." + escaped + ".command"
+	oauthKey := "mcp_servers." + escaped + ".oauth.client_id"
+	cmdSetting := &configv1.Setting{Key: cmdKey, Section: "mcp", EntryOf: "mcp_servers", Title: "Command", Kind: configv1.Kind_KIND_TEXT,
+		DefaultValue: `""`}
+	oauthSetting := &configv1.Setting{Key: oauthKey, Section: "mcp", EntryOf: "mcp_servers", Title: "Client ID", Kind: configv1.Kind_KIND_TEXT,
+		DefaultValue: `""`}
+	s.take(&configv1.ListResponse{
+		Sections: []*configv1.Section{{Key: "mcp", Title: "MCP", Area: true}},
+		Settings: []*configv1.Setting{
+			{Key: "mcp_servers", Section: "mcp", Title: "Servers", Kind: configv1.Kind_KIND_TABLE,
+				Value: `{"api.prod":{"command":"npx"}}`},
+			cmdSetting,
+			oauthSetting,
+		},
+	})
+
+	everyday, rare := s.fields("mcp_servers", "api.prod")
+	if len(everyday) != 1 || everyday[0].setting.GetKey() != cmdKey || len(rare) != 0 {
+		t.Fatalf("fields(api.prod) = (%v, %v), want command only", everyday, rare)
+	}
+	if groups := s.entryGroups("mcp_servers", "api.prod"); !slices.Equal(groups, []string{"oauth"}) {
+		t.Fatalf("entryGroups(api.prod) = %v, want [oauth]", groups)
+	}
+	grouped, _ := s.fields("mcp_servers", "api.prod", "oauth")
+	if len(grouped) != 1 || grouped[0].setting.GetKey() != oauthKey {
+		t.Fatalf("fields(api.prod, oauth) = %v, want oauth.client_id", grouped)
+	}
+	if all := s.allFields("mcp_servers", "api.prod"); len(all) != 2 {
+		t.Fatalf("allFields(api.prod) count = %d, want 2", len(all))
+	}
+	// Resetting the sole remaining field in a dotted entry preserves the entry by returning DefaultValue instead of "null".
+	if got := s.cleared(cmdSetting); got != `""` {
+		t.Fatalf("cleared(sole field) = %q, want empty string default", got)
+	}
+	// When another field exists alongside command, resetting command returns "null".
+	s.find("mcp_servers").Value = `{"api.prod":{"command":"npx","oauth":{"client_id":"abc"}}}`
+	if got := s.cleared(cmdSetting); got != "null" {
+		t.Fatalf("cleared(with sibling) = %q, want null", got)
 	}
 }

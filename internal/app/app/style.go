@@ -42,50 +42,67 @@ func styleScreen(settings configv1connect.ConfigServiceClient, styles appv1conne
 		Usage: "[name | list | use <name> | set <color> <#rrggbb> [style]]",
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			words := strings.Fields(argument)
+			first := ""
+			if len(words) > 0 {
+				first = strings.ToLower(words[0])
+			}
 			switch {
 			case len(words) == 0:
 				return kit.Open(configapp.Edit, appconfig.Style)
-			case words[0] == styleList && len(words) == 1:
+			case first == styleList && len(words) == 1:
 				return listStyles(kit, styles)
-			case words[0] == styleUse && len(words) == 2:
+			case first == styleUse && len(words) == 2:
 				return wearStyle(kit, settings, words[1])
-			case words[0] == styleSet && (len(words) == 3 || len(words) == 4):
+			case first == styleSet && (len(words) == 3 || len(words) == 4):
 				named := ""
 				if len(words) == 4 {
 					named = words[3]
 				}
 				return paintStyle(kit, styles, words[1], words[2], named)
-			case words[0] == styleList || words[0] == styleUse || words[0] == styleSet || len(words) > 1:
+			case first == styleList || first == styleUse || first == styleSet || len(words) > 1:
 				return kit.WM.Toast(styleUsage, wm.Warn, wm.DefaultToastTTL)
 			}
 			return wearStyle(kit, settings, words[0])
 		},
-		// Values completes /style: its action words and style names first, color names after set, and style names after use.
+		// Values completes /style: its action words and style names first, color names after set, and style names after use or set's color hex.
 		Values: func(kit *tui.Kit, _ string, words []string) []cards.Offer {
-			if len(words) > 0 && words[0] == styleSet {
-				if len(words) == 1 {
-					var out []cards.Offer
-					for _, part := range stylefile.Parts() {
+			offeredStyles := func() []cards.Offer {
+				names := kit.Env.Styles.Names()
+				out := make([]cards.Offer, 0, len(names))
+				for _, name := range names {
+					about := "style"
+					if name == kit.Env.Theme.Name {
+						about = "current style"
+					}
+					out = append(out, cards.Offer{Text: name, Meta: about})
+				}
+				return out
+			}
+			switch len(words) {
+			case 0:
+				return append([]cards.Offer{
+					{Text: styleUse, Meta: "wear a style"},
+					{Text: styleList, Meta: "list styles"},
+					{Text: styleSet, Meta: "change one color"},
+				}, offeredStyles()...)
+			case 1:
+				switch strings.ToLower(words[0]) {
+				case styleUse:
+					return offeredStyles()
+				case styleSet:
+					parts := stylefile.Parts()
+					out := make([]cards.Offer, 0, len(parts))
+					for _, part := range parts {
 						out = append(out, cards.Offer{Text: part, Meta: "color"})
 					}
 					return out
 				}
-				if len(words) < 3 {
-					return nil
+			case 3:
+				if strings.ToLower(words[0]) == styleSet {
+					return offeredStyles()
 				}
 			}
-			var out []cards.Offer
-			if len(words) == 0 {
-				out = append(out, cards.Offer{Text: styleList, Meta: "list styles"}, cards.Offer{Text: styleSet, Meta: "change one color"})
-			}
-			for _, name := range kit.Env.Styles.Names() {
-				about := "style"
-				if name == kit.Env.Theme.Name {
-					about = "current style"
-				}
-				out = append(out, cards.Offer{Text: name, Meta: about})
-			}
-			return out
+			return nil
 		},
 		Pickers: map[string]tui.Picker{
 			appconfig.PickStyle:   {Open: pickStyle, Shown: shownStyle},

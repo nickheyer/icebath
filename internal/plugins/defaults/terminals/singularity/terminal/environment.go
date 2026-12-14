@@ -40,6 +40,7 @@ type instance struct {
 	// Read-only bind mount flags for mounted files and directories.
 	binds   []string
 	started atomic.Bool
+	kills   terminal.RemoteKills
 }
 
 // environment wraps a shell backed by a Singularity or Apptainer instance.
@@ -170,7 +171,12 @@ func (i *instance) Run(_ context.Context, script string, login bool, _ time.Dura
 	if login {
 		argv = append(argv, "-l")
 	}
-	argv = append(argv, "-c", terminal.Unset(script, unset))
+	temp := "/tmp"
+	if i.shell != nil && i.shell.TempDir() != "" {
+		temp = i.shell.TempDir()
+	}
+	pidfile := terminal.ExecPidfile(temp)
+	argv = append(argv, "-c", terminal.RecordExecGroup(terminal.Unset(script, unset), pidfile))
 	cmd := exec.Command(argv[0], argv[1:]...)
 	env := maps.Clone(i.env)
 	for name, value := range values {
@@ -182,8 +188,31 @@ func (i *instance) Run(_ context.Context, script string, login bool, _ time.Dura
 	if err != nil {
 		return nil, err
 	}
+	p.Recorded(pidfile)
 	p.Own(i.spec.Terminal.Supervisor)
 	return p, nil
+}
+
+// Kill stops the command's process group inside the instance, then terminates the host exec client.
+func (i *instance) Kill(p terminal.Proc) {
+	i.killInside(p)
+	i.HostProcs.Kill(p)
+}
+
+// ForceKill stops the command's process group inside the instance and force-kills the host exec client.
+func (i *instance) ForceKill(p terminal.Proc) {
+	i.killInside(p)
+	i.HostProcs.ForceKill(p)
+}
+
+// killInside asynchronously kills the command's recorded process group inside the instance.
+func (i *instance) killInside(p terminal.Proc) {
+	host, ok := p.(*terminal.HostProc)
+	if !ok || host.Pidfile() == "" || !i.started.Load() {
+		return
+	}
+	argv := append(i.prefix(), "bash", "-c", terminal.ExecGroupKill(host.Pidfile()))
+	i.kills.Add(terminal.LaunchRemoteKill(argv, proc.Environ(i.env), terminal.RemoteKillTimeout, "singularity-exec-kill"))
 }
 
 // Cleanup stops the instance. Persistent overlays remain until icebath exits.

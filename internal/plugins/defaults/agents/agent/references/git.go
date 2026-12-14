@@ -126,6 +126,9 @@ func tracked(ctx context.Context, folder string, most int) ([]string, bool) {
 
 // Completes @git:N offers with recent commit summaries.
 func (b *builtin) commits(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
+	if limit <= 0 {
+		return nil
+	}
 	env, err := repository(ctx, ask.Folder)
 	if err != nil {
 		return nil

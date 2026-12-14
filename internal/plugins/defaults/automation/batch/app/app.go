@@ -371,18 +371,15 @@ func (p *page) watch() tea.Cmd {
 }
 
 func (p *page) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !p.hub.Shown():
-				p.watching = false
-				return nil
-			case p.hub.Waiting():
-				return p.tick()
-			}
-			return tea.Batch(p.load(nil), p.tick())
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !p.hub.Shown():
+			p.watching = false
+			return nil
+		case p.hub.Waiting():
+			return p.tick()
 		}
+		return tea.Batch(p.load(nil), p.tick())
 	})
 }
 
@@ -685,14 +682,11 @@ func (p *page) sheet(name string) tea.Cmd {
 	}
 	var follow func() tea.Cmd
 	follow = func() tea.Cmd {
-		return tui.Behind(func() func() tea.Cmd {
-			time.Sleep(refresh)
-			return func() tea.Cmd {
-				if !p.hub.Shown() || !p.hub.Holds(list) {
-					return nil
-				}
-				return tea.Batch(read(false), follow())
+		return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+			if !p.hub.Shown() || !p.hub.Holds(list) {
+				return nil
 			}
+			return tea.Batch(read(false), follow())
 		})
 	}
 	t := p.kit.Env.Theme
@@ -832,9 +826,11 @@ func (p *page) log(name string) tea.Cmd {
 				if got.GetBatch().GetState() != "running" || !p.hub.Shown() || !p.hub.Holds(page) {
 					return nil
 				}
-				return tui.Behind(func() func() tea.Cmd {
-					time.Sleep(refresh)
-					return func() tea.Cmd { return read() }
+				return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+					if !p.hub.Shown() || !p.hub.Holds(page) {
+						return nil
+					}
+					return read()
 				})
 			}
 		})

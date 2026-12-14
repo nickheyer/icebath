@@ -3,6 +3,8 @@ package bridge
 import (
 	"cmp"
 	"context"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/rs/zerolog/log"
@@ -38,6 +40,17 @@ type client struct {
 // idle reports whether the record holds nothing worth keeping.
 func (c *client) idle() bool {
 	return c.device == nil && c.serving == nil && len(c.views) == 0
+}
+
+// servingFor returns the active Serve stream on c for deviceID, or nil when c does not currently serve deviceID.
+func (c *client) servingFor(deviceID string) *Serving {
+	if c == nil || c.serving == nil || c.device == nil || c.device.Off() || c.device.ID != deviceID || c.serving.device != deviceID {
+		return nil
+	}
+	if c.serving.closing() {
+		return nil
+	}
+	return c.serving
 }
 
 // Bridge keeps the user's own computer behind each session: the sticky device a client window offered, the grants its client minted, and
@@ -88,6 +101,41 @@ func (b *Bridge) tidyLocked(window string) {
 	}
 }
 
+// fallbackWindowLocked finds another connected window actively serving deviceID that can reach key.profile, preferring one currently
+// showing key. Caller holds b.mu.
+func (b *Bridge) fallbackWindowLocked(deviceID string, key sessionKey) string {
+	windows := slices.Sorted(maps.Keys(b.clients))
+	for _, requireView := range []bool{true, false} {
+		for _, win := range windows {
+			c := b.clients[win]
+			if requireView && c.views[key] <= 0 {
+				continue
+			}
+			s := c.servingFor(deviceID)
+			if s != nil && server.Reaches(s.ctx, key.profile) {
+				return win
+			}
+		}
+	}
+	return ""
+}
+
+// rebindRoutesFromLocked moves any route bound to window onto a fallback window when window no longer serves that route's device.
+// Caller holds b.mu.
+func (b *Bridge) rebindRoutesFromLocked(window string) {
+	for key, route := range b.routes {
+		if route.withdrawn || route.window != window {
+			continue
+		}
+		if b.clients[window].servingFor(route.device.ID) != nil {
+			continue
+		}
+		if alt := b.fallbackWindowLocked(route.device.ID, key); alt != "" {
+			route.window = alt
+		}
+	}
+}
+
 // Declared applies a window's device declaration: nil when the window is gone, off when the user turned execution off. Every session
 // whose sticky device is this window or this device moves to the new declaration, and a device turned on adopts the sessions the window
 // shows that have no device yet.
@@ -104,6 +152,7 @@ func (b *Bridge) Declared(window string, device *server.Device) {
 			}
 			delete(b.clients, window)
 		}
+		b.rebindRoutesFromLocked(window)
 		return
 	}
 	declared := *device
@@ -119,7 +168,7 @@ func (b *Bridge) Declared(window string, device *server.Device) {
 			route.withdrawLocked()
 		case off || !(mine || same && route.withdrawn):
 		case same:
-			route.redeclareLocked(declared, window)
+			route.redeclareLocked(declared, window, true)
 			// The client forgets its grants when the setting changes.
 			route.grants.drop("")
 		default:
@@ -152,6 +201,7 @@ func (b *Bridge) Showing(window, profile, session string, on bool) {
 			}
 			b.tidyLocked(window)
 		}
+		b.rebindRoutesFromLocked(window)
 		return
 	}
 	b.clientLocked(window).views[key]++
@@ -181,12 +231,18 @@ func (b *Bridge) noteLocked(window string, key sessionKey, take bool) {
 	if route := b.routes[key]; route != nil && route.device.ID == device.ID {
 		if device.Off() {
 			// The window came back with execution off: the session keeps the device, withdrawn.
-			route.window = window
+			if take || b.clients[route.window] == nil {
+				route.window = window
+			}
 			route.withdrawLocked()
 			return
 		}
+		canServe := c.servingFor(device.ID) != nil
+		curServing := route.servingLocked() != nil
+		curGone := b.clients[route.window] == nil
+		rebind := route.withdrawn || (take && (canServe || !curServing)) || (!curServing && (canServe || curGone))
 		// A window of the same device keeps the session's grants unless the device was off.
-		route.redeclareLocked(device, window)
+		route.redeclareLocked(device, window, rebind)
 		return
 	}
 	if device.Off() || b.routes[key] != nil && !take {
@@ -229,7 +285,7 @@ func (b *Bridge) Leave(ctx context.Context, profile string, sessions ...string) 
 	b.Release(profile, sessions...)
 }
 
-// Moved carries a session's device to the session its history continues in after compaction.
+// Moved carries a session's device and open client views to the session its history continues in after compaction.
 func (b *Bridge) Moved(profile, from, to string) {
 	if from == "" || to == "" || from == to {
 		return
@@ -237,12 +293,23 @@ func (b *Bridge) Moved(profile, from, to string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	old, next := sessionKey{profile: profile, session: from}, sessionKey{profile: profile, session: to}
+	for _, c := range b.clients {
+		if n := c.views[old]; n > 0 {
+			c.views[next] += n
+			delete(c.views, old)
+		}
+	}
 	if parent, ok := b.parents[old]; ok {
 		b.parents[next] = parent
 		delete(b.parents, old)
 	}
+	for child, parent := range b.parents {
+		if child.profile == profile && parent == from {
+			b.parents[child] = to
+		}
+	}
 	route := b.routes[old]
-	if route == nil || b.routes[next] != nil {
+	if route == nil {
 		return
 	}
 	delete(b.routes, old)

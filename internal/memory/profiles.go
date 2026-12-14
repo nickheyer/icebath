@@ -1,6 +1,9 @@
 package memory
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // Delete closes the external memory service for a profile being deleted.
 func (m *Memory) Delete(profile string) error {
@@ -22,11 +25,29 @@ func (m *Memory) forget(profile string) error {
 	current, open := m.open[profile]
 	delete(m.open, profile)
 	m.mu.Unlock()
+	// Drain queued work and shut down the profile worker regardless of whether an external service is open.
+	m.wmu.Lock()
+	w := m.workers[profile]
+	delete(m.workers, profile)
+	m.wmu.Unlock()
+	if w != nil {
+		sentinel, ok := w.submit(func() {}, writeTask)
+		w.shut()
+		if ok {
+			timer := time.NewTimer(drainBound)
+			select {
+			case <-sentinel.over:
+			case <-timer.C:
+				for _, t := range w.tasks() {
+					w.cancel(t)
+				}
+			}
+			timer.Stop()
+		}
+	}
 	if !open {
 		return nil
 	}
-	// Wait for queued profile work to drain (up to drainBound) before closing the service.
-	m.settle(profile, drainBound)
 	if err := current.service.Close(); err != nil {
 		return errors.New("failed to close memory service " + current.name + ": " + err.Error())
 	}

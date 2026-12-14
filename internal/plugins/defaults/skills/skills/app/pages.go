@@ -28,7 +28,7 @@ func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name 
 		{Title: "Waiting for approval", About: "Skill changes awaiting approval", Words: "pending approve refuse held", Argument: heldArg},
 		{Title: sectionTitles[sections[2]], About: sectionAbouts[sections[2]], Argument: sectionOf + sections[2], Keys: []string{sections[2] + "."}},
 	}
-	return append(pages, tui.Remembered("skills:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
+	return append(pages, kit.Remembered("skills:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
 }
 
 // readPages loads skills and bundles to build dynamic search pages, returning nil on error.

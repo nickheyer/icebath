@@ -777,7 +777,7 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 				return p.finish()
 			}
 			if len(p.calls) > 0 {
-				return p.handOver(box), nil
+				return p.handOver(ctx, box)
 			}
 		case <-ticker.C:
 			if !p.compacting {
@@ -800,11 +800,23 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 }
 
 // handOver batches near-simultaneous dynamic tool calls and returns them to the agent loop.
-func (p *pass) handOver(box *inbox) *provider.Response {
+func (p *pass) handOver(ctx context.Context, box *inbox) (*provider.Response, error) {
 	// Wait briefly for sibling tool calls dispatched in the same batch.
-	deadline := time.After(siblings)
+	timer := time.NewTimer(siblings)
+	defer timer.Stop()
 	for waiting := true; waiting; {
 		select {
+		case <-ctx.Done():
+			p.stop()
+			p.flush()
+			p.settle("interrupted")
+			return nil, ctx.Err()
+		case <-p.prog.Done():
+			failure := p.ended()
+			p.flush()
+			p.settle("failed")
+			p.t.retire("")
+			return nil, failure
 		case <-box.ready:
 			for {
 				item, ok := box.take()
@@ -813,11 +825,20 @@ func (p *pass) handOver(box *inbox) *provider.Response {
 				}
 				if item.call != nil {
 					p.calls = append(p.calls, item.call)
-				} else if _, err := p.note(item.method, item.params); err != nil {
+					continue
+				}
+				over, err := p.note(item.method, item.params)
+				if err != nil {
 					log.Debug().Str("session", p.t.session).Err(err).Msg("Codex failed while calling icebath tools")
+					p.stop()
+					p.settle("failed")
+					return nil, err
+				}
+				if over {
+					return p.finish()
 				}
 			}
-		case <-deadline:
+		case <-timer.C:
 			waiting = false
 		}
 	}
@@ -832,7 +853,7 @@ func (p *pass) handOver(box *inbox) *provider.Response {
 	p.t.used = time.Now()
 	p.t.mu.Unlock()
 	p.t.c.told(Event{Kind: Turned, Profile: p.t.profile, Outcome: "tools"})
-	return &provider.Response{Message: message, FinishReason: "tool_calls", Usage: p.usage(), Model: p.served, Compacted: p.shortened}
+	return &provider.Response{Message: message, FinishReason: "tool_calls", Usage: p.usage(), Model: p.served, Compacted: p.shortened}, nil
 }
 
 // finish returns the final assistant response or error after turn completion.

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -16,7 +17,7 @@ type contract struct {
 	// Open Changes streams and what each still owes its client (changes.go).
 	changes changes
 	// Carrier features raise change signals on (nil until Signals sets it).
-	carrier *hooks.Changes
+	carrier atomic.Pointer[hooks.Changes]
 	// Digests of the .env values last reported per profile (reload.go).
 	envs envSeen
 	// Methods extensions registered for clients to call (nil until Calling sets it).

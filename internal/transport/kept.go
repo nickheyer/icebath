@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -14,21 +15,29 @@ const recoveries = 8
 // kept wraps a client to refresh credentials or switch accounts via route.Keeper before any output streams.
 type kept struct {
 	registry *Registry
+	mu       sync.Mutex
 	client   provider.Client
 }
 
+func (k *kept) current() provider.Client {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.client
+}
+
 func (k *kept) Route() provider.Route {
-	return k.client.Route()
+	return k.current().Route()
 }
 
 func (k *kept) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	for attempt := 0; ; attempt++ {
-		route := k.client.Route()
+		active := k.current()
+		route := active.Route()
 		if route.Keeper == nil {
-			return k.client.Stream(ctx, request, fn)
+			return active.Stream(ctx, request, fn)
 		}
 		streamed := false
-		response, err := k.client.Stream(ctx, request, func(event provider.StreamEvent) error {
+		response, err := active.Stream(ctx, request, func(event provider.StreamEvent) error {
 			streamed = streamed || event.Delivers()
 			if fn == nil {
 				return nil
@@ -55,7 +64,9 @@ func (k *kept) Stream(ctx context.Context, request *provider.Request, fn provide
 			copied.Model = next.Model
 			request = &copied
 		}
+		k.mu.Lock()
 		k.client = client
+		k.mu.Unlock()
 	}
 }
 

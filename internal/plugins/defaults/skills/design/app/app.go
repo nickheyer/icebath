@@ -74,19 +74,20 @@ type row struct {
 
 // page renders the Design skills screen for a profile.
 type page struct {
-	kit      *tui.Kit
-	service  designv1connect.DesignServiceClient
-	settings configv1connect.ConfigServiceClient
-	profile  string
-	hub      *cards.Hub
-	list     *cards.List
-	options  *configapp.Rows
-	status   *designv1.StatusResponse
-	loaded   bool
-	err      error
-	rows     []row
-	advanced []string
-	opening  func() tea.Cmd
+	kit          *tui.Kit
+	service      designv1connect.DesignServiceClient
+	settings     configv1connect.ConfigServiceClient
+	profile      string
+	hub          *cards.Hub
+	list         *cards.List
+	options      *configapp.Rows
+	status       *designv1.StatusResponse
+	loaded       bool
+	err          error
+	rows         []row
+	advanced     []string
+	opening      func() tea.Cmd
+	asked, heard uint64
 }
 
 func (p *page) open(words string) tea.Cmd {
@@ -336,11 +337,17 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, engine}
 }
 
-// load fetches the design skills status.
+// load fetches the design skills status, discarding stale responses.
 func (p *page) load() tea.Cmd {
+	p.asked++
+	at := p.asked
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &designv1.StatusRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			if at <= p.heard {
+				return nil
+			}
+			p.heard = at
 			p.hub.Quiet()
 			p.loaded, p.err = true, err
 			if err == nil {

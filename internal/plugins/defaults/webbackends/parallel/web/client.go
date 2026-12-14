@@ -36,9 +36,10 @@ const (
 	retries      = 2
 	initialDelay = 0.5
 	maxDelay     = 8.0
-	// Connection and idle read timeouts.
+	// Connection, idle read, and response size limits.
 	connectLimit = 5 * time.Second
 	idleLimit    = 600 * time.Second
+	maxBody      = 64 << 20
 )
 
 // errStalled is returned when a response body stalls past idleLimit.
@@ -116,9 +117,13 @@ func (b backends) send(ctx context.Context, cfg *config.Config, target string, b
 	defer timer.Stop()
 	var data bytes.Buffer
 	chunk := make([]byte, 32<<10)
+	limited := io.LimitReader(resp.Body, maxBody+1)
 	for {
-		n, err := resp.Body.Read(chunk)
+		n, err := limited.Read(chunk)
 		if n > 0 {
+			if data.Len()+n > maxBody {
+				return nil, fmt.Errorf("parallel response body exceeded %d bytes", maxBody)
+			}
 			data.Write(chunk[:n])
 			timer.Reset(idleLimit)
 		}

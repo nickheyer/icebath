@@ -404,8 +404,10 @@ func (c *chat) draw(pt part, w int) []row {
 			return kept.rows
 		}
 		if run.liner.Shown != nil {
-			d.gap()
-			d.presented(run.id, run.liner.Shown(run.ran, d.inner(), d.look, p.stop))
+			if shown := run.liner.Shown(run.ran, d.inner(), d.look, p.stop); shown != nil {
+				d.gap()
+				d.presented(run.id, shown)
+			}
 		}
 		p.runs[run] = drawing{rows: d.rows, drawn: true, version: run.version}
 	default:
@@ -771,6 +773,9 @@ func (d *drawer) thinking(id string, lines func() []string) {
 
 // presented renders a custom tool view with collapsible rows, previews, images, and kept output files.
 func (d *drawer) presented(id string, shown *toolsapp.Shown) {
+	if shown == nil {
+		return
+	}
 	if len(shown.Rows) == 0 && len(shown.Pictures) == 0 && len(shown.Kept) == 0 {
 		d.text("", shown.Head, nil)
 		return

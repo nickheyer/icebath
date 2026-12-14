@@ -176,7 +176,7 @@ func scheduledAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job
 		at = hold.Until
 	}
 	if !at.After(now) && store.held(job, now) {
-		return time.Time{}
+		return now.Add(max(cfg.GetDuration(cronconfig.Tick), time.Second))
 	}
 	return at
 }

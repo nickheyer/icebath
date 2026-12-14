@@ -128,7 +128,7 @@ func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		case "cancelled":
 			mark, paint = look.Glyphs.Skip, func(text string) string { return render.Dim(text, look) }
 		}
-		for _, line := range render.Item(mark, []string{row.item.Content}, width-space.Lead*depth) {
+		for _, line := range render.Item(mark, []string{render.CleanLine(row.item.Content)}, max(width-space.Lead*depth, 1)) {
 			shown.Rows = append(shown.Rows, render.Nested(depth, paint(line)))
 		}
 	}

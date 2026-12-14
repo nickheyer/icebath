@@ -1,4 +1,4 @@
-package term
+package emu
 
 import (
 	"strings"
@@ -107,6 +107,32 @@ func (e *Emulator) Text(s Selection) string {
 		}
 	}
 	return sb.String()
+}
+
+// PlainLines atomically snapshots plain text for every retained scrollback and active screen row.
+func (e *Emulator) PlainLines() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	total := e.back.n + len(e.scr.lines)
+	out := make([]string, 0, total)
+	end := e.base() + uint64(len(e.scr.lines))
+	for row := e.first; row < end; row++ {
+		l, ok := e.row(row)
+		if !ok {
+			out = append(out, "")
+			continue
+		}
+		var line strings.Builder
+		for x := range l.Cells {
+			c := &l.Cells[x]
+			if c.Width == 0 {
+				continue
+			}
+			line.WriteString(c.Content)
+		}
+		out = append(out, strings.TrimRight(line.String(), " "))
+	}
+	return out
 }
 
 // WordAt returns the start and end positions of the word at p, or (p, p) on whitespace.
@@ -220,22 +246,41 @@ func (e *Emulator) LineAt(p Pos) (Pos, Pos) {
 func (e *Emulator) Prompt(from uint64, d int) (uint64, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	last := e.base() + uint64(len(e.scr.lines)) - 1
+	total := e.base() + uint64(len(e.scr.lines))
+	if total == 0 || total <= e.first {
+		return 0, false
+	}
+	last := total - 1
 	row := from
-	for {
-		if d < 0 {
-			if row == e.first {
-				return 0, false
-			}
-			row--
-		} else {
-			if row >= last {
-				return 0, false
-			}
-			row++
+	if d < 0 {
+		if row <= e.first {
+			return 0, false
 		}
+		if row > last+1 {
+			row = last + 1
+		}
+		for row > e.first {
+			row--
+			if l, ok := e.row(row); ok && l.Marks&MarkPrompt != 0 {
+				return row, true
+			}
+		}
+		return 0, false
+	}
+	if row >= last {
+		return 0, false
+	}
+	if row < e.first {
+		row = e.first
 		if l, ok := e.row(row); ok && l.Marks&MarkPrompt != 0 {
 			return row, true
 		}
 	}
+	for row < last {
+		row++
+		if l, ok := e.row(row); ok && l.Marks&MarkPrompt != 0 {
+			return row, true
+		}
+	}
+	return 0, false
 }

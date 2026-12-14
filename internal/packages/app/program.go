@@ -16,7 +16,6 @@ import (
 
 // programPage opens the detail screen for a single managed program or Python package set.
 func (p *page) programPage(name string) tea.Cmd {
-	t := p.kit.Env.Theme
 	title := name
 	if program := p.program(name); program != nil {
 		title = program.GetTitle()
@@ -29,7 +28,7 @@ func (p *page) programPage(name string) tea.Cmd {
 		Primary: "hub.use",
 		Detail: func(int) []string {
 			if program := p.program(name); program != nil {
-				return detail(program, t)
+				return detail(program, p.kit.Env.Theme)
 			}
 			return nil
 		},
@@ -42,6 +41,7 @@ func (p *page) programPage(name string) tea.Cmd {
 		Empty:   func() string { return "No actions yet." },
 		Columns: []render.Column{{}, {Flex: 1}},
 		Rows: func() [][]string {
+			t := p.kit.Env.Theme
 			jobs = p.programJobs(name)
 			cells := make([][]string, len(jobs))
 			for i, j := range jobs {

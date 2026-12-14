@@ -478,7 +478,13 @@ func (o *ops) sensitive(raw, resolved string) string {
 		}
 	}
 	if o.host {
-		for _, file := range []string{filepath.Join(o.cfg.ProfileDir(o.cfg.Profile()), "config.yaml"), filepath.Join(o.cfg.Dir(), "config.yaml")} {
+		configFiles := []string{filepath.Join(o.cfg.ProfileDir(o.cfg.Profile()), "config.yaml"), filepath.Join(o.cfg.Dir(), "config.yaml")}
+		for _, dir := range o.icebath() {
+			if f := filepath.Join(dir, "config.yaml"); !slices.Contains(configFiles, f) {
+				configFiles = append(configFiles, f)
+			}
+		}
+		for _, file := range configFiles {
 			key := fsx.Fold(fsx.Resolved(file))
 			// Match by path normalization and inode identity to catch hard links.
 			if slices.ContainsFunc(candidates, func(c string) bool { return fsx.Fold(c) == key }) || sameFile(resolved, file) {
@@ -552,7 +558,8 @@ func (o *ops) instructionFile(raw, resolved string) string {
 	}
 	for _, candidate := range candidates {
 		parts := strings.Split(strings.TrimRight(strings.ReplaceAll(candidate, `\`, "/"), "/"), "/")
-		if len(parts) >= 2 && fsx.Fold(parts[len(parts)-2]) == ".icebath" {
+		if len(parts) >= 2 && (fsx.Fold(parts[len(parts)-2]) == ".icebath" ||
+			fsx.Fold(parts[len(parts)-2]) == ".github" && nameKey(parts[len(parts)-1]) == "copilot-instructions.md") {
 			return candidate
 		}
 	}
@@ -615,7 +622,7 @@ var askedWrites = []struct {
 	names      []string
 }{
 	{"SSH config file", sshConfigRisk, []string{".ssh/config"}},
-	{"shell startup file", shellStartupRisk, []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile"}},
+	{"shell startup file", shellStartupRisk, []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".zshenv", ".zlogin", ".bash_login"}},
 }
 
 // asked returns the askedWrites index matching raw or resolved, or -1 if no interactive approval category applies.

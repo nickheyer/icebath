@@ -11,6 +11,11 @@ import (
 // platformTitle is the section heading for generic operating system checks.
 const platformTitle = "Operating system"
 
+// volumeID returns "" on unsupported platforms so disk falls back to capacity matching.
+func volumeID(string) string {
+	return ""
+}
+
 // Shared returns "" on unsupported platforms.
 func Shared(string) string {
 	return ""

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/structpb"
 
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
@@ -53,7 +52,7 @@ func (h *host) SpawnSubagent(ctx context.Context, sessionID string, spawn Spawn)
 	request := &protocolv1.SubagentStart{Session: sessionID, Goal: spawn.Goal, Context: spawn.Context, Toolsets: spawn.Toolsets,
 		Provider: spawn.Provider, Model: spawn.Model, Role: spawn.Role, Report: spawn.Report}
 	if spawn.Schema != nil {
-		schema, err := structpb.NewStruct(spawn.Schema)
+		schema, err := structOf(spawn.Schema)
 		if err != nil {
 			return Spawned{}, err
 		}

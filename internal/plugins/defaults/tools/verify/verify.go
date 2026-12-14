@@ -12,7 +12,8 @@ func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	// Pass session stores and runner to distinguish chat app sessions and surface ledger migration notices.
 	ledger := tools.Register(registries.Tools, registries.Terminal.Host(), registries.Sessions, registries.Runner)
-	server.Register(registries.Server, registries.Config, ledger, registries.Terminal.Host(), registries.Sessions)
+	server.Register(registries.Server, registries.Config, registries.Tools, registries.Approvals.Host(), ledger, registries.Terminal.Host(),
+		registries.Sessions)
 	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
 	registerStatus(registries.Status)

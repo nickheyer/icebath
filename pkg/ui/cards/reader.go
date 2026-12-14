@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/field"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -231,7 +233,7 @@ func (r *Reader) Action(id string) (tea.Cmd, bool) {
 func (r *Reader) find() tea.Cmd {
 	r.hits, r.hit = nil, -1
 	r.search, r.finding = r.search+1, false
-	q := strings.ToLower(r.query)
+	q := r.query
 	if q == "" {
 		return nil
 	}
@@ -257,20 +259,67 @@ func (r *Reader) Found(msg ReaderFound) {
 	}
 }
 
-// matches returns all case-insensitive occurrences of q across rows in row order.
+// sameRuneFold reports whether runes a and b match under Unicode simple case folding.
+func sameRuneFold(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	if a < b {
+		a, b = b, a
+	}
+	if a < 0x80 {
+		return 'a' <= a && a <= 'z' && a-('a'-'A') == b
+	}
+	for f := unicode.SimpleFold(b); f != b; f = unicode.SimpleFold(f) {
+		if f == a {
+			return true
+		}
+	}
+	return false
+}
+
+// matches returns all case-insensitive occurrences of q across ANSI-stripped rows in row order.
 func matches(q string, rows int, row func(i int) string) []readHit {
+	qRunes := []rune(q)
+	k := len(qRunes)
+	if k == 0 {
+		return nil
+	}
 	var hits []readHit
-	width := ansi.StringWidth(q)
+	var plainRunes []rune
+	var offsets []int
 	for i := range rows {
-		text := strings.ToLower(row(i))
-		for at := 0; ; {
-			n := strings.Index(text[at:], q)
-			if n < 0 {
-				break
+		plain := term.StripANSI(row(i))
+		if len(plain) == 0 {
+			continue
+		}
+		plainRunes = plainRunes[:0]
+		offsets = offsets[:0]
+		for off, r := range plain {
+			plainRunes = append(plainRunes, r)
+			offsets = append(offsets, off)
+		}
+		if len(plainRunes) < k {
+			continue
+		}
+		offsets = append(offsets, len(plain))
+		for pos := 0; pos+k <= len(plainRunes); {
+			matched := true
+			for j := range k {
+				if !sameRuneFold(plainRunes[pos+j], qRunes[j]) {
+					matched = false
+					break
+				}
 			}
-			from := ansi.StringWidth(text[:at+n])
-			hits = append(hits, readHit{row: i, from: from, to: from + width})
-			at += n + len(q)
+			if !matched {
+				pos++
+				continue
+			}
+			startByte, endByte := offsets[pos], offsets[pos+k]
+			from := ansi.StringWidth(plain[:startByte])
+			to := from + ansi.StringWidth(plain[startByte:endByte])
+			hits = append(hits, readHit{row: i, from: from, to: to})
+			pos += k
 		}
 	}
 	return hits

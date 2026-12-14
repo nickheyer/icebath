@@ -9,7 +9,7 @@ import (
 
 // serverPages returns cached Settings search entries for configured MCP servers.
 func serverPages(kit *tui.Kit, service mcpv1connect.McpServiceClient, name string) []tui.Page {
-	return tui.Remembered(Screen+":"+name, func() []tui.Page {
+	return kit.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.List(kit.Env.Ctx, &mcpv1.ListRequest{Profile: name})
 		if err != nil {
 			return nil

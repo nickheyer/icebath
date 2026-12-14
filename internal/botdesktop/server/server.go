@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/botdesktop"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	botdesktopv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1/botdesktopv1connect"
@@ -44,6 +45,14 @@ func Register(srv *server.Server, cfg *config.Config, desktop *botdesktop.Deskto
 
 func (s *service) Mount(services *connect.Server) {
 	botdesktopv1connect.RegisterDesktopServiceHandler(services, s)
+}
+
+func here(ctx context.Context) bool {
+	if _, granted := server.Granted(ctx); granted || server.Own(ctx) {
+		return true
+	}
+	info, ok := connect.CallInfoForServerContext(ctx)
+	return ok && info.PeerAddr == ""
 }
 
 // profile resolves the target profile configuration from request, window context, or active profile.
@@ -102,14 +111,12 @@ func (s *service) Stop(ctx context.Context, request *botdesktopv1.StopRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if botdesktop.Supported() {
-		l, err := s.desktop.Release(cfg, botdesktop.Handback{Unless: !request.GetForce()})
-		if err != nil {
-			return nil, err
-		}
-		if l.Holder == botdesktop.Human {
-			return nil, connect.NewError(connect.CodePermissionDenied, "A human is using the agent desktop. Use force to stop it anyway.")
-		}
+	l, err := s.desktop.Release(cfg, botdesktop.Handback{Unless: !request.GetForce()})
+	if err != nil {
+		return nil, err
+	}
+	if l.Holder == botdesktop.Human {
+		return nil, connect.NewError(connect.CodePermissionDenied, "A human is using the agent desktop. Use force to stop it anyway.")
 	}
 	stopped, err := s.desktop.Stop(ctx, cfg, nil)
 	if err != nil {
@@ -187,9 +194,15 @@ func (s *service) Release(ctx context.Context, request *botdesktopv1.ReleaseRequ
 }
 
 func (s *service) Install(ctx context.Context, request *botdesktopv1.InstallRequest, out botdesktopv1connect.DesktopServiceInstallServerStream) error {
+	if !here(ctx) {
+		return connect.NewError(connect.CodePermissionDenied, "Agent desktop packages can only be installed from a client on the computer that runs icebath.")
+	}
 	cfg, err := s.profile(ctx, request.GetProfile())
 	if err != nil {
 		return err
+	}
+	if tools.HostedProfile(cfg) {
+		return connect.NewError(connect.CodePermissionDenied, "Agent desktop host installation is not available for a hosted profile.")
 	}
 	if !botdesktop.Supported() {
 		return refusal(errors.New("The agent desktop is only supported on Linux."))
@@ -249,7 +262,10 @@ func (s *service) Install(ctx context.Context, request *botdesktopv1.InstallRequ
 	return nil
 }
 
-func (s *service) Password(_ context.Context, request *botdesktopv1.PasswordRequest) (*botdesktopv1.PasswordReply, error) {
+func (s *service) Password(ctx context.Context, request *botdesktopv1.PasswordRequest) (*botdesktopv1.PasswordReply, error) {
+	if !here(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, "Install passwords can only be entered from a client on the computer that runs icebath.")
+	}
 	s.mu.Lock()
 	answer := s.passwords[request.GetId()]
 	s.mu.Unlock()

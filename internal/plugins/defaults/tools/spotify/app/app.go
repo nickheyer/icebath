@@ -225,7 +225,8 @@ func (p *page) cells(r row) []string {
 	case rowAccount:
 		switch {
 		case p.signed():
-			return []string{"Account", "", render.Good("Signed in as "+strs.Filled(p.status.GetName(), p.status.GetUser(), "your account"), t)}
+			who := render.CleanLine(strs.Filled(p.status.GetName(), p.status.GetUser(), "your account"))
+			return []string{"Account", "", render.Good("Signed in as "+who, t)}
 		case p.status.GetRefused() != "":
 			return []string{"Account", "", render.Bad("Signed out by Spotify", t)}
 		case p.status.GetSigning() != "":
@@ -247,21 +248,21 @@ func (p *page) cells(r row) []string {
 		if volume < 0 {
 			return []string{"Volume", "", ""}
 		}
-		return []string{"Volume", "", strconv.Itoa(int(volume)) + "% on " + p.player.GetDevice().GetName()}
+		return []string{"Volume", "", strconv.Itoa(int(volume)) + "% on " + render.CleanLine(p.player.GetDevice().GetName())}
 	case rowShuffle:
 		return []string{"Shuffle", p.kit.Mark(true, p.player.GetShuffle()), strs.OnOff(p.player.GetShuffle())}
 	case rowRepeat:
 		return []string{"Repeat", "", map[string]string{"off": "Off", "track": "The track", "context": "The album or playlist"}[p.player.GetRepeat()]}
 	case rowDevice:
 		d := r.device
-		state := strings.ToLower(d.GetType())
+		state := render.CleanLine(strings.ToLower(d.GetType()))
 		if d.GetVolume() >= 0 {
 			state += ", " + strconv.Itoa(int(d.GetVolume())) + "%"
 		}
 		if d.GetRestricted() {
 			state += ", can't be controlled"
 		}
-		return []string{d.GetName(), p.kit.Mark(true, d.GetActive()), render.Dim(state, t)}
+		return []string{render.CleanLine(d.GetName()), p.kit.Mark(true, d.GetActive()), render.Dim(state, t)}
 	case rowSetting:
 		return p.options.Cells(r.setting)
 	}
@@ -270,10 +271,11 @@ func (p *page) cells(r row) []string {
 
 // Formats an item as "<name> by <artist>" when available
 func itemLine(item *spotifyv1.Item) string {
-	if item.GetBy() == "" {
-		return item.GetName()
+	name, by := render.CleanLine(item.GetName()), render.CleanLine(item.GetBy())
+	if by == "" {
+		return name
 	}
-	return item.GetName() + " by " + item.GetBy()
+	return name + " by " + by
 }
 
 // Formats playback progress (e.g. "1:02 of 3:45")
@@ -292,7 +294,7 @@ func (p *page) detail(r row) []string {
 	case rowAccount:
 		if !p.signed() {
 			lines := []string{"Signs this profile in to Spotify in your browser."}
-			if refused := p.status.GetRefused(); refused != "" {
+			if refused := render.CleanLine(p.status.GetRefused()); refused != "" {
 				lines = append(lines, render.Warm(strs.Full(refused), t))
 			}
 			return append(lines, render.Dim("Spotify signs you in through your own app. Create an app at "+spotifyconfig.Dashboard+
@@ -312,10 +314,10 @@ func (p *page) detail(r row) []string {
 			return []string{"Open Spotify on a phone, computer or speaker to play from there. Playing music from icebath needs Spotify Premium."}
 		}
 		lines := []string{itemLine(item)}
-		if album := item.GetAlbum(); album != "" {
+		if album := render.CleanLine(item.GetAlbum()); album != "" {
 			lines = append(lines, render.Dim("From "+album, t))
 		}
-		if context := p.player.GetContext(); context != "" {
+		if context := render.CleanLine(p.player.GetContext()); context != "" {
 			lines = append(lines, render.Dim("Playing from "+context, t))
 		}
 		return lines
@@ -326,10 +328,11 @@ func (p *page) detail(r row) []string {
 	case rowRepeat:
 		return []string{"Cycles between off, the album or playlist, and the track."}
 	case rowDevice:
+		name := render.CleanLine(r.device.GetName())
 		if r.device.GetActive() {
-			return []string{"Playback is on " + r.device.GetName() + "."}
+			return []string{"Playback is on " + name + "."}
 		}
-		return []string{"Moves playback to " + r.device.GetName() + "."}
+		return []string{"Moves playback to " + name + "."}
 	case rowSetting:
 		return p.options.Detail(r.setting)
 	}
@@ -576,12 +579,12 @@ func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*spotifyv1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &spotifyv1.CommandRequest{Profile: p.profile, Line: words})
 	}, func(response *spotifyv1.CommandResponse) tea.Cmd {
-		said := strings.TrimSpace(response.GetSaid())
+		said := strings.TrimSpace(render.Clean(response.GetSaid()))
 		if !strings.Contains(said, "\n") {
 			return tea.Batch(p.hub.Done(said), p.load())
 		}
-		lines := strings.Split(render.Untab(said), "\n")
-		answer := cards.NewPage(p.kit.Env, cards.PageSpec{Title: "/spotify " + words, Key: Screen + ":said", Lines: func(int) []string { return lines }})
+		lines := strings.Split(said, "\n")
+		answer := cards.NewPage(p.kit.Env, cards.PageSpec{Title: "/spotify " + render.CleanLine(words), Key: Screen + ":said", Lines: func(int) []string { return lines }})
 		return tea.Batch(p.hub.Push(answer), p.load())
 	})
 }

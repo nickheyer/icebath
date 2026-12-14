@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -72,6 +74,17 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	}
 	setup := sshSetup{values: map[string]string{}}
 	if err := setup.read(path, 0); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			unreadable := path
+			if pathErr, ok := errors.AsType[*fs.PathError](err); ok && pathErr.Path != "" {
+				unreadable = pathErr.Path
+			}
+			Looked(ctx, unreadable+" is restricted to its owner and could not be read by this user.")
+			return nil, nil
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("failed to read SSH server config: %w", err)
 	}
 	if !setup.reached(ctx) {
@@ -126,7 +139,7 @@ func (s *sshSetup) read(path string, depth int) error {
 				matches, _ := filepath.Glob(pattern)
 				slices.Sort(matches)
 				for _, match := range matches {
-					if err := s.read(match, depth+1); err != nil && !os.IsNotExist(err) {
+					if err := s.read(match, depth+1); err != nil && !errors.Is(err, fs.ErrNotExist) {
 						return err
 					}
 				}
@@ -152,7 +165,14 @@ func (s sshSetup) reached(ctx context.Context) bool {
 	}
 	addresses := s.listen
 	if len(addresses) == 0 {
-		addresses = []string{"0.0.0.0"}
+		switch s.value("AddressFamily", "any") {
+		case "inet":
+			addresses = []string{"0.0.0.0"}
+		case "inet6":
+			addresses = []string{"::"}
+		default:
+			addresses = []string{"0.0.0.0", "::"}
+		}
 	}
 	dial := httpx.Dialing(&net.Dialer{Timeout: 500 * time.Millisecond})
 	for _, address := range addresses {
@@ -163,13 +183,23 @@ func (s sshSetup) reached(ctx context.Context) bool {
 		if !Listening(net.JoinHostPort(host, own)) {
 			continue
 		}
-		if host == "0.0.0.0" || host == "::" || host == "" {
-			host = "127.0.0.1"
+		var targets []string
+		switch host {
+		case "0.0.0.0":
+			targets = []string{"127.0.0.1"}
+		case "::":
+			targets = []string{"::1"}
+		case "", "*":
+			targets = []string{"127.0.0.1", "::1"}
+		default:
+			targets = []string{host}
 		}
-		conn, err := dial(ctx, "tcp", net.JoinHostPort(host, own))
-		if err == nil {
-			conn.Close()
-			return true
+		for _, target := range targets {
+			conn, err := dial(ctx, "tcp", net.JoinHostPort(target, own))
+			if err == nil {
+				conn.Close()
+				return true
+			}
 		}
 	}
 	return false

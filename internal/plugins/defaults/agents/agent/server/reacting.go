@@ -125,10 +125,11 @@ func (s *service) React(ctx context.Context, request *agentv1.ReactRequest) (*ag
 	}
 	// A reaction is a write to the session's transcript, so the caller opens the session the way a message does, and a session another
 	// client or another icebath holds refuses it.
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	message, reactions, err := s.agent.React(ctx, request.GetSessionId(), to)
+	message, reactions, err := s.agent.React(ctx, r.sessionID(), to)
 	if err != nil {
 		return nil, err
 	}

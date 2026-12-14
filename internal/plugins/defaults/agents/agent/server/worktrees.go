@@ -155,7 +155,7 @@ func checkoutOf(cwd, dir string) string {
 
 // rooted reports whether path is absolute, includes a drive volume, or starts with a separator.
 func rooted(path string) bool {
-	return filepath.IsAbs(path) || filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0])
+	return filepath.IsAbs(path) || filepath.VolumeName(path) != "" || (path != "" && os.IsPathSeparator(path[0]))
 }
 
 // profileFence rejects symlinks and paths residing in other profiles' directories.

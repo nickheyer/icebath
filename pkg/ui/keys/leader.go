@@ -84,12 +84,18 @@ func (m *Map) Leads(msg tea.KeyPressMsg) bool {
 
 // Sequence returns the display key sequence for id, including the leader prefix for Leader actions.
 func (m *Map) Sequence(id string) string {
-	a, ok := m.Action(id)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sequenceLocked(id)
+}
+
+func (m *Map) sequenceLocked(id string) string {
+	a, ok := m.actionLocked(id)
 	if !ok || a.Context != Leader {
-		return m.Display(id)
+		return m.displayLocked(id)
 	}
-	lead := m.Display(LeaderID)
-	key := m.Display(id)
+	lead := m.displayLocked(LeaderID)
+	key := m.displayLocked(id)
 	if id == literalID {
 		key = lead
 	}
@@ -101,11 +107,13 @@ func (m *Map) Sequence(id string) string {
 
 // Sequences returns all display key sequences for id (comma-separated for Leader actions, space-separated otherwise).
 func (m *Map) Sequences(id string) string {
-	a, ok := m.Action(id)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	a, ok := m.actionLocked(id)
 	if !ok || a.Context != Leader {
-		return m.DisplayAll(id)
+		return m.displayAllLocked(id)
 	}
-	lead := m.Display(LeaderID)
+	lead := m.displayLocked(LeaderID)
 	if lead == "" {
 		return ""
 	}
@@ -113,7 +121,7 @@ func (m *Map) Sequences(id string) string {
 		return lead + " " + lead
 	}
 	var out []string
-	for _, chord := range m.Sendable(id) {
+	for _, chord := range m.sendableLocked(id) {
 		out = append(out, lead+" "+Format(chord))
 	}
 	return strings.Join(out, ", ")
@@ -121,19 +129,23 @@ func (m *Map) Sequences(id string) string {
 
 // Reach returns the direct key or leader sequence for id.
 func (m *Map) Reach(id string) string {
-	if own := m.Display(id); own != "" {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if own := m.displayLocked(id); own != "" {
 		return own
 	}
 	led := LeaderID + "." + id
-	if _, ok := m.Action(led); !ok {
+	if _, ok := m.actionLocked(led); !ok {
 		return ""
 	}
-	return m.Sequence(led)
+	return m.sequenceLocked(led)
 }
 
 // Pressed returns a button shortcut key (enter, esc, y, or n) for id if sendable.
 func (m *Map) Pressed(id string) string {
-	for _, chord := range m.Sendable(id) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, chord := range m.sendableLocked(id) {
 		switch chord {
 		case "enter", "esc", "y", "n":
 			return Format(chord)
@@ -142,8 +154,8 @@ func (m *Map) Pressed(id string) string {
 	return ""
 }
 
-// refuseLeader rejects typing keys and essential navigation keys as the leader key.
-func refuseLeader(_ *Map, chord string) string {
+// refuseLeader rejects typing keys, essential navigation keys, and chords already bound in Leader context as the leader key.
+func refuseLeader(m *Map, chord string) string {
 	p, err := parse(chord)
 	if err != nil {
 		return ""
@@ -153,6 +165,11 @@ func refuseLeader(_ *Map, chord string) string {
 		return "that key is needed for typing"
 	case p.mods == 0 && slices.Contains([]string{"enter", "tab", "esc", "backspace"}, p.name):
 		return "every window requires " + Format(chord)
+	}
+	for _, a := range m.Actions() {
+		if a.Context == Leader && a.ID != literalID && slices.Contains(m.Keys(a.ID), chord) {
+			return "already used after the leader by " + a.ID
+		}
 	}
 	return ""
 }

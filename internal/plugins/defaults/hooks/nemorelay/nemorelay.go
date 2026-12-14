@@ -24,6 +24,7 @@ func Register(registries *plugins.Registries) {
 	registerTools(registries.Tools, relays)
 	registerTransport(registries.Transport, relays)
 	runner.Register(registries.Runner, relays)
+	registerProfile(registries.Profile, relays)
 	server.Register(registries.Server, registries.Config, relays)
 	slash.Register(registries.Slash, registries.Config, relays)
 	doctor.Register(registries.Doctor, relays)

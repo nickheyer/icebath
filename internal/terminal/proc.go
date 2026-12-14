@@ -105,6 +105,14 @@ func StartTo(cmd *exec.Cmd, out *os.File) (*HostProc, error) {
 func Watch(cmd *exec.Cmd) *HostProc {
 	enter(cmd)
 	p := &HostProc{Cmd: cmd, done: make(chan struct{})}
+	if pid := p.Pid(); pid != 0 {
+		if pgid, err := groupOf(pid); err == nil {
+			p.pgid = pgid
+		}
+		if start, ok := StartTime(pid); ok {
+			p.pgidStart = start
+		}
+	}
 	go func() {
 		defer close(p.done)
 		p.code = exitCode(cmd, cmd.Wait())

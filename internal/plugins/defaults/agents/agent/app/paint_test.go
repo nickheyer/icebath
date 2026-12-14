@@ -76,8 +76,8 @@ func TestStoredTextDrawsSafely(t *testing.T) {
 	d := &desk{numbers: map[string]int{}}
 	d.registry = newRegistry(d)
 	d.registry.live["sub"] = &agentv1.LiveSession{SessionId: "sub", Relation: relationSubagent, Goal: hostile("goal")}
-	drawnSafely(t, "sessionTitle", sessionTitle(hostile("title"), "", 1), "title")
-	drawnSafely(t, "sessionTitle from the first message", sessionTitle("\x1b[2J", hostile("first"), 1), "first")
+	drawnSafely(t, "sessionTitle", sessionTitle(hostile("title"), "", func() string { return "Session 1" }), "title")
+	drawnSafely(t, "sessionTitle from the first message", sessionTitle("\x1b[2J", hostile("first"), func() string { return "Session 1" }), "first")
 	drawnSafely(t, "nameFor", d.nameFor("sub", "\x07", ""), "goal")
 	drawnSafely(t, "nameOf", d.nameOf(&agentv1.LiveSession{SessionId: "listed", Title: hostile("listed")}), "listed")
 	drawnSafely(t, "a window's title", (&chat{title: hostile("window")}).Title(), "window")

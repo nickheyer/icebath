@@ -49,6 +49,8 @@ type ListSpec struct {
 	Searched func(l *List, query string) tea.Cmd
 	// Pick enables pick-list mode where typing filters rows and Enter runs Primary on the selection.
 	Pick bool
+	// Unranked preserves Rows() order without client-side filtering or best-match cursor jumping.
+	Unranked bool
 	// Intro returns static header lines above the table; its row count at a given width is preserved while open.
 	Intro func() []string
 	// IntroFacts returns static labeled key-value metadata laid out in two columns below Intro.
@@ -153,7 +155,9 @@ func NewList(env *Env, spec ListSpec) *List {
 		pick: spec.Pick}
 	l.bar.pinned = spec.Pick
 	// Pick lists rank fuzzy matches best first as a person types, like the command palette.
-	l.ranked = spec.Pick
+	l.ranked = spec.Pick && !spec.Unranked
+	l.unranked = spec.Unranked
+	l.remoteSearch = spec.Searched != nil
 	if spec.Facts != nil {
 		l.detail = func(i int) []string { return l.withFacts(spec.Detail, spec.Facts(i), i) }
 	}
@@ -238,7 +242,9 @@ func (l *List) update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		defer func() {
 			if q := l.bar.Query(); q != before && q != "" {
 				l.refresh()
-				l.selectBest(strings.ToLower(q))
+				if !l.unranked {
+					l.selectBest(strings.ToLower(q))
+				}
 			}
 		}()
 		switch m := msg.(type) {

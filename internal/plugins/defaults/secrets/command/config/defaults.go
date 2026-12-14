@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 		Order:  30,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Enabled", About: "Load API keys and other variables from your command.", Default: false, Custom: true},
-			{Key: Command, Title: "Command", About: "Command to retrieve secrets, run through /bin/sh.",
+			{Key: Command, Title: "Command", About: "Command to retrieve secrets, run through the system shell.",
 				Help: "Must run without prompts and print only NAME=value lines. Error output is hidden.", Default: ""},
 			{Key: Override, Title: "Override existing", About: "Override values from your shell or keys file.", Default: false},
 			{Key: Helper, Title: "Command timeout", About: "Maximum time for one command invocation.", Default: 3 * time.Second,

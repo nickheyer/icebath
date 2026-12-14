@@ -209,14 +209,24 @@ func shelfPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "osv_advisories.json")
 }
 
-// loadRecords reads cached advisories from disk, returning an empty map if missing or invalid.
-func loadRecords(path string) map[string]shelved {
+// shelfMu serializes in-process reads and updates of osv_advisories.json.
+var shelfMu sync.Mutex
+
+// loadRecordsLocked reads cached advisories from disk, returning an empty map if missing or invalid.
+func loadRecordsLocked(path string) map[string]shelved {
 	data, err := os.ReadFile(path)
 	var disk shelf
 	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &disk) != nil || disk.Version != 1 || disk.Entries == nil {
 		return map[string]shelved{}
 	}
 	return disk.Entries
+}
+
+// loadRecords reads cached advisories from disk under shelfMu.
+func loadRecords(path string) map[string]shelved {
+	shelfMu.Lock()
+	defer shelfMu.Unlock()
+	return loadRecordsLocked(path)
 }
 
 // recorded returns advisories for ids from the profile cache or by fetching missing ones concurrently from OSV.
@@ -265,9 +275,17 @@ func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]
 	return out
 }
 
-// keepRecords merges newly fetched advisories into the disk cache, pruning expired entries and enforcing keptRecords.
+// keepRecords merges newly fetched advisories into the disk cache atomically with owner-only permissions, pruning expired entries
+// and enforcing keptRecords.
 func keepRecords(path string, read map[string]Advisory, now, expiry float64) {
-	entries := loadRecords(path)
+	shelfMu.Lock()
+	defer shelfMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		if release, err := fsx.Lock(context.Background(), path+".lock", cacheLockWait); err == nil {
+			defer release()
+		}
+	}
+	entries := loadRecordsLocked(path)
 	for id, advisory := range read {
 		entries[id] = shelved{Expiry: expiry, Advisory: advisory}
 	}

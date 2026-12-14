@@ -65,6 +65,24 @@ func (e *ExitError) Detail() string {
 
 // quoteAt returns the active quote character (' or ") at byte offset position, or empty if unquoted.
 func quoteAt(template string, position int) string {
+	return quoteAtFor(template, position, runtime.GOOS == "windows")
+}
+
+// quoteAtFor returns the active quote character at byte offset position for either Windows cmd.exe or a POSIX shell.
+func quoteAtFor(template string, position int, windows bool) string {
+	if windows {
+		quote := ""
+		for i := 0; i < position && i < len(template); i++ {
+			if template[i] == '"' {
+				if quote == `"` {
+					quote = ""
+				} else {
+					quote = `"`
+				}
+			}
+		}
+		return quote
+	}
 	quote, escaped := "", false
 	for i := 0; i < position && i < len(template); i++ {
 		c := template[i]
@@ -91,45 +109,48 @@ func quoteAt(template string, position int) string {
 	return quote
 }
 
-// windowsArg quotes a single argument for Windows command-line parsing.
-func windowsArg(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n\v\"") {
-		return s
+// doubleTrailingSlashes doubles any trailing backslashes in s so a following closing quote is not escaped in CommandLineToArgvW.
+func doubleTrailingSlashes(s string) string {
+	n := len(s)
+	for n > 0 && s[n-1] == '\\' {
+		n--
 	}
-	var b strings.Builder
-	b.WriteByte('"')
-	slashes := 0
-	for _, r := range s {
-		switch r {
-		case '\\':
-			slashes++
-		case '"':
-			b.WriteString(strings.Repeat(`\`, 2*slashes+1))
-			b.WriteRune(r)
-			slashes = 0
-			continue
-		default:
-			b.WriteString(strings.Repeat(`\`, slashes))
-			slashes = 0
-			b.WriteRune(r)
-			continue
+	if trailing := len(s) - n; trailing > 0 {
+		return s + strings.Repeat(`\`, trailing)
+	}
+	return s
+}
+
+// windowsCmdQuote escapes s for safe interpolation into a Windows cmd.exe command line.
+func windowsCmdQuote(s, quote string, closingQuoteFollows bool) string {
+	clean := strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
+	escaped := strings.NewReplacer("%", "%%", `"`, `""`).Replace(clean)
+	if quote == `"` {
+		if closingQuoteFollows {
+			return doubleTrailingSlashes(escaped)
 		}
+		return escaped
 	}
-	b.WriteString(strings.Repeat(`\`, 2*slashes))
-	b.WriteByte('"')
-	return b.String()
+	if clean != "" && !strings.ContainsAny(clean, " \t\v\"&|<>()^%!;=,") {
+		return clean
+	}
+	return `"` + doubleTrailingSlashes(escaped) + `"`
 }
 
 // quoteValue escapes value for placement inside quote, or quotes it for the platform shell if unquoted.
 func quoteValue(value, quote string) string {
+	return quoteValueFor(value, quote, false, runtime.GOOS == "windows")
+}
+
+func quoteValueFor(value, quote string, closingQuoteFollows, windows bool) string {
+	if windows {
+		return windowsCmdQuote(value, quote, closingQuoteFollows)
+	}
 	switch quote {
 	case "'":
 		return strings.ReplaceAll(value, "'", `'\''`)
 	case `"`:
 		return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(value)
-	}
-	if runtime.GOOS == "windows" {
-		return windowsArg(value)
 	}
 	return strs.Quote(value)
 }
@@ -137,6 +158,14 @@ func quoteValue(value, quote string) string {
 // Render substitutes {name} and {{name}} placeholders with shell-quoted values,
 // preserving ${name} env vars and unescaping remaining doubled braces.
 func Render(template string, values map[string]string) string {
+	return renderForOS(template, values, runtime.GOOS)
+}
+
+func renderForOS(template string, values map[string]string, goos string) string {
+	if len(values) == 0 {
+		return strings.ReplaceAll(strings.ReplaceAll(template, "{{", "{"), "}}", "}")
+	}
+	windows := goos == "windows"
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, regexp.QuoteMeta(name))
@@ -154,11 +183,14 @@ func Render(template string, values map[string]string) string {
 		if name == "" {
 			name = m.GroupByName("single").String()
 		}
+		endRune := m.RuneIndex + m.RuneLength
+		closingQuote := endRune < len(runes) && runes[endRune] == '"'
+		quote := quoteAtFor(template, len(string(runes[:m.RuneIndex])), windows)
 		token := fmt.Sprintf("__ICEBATH_CMD_PLACEHOLDER_%d__", len(tokens))
-		tokens = append(tokens, [2]string{token, quoteValue(values[name], quoteAt(template, len(string(runes[:m.RuneIndex]))))})
+		tokens = append(tokens, [2]string{token, quoteValueFor(values[name], quote, closingQuote, windows)})
 		out.WriteString(string(runes[last:m.RuneIndex]))
 		out.WriteString(token)
-		last = m.RuneIndex + m.RuneLength
+		last = endRune
 		m, _ = re.FindNextMatch(m)
 	}
 	out.WriteString(string(runes[last:]))
@@ -167,6 +199,74 @@ func Render(template string, values map[string]string) string {
 		rendered = strings.ReplaceAll(rendered, t[0], t[1])
 	}
 	return rendered
+}
+
+// renderShellForOS binds each matched placeholder to a dedicated __ICEBATH_ARG_N environment variable
+// and substitutes an expansion reference for the target OS shell.
+func renderShellForOS(template string, values map[string]string, goos string) (string, map[string]string) {
+	if len(values) == 0 {
+		return strings.ReplaceAll(strings.ReplaceAll(template, "{{", "{"), "}}", "}"), nil
+	}
+	windows := goos == "windows"
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, regexp.QuoteMeta(name))
+	}
+	slices.Sort(names)
+	alternatives := strings.Join(names, "|")
+	re := regexp2.MustCompile(`(?<!\$)(?:\{\{(?<double>`+alternatives+`)\}\}|\{(?<single>`+alternatives+`)\})`, regexp2.None)
+	runes := []rune(template)
+	var out strings.Builder
+	var tokens [][2]string
+	env := map[string]string{}
+	last := 0
+	m, _ := re.FindStringMatch(template)
+	for m != nil {
+		name := m.GroupByName("double").String()
+		if name == "" {
+			name = m.GroupByName("single").String()
+		}
+		idx := len(tokens)
+		envName := fmt.Sprintf("__ICEBATH_ARG_%d", idx)
+		endRune := m.RuneIndex + m.RuneLength
+		closingQuote := endRune < len(runes) && runes[endRune] == '"'
+		quote := quoteAtFor(template, len(string(runes[:m.RuneIndex])), windows)
+		var ref string
+		if windows {
+			val := strings.NewReplacer("\r", "", "\n", "", "\x00", "", `"`, `""`).Replace(values[name])
+			if quote != `"` || closingQuote {
+				val = doubleTrailingSlashes(val)
+			}
+			env[envName] = val
+			if quote == `"` {
+				ref = "%" + envName + "%"
+			} else {
+				ref = `"%` + envName + `%"`
+			}
+		} else {
+			env[envName] = values[name]
+			switch quote {
+			case `"`:
+				ref = "$" + envName
+			case "'":
+				ref = `'"$` + envName + `"'`
+			default:
+				ref = `"$` + envName + `"`
+			}
+		}
+		token := fmt.Sprintf("__ICEBATH_CMD_PLACEHOLDER_%d__", idx)
+		tokens = append(tokens, [2]string{token, ref})
+		out.WriteString(string(runes[last:m.RuneIndex]))
+		out.WriteString(token)
+		last = endRune
+		m, _ = re.FindNextMatch(m)
+	}
+	out.WriteString(string(runes[last:]))
+	rendered := strings.ReplaceAll(strings.ReplaceAll(out.String(), "{{", "{"), "}}", "}")
+	for _, t := range tokens {
+		rendered = strings.ReplaceAll(rendered, t[0], t[1])
+	}
+	return rendered, env
 }
 
 // shell builds an exec.Cmd that runs command through the platform shell.
@@ -203,9 +303,19 @@ func (o *output) text() string {
 	return strings.ToValidUTF8(o.buf.String(), "�")
 }
 
+// ShellTemplate binds template placeholders via process environment variables and runs the command through Shell.
+func (j *Job) ShellTemplate(ctx context.Context, template string, values map[string]string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
+	command, argEnv := renderShellForOS(template, values, runtime.GOOS)
+	return j.runShell(ctx, command, argEnv, timeout, passthrough, purpose)
+}
+
 // Shell runs command in a tracked process group with filtered credentials and passthrough env vars,
 // killing the process tree if idle past timeout.
 func (j *Job) Shell(ctx context.Context, command string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
+	return j.runShell(ctx, command, nil, timeout, passthrough, purpose)
+}
+
+func (j *Job) runShell(ctx context.Context, command string, argEnv map[string]string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
 	// A profile a plugin runs elsewhere starts none of the commands its config names on this host.
 	if away := j.Config.Away(); away != nil {
 		return "", "", errors.New(away.Error())
@@ -215,6 +325,9 @@ func (j *Job) Shell(ctx context.Context, command string, timeout time.Duration, 
 		if value, ok := j.Config.LookupEnv(name); ok {
 			extra[name] = value
 		}
+	}
+	for k, v := range argEnv {
+		extra[k] = v
 	}
 	cmd := shell(command)
 	cmd.Env = proc.Environ(j.Speech.terminal.ChildEnv(j.Config, extra))

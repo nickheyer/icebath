@@ -121,18 +121,23 @@ func (t *Trees) Build(ctx context.Context, src Source, ask Ask) (Built, error) {
 	t.mu.Lock()
 	s.queued, s.running = nil, c
 	t.mu.Unlock()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			c.err = fmt.Errorf("project tree build panic: %v", recovered)
+		}
+		t.mu.Lock()
+		if s.running == c {
+			s.running = nil
+		}
+		if s.queued == nil && s.running == nil && t.builds[key] == s {
+			delete(t.builds, key)
+		}
+		t.mu.Unlock()
+		<-t.slots
+		close(c.done)
+	}()
 	// Followers share this build, so it outlives the leader's cancellation.
 	c.built, c.err = build(context.WithoutCancel(ctx), src, ask)
-	t.mu.Lock()
-	if s.running == c {
-		s.running = nil
-	}
-	if s.queued == nil && s.running == nil && t.builds[key] == s {
-		delete(t.builds, key)
-	}
-	t.mu.Unlock()
-	<-t.slots
-	close(c.done)
 	return c.built, c.err
 }
 

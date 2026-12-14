@@ -3,6 +3,7 @@ package transport
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -78,10 +79,13 @@ func (r *registrant) started(ctx context.Context, l launch) (*process, error) {
 	}
 	r.running.mu.Unlock()
 	if closed {
+		if p.stop != nil {
+			p.stop()
+		}
 		if p.kill != nil {
 			p.kill()
 		}
-		return p, nil
+		return nil, errors.New("ACP transport is shutting down.")
 	}
 	go func() {
 		defer transport.Recovered("forgetting an ended ACP provider process")
@@ -329,20 +333,22 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		&ended)
 	// Ignore trailing updates after the prompt completes.
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.over = true
 	if err != nil {
+		sessionID := s.state.SessionID
+		s.mu.Unlock()
 		// Notify the subprocess on cancellation before closing.
 		if ctx.Err() != nil {
-			s.conn.Notify(acp.MethodSessionCancel, acp.SessionNamed{SessionID: s.state.SessionID})
+			s.conn.Notify(acp.MethodSessionCancel, acp.SessionNamed{SessionID: sessionID})
 		}
 		return nil, err
 	}
-	written, thought := s.text.String(), s.thought.String()
+	written, thought, told := s.text.String(), s.thought.String(), s.told
+	s.mu.Unlock()
 	calls, text := extract(written)
 	// Flush any buffered prefix that did not form a complete <tool_call>.
-	if len(calls) == 0 && s.told < len(written) && fn != nil {
-		fn(provider.StreamEvent{Kind: provider.EventTextDelta, Text: written[s.told:]})
+	if len(calls) == 0 && told < len(written) && fn != nil {
+		fn(provider.StreamEvent{Kind: provider.EventTextDelta, Text: written[told:]})
 	}
 	response := &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text, Reasoning: strings.TrimSpace(thought),
 		ToolCalls: calls}, FinishReason: "stop"}

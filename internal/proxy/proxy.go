@@ -105,6 +105,7 @@ type listener struct {
 	server   *http.Server
 	client   *http.Client
 	address  string
+	bound    string
 	upstream string
 	release  func()
 }
@@ -314,15 +315,16 @@ func (p *Proxy) open(cfg *config.Config, upstream Upstream) string {
 		return fmt.Sprintf("The sign-in proxy of %s could not listen on %s: %s. Choose another Address under Sign-in proxy in settings.",
 			profile, written, strings.TrimSuffix(httpx.Unaddressed(err).Error(), "."))
 	}
+	bound := taken.Addr().String()
 	client := upstreamClient(cfg)
 	handler := &gate{title: upstream.Title, paths: upstream.Paths, guard: guarding(address), client: client, kinds: p.providers,
 		route: p.router(cfg, upstream), ready: func() bool { return p.ready(cfg, upstream) }}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: headerWait}
-	opened := &listener{server: server, client: client, address: address, upstream: upstream.Name, release: release}
+	opened := &listener{server: server, client: client, address: address, bound: bound, upstream: upstream.Name, release: release}
 	p.mu.Lock()
 	p.listening[profile] = opened
 	p.mu.Unlock()
-	log.Info().Str("profile", profile).Str("address", written).Str("upstream", upstream.Name).Msg("Sign-in proxy listening")
+	log.Info().Str("profile", profile).Str("address", bound).Str("upstream", upstream.Name).Msg("Sign-in proxy listening")
 	go func() {
 		err := accepting(server, taken)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -412,11 +414,17 @@ type Standing struct {
 // Standing returns the current state of the profile's proxy.
 func (p *Proxy) Standing(cfg *config.Config) Standing {
 	address, written := addresses(cfg)
-	standing := Standing{On: cfg.GetBool(proxyconfig.Enabled), Local: Loopback(address), Address: written}
+	shown := cmp.Or(address, written)
+	standing := Standing{On: cfg.GetBool(proxyconfig.Enabled), Local: Loopback(shown), Address: shown}
 	upstream, problem := p.chosen(cfg)
 	standing.Upstream = upstream
 	p.mu.Lock()
-	_, standing.Here = p.listening[cfg.Profile()]
+	held, here := p.listening[cfg.Profile()]
+	standing.Here = here
+	if here && held.bound != "" {
+		standing.Address = held.bound
+		standing.Local = Loopback(held.bound)
+	}
 	standing.Problem = cmp.Or(p.problems[cfg.Profile()], problem)
 	p.mu.Unlock()
 	standing.Listening = standing.Here

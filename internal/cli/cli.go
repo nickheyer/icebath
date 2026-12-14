@@ -31,15 +31,17 @@ const (
 	GroupMore      = "more"
 )
 
-// Group headings in root help order.
-var groups = []*cobra.Group{
-	{ID: GroupSessions, Title: "Sessions:"},
-	{ID: GroupModels, Title: "Models:"},
-	{ID: GroupAbilities, Title: "Abilities:"},
-	{ID: GroupSafety, Title: "Safety:"},
-	{ID: GroupSecrets, Title: "Keys and passwords:"},
-	{ID: GroupApp, Title: "This app:"},
-	{ID: GroupMore, Title: "More:"},
+// newGroups allocates fresh command group headings in root help order so localization does not mutate shared state.
+func newGroups() []*cobra.Group {
+	return []*cobra.Group{
+		{ID: GroupSessions, Title: "Sessions:"},
+		{ID: GroupModels, Title: "Models:"},
+		{ID: GroupAbilities, Title: "Abilities:"},
+		{ID: GroupSafety, Title: "Safety:"},
+		{ID: GroupSecrets, Title: "Keys and passwords:"},
+		{ID: GroupApp, Title: "This app:"},
+		{ID: GroupMore, Title: "More:"},
+	}
 }
 
 const about = `icebath runs AI agents in your terminal. Each session is a window, and windows sit side by side.
@@ -206,7 +208,7 @@ func (c *CLI) Run(ctx context.Context, conn *connect.Client, args []string) erro
 	}
 	root.SetHelpTemplate(helpTemplate)
 	root.SetUsageTemplate(usageTemplate)
-	root.AddGroup(groups...)
+	root.AddGroup(newGroups()...)
 	for _, flag := range c.launch {
 		long, short := "", ""
 		for _, name := range flag.Names {

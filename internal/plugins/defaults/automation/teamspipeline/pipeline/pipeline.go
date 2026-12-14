@@ -77,6 +77,12 @@ type Counts struct {
 	Notified, Completed, Failed, Retrying, Delivered, Undelivered int64
 }
 
+type runningJob struct {
+	profile string
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
 // Pipeline coordinates Teams meeting notifications, transcript retrieval, summarization, and delivery.
 type Pipeline struct {
 	config  *config.Config
@@ -87,8 +93,8 @@ type Pipeline struct {
 
 	mu     sync.Mutex
 	counts map[string]*Counts
-	// Active job IDs currently executing.
-	busy map[string]bool
+	// Active job executions keyed by job ID.
+	busy map[string]*runningJob
 	told atomic.Pointer[func(Happened)]
 	// Wakes the service when a notification creates a job.
 	wake chan struct{}
@@ -96,7 +102,7 @@ type Pipeline struct {
 
 func New(cfg *config.Config, host *runner.Runner, voices *speech.Speech, graphs *msgraph.Registry, helpers Helpers) *Pipeline {
 	return &Pipeline{config: cfg, host: host, speech: voices, graphs: graphs, helpers: helpers,
-		counts: map[string]*Counts{}, busy: map[string]bool{}, wake: make(chan struct{}, 1)}
+		counts: map[string]*Counts{}, busy: map[string]*runningJob{}, wake: make(chan struct{}, 1)}
 }
 
 // Telling registers the monitoring callback for pipeline events.
@@ -240,20 +246,98 @@ func passing(err error) bool {
 	return strings.Contains(err.Error(), "could not be reached")
 }
 
+// Holds reports why profile has active meeting summarization work in progress, or empty when idle.
+func (p *Pipeline) Holds(profileName string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, active := range p.busy {
+		if active.profile == profileName {
+			return "The profile is summarizing a Teams meeting. Wait for it to finish."
+		}
+	}
+	return ""
+}
+
+// Halt cancels active meeting jobs for profileName (or all profiles when empty) and returns the number interrupted.
+func (p *Pipeline) Halt(profileName string) int {
+	p.mu.Lock()
+	var list []*runningJob
+	for _, active := range p.busy {
+		if profileName == "" || active.profile == profileName {
+			list = append(list, active)
+		}
+	}
+	p.mu.Unlock()
+	for _, active := range list {
+		active.cancel()
+	}
+	return len(list)
+}
+
+// Stop cancels all active meeting jobs for profileName and waits for them to finish before profile directory changes.
+func (p *Pipeline) Stop(profileName string) error {
+	p.mu.Lock()
+	var list []*runningJob
+	for _, active := range p.busy {
+		if active.profile == profileName {
+			list = append(list, active)
+		}
+	}
+	p.mu.Unlock()
+	for _, active := range list {
+		active.cancel()
+	}
+	for _, active := range list {
+		<-active.done
+	}
+	return nil
+}
+
 // Run executes the summary pipeline for job id, resending to all destinations if force is true.
 // Transient errors schedule an exponential-backoff retry until Retries is exhausted.
 func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force bool) (Job, error) {
+	if p.host != nil {
+		if why := p.host.Held(cfg.Profile()); why != "" {
+			return Job{}, errors.New(why)
+		}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	active := &runningJob{profile: cfg.Profile(), cancel: cancel, done: make(chan struct{})}
 	p.mu.Lock()
-	if p.busy[id] {
+	if p.busy[id] != nil {
 		p.mu.Unlock()
+		cancel()
 		return Job{}, errors.New("Job " + id + " is already running.")
 	}
-	p.busy[id] = true
+	p.busy[id] = active
 	p.mu.Unlock()
+	// Cancel runCtx automatically if the profile becomes paused while the job is in progress.
+	stopWatch := make(chan struct{})
+	if p.host != nil {
+		go func() {
+			for {
+				shifted := p.host.Shifted()
+				if p.host.Held(cfg.Profile()) != "" {
+					cancel()
+					return
+				}
+				select {
+				case <-stopWatch:
+					return
+				case <-runCtx.Done():
+					return
+				case <-shifted:
+				}
+			}
+		}()
+	}
 	defer func() {
+		close(stopWatch)
+		cancel()
 		p.mu.Lock()
 		delete(p.busy, id)
 		p.mu.Unlock()
+		close(active.done)
 	}()
 	state, err := Load(cfg)
 	if err != nil {
@@ -264,17 +348,17 @@ func (p *Pipeline) Run(ctx context.Context, cfg *config.Config, id string, force
 		return Job{}, fmt.Errorf("Job %s not found.", id)
 	}
 	job := *kept
-	ranErr := p.run(ctx, cfg, &job, state, force)
+	ranErr := p.run(runCtx, cfg, &job, state, force)
 	if ranErr == nil {
 		p.tell(Happened{Kind: HappenedCompleted, Profile: cfg.Profile()})
 		return job, nil
 	}
 	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
-		// Re-queue on cancellation so the job resumes on the next startup.
+	case errors.Is(runCtx.Err(), context.Canceled):
+		// Re-queue on cancellation so the job resumes on the next startup or unpause.
 		p.save(context.Background(), cfg, &job, func(j *Job) { j.Status = Received })
-		return job, ctx.Err()
-	case ctx.Err() != nil:
+		return job, runCtx.Err()
+	case runCtx.Err() != nil:
 		ranErr = &Later{Text: "The meeting job exceeded the run time limit and will be retried later."}
 	}
 	tries := max(cfg.GetInt(pipelineconfig.Retries), 1)

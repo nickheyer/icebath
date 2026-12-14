@@ -96,6 +96,8 @@ type OAuthConfig struct {
 	Flow string
 	// Timeout for completing interactive sign-in.
 	Timeout time.Duration
+	// Per-request timeout for OAuth discovery, registration, and token HTTP calls (defaults to 15s).
+	HTTPTimeout time.Duration
 	// Issuer of the authorization server the client belongs to, or empty to accept the one the MCP server names. A client bound to an
 	// issuer is never used with another authorization server.
 	Issuer string
@@ -597,13 +599,20 @@ type Provider struct {
 
 // NewProvider creates an OAuth Provider for server using the configured HTTP client settings without following redirects.
 func NewProvider(server, serverURL string, config OAuthConfig, store *Store, opts HTTPOptions) (*Provider, error) {
+	httpTimeout := cmp.Or(config.HTTPTimeout, 15*time.Second)
+	if opts.ConnectTimeout > 0 {
+		opts.ConnectTimeout = min(opts.ConnectTimeout, httpTimeout)
+	} else {
+		opts.ConnectTimeout = httpTimeout
+	}
+	opts.ReadTimeout = httpTimeout
 	opts.URL, opts.Auth = cmp.Or(opts.URL, serverURL), nil
 	client, err := NewClient(opts)
 	if err != nil {
 		return nil, err
 	}
 	p := &Provider{server: server, url: serverURL, config: config, store: store, sem: make(chan struct{}, 1), scope: config.Scope,
-		client: &http.Client{Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		client: &http.Client{Timeout: httpTimeout, Transport: client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if err := p.choose(); err != nil {
 		return nil, err
 	}
@@ -1744,8 +1753,10 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	if err := p.registerDevice(ctx); err != nil {
 		return err
 	}
-	resource := p.resource()
-	data := url.Values{"client_id": {p.info.ClientID}, "resource": {resource}}
+	data := url.Values{"client_id": {p.info.ClientID}}
+	if p.resourceParam() {
+		data.Set("resource", p.resource())
+	}
 	if p.scope != "" {
 		data.Set("scope", p.scope)
 	}
@@ -1818,15 +1829,21 @@ func (p *Provider) LoginDevice(ctx context.Context, show func(link, code string)
 	show(link, code)
 	deadline := time.Now().Add(min(time.Duration(expires*float64(time.Second)), p.config.Timeout))
 	wait := time.Duration(interval * float64(time.Second))
-	poll := url.Values{"client_id": {p.info.ClientID}, "device_code": {started.DeviceCode}, "grant_type": {deviceGrant}, "resource": {resource}}
+	poll := url.Values{"client_id": {p.info.ClientID}, "device_code": {started.DeviceCode}, "grant_type": {deviceGrant}}
+	if p.resourceParam() {
+		poll.Set("resource", p.resource())
+	}
 	for {
-		if time.Until(deadline) <= wait {
+		rem := time.Until(deadline)
+		if rem <= 0 {
 			return errors.New("The code expired before you approved it. Sign in again from /mcp.")
 		}
+		timer := time.NewTimer(min(wait, rem))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
-		case <-time.After(wait):
+		case <-timer.C:
 		}
 		answer, err := p.post(ctx, p.asm.TokenEndpoint, cloneValues(poll))
 		if err != nil {

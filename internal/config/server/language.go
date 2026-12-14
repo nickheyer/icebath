@@ -3,6 +3,7 @@ package server
 import (
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
@@ -32,7 +33,7 @@ func settingSaid(l *lang.Language, setting *configv1.Setting, table string) {
 	id := setting.Key
 	if table != "" && setting.Key != table {
 		// Entry fields are keyed as <table>/<field> regardless of the specific entry name.
-		_, field, _ := strings.Cut(strings.TrimPrefix(setting.Key, table+"."), ".")
+		_, field, _ := config.Cut(strings.TrimPrefix(setting.Key, table+"."))
 		id = table + "/" + field
 	}
 	said(l, setting, id)

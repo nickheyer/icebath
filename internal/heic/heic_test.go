@@ -4,10 +4,13 @@ package heic
 
 import (
 	"bytes"
+	"go/ast"
 	"go/build"
+	"go/importer"
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,6 +31,13 @@ var copies = map[string]string{
 	"purego_other_android.go":  "purego_other.go",
 	"lib/heic.wasm.gz":         "lib/heic.wasm.gz",
 	"LICENSE":                  "LICENSE",
+}
+
+// hardenedCopies lists vendored *_android.go files carrying local bounds and allocation hardening on top of upstream gen2brain/heic.
+var hardenedCopies = map[string]bool{
+	"isobmff_android.go":  true,
+	"exif_android.go":     true,
+	"sequence_android.go": true,
 }
 
 // libraryFolder locates the gen2brain/heic module directory used to build this test.
@@ -92,9 +102,12 @@ func android(arch string) build.Context {
 	return ctx
 }
 
-// TestTheCopiesAreTheLibrarysFiles verifies the vendored *_android.go files match the gen2brain/heic version in go.mod.
+// TestTheCopiesAreTheLibrarysFiles verifies unpatched vendored *_android.go files match gen2brain/heic in go.mod
+// and type-checks the complete Android package including locally hardened parsers.
 func TestTheCopiesAreTheLibrarysFiles(t *testing.T) {
 	folder := libraryFolder(t)
+	fset := token.NewFileSet()
+	var parsedFiles []*ast.File
 	for name, of := range copies {
 		want, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(of)))
 		if err != nil {
@@ -106,13 +119,40 @@ func TestTheCopiesAreTheLibrarysFiles(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		// Comments in vendored Go files may differ from upstream.
 		if strings.HasSuffix(of, ".go") {
+			f, err := parser.ParseFile(fset, name, got, 0)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if name != "decode_wazero_android.go" {
+				parsedFiles = append(parsedFiles, f)
+			}
+			// Comments in vendored Go files may differ from upstream.
 			want, got = code(t, of, copied(want)), code(t, name, got)
+			if hardenedCopies[name] {
+				if bytes.Equal(got, want) {
+					t.Errorf("%s no longer differs from upstream %s; update hardenedCopies", name, of)
+				}
+				continue
+			}
 		}
 		if !bytes.Equal(got, want) {
 			t.Errorf("%s differs from %s at %s; re-copy it without //go:build and //go:generate lines", name, of, folder)
 		}
+	}
+	stub, err := parser.ParseFile(fset, "wazero_stub.go", `package heic
+import ("image"; "io")
+func decodeSequence([]byte) ([][]byte, int, int, error) { return nil, 0, 0, nil }
+func decode(io.Reader, bool) (image.Image, image.Config, error) { return nil, image.Config{}, nil }
+func initialize() {}
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedFiles = append(parsedFiles, stub)
+	conf := types.Config{Importer: importer.Default()}
+	if _, err := conf.Check("github.com/nickheyer/icebath/v2/internal/heic", fset, parsedFiles, nil); err != nil {
+		t.Fatalf("android vendored package failed type-check: %v", err)
 	}
 }
 

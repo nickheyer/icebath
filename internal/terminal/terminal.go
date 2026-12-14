@@ -368,7 +368,7 @@ type Terminal struct {
 
 	mu       sync.Mutex
 	kept     map[string]*kept
-	creating map[string]*sync.Mutex
+	creating map[string]*createLock
 	// Last working directory per profile and session, and the sessions whose saved folder was already looked up since icebath started.
 	folders map[string]string
 	seeded  map[string]bool
@@ -410,13 +410,19 @@ type kept struct {
 	calls    int
 }
 
+// createLock serializes concurrent environment creation for a single key while reference-counted waiters remain queued.
+type createLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 func New(cfg *config.Config, hk *hooks.Hooks) *Terminal {
 	t := &Terminal{
 		config:     cfg,
 		hooks:      hk,
 		Supervisor: NewSupervisor(),
 		kept:       map[string]*kept{},
-		creating:   map[string]*sync.Mutex{},
+		creating:   map[string]*createLock{},
 		folders:    map[string]string{},
 		seeded:     map[string]bool{},
 		placed:     map[string]string{},
@@ -679,9 +685,8 @@ func (t *Terminal) Acquire(ctx context.Context, cfg *config.Config, session, dir
 	if lease := t.hold(key, cfg, backend, session); lease != nil {
 		return lease, nil
 	}
-	lock := t.creation(key)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := t.lockCreation(key)
+	defer unlock()
 	if lease := t.hold(key, cfg, backend, session); lease != nil {
 		return lease, nil
 	}
@@ -724,9 +729,8 @@ func (t *Terminal) Bound(ctx context.Context, cfg *config.Config, name, key stri
 	if lease := t.hold(full, cfg, backend, key); lease != nil {
 		return lease, nil
 	}
-	lock := t.creation(full)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock := t.lockCreation(full)
+	defer unlock()
 	if lease := t.hold(full, cfg, backend, key); lease != nil {
 		return lease, nil
 	}
@@ -817,15 +821,28 @@ func (t *Terminal) hold(key string, cfg *config.Config, backend Backend, session
 	return &Lease{Env: k.env, Backend: backend, Key: key, t: t, cfg: cfg, session: session}
 }
 
-func (t *Terminal) creation(key string) *sync.Mutex {
+func (t *Terminal) lockCreation(key string) func() {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	lock := t.creating[key]
 	if lock == nil {
-		lock = new(sync.Mutex)
+		lock = &createLock{}
 		t.creating[key] = lock
 	}
-	return lock
+	lock.refs++
+	t.mu.Unlock()
+	lock.mu.Lock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			lock.mu.Unlock()
+			t.mu.Lock()
+			lock.refs--
+			if lock.refs == 0 && t.creating[key] == lock {
+				delete(t.creating, key)
+			}
+			t.mu.Unlock()
+		})
+	}
 }
 
 // defaultCwd returns the initial working directory when none is explicitly configured.
@@ -932,6 +949,54 @@ func (l *Lease) Folder(workdir string) string {
 		recorded = env.Cwd()
 	}
 	return l.t.remap(l.cfg, backend, recorded)
+}
+
+// HostMounts returns all read-write host bind mounts configured for the lease's environment, ordered longest sandbox path first.
+func (l *Lease) HostMounts() []Mount {
+	if l == nil || l.Env == nil {
+		return nil
+	}
+	var mounts []Mount
+	if hm, ok := l.Env.(interface{ HostMounts() []Mount }); ok {
+		mounts = append(mounts, hm.HostMounts()...)
+	}
+	if host, mount := l.Env.Mount(); host != "" && mount != "" {
+		if !slices.ContainsFunc(mounts, func(m Mount) bool { return m.Sandbox == mount }) {
+			mounts = append(mounts, Mount{Host: host, Sandbox: mount})
+		}
+	}
+	slices.SortFunc(mounts, func(a, b Mount) int { return len(b.Sandbox) - len(a.Sandbox) })
+	return mounts
+}
+
+// HostPath translates a sandbox path back to its exposed host path when mounted, or returns p unchanged.
+func (l *Lease) HostPath(p string) string {
+	for _, m := range l.HostMounts() {
+		if unmounted := Unmounted(p, m.Host, m.Sandbox); unmounted != "" {
+			return unmounted
+		}
+	}
+	return p
+}
+
+// HostCommand rewrites sandbox mount prefixes in command to their exposed host paths so host-path guards inspect mounted targets.
+func (l *Lease) HostCommand(command string) string {
+	out := command
+	for _, m := range l.HostMounts() {
+		sandbox := strings.TrimRight(m.Sandbox, "/")
+		if sandbox == "" || sandbox == "/" || m.Host == "" {
+			continue
+		}
+		host := strings.TrimRight(filepath.ToSlash(m.Host), "/")
+		out = strings.ReplaceAll(out, sandbox+"/", host+"/")
+		for _, delim := range []string{" ", "\t", "\n", ";", "&", "|", ")", "'", "\""} {
+			out = strings.ReplaceAll(out, sandbox+delim, host+delim)
+		}
+		if strings.HasSuffix(out, sandbox) {
+			out = out[:len(out)-len(sandbox)] + host
+		}
+	}
+	return out
 }
 
 // Record saves the last working directory for the lease's session, so its next command starts there, also after icebath restarts.
@@ -1049,7 +1114,6 @@ func (l *Lease) Evict() {
 	l.t.mu.Lock()
 	k := l.t.kept[l.Key]
 	delete(l.t.kept, l.Key)
-	delete(l.t.creating, l.Key)
 	l.t.mu.Unlock()
 	if k != nil {
 		l.t.closeForwards(k.env)
@@ -1120,7 +1184,6 @@ func (t *Terminal) Remount(ctx context.Context, cfg *config.Config, session, dir
 	for _, key := range stale {
 		if k := t.kept[key]; k != nil && k == candidates[key] {
 			delete(t.kept, key)
-			delete(t.creating, key)
 			gone = append(gone, k)
 			keys = append(keys, key)
 		}
@@ -1157,7 +1220,6 @@ func (t *Terminal) Release(ctx context.Context, session string) {
 	}
 	for _, key := range keys {
 		delete(t.kept, key)
-		delete(t.creating, key)
 	}
 	for _, table := range []map[string]string{t.folders, t.placed, t.sudo, t.aliases, t.seats} {
 		for key := range table {
@@ -1213,7 +1275,6 @@ func (t *Terminal) Switched(ctx context.Context, cfg *config.Config, session str
 	}
 	for _, at := range keys {
 		delete(t.kept, at)
-		delete(t.creating, at)
 	}
 	// A folder recorded under another backend goes, and so does one whose backend is unknown once the session left an environment
 	// behind.
@@ -1268,7 +1329,6 @@ func (t *Terminal) drop(profile string, force bool) error {
 		if k.config.Profile() == profile {
 			gone[key] = k
 			delete(t.kept, key)
-			delete(t.creating, key)
 		}
 	}
 	for _, table := range []map[string]string{t.folders, t.placed, t.sudo, t.seats} {
@@ -1382,7 +1442,6 @@ func (t *Terminal) reap() {
 	}
 	for _, key := range keys {
 		delete(t.kept, key)
-		delete(t.creating, key)
 	}
 	t.mu.Unlock()
 	for i, k := range gone {
@@ -1410,7 +1469,7 @@ func (t *Terminal) Close() error {
 	t.Jobs.Close()
 	t.mu.Lock()
 	remaining := t.kept
-	t.kept, t.creating = map[string]*kept{}, map[string]*sync.Mutex{}
+	t.kept = map[string]*kept{}
 	t.mu.Unlock()
 	if len(remaining) > 0 {
 		log.Info().Int("count", len(remaining)).Msg("Shutting down remaining sandboxes")
@@ -1453,6 +1512,9 @@ type foreground struct {
 
 // enter registers an in-flight command start, returning false if shutdown has begun.
 func (t *Terminal) enter() bool {
+	if t == nil {
+		return true
+	}
 	t.live.mu.Lock()
 	defer t.live.mu.Unlock()
 	if t.live.fenced {
@@ -1464,6 +1526,9 @@ func (t *Terminal) enter() bool {
 
 // leave records a started command and returns whether shutdown has begun.
 func (t *Terminal) leave(runner Runner, p Proc) bool {
+	if t == nil {
+		return false
+	}
 	t.live.mu.Lock()
 	defer t.live.mu.Unlock()
 	t.live.spawning--
@@ -1475,6 +1540,9 @@ func (t *Terminal) leave(runner Runner, p Proc) bool {
 }
 
 func (t *Terminal) forget(p Proc) {
+	if t == nil {
+		return
+	}
 	t.live.mu.Lock()
 	delete(t.live.procs, p)
 	t.live.mu.Unlock()

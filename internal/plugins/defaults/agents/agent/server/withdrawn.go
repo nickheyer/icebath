@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 
 	"connectrpc.com/connect/v2"
@@ -82,7 +83,7 @@ func (a *Agent) Acknowledge(id, prompt string) bool {
 		return false
 	}
 	session := id
-	r := a.here(id)
+	r := a.serving(cmp.Or(a.ctx, context.Background()), id)
 	if r != nil {
 		session = r.sessionID()
 		r.mu.Lock()
@@ -99,8 +100,9 @@ func (s *service) Acknowledge(ctx context.Context, request *agentv1.AcknowledgeR
 	if request.GetId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the prompt that was received by its ID.")
 	}
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return &agentv1.AcknowledgeResponse{Pending: s.agent.Acknowledge(request.GetSessionId(), request.GetId())}, nil
+	return &agentv1.AcknowledgeResponse{Pending: s.agent.Acknowledge(id, request.GetId())}, nil
 }

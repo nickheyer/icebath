@@ -48,7 +48,10 @@ func deviceScreen(host *app.App) tui.Screen {
 			}
 			return kit.WM.Toast("Choose off, ask or always for this computer.", wm.Warn, wm.DefaultToastTTL)
 		},
-		Values: func(*tui.Kit, string, []string) []cards.Offer {
+		Values: func(_ *tui.Kit, _ string, words []string) []cards.Offer {
+			if len(words) > 0 {
+				return nil
+			}
 			return []cards.Offer{{Text: client.DeviceOff, Meta: "never"}, {Text: client.DeviceAsk, Meta: "ask every time"},
 				{Text: client.DeviceAlways, Meta: "allow without asking"}}
 		},

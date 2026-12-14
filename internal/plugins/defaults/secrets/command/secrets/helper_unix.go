@@ -3,7 +3,6 @@
 package secrets
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"maps"
@@ -16,13 +15,14 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/unix"
 
+	"github.com/nickheyer/icebath/v2/internal/secrets"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// helper runs command through sh -c in its own session and kills the process group on timeout.
+// helper runs command through sh -c in its own session, caps stdout at maxOutput, and kills the process group on timeout or overflow.
 // It returns stdout and true on success, or logs only the failure reason (never output) and returns false.
-func helper(ctx context.Context, command string, timeout time.Duration, env map[string]string) (string, bool) {
+func helper(ctx context.Context, command string, timeout time.Duration, env map[string]string) (string, string, secrets.Failure, bool) {
 	child := maps.Clone(env)
 	if child == nil {
 		child = map[string]string{}
@@ -40,8 +40,8 @@ func helper(ctx context.Context, command string, timeout time.Duration, env map[
 		return nil
 	}
 	cmd.WaitDelay = time.Second
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
+	stdout := &limitedBuffer{limit: maxOutput, cancel: cancel}
+	cmd.Stdout = stdout
 	if err := cmd.Start(); err != nil {
 		errno := "unknown"
 		if pathErr, ok := errors.AsType[*os.PathError](err); ok {
@@ -49,13 +49,17 @@ func helper(ctx context.Context, command string, timeout time.Duration, env map[
 				errno = unix.ErrnoName(en)
 			}
 		}
-		log.Warn().Str("errno", errno).Msg("Secret store helper command could not start; no variables were set")
-		return "", false
+		log.Warn().Str("errno", errno).Msg("Secret store helper command could not start, so no variables were set")
+		return "", "Helper command failed, so no variables were set. Check the logs for details.", secrets.Internal, false
 	}
 	err := cmd.Wait()
+	if stdout.over.Load() {
+		log.Warn().Int("limit", maxOutput).Msg("Secret store helper command exceeded output limit, so no variables were set")
+		return "", "Secrets command output exceeds 1 MiB.", secrets.Internal, false
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		log.Warn().Dur("timeout", timeout).Msg("Secret store helper command timed out; no variables were set")
-		return "", false
+		log.Warn().Dur("timeout", timeout).Msg("Secret store helper command timed out, so no variables were set")
+		return "", "Helper command timed out, so no variables were set.", secrets.Timeout, false
 	}
 	if err != nil {
 		code := 0
@@ -64,15 +68,11 @@ func helper(ctx context.Context, command string, timeout time.Duration, env map[
 		}
 		if code < 0 {
 			log.Warn().Str("signal", unix.SignalName(syscall.Signal(-code))).
-				Msg("Secret store helper command was terminated; no variables were set")
+				Msg("Secret store helper command was terminated, so no variables were set")
 		} else {
-			log.Warn().Int("code", code).Msg("Secret store helper command failed; no variables were set")
+			log.Warn().Int("code", code).Msg("Secret store helper command failed, so no variables were set")
 		}
-		return "", false
+		return "", "Helper command failed, so no variables were set. Check the logs for details.", secrets.Internal, false
 	}
-	if stdout.Len() > maxOutput {
-		log.Warn().Int("limit", maxOutput).Msg("Secret store helper command exceeded output limit; no variables were set")
-		return "", false
-	}
-	return strings.ToValidUTF8(stdout.String(), "�"), true
+	return strings.ToValidUTF8(stdout.buf.String(), "\ufffd"), "", "", true
 }

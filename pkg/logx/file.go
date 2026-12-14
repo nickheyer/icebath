@@ -208,26 +208,28 @@ func older(path string, keep int) {
 	}
 }
 
-// copyOut copies path to an owner-only file at to, then truncates path.
+// copyOut copies path to an owner-only temporary sibling and atomically renames it over to, then truncates path.
 func copyOut(path, to string) error {
 	in, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	// Remove any existing symlink at the destination so writes cannot follow it.
-	if info, err := os.Lstat(to); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		os.Remove(to)
-	}
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	out, err := os.CreateTemp(filepath.Dir(to), "."+filepath.Base(to)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
 		return err
 	}
+	_ = out.Chmod(0o600)
 	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := fsx.Retry(func() error { return os.Rename(tmp, to) }); err != nil {
 		return err
 	}
 	Adopt(to)

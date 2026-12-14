@@ -92,7 +92,7 @@ func Relocate(data []byte, runpath string) ([]byte, bool, error) {
 		return data, false, nil
 	}
 	strtab := f.Sections[dynamic.Link]
-	if strtab.Type != elf.SHT_STRTAB || strtab.Offset+strtab.FileSize > uint64(len(data)) {
+	if strtab.Type != elf.SHT_STRTAB || strtab.Offset > uint64(len(data)) || strtab.FileSize > uint64(len(data))-strtab.Offset {
 		return nil, false, errors.New("ELF dynamic string table is missing or truncated")
 	}
 	var paths []uint64

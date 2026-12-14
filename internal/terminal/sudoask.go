@@ -70,7 +70,9 @@ type pendingSudo struct {
 
 // sudoListener represents a subscribed terminal receiving SudoEvents for a profile.
 type sudoListener struct {
+	id      int
 	profile string
+	hears   func(SudoAsk) bool
 	events  chan SudoEvent
 }
 
@@ -118,16 +120,6 @@ func (a *sudoAsks) tell(profile string, event SudoEvent) {
 		default:
 		}
 	}
-}
-
-// heard reports whether any listener is active for profile. Caller must hold a.mu.
-func (a *sudoAsks) heard(profile string) bool {
-	for _, listener := range a.listening {
-		if listener.profile == profile {
-			return true
-		}
-	}
-	return false
 }
 
 // SudoKnown returns the sudo password to send for session: the configured one when the profile configures one, else the session's
@@ -178,14 +170,56 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	ask := SudoAsk{ID: strs.Random(8), Profile: cfg.Profile(), Session: session, Command: tools.Visible(RedactCommand(cfg, command, true)),
 		At: time.Now(), Again: again}
 	answer := make(chan string, 1)
-	a.mu.Lock()
-	if !a.heard(ask.Profile) {
+	for {
+		a.mu.Lock()
+		stamp := a.next
+		var candidates []sudoListener
+		for _, listener := range a.listening {
+			if listener.profile == ask.Profile {
+				candidates = append(candidates, listener)
+			}
+		}
 		a.mu.Unlock()
-		return "", sudoUnheard
+		allowed := make([]bool, len(candidates))
+		for i, listener := range candidates {
+			if listener.hears == nil || listener.hears(ask) {
+				allowed[i] = true
+			}
+		}
+		a.mu.Lock()
+		if a.next != stamp {
+			a.mu.Unlock()
+			continue
+		}
+		heard := false
+		for i, listener := range candidates {
+			if allowed[i] {
+				if _, live := a.listening[listener.id]; live {
+					heard = true
+					break
+				}
+			}
+		}
+		if !heard {
+			a.mu.Unlock()
+			return "", sudoUnheard
+		}
+		a.waiting[ask.ID] = pendingSudo{ask: ask, answer: answer}
+		for i, listener := range candidates {
+			if !allowed[i] {
+				continue
+			}
+			if _, live := a.listening[listener.id]; !live {
+				continue
+			}
+			select {
+			case listener.events <- SudoEvent{Ask: ask}:
+			default:
+			}
+		}
+		a.mu.Unlock()
+		break
 	}
-	a.waiting[ask.ID] = pendingSudo{ask: ask, answer: answer}
-	a.tell(ask.Profile, SudoEvent{Ask: ask})
-	a.mu.Unlock()
 	human := hooks.HumanInput{Kind: "sudo", ID: ask.ID, Session: session, SessionKey: session, Platform: "cli", Prompt: ask.Command,
 		Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx), DataUse: hooks.TurnOf(ctx).DataUse}
 	t.hooks.Fire(ctx, cfg, human)
@@ -225,23 +259,51 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 
 // SudoAsks subscribes to sudo prompt events for profile, syncing any already-pending or stale prompts, and returns an unsubscribe function.
 func (t *Terminal) SudoAsks(profile string, shown []string) (<-chan SudoEvent, func()) {
+	return t.SudoAsksFor(profile, shown, nil)
+}
+
+// SudoAsksFor subscribes to sudo prompt events for profile filtered by hears (nil accepts all prompts for profile), syncing any
+// already-pending or stale prompts, and returns an unsubscribe function.
+func (t *Terminal) SudoAsksFor(profile string, shown []string, hears func(SudoAsk) bool) (<-chan SudoEvent, func()) {
 	a := t.asks
-	a.mu.Lock()
-	events := make(chan SudoEvent, 16+len(a.waiting)+len(shown))
-	id := a.next
-	a.next++
-	a.listening[id] = sudoListener{profile: profile, events: events}
-	for _, pending := range a.waiting {
-		if pending.ask.Profile == profile {
-			events <- SudoEvent{Ask: pending.ask}
+	checked := map[string]bool{}
+	eligible := map[string]bool{}
+	var events chan SudoEvent
+	var id int
+	for {
+		a.mu.Lock()
+		var todo []SudoAsk
+		for askID, pending := range a.waiting {
+			if pending.ask.Profile == profile && !checked[askID] {
+				todo = append(todo, pending.ask)
+			}
+		}
+		if len(todo) == 0 {
+			events = make(chan SudoEvent, 16+len(a.waiting)+len(shown))
+			id = a.next
+			a.next++
+			a.listening[id] = sudoListener{id: id, profile: profile, hears: hears, events: events}
+			for _, pending := range a.waiting {
+				if pending.ask.Profile == profile && eligible[pending.ask.ID] {
+					events <- SudoEvent{Ask: pending.ask}
+				}
+			}
+			for _, ask := range shown {
+				if pending, ok := a.waiting[ask]; !ok || pending.ask.Profile != profile || !eligible[ask] {
+					events <- SudoEvent{Settled: ask}
+				}
+			}
+			a.mu.Unlock()
+			break
+		}
+		a.mu.Unlock()
+		for _, ask := range todo {
+			checked[ask.ID] = true
+			if hears == nil || hears(ask) {
+				eligible[ask.ID] = true
+			}
 		}
 	}
-	for _, ask := range shown {
-		if pending, ok := a.waiting[ask]; !ok || pending.ask.Profile != profile {
-			events <- SudoEvent{Settled: ask}
-		}
-	}
-	a.mu.Unlock()
 	var once sync.Once
 	return events, func() {
 		once.Do(func() {

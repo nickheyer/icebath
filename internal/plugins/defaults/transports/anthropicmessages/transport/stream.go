@@ -135,18 +135,28 @@ func (a *accumulator) finalize(strict bool) (map[string]any, error) {
 	for _, i := range indexes {
 		block := maps.Clone(a.blocks[i])
 		if partial := a.partial[i]; partial != nil {
-			var decoded any = map[string]any{}
 			if raw := partial.String(); strings.TrimSpace(raw) != "" {
+				var decoded any = map[string]any{}
+				name := transport.Text(block["name"])
 				if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
-					if strict && failure == nil {
-						failure = &inputError{name: transport.Text(block["name"]), detail: err.Error()}
+					if strict {
+						if failure == nil {
+							failure = &inputError{name: name, detail: err.Error()}
+						}
+						decoded = map[string]any{}
+					} else if repaired := transport.RepairArguments(raw, name); repaired != "{}" && json.Unmarshal([]byte(repaired), &decoded) == nil {
+						transport.Exact([]byte(repaired), &decoded)
+					} else {
+						// Omit truncated tool_use blocks on max_tokens so tools never run with fabricated {} inputs.
+						continue
 					}
-					decoded = map[string]any{}
 				} else {
 					transport.Exact([]byte(raw), &decoded)
 				}
+				block["input"] = decoded
+			} else if existing, ok := block["input"].(map[string]any); !ok || len(existing) == 0 {
+				block["input"] = map[string]any{}
 			}
-			block["input"] = decoded
 		} else if block["type"] == "tool_use" && block["input"] == nil {
 			block["input"] = map[string]any{}
 		}
@@ -295,7 +305,7 @@ func (s *stream) finish() (*provider.Response, error) {
 	if !s.sawEvent {
 		return nil, s.p.refused.Empty("The provider sent back an empty reply. Resend your message.", nil)
 	}
-	if s.acc.message["stop_reason"] == nil && (len(s.writing) > 0 || !s.sawStop && s.whole == 0) {
+	if s.acc.message["stop_reason"] == nil && (!s.sawStop || len(s.writing) > 0) {
 		return nil, s.p.refused.Closed()
 	}
 	// Non-strict finalize tolerates truncated tool inputs when finish_reason is length.

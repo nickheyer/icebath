@@ -139,6 +139,12 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, format stri
 
 // read scrapes a single URL, checks the final redirect target against safety and blocklist rules, and attaches origin status errors.
 func (c client) read(ctx context.Context, cfg *config.Config, url string, formats []string, format string) *web.Page {
+	if !web.SafeURL(cfg, url) {
+		return web.Unread(url, web.BlockedPrivate)
+	}
+	if block := web.Blocked(cfg, url); block != nil {
+		return &web.Page{URL: url, Error: block.Message, Blocked: block}
+	}
 	run, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	body, meta, err := c.scrape(run, url, formats, timeout)
@@ -179,12 +185,29 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 	c := client{cfg: cfg, base: cloud}
 	pages := make([]*web.Page, len(urls))
 	for i, url := range urls {
+		if !web.SafeURL(cfg, url) {
+			pages[i] = web.Unread(url, web.BlockedPrivate)
+			continue
+		}
+		if block := web.Blocked(cfg, url); block != nil {
+			pages[i] = &web.Page{URL: url, Error: block.Message, Blocked: block}
+			continue
+		}
 		body, meta, err := c.scrape(ctx, url, []string{"markdown"}, 0)
 		if err != nil {
 			pages[i] = web.Unread(url, web.FreeFailure(title, "extract", err, firecrawlconfig.APIKeyEnv, site, false))
 			continue
 		}
-		page := &web.Page{URL: cmp.Or(string(meta.URL), url), Title: string(meta.Title), Content: cmp.Or(string(body.Markdown), string(body.HTML)), Source: url}
+		final, heading := cmp.Or(string(meta.URL), url), string(meta.Title)
+		if !web.SafeURL(cfg, final) {
+			pages[i] = &web.Page{URL: final, Title: heading, Error: web.BlockedPrivate}
+			continue
+		}
+		if block := web.Blocked(cfg, final); block != nil {
+			pages[i] = &web.Page{URL: final, Title: heading, Error: block.Message, Blocked: block}
+			continue
+		}
+		page := &web.Page{URL: final, Title: heading, Content: cmp.Or(string(body.Markdown), string(body.HTML)), Source: url}
 		pages[i] = page.WithStatus(meta.status(), meta.reason())
 	}
 	return pages, nil

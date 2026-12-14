@@ -74,6 +74,12 @@ func renameIn(ctx context.Context, q sqlitex.Querier, old, renamed string) (int,
 	if _, err := q.ExecContext(ctx, `UPDATE task_runs SET profile = ? WHERE profile = ?`, renamed, old); err != nil {
 		return 0, 0, err
 	}
+	for _, field := range []string{"$.implementer", "$.reviewer", "$.root_assignee"} {
+		if _, err := q.ExecContext(ctx, `UPDATE task_events SET payload = json_set(payload, ?, ?) `+
+			`WHERE json_valid(payload) AND json_extract(payload, ?) = ?`, field, renamed, field, old); err != nil {
+			return 0, 0, err
+		}
+	}
 	followed, err := q.ExecContext(ctx, `UPDATE subscriptions SET profile = ? WHERE profile = ?`, renamed, old)
 	if err != nil {
 		return 0, 0, err

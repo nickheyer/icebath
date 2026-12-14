@@ -293,12 +293,30 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	if len(queued) == 0 {
 		return false
 	}
-	task := queued[0]
-	member, seated := found.Member(task.Work.Member)
-	if until := r.waits(found.ID, member.Profile); !until.IsZero() {
-		w.wait(until)
+	var chosen *room.Task
+	var member room.Member
+	var seated bool
+	for i := range queued {
+		cand := &queued[i]
+		m, ok := found.Member(cand.Work.Member)
+		if !ok {
+			chosen, member, seated = cand, m, false
+			break
+		}
+		if !m.Remote() && r.host != nil && r.host.Held(m.Profile) != "" {
+			continue
+		}
+		if until := r.waits(found.ID, m.Profile); !until.IsZero() {
+			w.wait(until)
+			continue
+		}
+		chosen, member, seated = cand, m, true
+		break
+	}
+	if chosen == nil {
 		return false
 	}
+	task := *chosen
 	try, err := r.store.Start(ctx, task.Identity, w.lease, task.Cancels)
 	switch {
 	case w.fenced(err) || moved(err):
@@ -335,6 +353,10 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		r.enter(a)
 		defer r.forget(a)
 		w.remote(ctx, a)
+		return
+	}
+	if r.host != nil && r.host.Held(a.member.Profile) != "" {
+		w.unstarted(ctx, a, room.ErrBusy)
 		return
 	}
 	// The member check comes before staging, so no file is written into a profile that is gone, moving, or no longer seated.

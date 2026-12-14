@@ -1034,9 +1034,42 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 			settled = true
 		}
 	}
-	if session, err := store.Get(context.WithoutCancel(ctx), f.session()); err == nil {
-		out.Usage = spent(before, session.GetUsage(), f.session() == began)
+	cleanCtx := context.WithoutCancel(ctx)
+	tip := f.session()
+	ids := []string{tip}
+	if chain, err := store.Lineage(cleanCtx, tip); err == nil && len(chain) > 0 {
+		if idx := slices.Index(chain, began); idx >= 0 {
+			ids = chain[idx:]
+		}
 	}
+	var total *acp.Usage
+	for _, seg := range ids {
+		if seg == "" {
+			continue
+		}
+		session, err := store.Get(cleanCtx, seg)
+		if err != nil {
+			continue
+		}
+		part := spent(before, session.GetUsage(), seg == began)
+		if part == nil {
+			continue
+		}
+		if total == nil {
+			total = part
+			continue
+		}
+		read := *total.CachedReadTokens + *part.CachedReadTokens
+		wrote := *total.CachedWriteTokens + *part.CachedWriteTokens
+		thought := *total.ThoughtTokens + *part.ThoughtTokens
+		total.InputTokens += part.InputTokens
+		total.OutputTokens += part.OutputTokens
+		total.CachedReadTokens = &read
+		total.CachedWriteTokens = &wrote
+		total.ThoughtTokens = &thought
+		total.TotalTokens = total.InputTokens + total.OutputTokens + read + wrote + thought
+	}
+	out.Usage = total
 	return out, nil
 }
 

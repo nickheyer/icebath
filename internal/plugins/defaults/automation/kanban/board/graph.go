@@ -64,14 +64,15 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 			return err
 		}
 		fresh, _ := added.RowsAffected()
-		if linked.Gated = above.Status != Done && above.Status != Archived; linked.Gated {
-			result, err := t.Exec(`UPDATE tasks SET status = ? WHERE id = ? AND status = ?`, Todo, child, Ready)
+		if linked.Gated = above.Status != Done && above.Status != Archived; linked.Gated && (below.Status == Ready || below.Status == Review) {
+			result, err := t.Exec(`UPDATE tasks SET status = ? WHERE id = ? AND status = ?`, Todo, child, below.Status)
 			if err != nil {
 				return err
 			}
 			if n, _ := result.RowsAffected(); n > 0 {
 				linked.Demoted = true
-				if err := t.event(child, 0, EventDependency, map[string]any{"reason": "parent_not_done", "demoted": true, "parent": parent}); err != nil {
+				if err := t.event(child, 0, EventDependency, map[string]any{"reason": "parent_not_done", "demoted": true, "parent": parent,
+					"source_status": below.Status}); err != nil {
 					return err
 				}
 			}
@@ -133,7 +134,8 @@ func (s *Store) Specified(ctx context.Context, id, title, body, actor string) (L
 		if task.Status != Triage {
 			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, not in triage", id, task.Status)}
 		}
-		sets, args := []string{"status = ?"}, []any{Todo}
+		sets := []string{"status = ?", "block_kind = ''", "block_recurrences = 0", "failures = 0", "last_failure = ''"}
+		args := []any{Todo}
 		var changed []string
 		if title != "" && title != task.Title {
 			sets, args, changed = append(sets, "title = ?"), append(args, title), append(changed, "title")
@@ -259,9 +261,11 @@ func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bo
 				return err
 			}
 		}
-		query, args := `UPDATE tasks SET status = ? WHERE id = ? AND status = ?`, []any{Todo, id, Triage}
+		query := `UPDATE tasks SET status = ?, block_kind = '', block_recurrences = 0, failures = 0, last_failure = '' WHERE id = ? AND status = ?`
+		args := []any{Todo, id, Triage}
 		if owner != "" {
-			query, args = `UPDATE tasks SET status = ?, assignee = ? WHERE id = ? AND status = ?`, []any{Todo, owner, id, Triage}
+			query = `UPDATE tasks SET status = ?, assignee = ?, block_kind = '', block_recurrences = 0, failures = 0, last_failure = '' WHERE id = ? AND status = ?`
+			args = []any{Todo, owner, id, Triage}
 		}
 		result, err := t.Exec(query, args...)
 		if err != nil {
@@ -436,7 +440,7 @@ func (t *tx) open(task string) ([]Task, error) {
 // Event kinds checked to determine a task's resume column.
 var lifecycle = []string{EventBlocked, EventBlockLoop, EventDependency, EventGaveUp, EventUnblocked, EventChanges, EventReviewReopened,
 	EventStatus, EventReclaimed, EventStale, EventTimedOut, EventCrashed, EventViolation, EventSpawnFailed, EventRateLimited, EventInterrupted,
-	EventScheduled, EventReconciled}
+	EventScheduled, EventReconciled, EventSpecified, EventDecomposed}
 
 // resume determines whether a task returns to review or ready based on its latest lifecycle event.
 func (t *tx) resume(task string) (string, error) {

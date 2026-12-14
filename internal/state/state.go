@@ -15,9 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
@@ -34,6 +39,8 @@ type State struct {
 	mu sync.Mutex
 	// Active profile and connected server URL (empty when using the built-in server)
 	profile, running string
+	// True when running names this computer's local settings-folder server rather than a remote server
+	local bool
 	// Reason the configured remote server could not be reached on startup, or empty
 	unreached string
 	// Timeout provider for startup server checks, or nil
@@ -61,11 +68,12 @@ func (s *State) path(profile string) (string, error) {
 	return filepath.Join(s.config.ProfileDir(profile), file), nil
 }
 
-// Connected records the active profile, connected server URL, and any startup reachability error.
-func (s *State) Connected(profile, running, unreached string) {
+// Connected records the active profile, connected server URL, startup reachability error, and whether the server is local to this machine.
+func (s *State) Connected(profile, running, unreached string, local ...bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.profile, s.running, s.unreached = profile, running, unreached
+	isLocal := len(local) > 0 && local[0]
+	s.profile, s.running, s.unreached, s.local = profile, running, unreached, isLocal
 }
 
 // Profile returns the active profile name, falling back to the initial config profile.
@@ -78,11 +86,18 @@ func (s *State) Profile() string {
 	return s.profile
 }
 
-// Running returns the connected remote server URL, or empty if using the built-in server.
+// Running returns the connected server URL, or empty if using the built-in server.
 func (s *State) Running() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
+}
+
+// Local reports whether Running refers to this computer's local server rather than a remote server.
+func (s *State) Local() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.local
 }
 
 // Unreached returns the startup error if the configured remote server was unreachable.
@@ -115,7 +130,11 @@ func (s *State) Answers(ctx context.Context, cfg *config.Config, backend string)
 	return reach(ctx, backend, cfg.Getenv, reachWait)
 }
 
-// reach performs an HTTP check against backend with basic auth and the profile's proxy/CA environment.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// reach probes ServerService.Ping against backend with basic auth, disabled redirects, and the profile's proxy/CA environment.
 func reach(ctx context.Context, backend string, env httpx.Env, wait time.Duration) error {
 	u, err := url.Parse(backend)
 	if err != nil {
@@ -125,20 +144,30 @@ func reach(ctx context.Context, backend string, env httpx.Env, wait time.Duratio
 	defer cancel()
 	user := u.User
 	u.User = nil
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return err
+	transport := http.RoundTripper(httpx.Transport(env))
+	if user != nil {
+		base := transport
+		transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			pw, _ := user.Password()
+			clone.SetBasicAuth(user.Username(), pw)
+			return base.RoundTrip(clone)
+		})
 	}
-	if password, ok := user.Password(); ok {
-		request.SetBasicAuth(user.Username(), password)
+	httpClient := &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	response, err := httpx.Client(env, 0).Do(request)
+	conn := connect.NewClient(connecthttp.NewTransport(httpClient, u.String()))
+	resp, err := serverv1connect.NewServerServiceClient(conn).Ping(ctx, &serverv1.PingRequest{})
 	if err != nil {
+		if connect.CodeOf(err) == connect.CodeUnauthenticated {
+			return fmt.Errorf("The server at %s rejected the password.", Address(backend))
+		}
 		return fmt.Errorf("icebath cannot reach the server at %s.", Address(backend))
 	}
-	response.Body.Close()
-	if response.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("The server at %s rejected the password.", Address(backend))
+	if !resp.GetPong() {
+		return fmt.Errorf("icebath cannot reach the server at %s.", Address(backend))
 	}
 	return nil
 }

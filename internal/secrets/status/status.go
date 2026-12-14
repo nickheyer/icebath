@@ -66,8 +66,8 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		row.Rows = append(row.Rows, store)
 	}
-	if len(fetched.Conflicts) > 0 {
-		row.Rows = append(row.Rows, status.Row{Label: "Duplicate variables", Value: strs.And(fetched.Conflicts), Mark: status.Warn,
+	if names := fetched.ConflictingVariables(); len(names) > 0 {
+		row.Rows = append(row.Rows, status.Row{Label: "Duplicate variables", Value: strs.And(names), Mark: status.Warn,
 			Notes: []string{"The first store in order wins."}})
 	}
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}

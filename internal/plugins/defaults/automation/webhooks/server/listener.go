@@ -90,9 +90,9 @@ func (s *Service) written() string {
 	return strings.TrimSpace(cast.ToString(s.config.Written(webhooksconfig.Address)))
 }
 
-// loopback reports whether the configured listener address is a loopback address.
-func (s *Service) loopback() bool {
-	host, _, err := net.SplitHostPort(s.wanted())
+// isLoopbackAddr reports whether address has a loopback host.
+func isLoopbackAddr(address string) bool {
+	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return false
 	}
@@ -102,6 +102,24 @@ func (s *Service) loopback() bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// loopback reports whether the active listener (and configured listener address) is strictly loopback.
+func (s *Service) loopback() bool {
+	s.mu.Lock()
+	bound := s.publicAddr
+	s.mu.Unlock()
+	if bound != "" {
+		return isLoopbackAddr(bound)
+	}
+	var status listenerStatus
+	if data, err := os.ReadFile(s.statusPath()); err == nil {
+		json.Unmarshal(data, &status)
+	}
+	if status.Address != "" && !isLoopbackAddr(status.Address) {
+		return false
+	}
+	return isLoopbackAddr(s.wanted())
 }
 
 // base returns the unexpanded base URL shown for webhook addresses, using Public if set.
@@ -195,7 +213,7 @@ const shutdownWait = 5 * time.Second
 func (s *Service) release() error {
 	s.mu.Lock()
 	public, inboxServer, release := s.public, s.inbox, s.lease
-	s.public, s.inbox, s.lease, s.inboxAddress = nil, nil, nil, ""
+	s.public, s.publicAddr, s.boundWanted, s.inbox, s.lease, s.inboxAddress = nil, "", "", nil, nil, ""
 	boxes := s.boxes
 	s.boxes = map[string]func(){}
 	s.mu.Unlock()
@@ -313,13 +331,28 @@ func inboxOf(cfg *config.Config) (string, bool) {
 	return box.Address, true
 }
 
-// listen acquires the listener lease if free and records the listening status or startup error.
+// listen acquires the listener lease if free (or rebinds when the configured address changed) and records the listening status or startup error.
 func (s *Service) listen() {
+	wanted := s.wanted()
 	s.mu.Lock()
-	taken := s.public != nil
+	var oldServer *http.Server
+	var oldLease func()
+	if s.public != nil {
+		if s.boundWanted == wanted {
+			s.mu.Unlock()
+			return
+		}
+		oldServer, oldLease = s.public, s.lease
+		s.public, s.publicAddr, s.boundWanted, s.lease = nil, "", "", nil
+	}
 	s.mu.Unlock()
-	if taken {
-		return
+	if oldServer != nil {
+		stop, cancel := context.WithTimeout(context.Background(), shutdownWait)
+		_ = oldServer.Shutdown(stop)
+		cancel()
+	}
+	if oldLease != nil {
+		oldLease()
 	}
 	release, free, err := fsx.TryLock(s.leasePath())
 	if err != nil || !free {
@@ -339,9 +372,10 @@ func (s *Service) listen() {
 		release()
 		return
 	}
+	bound := listener.Addr().String()
 	server := served(s.mux(true))
 	s.mu.Lock()
-	s.public, s.lease = server, release
+	s.public, s.publicAddr, s.boundWanted, s.lease = server, bound, address, release
 	s.mu.Unlock()
 	s.say(listenerStatus{Address: address, Written: written})
 	go func() {
@@ -351,7 +385,7 @@ func (s *Service) listen() {
 		}
 		s.mu.Lock()
 		if s.public == server {
-			s.public, s.lease = nil, nil
+			s.public, s.publicAddr, s.boundWanted, s.lease = nil, "", "", nil
 			release()
 		}
 		s.mu.Unlock()

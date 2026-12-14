@@ -385,6 +385,8 @@ type Runner struct {
 	blocked map[string]string
 	// serving marks the long-lived server process, which claims schedules for any profile without an active terminal.
 	serving bool
+	// dedicated marks a standalone server process that requests schedule handoffs from a serving host while starting.
+	dedicated bool
 	// using overrides active profile detection when set via Using.
 	using func(profile string) bool
 	// unscheduled disables schedule claiming when connected to a remote server.

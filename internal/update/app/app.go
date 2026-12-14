@@ -37,10 +37,10 @@ const (
 
 type screens struct {
 	// local connects to the in-process server to relay cross-process update requests to this window.
-	local *connect.Client
+	local func() *connect.Client
 }
 
-func Register(host *app.App, local *connect.Client) {
+func Register(host *app.App, local func() *connect.Client) {
 	host.Register(screens{local: local})
 }
 
@@ -64,7 +64,9 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		ID: notices,
 		Start: func(kit *tui.Kit) tea.Cmd {
 			follow(kit, service, false)
-			follow(kit, updatev1connect.NewUpdateServiceClient(s.local), true)
+			if local := s.local(); local != nil {
+				follow(kit, updatev1connect.NewUpdateServiceClient(local), true)
+			}
 			return nil
 		},
 	}}

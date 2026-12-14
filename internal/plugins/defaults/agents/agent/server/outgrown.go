@@ -249,6 +249,9 @@ func (a *Agent) handOver(ctx context.Context, left string, old, fresh *run, h *h
 			return
 		}
 		a.mu.Lock()
+		if a.left == nil {
+			a.left = map[string][]queued{}
+		}
 		a.left[left] = append(stays, a.left[left]...)
 		a.mu.Unlock()
 	}

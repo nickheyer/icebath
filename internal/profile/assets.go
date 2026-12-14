@@ -99,10 +99,6 @@ func (p *Profiles) SetAsset(name, kind string, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := p.assetDir(name)
-	if err != nil {
-		return "", err
-	}
 	if len(data) == 0 {
 		return "", &ValueError{"The image is empty. Send PNG, JPEG, or WebP image data."}
 	}
@@ -118,6 +114,12 @@ func (p *Profiles) SetAsset(name, kind string, data []byte) (string, error) {
 	}
 	if format == nil {
 		return "", &ValueError{"The image is not PNG, JPEG, or WebP. Send one of those formats."}
+	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
+	dir, err := p.assetDir(name)
+	if err != nil {
+		return "", err
 	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", fmt.Errorf("could not create %s: %w", dir, err)
@@ -142,6 +144,8 @@ func (p *Profiles) ClearAsset(name, kind string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
 	dir, err := p.assetDir(name)
 	if err != nil {
 		return 0, err

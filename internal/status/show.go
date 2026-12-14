@@ -1,22 +1,26 @@
 package status
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
 // shown redacts secrets in rows according to form and masks any remaining sensitive values in text.
-func shown(rows []Row, form Form) []Row {
+func shown(rows []Row, form Form, secrets []string) []Row {
+	ordered := orderedSecrets(secrets)
 	out := make([]Row, len(rows))
 	for i, row := range rows {
-		out[i] = row.shown(form)
+		out[i] = row.shown(form, ordered)
 	}
 	return out
 }
 
-func (r Row) shown(form Form) Row {
+func (r Row) shown(form Form, secrets []string) Row {
 	if r.Secret != "" {
 		said := "Set"
 		if form == Ends {
@@ -29,18 +33,43 @@ func (r Row) shown(form Form) Row {
 		}
 		r.Secret = ""
 	}
-	r.Label, r.Value = masked(r.Label), masked(r.Value)
+	r.Label, r.Value = masked(r.Label, form, secrets), masked(r.Value, form, secrets)
 	notes := make([]string, len(r.Notes))
 	for i, note := range r.Notes {
-		notes[i] = masked(note)
+		notes[i] = masked(note, form, secrets)
 	}
 	r.Notes = notes
-	r.Rows = shown(r.Rows, form)
+	r.Rows = shown(r.Rows, form, secrets)
 	return r
 }
 
-// masked force-redacts secrets from report text regardless of profile settings.
-func masked(text string) string {
+// orderedSecrets filters and sorts secret values longest-first so full values replace before shorter substrings.
+func orderedSecrets(secrets []string) []string {
+	var kept []string
+	for _, value := range secrets {
+		if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= redact.Least && !slices.Contains(kept, value) {
+			kept = append(kept, value)
+		}
+	}
+	slices.SortFunc(kept, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
+	})
+	return kept
+}
+
+// masked redacts secrets from report text using full Shared scrubbing for Set form and shortened local masking for Ends form.
+func masked(text string, form Form, secrets []string) string {
+	if text == "" {
+		return ""
+	}
+	if form == Set {
+		return redact.Shared(text, secrets...)
+	}
+	for _, value := range secrets {
+		if strings.Contains(text, value) {
+			text = strings.ReplaceAll(text, value, redact.Short(value))
+		}
+	}
 	return redact.Text("", text, redact.Mode{Force: true})
 }
 

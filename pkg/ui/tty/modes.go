@@ -170,7 +170,7 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 		{m.fg, o.fg, ansi.ResetForegroundColor, ansi.SetForegroundColor},
 		{m.bg, o.bg, ansi.ResetBackgroundColor, ansi.SetBackgroundColor},
 	} {
-		if c.now == c.was {
+		if sameColor(c.now, c.was) {
 			continue
 		}
 		if c.now == nil {
@@ -194,6 +194,19 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 		}
 	}
 	return b
+}
+
+// sameColor reports whether a and b represent the same RGBA color without panicking on uncomparable Color implementations.
+func sameColor(a, b color.Color) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	r1, g1, b1, a1 := a.RGBA()
+	r2, g2, b2, a2 := b.RGBA()
+	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
 }
 
 // modeUndo appends sequences to revert active input, title, color, progress, and status modes.

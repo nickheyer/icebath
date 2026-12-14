@@ -359,16 +359,28 @@ func opened(fn provider.StreamFunc, response *http.Response) {
 	}
 }
 
+// gzipReadCloser closes both the gzip reader and the underlying HTTP response body.
+type gzipReadCloser struct {
+	io.Reader
+	zipped io.Closer
+	body   io.Closer
+}
+
+func (g *gzipReadCloser) Close() error {
+	return errors.Join(g.zipped.Close(), g.body.Close())
+}
+
 // inflate decompresses gzipped response bodies when the client left Content-Encoding intact.
 func inflate(response *http.Response) error {
 	if response.Uncompressed || !strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
 		return nil
 	}
-	reader, err := gzip.NewReader(response.Body)
+	body := response.Body
+	reader, err := gzip.NewReader(body)
 	if err != nil {
 		return fmt.Errorf("Failed to decompress gzip response: %w", err)
 	}
-	response.Body = io.NopCloser(reader)
+	response.Body = &gzipReadCloser{Reader: reader, zipped: reader, body: body}
 	return nil
 }
 

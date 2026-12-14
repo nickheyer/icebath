@@ -38,14 +38,14 @@ func module(t *testing.T) (root, name string) {
 	}
 }
 
-// imports scans non-test Go files across linux, darwin, and windows with default tags plus goolm and returns the package import graph.
-func imports(t *testing.T, root, name string) map[string][]string {
+// imports scans non-test Go files across linux, darwin, and windows for the requested build-tag set, returning the package import graph.
+func imports(t *testing.T, root, name string, tags ...string) map[string][]string {
 	t.Helper()
 	var contexts []build.Context
 	for _, system := range []string{"linux", "darwin", "windows"} {
 		ctx := build.Default
 		ctx.GOOS = system
-		ctx.BuildTags = append(slices.Clone(ctx.BuildTags), "goolm")
+		ctx.BuildTags = append(slices.Clone(ctx.BuildTags), tags...)
 		contexts = append(contexts, ctx)
 	}
 	graph := map[string][]string{}
@@ -108,8 +108,13 @@ func imports(t *testing.T, root, name string) map[string][]string {
 
 // forbidden returns a non-empty reason if pkg must not be imported by a headless package.
 func forbidden(name, pkg string) string {
-	if strings.HasPrefix(pkg, "charm.land/bubbletea/") {
+	switch {
+	case strings.HasPrefix(pkg, "charm.land/"):
 		return "the terminal toolkit"
+	case pkg == "github.com/charmbracelet/ultraviolet" || strings.HasPrefix(pkg, "github.com/charmbracelet/ultraviolet/"):
+		return "the terminal emulator library"
+	case pkg == "github.com/charmbracelet/colorprofile" || strings.HasPrefix(pkg, "github.com/charmbracelet/colorprofile/"):
+		return "the terminal color profile library"
 	}
 	rel, inside := strings.CutPrefix(pkg, name+"/")
 	if !inside {
@@ -118,6 +123,8 @@ func forbidden(name, pkg string) string {
 	switch {
 	case rel == "pkg/tui" || strings.HasPrefix(rel, "pkg/tui/") || rel == "pkg/ui" || strings.HasPrefix(rel, "pkg/ui/"):
 		return "the terminal kit"
+	case rel == "pkg/term/emu" || strings.HasPrefix(rel, "pkg/term/emu/"):
+		return "the terminal emulator"
 	case rel == "internal/app":
 		return "the terminal app"
 	case !strings.HasPrefix(rel, "internal/"):
@@ -159,27 +166,59 @@ func reached(graph map[string][]string, name, from string) []string {
 	return found
 }
 
-// TestHeadlessPackagesNeverReachTheTerminalApp verifies that headless kernel and built-in plugin registries never transitively import
-// terminal UI packages.
+// TestHeadlessPackagesNeverReachTheTerminalApp verifies that headless kernel, built-in plugin registries, public harness, and headless
+// terminal utilities never transitively import terminal UI packages across all build tag tiers.
 func TestHeadlessPackagesNeverReachTheTerminalApp(t *testing.T) {
 	root, name := module(t)
-	graph := imports(t, root, name)
-	for _, from := range []string{name + "/internal/kernel", name + "/internal/plugins/defaults"} {
-		if len(graph[from]) == 0 {
-			t.Fatalf("package %s not found in import graph", from)
-		}
-		for _, chain := range reached(graph, name, from) {
-			t.Errorf("%s reaches %s", from, chain)
+	tagSets := [][]string{
+		nil,
+		{"goolm"},
+		{"icebath_core"},
+		{"goolm", "icebath_core"},
+		{"icebath_noextras"},
+		{"goolm", "icebath_noextras"},
+	}
+	for _, tagSet := range tagSets {
+		graph := imports(t, root, name, tagSet...)
+		for _, from := range []string{name + "/internal/kernel", name + "/internal/plugins/defaults", name + "/pkg/harness", name + "/pkg/term"} {
+			if len(graph[from]) == 0 {
+				t.Fatalf("package %s not found in import graph (tags=%v)", from, tagSet)
+			}
+			for _, chain := range reached(graph, name, from) {
+				t.Errorf("%s (tags=%v) reaches %s", from, tagSet, chain)
+			}
 		}
 	}
 }
 
-// TestHeadlessFilesNeverMentionTheTerminalKit verifies that non-app Go files under cmd and internal do not mention terminal UI package
-// paths or toolkit names.
+// TestHeadlessBinaryNeverReachesTheTerminalApp verifies that cmd/icebath built with headless never transitively imports terminal UI
+// packages across all build tag tiers.
+func TestHeadlessBinaryNeverReachesTheTerminalApp(t *testing.T) {
+	root, name := module(t)
+	tagSets := [][]string{
+		{"headless"},
+		{"headless", "goolm"},
+		{"headless", "icebath_core"},
+		{"headless", "icebath_noextras"},
+	}
+	for _, tagSet := range tagSets {
+		graph := imports(t, root, name, tagSet...)
+		from := name + "/cmd/icebath"
+		if len(graph[from]) == 0 {
+			t.Fatalf("package %s not found in import graph (tags=%v)", from, tagSet)
+		}
+		for _, chain := range reached(graph, name, from) {
+			t.Errorf("%s (tags=%v) reaches %s", from, tagSet, chain)
+		}
+	}
+}
+
+// TestHeadlessFilesNeverMentionTheTerminalKit verifies that non-app Go files under cmd, internal, and pkg/harness do not mention terminal UI
+// package paths or toolkit names.
 func TestHeadlessFilesNeverMentionTheTerminalKit(t *testing.T) {
 	root, _ := module(t)
-	words := []string{"pkg/tui", "pkg/ui", "bubbletea"}
-	for _, top := range []string{"cmd", "internal"} {
+	words := []string{"pkg/tui", "pkg/ui", "pkg/term/emu", "bubbletea", "charm.land/", "ultraviolet", "colorprofile", "internal/kernel/app"}
+	for _, top := range []string{"cmd", "internal", filepath.Join("pkg", "harness")} {
 		err := filepath.WalkDir(filepath.Join(root, top), func(file string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -201,10 +240,14 @@ func TestHeadlessFilesNeverMentionTheTerminalKit(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			slashed := filepath.ToSlash(rel)
 			for i, line := range strings.Split(string(data), "\n") {
 				for _, word := range words {
+					if word == "internal/kernel/app" && slashed == "cmd/icebath/frontend_tui.go" {
+						continue
+					}
 					if strings.Contains(line, word) {
-						t.Errorf("%s:%d mentions %s outside an app folder: %s", filepath.ToSlash(rel), i+1, word, strings.TrimSpace(line))
+						t.Errorf("%s:%d mentions %s outside an app folder: %s", slashed, i+1, word, strings.TrimSpace(line))
 						break
 					}
 				}

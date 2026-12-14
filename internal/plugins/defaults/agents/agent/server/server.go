@@ -123,7 +123,9 @@ func Register(
 		if store, err := agent.store(); err == nil {
 			if _, err := store.Get(ctx, session); errors.Is(err, sessions.ErrNotFound) {
 				agent.mu.Lock()
-				delete(agent.life.remains, session)
+				if agent.life != nil {
+					delete(agent.life.remains, session)
+				}
 				agent.mu.Unlock()
 			}
 		}
@@ -183,14 +185,50 @@ func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Se
 	return session, nil
 }
 
-// look returns the active local run for id, or a detached read-only run if inactive.
+// scopedTip verifies session id belongs to profile and returns its active continuation tip ID when compacted.
+func (a *Agent) scopedTip(ctx context.Context, profile, id string) (string, error) {
+	session, err := a.inScope(ctx, profile, id)
+	if err != nil {
+		return "", err
+	}
+	if r := a.here(session.GetId()); r != nil {
+		return r.sessionID(), nil
+	}
+	if session.GetEndReason() == sessions.EndCompression {
+		if store, err := a.store(); err == nil {
+			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
+				if r := a.here(tip); r != nil {
+					return r.sessionID(), nil
+				}
+				if latest, err := a.inScope(ctx, profile, tip); err == nil {
+					return latest.GetId(), nil
+				}
+			}
+		}
+	}
+	return session.GetId(), nil
+}
+
+// look returns the active local run for id (following compaction continuations), or a detached read-only run if inactive.
 func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
 		return nil, err
 	}
-	if r := a.here(id); r != nil {
+	if r := a.here(session.GetId()); r != nil {
 		return r, nil
+	}
+	if session.GetEndReason() == sessions.EndCompression {
+		if store, err := a.store(); err == nil {
+			if tip, err := store.Tip(ctx, session.GetId()); err == nil && tip != "" && tip != session.GetId() {
+				if r := a.here(tip); r != nil {
+					return r, nil
+				}
+				if latest, err := a.inScope(ctx, profile, tip); err == nil {
+					session = latest
+				}
+			}
+		}
 	}
 	return a.detached(session), nil
 }
@@ -259,6 +297,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
+	id := r.sessionID()
 	// A hidden send is text for the model; a command is answered to the person who typed it, so it is never hidden.
 	if request.GetHidden() && s.agent.commandLine(r, request.GetText()) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "A slash command cannot be sent hidden. Send it without the hidden mark.")
@@ -266,7 +305,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	// Staged attachments ride the message unless it is a command, which never carries any, or the client holds them back.
 	var used []string
 	if !request.GetKeepStaged() && !s.agent.commandLine(r, request.GetText()) {
-		media, ids, err := s.agent.stagedMedia(request.GetSessionId(), request.GetStaged())
+		media, ids, err := s.agent.stagedMedia(id, request.GetStaged())
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +320,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	}
 	// A retry of a message the session already took carries nothing, so attachments staged since then stay for the next message.
 	if taken {
-		s.agent.sentStaged(request.GetSessionId(), used)
+		s.agent.sentStaged(id, used)
 	}
 	return &agentv1.SendResponse{}, nil
 }
@@ -328,23 +367,29 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 		}
 	}
 	// End the previous session only if it belongs to the same profile and caller.
+	id := r.sessionID()
 	left := request.GetLeft()
-	if left == request.GetSessionId() || left != "" && (s.agent.scoped(ctx, request.GetProfile(), left) != nil || !s.mayEnd(ctx, left)) {
-		left = ""
+	if left != "" {
+		leftTip, scopeErr := s.agent.scopedTip(ctx, request.GetProfile(), left)
+		if left == id || left == request.GetSessionId() || leftTip == id || scopeErr != nil || !s.mayEnd(ctx, leftTip) {
+			left = ""
+		} else {
+			left = leftTip
+		}
 	}
-	if err := s.agent.freeze(ctx, request.GetSessionId(), request.GetClientEnv(), request.GetClientHost()); err != nil {
+	if err := s.agent.freeze(ctx, id, request.GetClientEnv(), request.GetClientHost()); err != nil {
 		return false, err
 	}
-	if err := s.agent.launched(ctx, request.GetSessionId(), request.GetLaunch()); err != nil {
+	if err := s.agent.launched(ctx, id, request.GetLaunch()); err != nil {
 		return false, err
 	}
 	if request.GetYolo() {
-		if _, err := s.agent.approvals.Skip(r.sessionID(), true); err != nil {
+		if _, err := s.agent.approvals.Skip(id, true); err != nil {
 			return false, err
 		}
 	}
 	if left != "" {
-		if err := s.agent.reset(ctx, left, request.GetSessionId()); err != nil {
+		if err := s.agent.reset(ctx, left, id); err != nil {
 			return false, err
 		}
 	}
@@ -354,7 +399,7 @@ func (s *service) sendNew(ctx context.Context, r *run, request *agentv1.SendRequ
 	from := request.GetAuthor()
 	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
 	// Attach message media (e.g., dropped files) before dispatching.
-	err = s.agent.wrote(ctx, request.GetSessionId(), writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
+	err = s.agent.wrote(ctx, id, writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
 		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(), request: key,
 		byline: byline{author: author, unshown: request.GetHidden(), preview: previewOf(request.GetTitlePreview()), live: live,
 			spoken: spokenOf(request.GetVoiceContext()), flags: flags}})
@@ -396,48 +441,89 @@ func (r *run) unsent(key string) {
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
 	// Finalize only sessions belonging to the request profile that the caller may write.
 	var ids []string
-	for _, id := range request.GetSessionIds() {
-		if s.agent.scoped(ctx, request.GetProfile(), id) == nil && s.mayEnd(ctx, id) {
+	for _, raw := range request.GetSessionIds() {
+		if id, err := s.agent.scopedTip(ctx, request.GetProfile(), raw); err == nil && s.mayEnd(ctx, id) {
 			ids = append(ids, id)
 		}
 	}
 	return &agentv1.FinalizeResponse{Messages: s.agent.Finalize(ctx, ids, request.GetReason())}, nil
 }
 
-// mayEnd reports whether the caller may end session id without claiming ownership.
+// mayEnd reports whether the caller has write ownership sufficient to end, reset, or finalize session id.
+// Attached non-holder peer windows may collaborate in a session, never end it on the holding window.
 func (s *service) mayEnd(ctx context.Context, id string) bool {
-	r := s.agent.here(id)
-	if r == nil {
-		return true
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return s.agent.mayWrite(r, server.WindowID(ctx), server.Own(ctx))
+	window, own := server.WindowID(ctx), server.Own(ctx)
+	canWriteRun := func(r *run) bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return s.agent.mayWrite(r, window, own)
+	}
+	if r := s.agent.serving(ctx, id); r != nil {
+		return canWriteRun(r)
+	}
+	store, err := s.agent.store()
+	if err != nil {
+		return false
+	}
+	tip := id
+	if resolved, err := store.Tip(ctx, id); err == nil && resolved != "" {
+		tip = resolved
+	}
+	if r := s.agent.here(tip); r != nil {
+		return canWriteRun(r)
+	}
+	s.agent.mu.Lock()
+	var remained runRemains
+	var hadRemains bool
+	if s.agent.life != nil {
+		remained, hadRemains = s.agent.life.remains[tip]
+	}
+	s.agent.mu.Unlock()
+	if hadRemains && remained.holder != "" && remained.holder != window && s.agent.windowLive(remained.holder) {
+		return false
+	}
+	if s.agent.elsewhere(tip) != nil {
+		return false
+	}
+	if _, err := store.Get(ctx, tip); err != nil {
+		return false
+	}
+	if owned, err := sessions.KanbanOwned(ctx, store, tip); err == nil && owned {
+		return false
+	}
+	return own || hadRemains && remained.holder == window && window != ""
 }
 
 func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) (*agentv1.ObserveResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	s.agent.precommand(ctx, request.GetSessionId(), request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())
+	s.agent.precommand(ctx, r.sessionID(), request.GetCommand(), strings.ToLower(request.GetAlias()), request.GetArgs())
 	return &agentv1.ObserveResponse{}, nil
 }
 
 // Stop cancels the running turn for a session owned locally.
 func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agentv1.StopResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(request.GetSessionId()) == nil {
-		if err := s.agent.elsewhere(request.GetSessionId()); err != nil {
+	if s.agent.here(id) == nil {
+		if err := s.agent.elsewhere(id); err != nil {
 			return nil, err
 		}
 		return &agentv1.StopResponse{}, nil
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), id)
+	if err != nil {
 		return nil, err
 	}
-	stopped, err := s.agent.StopTurn(request.GetSessionId(), request.GetTurnId())
+	stopped, err := s.agent.StopTurn(r.sessionID(), request.GetTurnId())
 	if err != nil {
 		return nil, err
 	}
@@ -454,8 +540,8 @@ func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stre
 			return err
 		}
 		moved, getErr := store.Get(ctx, request.GetSessionId())
-		if getErr != nil {
-			return getErr
+		if getErr != nil || !server.Reaches(ctx, moved.GetProfile()) {
+			return err
 		}
 		session = moved
 	}
@@ -486,34 +572,38 @@ func (s *service) Ongoing(ctx context.Context, _ *agentv1.OngoingRequest, stream
 }
 
 func (s *service) Shut(ctx context.Context, request *agentv1.ShutRequest) (*agentv1.ShutResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if s.agent.here(request.GetSessionId()) != nil {
-		if _, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	if s.agent.here(id) != nil {
+		r, err := s.agent.gateEnd(ctx, request.GetProfile(), id)
+		if err != nil {
 			return nil, err
 		}
+		id = r.sessionID()
 	}
 	if request.GetIdle() {
-		if err := s.agent.ShutIdle(request.GetSessionId()); err != nil {
+		if err := s.agent.ShutIdle(id); err != nil {
 			return nil, err
 		}
 		return &agentv1.ShutResponse{}, nil
 	}
-	if err := s.agent.Shut(request.GetSessionId()); err != nil {
+	if err := s.agent.Shut(id); err != nil {
 		return nil, err
 	}
 	return &agentv1.ShutResponse{}, nil
 }
 
 func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv1.EndResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
 	// A session no run holds here is ended under the checks that keep a second writer out of it, which never end a session another
 	// live process runs.
-	if s.agent.here(request.GetSessionId()) == nil {
-		messages, held, err := s.agent.endUnheld(ctx, request.GetSessionId())
+	if s.agent.here(id) == nil {
+		messages, held, err := s.agent.endUnheld(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -522,10 +612,11 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 		}
 	}
 	// Require write access before ending an active session.
-	if _, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gateEnd(ctx, request.GetProfile(), id)
+	if err != nil {
 		return nil, err
 	}
-	messages, err := s.agent.End(ctx, request.GetSessionId())
+	messages, err := s.agent.End(ctx, r.sessionID())
 	if err != nil {
 		return nil, err
 	}
@@ -534,10 +625,11 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 
 func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agentv1.EditResponse, error) {
 	request.Text = pasted.Sanitize(request.GetText())
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	removed, hint, err := s.agent.edit(ctx, request.GetSessionId(), request.GetMessageId(), request.GetText(), request.GetInterrupted())
+	removed, hint, err := s.agent.edit(ctx, r.sessionID(), request.GetMessageId(), request.GetText(), request.GetInterrupted())
 	if err != nil {
 		if _, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, err
@@ -548,7 +640,8 @@ func (s *service) Edit(ctx context.Context, request *agentv1.EditRequest) (*agen
 }
 
 func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) (*agentv1.ApproveResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
 	choice := approvals.Once
@@ -558,7 +651,7 @@ func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) 
 	case agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS:
 		choice = approvals.Always
 	}
-	count, err := s.agent.Approve(request.GetSessionId(), approvals.Answer{ID: request.GetId(), Choice: choice, All: request.GetAll()})
+	count, err := s.agent.Approve(r.sessionID(), approvals.Answer{ID: request.GetId(), Choice: choice, All: request.GetAll()})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -566,10 +659,11 @@ func (s *service) Approve(ctx context.Context, request *agentv1.ApproveRequest) 
 }
 
 func (s *service) Confirm(ctx context.Context, request *agentv1.ConfirmRequest) (*agentv1.ConfirmResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	ok, note, err := s.agent.Confirm(ctx, request.GetSessionId(), request.GetCommand(), request.GetDetail())
+	ok, note, err := s.agent.Confirm(ctx, r.sessionID(), request.GetCommand(), request.GetDetail())
 	if err != nil {
 		return nil, err
 	}
@@ -577,10 +671,11 @@ func (s *service) Confirm(ctx context.Context, request *agentv1.ConfirmRequest) 
 }
 
 func (s *service) Deny(ctx context.Context, request *agentv1.DenyRequest) (*agentv1.DenyResponse, error) {
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	count, err := s.agent.Deny(request.GetSessionId(), approvals.Answer{ID: request.GetId(), All: request.GetAll(), Reason: request.GetReason()})
+	count, err := s.agent.Deny(r.sessionID(), approvals.Answer{ID: request.GetId(), All: request.GetAll(), Reason: request.GetReason()})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -594,10 +689,11 @@ func (s *service) OneShot(ctx context.Context, request *agentv1.OneShotRequest) 
 
 // ContextView returns token usage details and /context breakdown for a session.
 func (s *service) ContextView(ctx context.Context, request *agentv1.ContextViewRequest) (*agentv1.ContextViewResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	return s.agent.ContextView(ctx, request.GetSessionId(), request.GetAll())
+	return s.agent.ContextView(ctx, id, request.GetAll())
 }
 
 // Worktrees returns git worktree information for the session and its subagents.

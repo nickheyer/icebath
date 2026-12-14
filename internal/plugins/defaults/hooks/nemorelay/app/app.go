@@ -248,18 +248,15 @@ func (p *page) watch() tea.Cmd {
 }
 
 func (p *page) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refresh)
-		return func() tea.Cmd {
-			switch {
-			case !p.hub.Shown():
-				p.watching = false
-				return nil
-			case p.hub.Waiting():
-				return p.tick()
-			}
-			return tea.Batch(p.load(), p.tick())
+	return tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+		switch {
+		case !p.hub.Shown():
+			p.watching = false
+			return nil
+		case p.hub.Waiting():
+			return p.tick()
 		}
+		return tea.Batch(p.load(), p.tick())
 	})
 }
 
@@ -284,8 +281,12 @@ func (p *page) steps(title string, open func() (stepping, error)) tea.Cmd {
 				return
 			}
 			ended = true
-			if event.GetStanding() != nil {
-				p.standing = event.GetStanding()
+			if standing := event.GetStanding(); standing != nil {
+				p.kit.Apply(func() tea.Cmd {
+					p.standing = standing
+					cards.Stir()
+					return nil
+				})
 			}
 			outcome.Problems, outcome.Note = !event.GetOk(), event.GetLine()
 			if !event.GetOk() {

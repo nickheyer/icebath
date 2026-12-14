@@ -54,6 +54,12 @@ const buttonGap = render.ColumnGap
 // reserving the trailing scrollbar rail so layout does not shift when scrollbars toggle.
 func paneLine(w int) int { return max(w-space.Rail, 1) }
 
+// pendingRead tracks an in-flight async attachment read by unique ID and display filename.
+type pendingRead struct {
+	id   uint64
+	name string
+}
+
 // Attachment represents a file attached to the next prompt.
 type attachment struct {
 	Path  string
@@ -141,7 +147,9 @@ type Composer struct {
 	// draftFiles preserves the draft's attached files while browsing recalled history entries.
 	draftFiles []attachment
 	// away stores files loaded asynchronously for a session after the composer switched to another session.
-	away map[string][]attachment
+	away        map[string][]attachment
+	awayReading map[string][]pendingRead
+	readSeq     uint64
 	// Reverse history search state while active.
 	search      *historySearch
 	comp        *completion
@@ -224,8 +232,8 @@ type Composer struct {
 	// fitted and pill cache the last input layout fit and painted send button.
 	fitted inputFit
 	pill   buttonShot
-	// loading lists image paths currently being loaded asynchronously.
-	reading []string
+	// reading lists image loads currently in flight for the bound session.
+	reading []pendingRead
 	// stash stores stashed drafts (stash.go); stashPath sets the disk path (empty = memory-only); stashRead drops stale async loads.
 	stash     Stash
 	stashPath string
@@ -394,7 +402,14 @@ func (c *Composer) Bind(sessionID string) tea.Cmd {
 	c.comp, c.search = nil, nil
 	c.ta.SetValue("")
 	// Keep attachments with their session draft; deliver async files loaded for a session after switching away.
-	c.attachments, c.reading = nil, nil
+	if len(c.reading) > 0 {
+		if c.awayReading == nil {
+			c.awayReading = map[string][]pendingRead{}
+		}
+		c.awayReading[prev] = append(c.awayReading[prev], c.reading...)
+	}
+	c.attachments, c.reading = nil, c.awayReading[sessionID]
+	delete(c.awayReading, sessionID)
 	c.last, c.lastFiles = "", nil
 	parked := c.away[sessionID]
 	delete(c.away, sessionID)
@@ -1682,7 +1697,16 @@ func without(notes []string, sent tea.Cmd) tea.Cmd {
 	return tea.Batch(wm.Notify(strings.Join(notes, " ")+" "+lang.T("Sent the message without these attachments."), wm.Warn), sent)
 }
 
-var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+var imageTypes = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".bmp":  "image/png",
+	".tif":  "image/png",
+	".tiff": "image/png",
+}
 
 // attachPath loads an image file asynchronously and attaches it to the next message.
 func (c *Composer) attach(path string) tea.Cmd {
@@ -1691,12 +1715,13 @@ func (c *Composer) attach(path string) tea.Cmd {
 		return wm.Notify(lang.T("Enter a file path."), wm.Warn)
 	}
 	path = fsx.ExpandHome(path)
-	media, ok := imageTypes[strings.ToLower(filepath.Ext(filepath.Clean(path)))]
-	if !ok {
-		return wm.Notify(lang.T("Choose a PNG, JPEG, GIF or WebP image."), wm.Warn)
+	if _, ok := imageTypes[strings.ToLower(filepath.Ext(filepath.Clean(path)))]; !ok {
+		return wm.Notify(lang.T("Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image."), wm.Warn)
 	}
+	c.readSeq++
+	id := c.readSeq
 	base, name, session := c.base(), filepath.Base(path), c.SessionID
-	c.reading = append(c.reading, name)
+	c.reading = append(c.reading, pendingRead{id: id, name: name})
 	return func() tea.Msg {
 		if !filepath.IsAbs(path) {
 			// Fall back to os.Getwd on the background goroutine if the app provided no base directory.
@@ -1706,30 +1731,37 @@ func (c *Composer) attach(path string) tea.Cmd {
 			}
 			path = filepath.Join(dir, path)
 		}
-		data, err := os.ReadFile(path)
+		att, err := readImage(path)
 		return ComposerMsg{composer: c, apply: func() tea.Cmd {
-			i := slices.Index(c.reading, name)
-			if i >= 0 {
-				c.reading = slices.Delete(c.reading, i, i+1)
-			}
-			// Queue loaded files for the original session if the composer switched away during the read.
-			if i < 0 && err == nil {
-				if c.away == nil {
-					c.away = map[string][]attachment{}
+			if c.SessionID != session {
+				if list := c.awayReading[session]; len(list) > 0 {
+					list = slices.DeleteFunc(list, func(p pendingRead) bool { return p.id == id })
+					if len(list) == 0 {
+						delete(c.awayReading, session)
+					} else {
+						c.awayReading[session] = list
+					}
 				}
-				c.away[session] = append(c.away[session], attachment{Path: path, Media: media, Data: data})
-				return nil
+				if err == nil {
+					if c.away == nil {
+						c.away = map[string][]attachment{}
+					}
+					c.away[session] = append(c.away[session], attachment{Path: att.Path, Media: att.MediaType, Data: att.Data})
+					return nil
+				}
+			} else {
+				c.reading = slices.DeleteFunc(c.reading, func(p pendingRead) bool { return p.id == id })
 			}
 			switch {
-			case errors.Is(err, fs.ErrNotExist):
+			case errors.Is(err, fs.ErrNotExist) || errors.Is(err, filedrop.ErrMissing):
 				return wm.Notify(lang.T("File not found: %s.", path), wm.Error)
-			case errors.Is(err, fs.ErrPermission):
+			case errors.Is(err, fs.ErrPermission) || errors.Is(err, filedrop.ErrDenied):
 				return wm.Notify(lang.T("Permission denied: %s.", path), wm.Error)
 			case err != nil:
-				return wm.Notify(lang.T("Could not read %s.", path), wm.Error)
+				return wm.Notify(lang.T("%s was not attached. %s", filepath.Base(path), lang.Error(err)), wm.Error)
 			}
-			c.attachments = append(c.attachments, attachment{Path: path, Media: media, Data: data})
-			return tea.Batch(c.persist(), wm.Notify(lang.T("Attached %s, %s.", filepath.Base(path), lang.Window().Size(float64(len(data)))),
+			c.attachments = append(c.attachments, attachment{Path: att.Path, Media: att.MediaType, Data: att.Data})
+			return tea.Batch(c.persist(), wm.Notify(lang.T("Attached %s, %s.", filepath.Base(path), lang.Window().Size(float64(len(att.Data)))),
 				wm.Success))
 		}}
 	}

@@ -149,10 +149,26 @@ func (c commands) subgoal(ctx context.Context, call *slash.Call) (string, error)
 	switch {
 	case argument == "":
 		return c.agent.Subgoals(ctx, call.SessionID)
-	case (verb == "remove" || verb == "rm") && numbered(rest):
+	case verb == "--":
+		if rest == "" {
+			return "", errors.New("Usage: /subgoal -- <criterion>")
+		}
+		note, _, err = c.agent.AddSubgoal(ctx, call.SessionID, rest)
+	case verb == "remove" || verb == "rm":
+		if !numbered(rest) || place(rest) <= 0 {
+			return "", errors.New("Usage: /subgoal remove <N>. Use /subgoal -- <text> for a criterion that starts with “" + verb + "”.")
+		}
 		note, _, err = c.agent.RemoveSubgoal(ctx, call.SessionID, place(rest))
-	case verb == "clear" && rest == "":
+	case verb == "clear":
+		if rest != "" {
+			return "", errors.New("Usage: /subgoal clear. Use /subgoal -- <text> for a criterion that starts with “clear”.")
+		}
 		note, _, err = c.agent.ClearSubgoals(ctx, call.SessionID)
+	case verb == "add":
+		if rest == "" {
+			return "", errors.New("Usage: /subgoal add <criterion>")
+		}
+		note, _, err = c.agent.AddSubgoal(ctx, call.SessionID, rest)
 	default:
 		note, _, err = c.agent.AddSubgoal(ctx, call.SessionID, argument)
 	}

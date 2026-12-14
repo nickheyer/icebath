@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -385,8 +386,9 @@ func (t *Tokenizers) ask(ctx context.Context, cfg *config.Config, s Source, key 
 	target := hubBase(cfg) + "/api/models/" + s.Repo + "/revision/" + url.PathEscape(cmp.Or(s.Revision, "main"))
 	answer, err := models.GetJSON(ctx, cfg, target, 15*time.Second, hubHeaders(cfg))
 	check := hubCheck{At: time.Now()}
+	status := models.Status(err)
 	switch {
-	case err != nil && models.Status(err) == 0:
+	case err != nil && status != http.StatusNotFound && status != http.StatusGone:
 		check.Unanswered = true
 	case err == nil:
 		data, _ := json.Marshal(answer)

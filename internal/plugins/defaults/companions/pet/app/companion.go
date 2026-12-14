@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"image"
 	"slices"
 	"strings"
@@ -146,17 +147,54 @@ type companion struct {
 		x, y  int
 		shown bool
 	}
+	// evict removes this companion from the parent connection map when its run ends.
+	evict func()
 }
 
-func newCompanion(conn *connect.Client) *companion {
+func newCompanion(conn *connect.Client, evict func()) *companion {
 	return &companion{service: petv1connect.NewPetServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn),
 		looks: map[lookKey]*look{}, making: map[lookKey]bool{}, pages: map[*hatchPage]bool{}, state: pet.Idle, head: -1,
-		set: settings{scale: pet.DefaultScale, way: pictures.Auto, nap: petconfig.DefaultSleep, look: true}}
+		set:   settings{scale: pet.DefaultScale, way: pictures.Auto, nap: petconfig.DefaultSleep, look: true},
+		evict: evict}
 }
 
-// start initializes the companion and begins polling settings and hatches.
+// release frees terminal graphics, active hatch streams, and per-run references on the UI thread.
+func (c *companion) release() {
+	c.card = nil
+	c.told = ""
+	c.reading = false
+	clear(c.making)
+	c.drop()
+	if c.hatch.stop != nil {
+		c.hatch.stop()
+	}
+	c.hatch.release()
+	c.hatch = watching{}
+	clear(c.pages)
+	c.boxed.ok, c.hatchBoxed.ok = false, false
+	c.reported.name, c.reported.way, c.reported.proto = "", "", gfx.None
+	c.inset.shown, c.seat.ok, c.owed, c.hearts = false, false, false, false
+	c.fond.said, c.fond.found = time.Time{}, false
+	c.gen++
+}
+
+// start initializes the companion, resets any previous run state, and begins polling settings and hatches.
 func (c *companion) start(kit *tui.Kit) tea.Cmd {
+	c.release()
 	c.kit, c.since, c.polled = kit, time.Now(), time.Now()
+	if kit != nil && kit.Env != nil && kit.Env.Ctx != nil {
+		context.AfterFunc(kit.Env.Ctx, func() {
+			if c.evict != nil {
+				c.evict()
+			}
+			kit.Apply(func() tea.Cmd {
+				if c.kit == kit {
+					c.release()
+				}
+				return nil
+			})
+		})
+	}
 	return tea.Batch(c.changed(), c.hatches())
 }
 
@@ -189,7 +227,8 @@ func (c *companion) load() tea.Cmd {
 	if c.name != "" && (name == "" || name == c.name) {
 		known = c.revision
 	}
-	ctx := c.kit.Env.Ctx
+	kit := c.kit
+	ctx := kit.Env.Ctx
 	return tui.Behind(func() func() tea.Cmd {
 		response, err := c.service.Sheet(ctx, &petv1.SheetRequest{Name: name, Known: known})
 		var sheet *pet.Sheet
@@ -203,6 +242,9 @@ func (c *companion) load() tea.Cmd {
 			}
 		}
 		return func() tea.Cmd {
+			if c.kit != kit {
+				return nil
+			}
 			c.reading = false
 			if err != nil {
 				if connect.CodeOf(err) == connect.CodeNotFound {
@@ -435,10 +477,15 @@ func (c *companion) lookFor(state pet.State) (*look, tea.Cmd) {
 		return nil, nil
 	}
 	c.making[key] = true
-	g, sheet, bounds, mode := c.kit.Env.Graphics, c.sheet, c.bounds, c.set.way
+	kit := c.kit
+	g, sheet, bounds, mode := kit.Env.Graphics, c.sheet, c.bounds, c.set.way
 	return nil, tui.Behind(func() func() tea.Cmd {
 		made := makeLook(g, sheet, bounds, key, mode)
 		return func() tea.Cmd {
+			if c.kit != kit {
+				made.close()
+				return nil
+			}
 			delete(c.making, key)
 			if c.sheet != sheet || key != c.key(key.state) || c.off() {
 				made.close()

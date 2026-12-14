@@ -15,6 +15,7 @@ func TestALoopbackProxyServesOnlyItsOwnNamesAndNoForeignPage(t *testing.T) {
 		"localhost":                {host: "localhost:8653"},
 		"absolute localhost":       {host: "LOCALHOST.:8653"},
 		"long loopback":            {host: "[0:0::1]:8653"},
+		"mapped loopback":          {host: "[::ffff:127.0.0.1]:8653"},
 		"no port":                  {host: "127.0.0.1"},
 		"rebound name":             {host: "rebound.example:8653", want: hostRefused},
 		"empty host":               {host: "", want: hostRefused},

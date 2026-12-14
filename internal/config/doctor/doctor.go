@@ -219,7 +219,7 @@ func walk(cfg *config.Config, tree map[string]any, prefix string, see func(key s
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		key, value := prefix+name, tree[name]
+		key, value := prefix+config.Escape(name), tree[name]
 		if _, _, ok := cfg.Setting(key); ok {
 			see(key, value)
 			continue

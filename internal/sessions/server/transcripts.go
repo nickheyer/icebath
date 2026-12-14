@@ -20,7 +20,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -91,13 +90,16 @@ func (s *service) RefreshPrompts(ctx context.Context, request *sessionsv1.Refres
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
 	profile := cfg.Profile()
 	id := request.GetSessionId()
 	if id == "" {
+		if err := s.guardOwnedProfile(ctx, store, profile); err != nil {
+			return nil, err
+		}
 		// Sessions in this profile pick up the bumped prompt revision on their next turn, so no keeper refresh is needed here.
 		held, epoch, err := store.RefreshProfile(ctx, profile)
 		if err != nil {
@@ -110,6 +112,9 @@ func (s *service) RefreshPrompts(ctx context.Context, request *sessionsv1.Refres
 		return nil, err
 	}
 	id = session.GetId()
+	if err := s.guardConversation(ctx, store, id); err != nil {
+		return nil, err
+	}
 	held, epoch, err := store.RefreshPrompts(ctx, id)
 	if err != nil {
 		return nil, failure(err)
@@ -125,21 +130,43 @@ func (s *service) RepairPrompts(ctx context.Context, request *sessionsv1.RepairP
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
 	profile := cfg.Profile()
 	request = proto.Clone(request).(*sessionsv1.RepairPromptsRequest)
 	request.Profile = profile
+	expected := func(tools []string) []string { return s.guidance(ctx, cfg, tools) }
 	if id := request.GetSessionId(); id != "" {
 		session, err := s.resolved(ctx, store, profile, id)
 		if err != nil {
 			return nil, err
 		}
 		request.SessionId = session.GetId()
+		if request.GetApply() {
+			if err := s.guardConversation(ctx, store, request.GetSessionId()); err != nil {
+				return nil, err
+			}
+		}
+	} else if request.GetApply() && s.sessions.Guarded() {
+		if err := s.guardOwnedProfile(ctx, store, profile); err != nil {
+			return nil, err
+		}
+		preview := proto.Clone(request).(*sessionsv1.RepairPromptsRequest)
+		preview.Apply = false
+		found, err := store.RepairPrompts(ctx, preview, expected)
+		if err != nil {
+			return nil, failure(err)
+		}
+		seen := map[string]bool{}
+		for _, finding := range found.GetFindings() {
+			if err := s.guardConversationWith(ctx, store, finding.GetId(), seen); err != nil {
+				return nil, err
+			}
+		}
 	}
-	response, err := store.RepairPrompts(ctx, request, func(tools []string) []string { return s.guidance(ctx, cfg, tools) })
+	response, err := store.RepairPrompts(ctx, request, expected)
 	return response, failure(err)
 }
 
@@ -468,7 +495,7 @@ func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	cfg, err := s.profileConfig(ctx, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
@@ -1296,12 +1323,9 @@ func storedItems(keys []storedKey, handoffs [][]storedHandoff, latest bool, afte
 	if len(groups) > 0 && after != nil && after.sent > 0 && keys[groups[0][0].index].durable == after.durable {
 		first, sent := groups[0], int(min(after.sent, math.MaxInt32))
 		if latest {
-			// Take the remaining sent items from the tail of the reversed group.
-			start := len(first) - sent
-			if start < 0 {
-				start += len(first)
-			}
-			groups[0] = first[max(0, start):]
+			// Take the remaining unsent handoffs from the tail of the reversed group without re-emitting first[0].
+			start := min(max(1, len(first)-sent), len(first))
+			groups[0] = first[start:]
 		} else {
 			groups[0] = first[min(sent, len(first)):]
 		}

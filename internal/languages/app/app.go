@@ -167,12 +167,15 @@ func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
 		return w.list(kit)
 	}
 	here := len(words) > 1 && strings.EqualFold(words[len(words)-1], "here")
-	value := words[0]
+	if here {
+		words = words[:len(words)-1]
+	}
+	value := strings.Join(words, " ")
 	if strings.EqualFold(value, "auto") || strings.EqualFold(value, "automatic") {
 		if here {
-			return w.choose(kit, "", true)
+			return w.choose(kit, "", true, nil)
 		}
-		return w.choose(kit, "", false)
+		return w.choose(kit, "", false, nil)
 	}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := w.service.Resolve(kit.Env.Ctx, &languagesv1.ResolveRequest{Value: value})
@@ -184,13 +187,13 @@ func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
 				return kit.WM.Toast(lang.T("Unknown language %s. Run /language to list available languages.", value), wm.Warn,
 					wm.DefaultToastTTL)
 			}
-			return w.choose(kit, response.GetId(), here)
+			return w.choose(kit, response.GetId(), here, nil)
 		}
 	})
 }
 
 // choose sets the language for this window or the profile. An empty id restores the profile or system default.
-func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
+func (w *window) choose(kit *tui.Kit, id string, here bool, after func(id string)) tea.Cmd {
 	if here {
 		w.mu.Lock()
 		w.own = id
@@ -199,7 +202,11 @@ func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 		if id != "" {
 			said = lang.T("This window now uses %s until it closes.", languages.Carried(id, bundle()).Endonym())
 		}
-		return tea.Batch(w.speak(kit), kit.WM.Toast(said, wm.Success, wm.DefaultToastTTL))
+		cmd := w.speak(kit)
+		if after != nil {
+			after(id)
+		}
+		return tea.Batch(cmd, kit.WM.Toast(said, wm.Success, wm.DefaultToastTTL))
 	}
 	return tui.Async(func() func() tea.Cmd {
 		_, err := w.settings.Set(kit.Env.Ctx, &configv1.SetRequest{Key: languagesconfig.Use, Value: strconv.Quote(id)})
@@ -207,11 +214,18 @@ func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 			if err != nil {
 				return kit.WM.Toast(lang.Error(err), wm.Error, wm.DefaultToastTTL)
 			}
+			w.mu.Lock()
+			w.profile = id
+			w.mu.Unlock()
+			cmd := w.speak(kit)
+			if after != nil {
+				after(id)
+			}
 			if id == "" {
-				return kit.WM.Toast(lang.T("icebath now uses the system language."), wm.Success, wm.DefaultToastTTL)
+				return tea.Batch(cmd, kit.WM.Toast(lang.T("icebath now uses the system language."), wm.Success, wm.DefaultToastTTL))
 			}
 			known, _ := base.Describe(id)
-			return kit.WM.Toast(lang.T("icebath now uses %s.", known.Endonym), wm.Success, wm.DefaultToastTTL)
+			return tea.Batch(cmd, kit.WM.Toast(lang.T("icebath now uses %s.", known.Endonym), wm.Success, wm.DefaultToastTTL))
 		}
 	})
 }
@@ -256,13 +270,18 @@ func (w *window) list(kit *tui.Kit) tea.Cmd {
 				if i < 0 || i >= len(listed) {
 					return nil
 				}
-				return w.choose(kit, listed[i].GetId(), false)
+				return w.choose(kit, listed[i].GetId(), false, func(id string) {
+					chosen = id
+					page.Refresh()
+				})
 			},
 			"language.here": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(listed) {
 					return nil
 				}
-				return w.choose(kit, listed[i].GetId(), true)
+				return w.choose(kit, listed[i].GetId(), true, func(string) {
+					page.Refresh()
+				})
 			},
 			"language.export": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(listed) {
@@ -277,8 +296,16 @@ func (w *window) list(kit *tui.Kit) tea.Cmd {
 		response, err := w.service.List(kit.Env.Ctx, &languagesv1.ListRequest{})
 		return func() tea.Cmd {
 			listed, chosen, failure, loaded = response.GetLanguages(), response.GetChosen(), err, true
+			page.Refresh()
 			if err != nil {
 				return kit.WM.Toast(lang.Reason(err), wm.Error, wm.DefaultToastTTL)
+			}
+			active := lang.Window().ID()
+			for i, l := range listed {
+				if l.GetId() == active {
+					page.Select(i)
+					break
+				}
 			}
 			return nil
 		}
@@ -361,8 +388,15 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		response, err := w.service.List(context.WithoutCancel(kit.Env.Ctx), &languagesv1.ListRequest{Profile: ask.Profile})
 		return func() tea.Cmd {
 			listed, failure, loaded = response.GetLanguages(), err, true
+			list.Refresh()
 			if err != nil {
 				return hub.Fail(lang.Reason(err))
+			}
+			for i, l := range listed {
+				if l.GetId() == held {
+					list.Select(i)
+					break
+				}
 			}
 			return nil
 		}

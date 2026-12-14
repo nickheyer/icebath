@@ -105,6 +105,8 @@ type writing struct {
 	part string
 	// profile is the target profile name on this host, or empty for shared/external entries.
 	profile string
+	// own holds classification rules for part so symlink indirection cannot overwrite Never files.
+	own *part
 }
 
 // Restore verifies the backup at path, takes a pre-restore snapshot, restores matching members
@@ -147,7 +149,8 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	case signer < Trusted && !r.Trust:
 		return out, &UntrustedError{Signer: signer, Key: m.Key}
 	}
-	writes, kept, scope, err := b.writings(m, r)
+	trusted := signer >= Trusted
+	writes, kept, scope, err := b.writings(m, r, trusted)
 	if err != nil {
 		return out, err
 	}
@@ -168,7 +171,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 			return out, err
 		}
 		progress("", i, len(writes))
-		if problem := b.check(ctx, src, w.entry, scratch); problem != "" {
+		if problem := b.checkFor(ctx, src, w.entry, w.profile, scratch); problem != "" {
 			damaged = append(damaged, problem)
 		}
 	}
@@ -180,7 +183,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 	}
 	held := slices.Clone(scope.Profiles)
 	if scope.Shared {
-		names, err := b.profiles.Names()
+		names, err := b.profileNames()
 		if err != nil {
 			return out, err
 		}
@@ -194,7 +197,7 @@ func (b *Backup) restore(ctx context.Context, path string, r Restoring, progress
 }
 
 // writings resolves target paths, excluded local files, and affected scope for a restore request.
-func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope, error) {
+func (b *Backup) writings(m *Manifest, r Restoring, trusted bool) ([]writing, []string, Scope, error) {
 	held := heldProfiles(m)
 	asked := r.Profiles
 	switch {
@@ -229,21 +232,29 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	for _, name := range asked {
 		scope.Profiles = append(scope.Profiles, target(name))
 	}
-	// Load local Never/passing rules for existing profiles so local-only files are preserved.
-	parts := map[string]*part{}
-	found, err := b.parts(b.present(scope.Profiles), true)
-	if err != nil {
-		return nil, nil, Scope{}, err
+	// Load local Never/passing and external Kept rules for target and existing profiles so local-only files are preserved.
+	ruleProfiles := slices.Clone(scope.Profiles)
+	if existingNames, err := b.profileNames(); err == nil {
+		ruleProfiles = strs.Unique(append(ruleProfiles, existingNames...))
 	}
-	for _, p := range found {
+	parts := map[string]*part{}
+	var outside []*part
+	for _, p := range b.buildParts(ruleProfiles, true) {
 		parts[p.name] = p
+		if strings.HasPrefix(p.name, homePart+"/") || strings.HasPrefix(p.name, rootPart+"/") {
+			outside = append(outside, p)
+		}
 	}
 	var out []writing
 	var kept []string
+	seen := map[string]bool{}
 	for _, e := range m.Members {
+		if seen[e.Name] {
+			return nil, nil, Scope{}, fmt.Errorf("Backup manifest lists duplicate member %q; nothing was restored.", e.Name)
+		}
+		seen[e.Name] = true
 		w := writing{entry: e}
 		var rel string
-		var own *part
 		switch {
 		case kindOf(e.Kind) == Never:
 			continue
@@ -251,28 +262,55 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 			if !scope.Shared {
 				continue
 			}
-			rel, w.part, own = strings.TrimPrefix(e.Name, sharedPart+"/"), b.root(), parts[sharedPart]
+			rel, w.part, w.own = strings.TrimPrefix(e.Name, sharedPart+"/"), b.root(), parts[sharedPart]
 		case strings.HasPrefix(e.Name, profilesPart+"/"):
-			name, rest, _ := strings.Cut(strings.TrimPrefix(e.Name, profilesPart+"/"), "/")
+			name, rest, ok := strings.Cut(strings.TrimPrefix(e.Name, profilesPart+"/"), "/")
+			if !ok || !config.Named(name) {
+				return nil, nil, Scope{}, fmt.Errorf("Invalid profile name %q in backup member %s; nothing was restored.", name, e.Name)
+			}
 			if !slices.Contains(asked, name) {
 				continue
 			}
 			w.profile = target(name)
-			rel, w.part, own = rest, b.config.ProfileDir(w.profile), parts[profilesPart+"/"+w.profile]
+			if !config.Named(w.profile) {
+				return nil, nil, Scope{}, fmt.Errorf("Invalid target profile name %q; nothing was restored.", w.profile)
+			}
+			rel, w.part, w.own = rest, b.config.ProfileDir(w.profile), parts[profilesPart+"/"+w.profile]
 		default:
 			at, ok := outsidePath(e.Name)
-			if !ok || r.Alone {
+			if !ok {
+				return nil, nil, Scope{}, fmt.Errorf("Invalid external member path %s; nothing was restored.", e.Name)
+			}
+			if r.Alone {
 				continue
 			}
-			w.at, w.part = at, filepath.Dir(at)
+			own, allowed := b.allowedOutside(outside, at)
+			if !trusted || !allowed {
+				return nil, nil, Scope{}, fmt.Errorf("Refusing to restore external host path %s from an untrusted or unregistered backup entry.", e.Name)
+			}
+			cleanAt := fsx.Resolved(at)
+			relOutside := ""
+			if cleanAt != own.dir {
+				if relPath, err := filepath.Rel(own.dir, cleanAt); err == nil {
+					relOutside = filepath.ToSlash(relPath)
+				}
+			}
+			if passing(filepath.Base(at), 0) || (relOutside != "" && keepsOwn(own, relOutside)) {
+				kept = append(kept, e.Name+": preserved local file")
+				continue
+			}
+			w.at, w.part, w.own = at, own.dir, own
+			if cleanAt == own.dir {
+				w.part = filepath.Dir(own.dir)
+			}
 			out = append(out, w)
 			continue
 		}
 		local := filepath.FromSlash(rel)
-		if rel == "" || !filepath.IsLocal(local) {
+		if rel == "" || rel == "." || !filepath.IsLocal(local) {
 			return nil, nil, Scope{}, fmt.Errorf("Invalid member path %s escapes its backup root; nothing was restored.", e.Name)
 		}
-		if keepsOwn(own, rel) {
+		if keepsOwn(w.own, rel) {
 			kept = append(kept, e.Name+": preserved local file")
 			continue
 		}
@@ -282,8 +320,40 @@ func (b *Backup) writings(m *Manifest, r Restoring) ([]writing, []string, Scope,
 	return out, kept, scope, nil
 }
 
+// allowedOutside reports whether target falls under a registered non-Never external Kept part.
+func (b *Backup) allowedOutside(outside []*part, target string) (*part, bool) {
+	cleanTarget := fsx.Resolved(target)
+	for _, p := range outside {
+		base := fsx.Resolved(p.dir)
+		if !fsx.Within(cleanTarget, base) {
+			continue
+		}
+		var names []string
+		if cleanTarget != base {
+			rel, err := filepath.Rel(base, cleanTarget)
+			if err != nil {
+				continue
+			}
+			names = strings.Split(filepath.ToSlash(rel), "/")
+		}
+		if decided, ok := p.decide(names); ok && decided.kind == Never {
+			// If the external root itself is Never with no non-Never parent rule, refuse outright;
+			// otherwise return p so keepsOwn preserves the Never subpath cleanly.
+			if len(names) == 0 {
+				return nil, false
+			}
+		}
+		return p, true
+	}
+	return nil, false
+}
+
 // keepsOwn reports whether rel should not be overwritten on restore (ephemeral files or Never rules).
 func keepsOwn(p *part, rel string) bool {
+	rel = strings.Trim(filepath.ToSlash(rel), "/")
+	if rel == "" || rel == "." {
+		return false
+	}
 	names := strings.Split(rel, "/")
 	if passing(names[len(names)-1], 0) {
 		return true
@@ -411,7 +481,7 @@ func (b *Backup) counts(ctx context.Context, writes []writing) map[string][]Tall
 		if !w.entry.Database || !fsx.IsFile(w.at) {
 			continue
 		}
-		_, at := b.placed(w.entry)
+		_, at := b.placedFor(w.entry, w.profile)
 		if found, ok := b.tally(ctx, at, w.at); ok {
 			out[w.entry.Name] = found
 		}
@@ -455,9 +525,30 @@ func shrunk(name string, was, now []Tally) string {
 
 // put extracts and installs a single backup member, returning an error description or "" on success.
 func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool, u *putting) string {
-	// A link an earlier member of an untrusted backup made may lead a later member's folder out of the part directory.
-	if !trusted && !fsx.Within(fsx.Resolved(filepath.Dir(w.at)), fsx.Resolved(w.part)) {
+	// A link an earlier member made may redirect a later member outside the part directory or onto a protected Never file.
+	resolvedDir := fsx.Resolved(filepath.Dir(w.at))
+	resolvedPart := fsx.Resolved(w.part)
+	if !trusted && !fsx.Within(resolvedDir, resolvedPart) {
 		return "destination passes through a link that leads outside the backup directory (only allowed for trusted backups)"
+	}
+	resolvedAt := filepath.Join(resolvedDir, filepath.Base(w.at))
+	if relResolved, err := filepath.Rel(resolvedPart, resolvedAt); err == nil && relResolved != "." && filepath.IsLocal(relResolved) {
+		if keepsOwn(w.own, filepath.ToSlash(relResolved)) {
+			return "destination resolves through a link to a protected local file"
+		}
+	}
+	if info, err := os.Lstat(resolvedAt); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		targetAt := fsx.Resolved(resolvedAt)
+		if relTarget, err := filepath.Rel(resolvedPart, targetAt); err == nil && relTarget != "." && filepath.IsLocal(relTarget) {
+			if keepsOwn(w.own, filepath.ToSlash(relTarget)) && (trusted && w.entry.Link == "" && !w.entry.Database) {
+				return "destination resolves through a link to a protected local file"
+			}
+		}
+		if w.entry.Link == "" && (!trusted || w.entry.Database) {
+			if err := os.Remove(resolvedAt); err != nil {
+				return strs.Sentence(err.Error())
+			}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(w.at), 0o700); err != nil {
 		return strs.Sentence(err.Error())
@@ -502,10 +593,7 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		if err != nil {
 			return strs.Sentence(err.Error())
 		}
-		cfg, at := b.placed(w.entry)
-		if w.profile != "" {
-			cfg = b.config.In(w.profile)
-		}
+		cfg, at := b.placedFor(w.entry, w.profile)
 		for _, scrubber := range capable[Scrubber](&b.Registry) {
 			data = scrubber.Rekey(cfg, at, data, live)
 		}
@@ -514,10 +602,15 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		}
 	}
 	if w.entry.Database {
-		_, at := b.placed(w.entry)
+		if info, err := os.Lstat(w.at); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if err := os.Remove(w.at); err != nil {
+				return strs.Sentence(err.Error())
+			}
+		}
+		cfg, at := b.placedFor(w.entry, w.profile)
 		// Count records from the staged copy before live processes can modify the restored file.
 		written, counted := b.tally(ctx, at, stagedPath)
-		if err := b.restoreDatabase(ctx, w.entry, stagedPath, w.at, func() error { return b.retake(ctx, u, w.at) }); err != nil {
+		if err := b.restoreDatabaseFor(ctx, cfg, at, stagedPath, w.at, func() error { return b.retake(ctx, u, w.at) }); err != nil {
 			return strs.Sentence(err.Error())
 		}
 		if counted {
@@ -547,6 +640,11 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 // before and under live's write lock (after before runs) so restored pages always retain raised counters.
 func (b *Backup) restoreDatabase(ctx context.Context, e Entry, staged, live string, before func() error) error {
 	cfg, at := b.placed(e)
+	return b.restoreDatabaseFor(ctx, cfg, at, staged, live, before)
+}
+
+// restoreDatabaseFor copies staged over live using the resolved target profile Config and Kept metadata.
+func (b *Backup) restoreDatabaseFor(ctx context.Context, cfg *config.Config, at Kept, staged, live string, before func() error) error {
 	floorers := capable[Floorer](&b.Registry)
 	floor := func() error {
 		for _, floorer := range floorers {
@@ -724,10 +822,17 @@ func mode(w writing) fs.FileMode {
 func link(w writing, trusted bool) string {
 	text := w.entry.Link
 	if !trusted {
-		inside := !filepath.IsAbs(text) && filepath.VolumeName(text) == "" &&
-			fsx.Within(fsx.Resolved(filepath.Join(fsx.Resolved(filepath.Dir(w.at)), filepath.FromSlash(text))), fsx.Resolved(w.part))
+		resolvedDir := fsx.Resolved(filepath.Dir(w.at))
+		resolvedPart := fsx.Resolved(w.part)
+		resolvedTarget := fsx.Resolved(filepath.Join(resolvedDir, filepath.FromSlash(text)))
+		inside := !filepath.IsAbs(text) && filepath.VolumeName(text) == "" && fsx.Within(resolvedTarget, resolvedPart)
 		if !inside {
 			return "symlink target escapes backup directory (only allowed for trusted backups)"
+		}
+		if relTarget, err := filepath.Rel(resolvedPart, resolvedTarget); err == nil && relTarget != "." && filepath.IsLocal(relTarget) {
+			if keepsOwn(w.own, filepath.ToSlash(relTarget)) {
+				return "symlink target points to a protected local file"
+			}
 		}
 	}
 	if info, err := os.Lstat(w.at); err == nil {

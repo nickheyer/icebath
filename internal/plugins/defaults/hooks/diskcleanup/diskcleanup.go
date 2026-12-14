@@ -20,6 +20,7 @@ func Register(registries *plugins.Registries) {
 	tidy := cleanup.New(registries.Config, registries.Backup.Host())
 	hooks.Register(registries.Hooks, tidy, registries.Tools)
 	runner.Register(registries.Runner, registries.Config, tidy)
+	registerProfile(registries.Profile, tidy)
 	verbs := server.Register(registries.Server, registries.Config, tidy)
 	registerSlash(registries.Slash, verbs)
 	doctor.Register(registries.Doctor, tidy)

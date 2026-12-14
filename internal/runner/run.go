@@ -280,8 +280,9 @@ type Run struct {
 	why     string
 	// halt is the Halt* reason set when stopped by the runner.
 	halt string
-	// current is the active session ID after creation or compression continuations.
+	// current is the active session ID after creation or compression continuations, and entered records every session entered by the run.
 	current string
+	entered []string
 	// held releases the cross-process live run lock, and place releases the profile concurrency slot lock.
 	held, place func()
 	// host is the owning Runner.
@@ -291,8 +292,9 @@ type Run struct {
 	kept   bool
 	// unhook detaches the shutdown cancellation hook when the run ends.
 	unhook func() bool
-	// over closes once the run finishes and its final record is saved.
-	over chan struct{}
+	// driven closes once drive finishes and saves the run's final record, and over closes once drive and any completion callback finish.
+	driven chan struct{}
+	over   chan struct{}
 	// asked preserves the original Request before runner restrictions are applied for recovery.
 	asked Request
 	// try is the ledger attempt ID, and beat records the last persisted heartbeat timestamp.
@@ -315,6 +317,9 @@ func (run *Run) In(session string) {
 	run.mu.Lock()
 	was := cmp.Or(run.current, run.Session)
 	run.current = session
+	if session != "" && !slices.Contains(run.entered, session) {
+		run.entered = append(run.entered, session)
+	}
 	now := cmp.Or(run.current, run.Session)
 	run.mu.Unlock()
 	if now != was && run.host != nil {
@@ -392,7 +397,7 @@ func (r *Runner) Run(ctx context.Context, request Request) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.drive(run)
+	r.complete(run, nil)
 	if run.leftCut() {
 		return run, ErrLeft
 	}
@@ -409,13 +414,19 @@ func (r *Runner) Dispatch(ctx context.Context, request Request, ended func(run *
 		return nil, err
 	}
 	r.background(func() {
-		r.drive(run)
-		// Runs left for recovery on shutdown are finalized by the recovering instance rather than here.
-		if ended != nil && !run.leftCut() {
-			ended(run)
-		}
+		r.complete(run, ended)
 	})
 	return run, nil
+}
+
+// complete drives run, invokes ended when provided and the run was not left for recovery, and closes run.over afterward.
+func (r *Runner) complete(run *Run, ended func(run *Run)) {
+	defer close(run.over)
+	r.drive(run)
+	// Runs left for recovery on shutdown are finalized by the recovering instance rather than here.
+	if ended != nil && !run.leftCut() {
+		ended(run)
+	}
 }
 
 // begin validates request and registers the run as waiting for a concurrency slot.
@@ -464,8 +475,12 @@ func (r *Runner) open(ctx context.Context, request Request, id string, held func
 	// Sanitize untrusted author metadata before passing it to the turn.
 	request.Author, _ = tools.CleanAuthor(request.Author.ID, request.Author.Name, request.Author.Bot, request.Author.Hops, "")
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	var entered []string
+	if request.Session != "" {
+		entered = []string{request.Session}
+	}
 	run := &Run{Request: request, ID: cmp.Or(id, strs.Random(12)), Started: time.Now(), State: Waiting, cancel: cancel, touched: time.Now(),
-		host: r, over: make(chan struct{}), asked: request}
+		entered: entered, host: r, driven: make(chan struct{}), over: make(chan struct{}), asked: request}
 	run.ctx = bound(context.WithValue(runCtx, runKey{}, run), run)
 	run.unhook = context.AfterFunc(r.ctx, func() { run.stop(HaltShutdown, shutdown) })
 	run.Settings = r.restrict(run)
@@ -541,26 +556,34 @@ func (r *Runner) restrict(run *Run) map[string]any {
 
 // drive waits for the run's slot, drives the run to its end, records it and delivers its reply.
 func (r *Runner) drive(run *Run) {
-	defer close(run.over)
+	defer close(run.driven)
 	defer run.unhook()
 	defer run.cancel()
 	cfg := r.Settings(run.Profile)
 	go r.watch(run, cfg)
 	r.before(run)
-	if !r.admit(run, cfg) {
-		why, halt := run.halted()
-		if why == "" || why == shutdown {
-			why, halt = "icebath stopped before the run had its turn.", HaltShutdown
+	for {
+		if !r.admit(run, cfg) {
+			why, halt := run.halted()
+			if why == "" || why == shutdown {
+				why, halt = "icebath stopped before the run had its turn.", HaltShutdown
+			}
+			if halt != HaltShutdown || !r.leave(run, cfg) {
+				r.finish(run, cfg, Reply{Stopped: true, Failure: why, Halt: halt, Unstarted: true})
+			}
+			return
 		}
-		if halt != HaltShutdown || !r.leave(run, cfg) {
-			r.finish(run, cfg, Reply{Stopped: true, Failure: why, Halt: halt, Unstarted: true})
+		r.mu.Lock()
+		if r.heldLocked(run.Profile) != "" {
+			r.mu.Unlock()
+			r.free(run)
+			continue
 		}
-		return
+		run.State, run.Started = Running, time.Now()
+		r.mu.Unlock()
+		break
 	}
 	defer r.free(run)
-	r.mu.Lock()
-	run.State, run.Started = Running, time.Now()
-	r.mu.Unlock()
 	run.Touch()
 	r.save(run)
 	r.startedRun(run)

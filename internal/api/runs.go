@@ -352,12 +352,20 @@ func (a *API) runState(cfg *config.Config, id string) string {
 			return bot.status
 		}
 	}
+	for _, record := range a.runner.Live(cfg.Profile()) {
+		if "run_"+record.ID == id && record.Source == Source {
+			if record.State == runner.Waiting {
+				return runQueued
+			}
+			return runRunning
+		}
+	}
 	for _, record := range a.runner.Recent(cfg.Profile()) {
 		if "run_"+record.ID == id && record.Source == Source {
 			return statusOf(record.Reply)
 		}
 	}
-	return "started"
+	return runQueued
 }
 
 // prune evicts completed runs beyond runLimit, oldest first, and completed runs older than runKept.
@@ -643,6 +651,9 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		return err
 	}
 	defer held.drop()
+	if err := a.refusing(cfg); err != nil {
+		return err
+	}
 	ctx := r.Context()
 	messages, err := inputMessages(body.Input, body.Instructions)
 	if err != nil {
@@ -757,7 +768,10 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		used := t.used(context.Background())
 		run.end(reply, a.inlined(cfg, reply.Text), &used)
 	}()
-	accepted(run.id, "started", false)
+	run.mu.Lock()
+	status := run.status
+	run.mu.Unlock()
+	accepted(run.id, status, false)
 	return nil
 }
 
@@ -785,6 +799,9 @@ func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	out := events(w, nil)
 	out.raw(": open\n\n")
 	wake := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.streams++
+	a.mu.Unlock()
 	run.mu.Lock()
 	run.waiting[wake] = struct{}{}
 	run.mu.Unlock()
@@ -792,6 +809,10 @@ func (a *API) runEvents(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 		run.mu.Lock()
 		delete(run.waiting, wake)
 		run.mu.Unlock()
+		a.mu.Lock()
+		a.streams--
+		a.lastDone = time.Now()
+		a.mu.Unlock()
 	}()
 	beat := time.NewTicker(keepalive)
 	defer beat.Stop()

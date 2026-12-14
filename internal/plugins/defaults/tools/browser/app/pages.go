@@ -8,7 +8,7 @@ import (
 
 // servicePages returns cached search pages for browser services and refreshes them in the background.
 func servicePages(kit *tui.Kit, service browserv1connect.BrowserServiceClient, name string) []tui.Page {
-	return tui.Remembered(Screen+":"+name, func() []tui.Page {
+	return kit.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.Services(kit.Env.Ctx, &browserv1.ServicesRequest{Profile: name})
 		if err != nil {
 			return nil

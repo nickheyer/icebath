@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -800,22 +799,46 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 	program := packages.Lookup(argv[0], env)
 	ctx, cancel := context.WithTimeout(o.ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, argv[1:]...)
+	cmd := exec.Command(program, argv[1:]...)
 	cmd.Dir, cmd.Env = dir, proc.Environ(env)
 	terminal.NewSession(cmd)
-	stdout, err := cmd.StdoutPipe()
+	stdout, outW, err := os.Pipe()
 	if err != nil {
 		return run{output: "rg: " + err.Error(), code: 2}
 	}
-	var stderr io.ReadCloser
+	cmd.Stdout = outW
+	var stderr, errW *os.File
 	if diagnostics {
-		if stderr, err = cmd.StderrPipe(); err != nil {
+		if stderr, errW, err = os.Pipe(); err != nil {
+			stdout.Close()
+			outW.Close()
 			return run{output: "rg: " + err.Error(), code: 2}
 		}
+		cmd.Stderr = errW
 	}
 	if err := cmd.Start(); err != nil {
+		stdout.Close()
+		outW.Close()
+		if stderr != nil {
+			stderr.Close()
+			errW.Close()
+		}
 		return run{output: "rg: " + osErrorText(err, argv[0]), code: 2}
 	}
+	outW.Close()
+	if errW != nil {
+		errW.Close()
+	}
+	watched := terminal.Watch(cmd)
+	stopWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			watched.KillTree()
+		case <-watched.Done():
+		case <-stopWatch:
+		}
+	}()
 	var errLines []byte
 	omitted := 0
 	errDone := make(chan struct{})
@@ -824,6 +847,7 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 		if stderr == nil {
 			return
 		}
+		defer stderr.Close()
 		reader := bufio.NewReader(stderr)
 		other := false
 		for {
@@ -863,11 +887,13 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 		}
 	}
 	if bounded {
-		cmd.Process.Kill()
+		watched.KillTree()
 	}
-	// Drain stderr before Wait closes the pipe.
+	stdout.Close()
+	// Drain stderr and wait for process tree termination.
 	<-errDone
-	waitErr := cmd.Wait()
+	waitCode, _ := watched.Wait(0)
+	close(stopWatch)
 	output := decode(lines)
 	if diagnostics {
 		text := decode(errLines)
@@ -885,9 +911,8 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 		return run{output: output + "\n[Command interrupted]", code: 130}
 	}
 	code := 0
-	var exit *exec.ExitError
-	if errors.As(waitErr, &exit) {
-		code = exit.ExitCode()
+	if waitCode != 0 {
+		code = waitCode
 	}
 	return run{output: output, code: code}
 }

@@ -571,15 +571,10 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		}
 		title = &clean
 	}
-	if _, err := a.writer(ctx).Mark(ctx, store, session, mark, title); err != nil {
-		// Map duplicate title or locked bot session errors to 400 invalid_title.
-		_, taken := errors.AsType[*sessions.TitleConflict](err)
-		_, locked := errors.AsType[*sessions.BotChatLocked](err)
-		if taken || locked {
-			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(plain(err))}
-		}
-		return err
-	}
+	var (
+		hasPrompt   bool
+		promptValue any
+	)
 	if raw, ok := body["system_prompt"]; ok {
 		// Clear the per-session system prompt when null or whitespace-only.
 		var prompt *string
@@ -587,20 +582,85 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_system_prompt", Param: "system_prompt",
 				Message: "system_prompt must be a string."}
 		}
-		var value any
+		hasPrompt = true
 		if prompt != nil && strings.TrimSpace(*prompt) != "" {
-			value = strings.TrimSpace(*prompt)
+			promptValue = strings.TrimSpace(*prompt)
 		}
-		if err := store.Update(ctx, session.GetId(), sessions.Change{ModelConfig: map[string]any{promptKey: value}}); err != nil {
+	}
+	var endReason string
+	if raw, ok := body["end_reason"]; ok && string(raw) != "null" {
+		var reason string
+		if json.Unmarshal(raw, &reason) != nil {
+			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_end_reason", Param: "end_reason",
+				Message: "end_reason must be a string."}
+		}
+		endReason = strings.TrimSpace(reason)
+	}
+	hasSidebar := title != nil || mark.Pinned != nil || mark.Archived != nil || mark.Hidden != nil || mark.Read || mark.Unread
+	checkFences := func(current *sessionsv1.Session, rev, gen *int64) error {
+		if rev != nil && current.GetRuntimeRevision() != *rev {
+			return fault.Refuse(fault.ReasonRevisionConflict, "expected_revision", "The session changed since it was read.")
+		}
+		if gen != nil && current.GetRuntimeGeneration() != *gen {
+			return fault.Refuse(fault.ReasonStaleGeneration, "expected_generation", "The session generation changed since it was read.")
+		}
+		return nil
+	}
+	expectedRev, expectedGen := fenced.revision, fenced.generation
+	if hasSidebar {
+		marked, err := a.writer(ctx).Mark(ctx, store, session, mark, title)
+		if err != nil {
+			// Map duplicate title or locked bot session errors to 400 invalid_title.
+			_, taken := errors.AsType[*sessions.TitleConflict](err)
+			_, locked := errors.AsType[*sessions.BotChatLocked](err)
+			if taken || locked {
+				return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(plain(err))}
+			}
+			return err
+		}
+		if expectedRev != nil {
+			nextRev := marked.GetSession().GetRuntimeRevision()
+			expectedRev = &nextRev
+		}
+		if expectedGen != nil {
+			nextGen := marked.GetSession().GetRuntimeGeneration()
+			expectedGen = &nextGen
+		}
+	} else if expectedRev != nil || expectedGen != nil {
+		current, err := store.Get(ctx, session.GetId())
+		if err != nil {
+			return notThere(err, session.GetId())
+		}
+		if err := checkFences(current, expectedRev, expectedGen); err != nil {
 			return err
 		}
 	}
-	if raw, ok := body["end_reason"]; ok {
-		var reason string
-		if json.Unmarshal(raw, &reason) == nil && strings.TrimSpace(reason) != "" {
-			if err := store.End(ctx, session.GetId(), strings.TrimSpace(reason)); err != nil {
+	if hasPrompt {
+		if expectedRev != nil || expectedGen != nil {
+			current, err := store.Get(ctx, session.GetId())
+			if err != nil {
+				return notThere(err, session.GetId())
+			}
+			if err := checkFences(current, expectedRev, expectedGen); err != nil {
 				return err
 			}
+		}
+		if err := store.Update(ctx, session.GetId(), sessions.Change{ModelConfig: map[string]any{promptKey: promptValue}}); err != nil {
+			return err
+		}
+	}
+	if endReason != "" {
+		if expectedRev != nil || expectedGen != nil {
+			current, err := store.Get(ctx, session.GetId())
+			if err != nil {
+				return notThere(err, session.GetId())
+			}
+			if err := checkFences(current, expectedRev, expectedGen); err != nil {
+				return err
+			}
+		}
+		if err := store.End(ctx, session.GetId(), endReason); err != nil {
+			return err
 		}
 	}
 	changed, err := store.Get(ctx, session.GetId())

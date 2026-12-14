@@ -1,6 +1,9 @@
 package app
 
 import (
+	"strconv"
+
+	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
@@ -8,9 +11,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
+// pageKey builds a profile-scoped Remembered cache key, resolving the active profile when name is empty.
+func rememberKey(kit *tui.Kit, prefix, name string) string {
+	if name == "" && kit.Env != nil && kit.Env.Settings != nil {
+		raw := kit.Env.Settings()[profileconfig.Active]
+		if unquoted, err := strconv.Unquote(raw); err == nil {
+			name = unquoted
+		} else {
+			name = raw
+		}
+	}
+	return prefix + ":" + name
+}
+
 // providerPages returns Settings search entries for providers, plugin subpages, and accounts, caching previous results during refresh.
 func providerPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient, kept *names, connectors []Connector, name string) []tui.Page {
-	return tui.Remembered(Screen+":"+name, func() []tui.Page {
+	return kit.Remembered(rememberKey(kit, Screen, name), func() []tui.Page {
 		listed, err := service.List(kit.Env.Ctx, &providerv1.ListRequest{Profile: name})
 		if err != nil {
 			return nil
@@ -56,7 +72,7 @@ func providerPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient
 
 // limitPages returns Settings search entries for configured model and provider limits, caching previous results during refresh.
 func limitPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient, name string) []tui.Page {
-	return tui.Remembered(ModelList+":"+name, func() []tui.Page {
+	return kit.Remembered(rememberKey(kit, ModelList, name), func() []tui.Page {
 		limits, err := service.Limits(kit.Env.Ctx, &providerv1.LimitsRequest{Profile: name})
 		if err != nil {
 			return nil

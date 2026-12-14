@@ -662,7 +662,7 @@ func (s search) step(i int, d time.Time, year int, month time.Month) (bool, bool
 		out, err := moved(d, 0, diff, [6]int{-1, -1, 1, 0, 0, 0}, 0)
 		return true, false, out, err
 	case 2:
-		if len(s.e.nearest) > 0 {
+		if !f[dayField].star() && len(s.e.nearest) > 0 {
 			candidates := make([]int, 0, len(s.e.nearest))
 			for _, w := range s.e.nearest {
 				candidates = append(candidates, nearestWeekday(d.Year(), d.Month(), w))
@@ -684,7 +684,7 @@ func (s search) step(i int, d time.Time, year int, month time.Month) (bool, bool
 		out, err := moved(d, 0, 0, clock(0, 0, 0), time.Duration(diff)*day)
 		return true, false, out, err
 	case 3:
-		if len(s.e.nth) > 0 {
+		if !f[dowField].star() && len(s.e.nth) > 0 {
 			var candidates []int
 			for dow, whiches := range s.e.nth {
 				on := weekdaysOf(d.Year(), d.Month(), dow)
@@ -792,20 +792,28 @@ func (e *Expr) Next(t time.Time) (time.Time, error) {
 	if !fields[dayField].star() && !fields[dowField].star() {
 		byDay := append([]field(nil), fields...)
 		byDay[dowField] = field{{kind: '*'}}
-		first, err := search{e: e, fields: byDay}.after(from)
-		if err != nil {
-			return time.Time{}, err
+		first, errDay := search{e: e, fields: byDay}.after(from)
+		if errDay != nil && !errors.Is(errDay, errNever) {
+			return time.Time{}, errDay
 		}
 		byWeekday := append([]field(nil), fields...)
 		byWeekday[dayField] = field{{kind: '*'}}
-		second, err := search{e: e, fields: byWeekday}.after(from)
-		if err != nil {
-			return time.Time{}, err
+		second, errWeekday := search{e: e, fields: byWeekday}.after(from)
+		if errWeekday != nil && !errors.Is(errWeekday, errNever) {
+			return time.Time{}, errWeekday
 		}
-		if first.Before(second) {
+		switch {
+		case errDay != nil && errWeekday != nil:
+			return time.Time{}, errNever
+		case errDay != nil:
+			return second, nil
+		case errWeekday != nil:
 			return first, nil
+		case first.Before(second):
+			return first, nil
+		default:
+			return second, nil
 		}
-		return second, nil
 	}
 	return search{e: e, fields: fields}.after(from)
 }

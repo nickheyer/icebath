@@ -111,6 +111,8 @@ message ListResponse {
   string winning = 5;
   // True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
   bool launched = 6;
+  // Active per-session approval mode override ("manual", "smart", or "off"), or empty when inheriting the profile mode.
+  string session_mode = 7;
 }
 
 message AllowRequest {
@@ -156,6 +158,8 @@ message SkipRequest {
   bool on = 2;
   // Session profile. Defaults to the terminal profile or active profile when empty.
   string profile = 3;
+  // Explicit per-session approval mode ("manual", "smart", or "off"). Overrides `on` when non-empty.
+  string mode = 4;
 }
 
 message SkipResponse {

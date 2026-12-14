@@ -22,6 +22,27 @@ import (
 // finishScript is the PowerShell cleanup body appended after $log, $wait, $paths, and $prune assignments. It waits for stdin EOF
 // (icebath exit) and up to one hour for $wait, retries locked paths for 30s, prunes empty directories, and writes the log.
 const finishScript = `
+function Remove-TreeSafe([string]$target) {
+	$item = Get-Item -LiteralPath $target -Force -ErrorAction Stop
+	if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+		if ($item.PSIsContainer) {
+			[System.IO.Directory]::Delete($target, $false)
+		} else {
+			[System.IO.File]::Delete($target)
+		}
+		return
+	}
+	if ($item.PSIsContainer) {
+		Get-ChildItem -LiteralPath $target -Force -ErrorAction Stop | ForEach-Object {
+			Remove-TreeSafe $_.FullName
+		}
+		$item.Attributes = [System.IO.FileAttributes]::Directory
+		[System.IO.Directory]::Delete($target, $false)
+	} else {
+		[System.IO.File]::SetAttributes($target, [System.IO.FileAttributes]::Normal)
+		[System.IO.File]::Delete($target)
+	}
+}
 [void][Console]::In.ReadToEnd()
 if ($wait -gt 0) { Wait-Process -Id $wait -Timeout 3600 -ErrorAction SilentlyContinue }
 $lines = @("Uninstall cleanup on $(Get-Date)")
@@ -33,13 +54,7 @@ foreach ($path in $paths) {
 	$removed = $false
 	for ($try = 0;$try -lt 30 -and -not $removed;$try++) {
 		try {
-			$item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
-			if ($item.PSIsContainer) {
-				[System.IO.Directory]::Delete($path, $true)
-			} else {
-				[System.IO.File]::SetAttributes($path, [System.IO.FileAttributes]::Normal)
-				[System.IO.File]::Delete($path)
-			}
+			Remove-TreeSafe $path
 		} catch {
 			Start-Sleep -Seconds 1
 		}
@@ -56,7 +71,18 @@ foreach ($dir in $prune) {
 		}
 	}
 }
-Add-Content -LiteralPath $log -Value $lines
+if ($log) {
+	$safeLog = $true
+	if (Test-Path -LiteralPath $log) {
+		$logItem = Get-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+		if ($null -ne $logItem -and ($logItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+			$safeLog = $false
+		}
+	}
+	if ($safeLog) {
+		Add-Content -LiteralPath $log -Value $lines -ErrorAction SilentlyContinue
+	}
+}
 `
 
 // quoted returns value as a PowerShell single-quoted literal.

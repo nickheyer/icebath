@@ -110,6 +110,8 @@ type page struct {
 	views cards.Watched
 	// Row key to focus after the next reload.
 	focus string
+	// Monotonic sequence counters discarding out-of-order read responses.
+	asked, heard uint64
 }
 
 // row represents one entry in the Hooks list.
@@ -255,11 +257,27 @@ func (p *page) reach(argument string) tea.Cmd {
 // load refreshes the hooks list.
 func (p *page) load() tea.Cmd { return p.read(nil) }
 
+// apply stores a direct mutation response listing and advances sequence counters past older in-flight reads.
+func (p *page) apply(listing *hooksv1.ListResponse) {
+	p.asked++
+	p.heard = p.asked
+	p.err, p.loaded, p.listing = nil, true, listing
+}
+
 // read fetches hooks from the server, runs then, and displays new read errors as toasts.
 func (p *page) read(then func() tea.Cmd) tea.Cmd {
+	p.asked++
+	at := p.asked
 	return tui.Async(func() func() tea.Cmd {
 		listing, err := p.service.List(p.kit.Env.Ctx, &hooksv1.ListRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			if at <= p.heard {
+				if then != nil && err == nil && p.loaded && p.err == nil {
+					return then()
+				}
+				return nil
+			}
+			p.heard = at
 			told := err != nil && (p.err == nil || then != nil)
 			p.err, p.loaded = err, true
 			if err == nil {
@@ -620,7 +638,7 @@ func (p *page) change(send func(ctx context.Context) (*hooksv1.ChangeResponse, e
 	return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
 		return send(p.kit.Env.Ctx)
 	}, func(response *hooksv1.ChangeResponse) tea.Cmd {
-		p.listing = response.GetHooks()
+		p.apply(response.GetHooks())
 		p.refresh()
 		cmds := []tea.Cmd{p.hub.Done(response.GetSaid())}
 		if then != nil {
@@ -667,7 +685,7 @@ func (p *page) removeWebhook(l *cards.List, webhook *hooksv1.Webhook) tea.Cmd {
 		return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
 			return p.service.RemoveWebhook(p.kit.Env.Ctx, &hooksv1.RemoveWebhookRequest{Profile: p.profile, Key: webhook.GetKey()})
 		}, func(response *hooksv1.ChangeResponse) tea.Cmd {
-			p.listing = response.GetHooks()
+			p.apply(response.GetHooks())
 			p.refresh()
 			return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(response.GetSaid()), p.options.Load(nil))
 		})

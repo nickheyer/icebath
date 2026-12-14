@@ -33,13 +33,15 @@ func line(call toolsapp.Call) string {
 	}
 	if args.Find != nil {
 		if query, _ := args.Find["query"].(string); query != "" {
-			return "finding voices for “" + query + "”"
+			if query = render.CleanLine(query); query != "" {
+				return "finding voices for “" + query + "”"
+			}
 		}
 		return "finding voices"
 	}
-	text := strs.Line(args.Text)
-	if args.Voice != "" {
-		text += " · voice " + args.Voice
+	text := render.CleanLine(args.Text)
+	if voice := render.CleanLine(args.Voice); voice != "" {
+		text += " · voice " + voice
 	}
 	return text
 }
@@ -66,7 +68,7 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		shown := &toolsapp.Shown{Head: render.Dim(strs.Count(r.Count, "voice")+" found", look)}
 		rows := make([][]string, len(r.Voices))
 		for i, v := range r.Voices {
-			rows[i] = []string{v.Name, render.Dim(v.ID, look)}
+			rows[i] = []string{render.CleanLine(v.Name), render.Dim(render.CleanLine(v.ID), look)}
 		}
 		if len(rows) > 0 {
 			shown.Rows = strings.Split(render.Table([]render.Column{{}, {Flex: 1}}, rows, width, look), "\n")
@@ -74,8 +76,8 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		return shown
 	}
 	about := []string{"Generated"}
-	if r.Provider != "" {
-		about[0] += " by " + r.Provider
+	if provider := render.CleanLine(r.Provider); provider != "" {
+		about[0] += " by " + provider
 	}
 	if r.Chunks > 1 {
 		about = append(about, strs.Count(r.Chunks, "piece"))
@@ -85,7 +87,7 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strings.Join(about, " · "), look), Open: true}
 	for _, file := range r.Files {
-		shown.Rows = append(shown.Rows, strings.Split(render.Wrap(file, width), "\n")...)
+		shown.Rows = append(shown.Rows, strings.Split(render.Wrap(render.CleanLine(file), width), "\n")...)
 	}
 	return shown
 }

@@ -1,7 +1,6 @@
 package cards
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,27 +48,34 @@ func (c *Composer) recalled(e Entry) tea.Cmd {
 
 // reread asynchronously reads bytes for attached files missing data, dropping unreadable files and notifying the user.
 func (c *Composer) reread() tea.Cmd {
-	var paths []string
+	type pending struct {
+		path, media string
+	}
+	var due []pending
 	for _, file := range c.attachments {
 		if file.Data == nil {
-			paths = append(paths, file.Path)
+			due = append(due, pending{path: file.Path, media: file.Media})
 		}
 	}
-	if len(paths) == 0 {
+	if len(due) == 0 {
 		return nil
 	}
+	session, revision := c.SessionID, c.revision
 	return func() tea.Msg {
-		read := map[string][]byte{}
+		read := map[string]Attachment{}
 		failed := map[string]error{}
-		for _, path := range paths {
-			data, err := os.ReadFile(path)
+		for _, item := range due {
+			att, err := readAttachment(item.path, item.media)
 			if err != nil {
-				failed[path] = readFailure(err)
+				failed[item.path] = err
 				continue
 			}
-			read[path] = data
+			read[item.path] = att
 		}
 		return ComposerMsg{composer: c, apply: func() tea.Cmd {
+			if c.SessionID != session || c.revision != revision {
+				return nil
+			}
 			var notes []string
 			c.attachments = slices.DeleteFunc(c.attachments, func(file attachment) bool {
 				if file.Data != nil {
@@ -82,8 +88,11 @@ func (c *Composer) reread() tea.Cmd {
 				return false
 			})
 			for i, file := range c.attachments {
-				if data, ok := read[file.Path]; ok && file.Data == nil {
-					c.attachments[i].Data = data
+				if att, ok := read[file.Path]; ok && file.Data == nil {
+					c.attachments[i].Data = att.Data
+					if att.MediaType != "" {
+						c.attachments[i].Media = att.MediaType
+					}
 				}
 			}
 			if len(notes) == 0 {
@@ -100,12 +109,15 @@ func loaded(files []Attachment) ([]Attachment, []string) {
 	var notes []string
 	for _, file := range files {
 		if file.Data == nil {
-			data, err := os.ReadFile(file.Path)
+			att, err := readAttachment(file.Path, file.MediaType)
 			if err != nil {
-				notes = append(notes, lang.T("%s was not attached. %s", filepath.Base(file.Path), lang.Error(readFailure(err))))
+				notes = append(notes, lang.T("%s was not attached. %s", filepath.Base(file.Path), lang.Error(err)))
 				continue
 			}
-			file.Data = data
+			file.Data = att.Data
+			if att.MediaType != "" {
+				file.MediaType = att.MediaType
+			}
 		}
 		out = append(out, file)
 	}

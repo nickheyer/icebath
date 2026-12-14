@@ -85,6 +85,13 @@ type Ended struct {
 	Seconds           float64
 }
 
+// Host supplies profile scheduling and emergency-stop pause state to the trajectories service.
+type Host interface {
+	Starts(profile string) bool
+	Held(profile string) string
+	Shifted() <-chan struct{}
+}
+
 type Trajectories struct {
 	Registry
 	config *config.Config
@@ -97,6 +104,8 @@ type Trajectories struct {
 	tokenizers *tokenizers.Tokenizers
 
 	mu sync.Mutex
+	// Runner host used to gate auto-resume and pause active jobs.
+	runner Host
 	// Optional callbacks for saved trajectories and finished jobs.
 	told  func(Told)
 	ended func(Ended)
@@ -137,6 +146,13 @@ func (t *Trajectories) Going() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.live)
+}
+
+// Bind connects the trajectories service to the runner host for scheduling and pause coordination.
+func (t *Trajectories) Bind(host Host) {
+	t.mu.Lock()
+	t.runner = host
+	t.mu.Unlock()
 }
 
 // Telling registers callbacks for trajectory saves and finished compression jobs.

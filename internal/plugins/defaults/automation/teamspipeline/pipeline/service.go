@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"time"
@@ -29,12 +30,16 @@ func (p *Pipeline) Sources() []runner.Source {
 
 func (p *Pipeline) Service() runner.Service {
 	return runner.Service{Name: Name, Title: "Teams meetings", About: "Summarizes Microsoft Teams meetings reported by Microsoft Graph",
-		Limit: 30 * time.Second}
+		Limit: 30 * time.Second, Claims: true}
 }
 
-// Start processes due jobs and sleeps until the next retry, wake signal, or shutdown.
+// Start processes due jobs and sleeps until the next retry, schedule shift, wake signal, or shutdown.
 func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
 	for {
+		var shifted <-chan struct{}
+		if p.host != nil {
+			shifted = p.host.Shifted()
+		}
 		next := p.pass(ctx)
 		var timer *time.Timer
 		var tick <-chan time.Time
@@ -46,6 +51,7 @@ func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
 		case <-ctx.Done():
 		case <-tick:
 		case <-p.wake:
+		case <-shifted:
 		}
 		if timer != nil {
 			timer.Stop()
@@ -122,8 +128,8 @@ func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
 				soon(job.Next)
 			}
 		}
-		// Skip paused profiles; Graph subscriptions continue to renew so no meetings are missed while paused.
-		if p.host.Held(name) != "" || len(jobs) == 0 {
+		// Skip unscheduled or paused profiles; Graph subscriptions continue to renew on the owning host so no meetings are missed.
+		if p.host != nil && !p.host.Starts(name) || len(jobs) == 0 {
 			continue
 		}
 		release, free, err := fsx.TryLock(runLock(cfg))
@@ -136,11 +142,11 @@ func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
 		soon(time.Now().Add(look))
 		slices.Reverse(jobs)
 		for _, job := range jobs {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || p.host != nil && !p.host.Starts(name) {
 				break
 			}
 			runCtx, cancel := context.WithTimeout(ctx, RunLimit)
-			if _, err := p.Run(runCtx, cfg, job.ID, false); err != nil && ctx.Err() == nil {
+			if _, err := p.Run(runCtx, cfg, job.ID, false); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 				log.Info().Err(err).Str("job", job.ID).Str("profile", name).Msg("Teams meeting job failed")
 			}
 			cancel()

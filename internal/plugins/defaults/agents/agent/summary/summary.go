@@ -100,6 +100,9 @@ func (t *Tally) add(verb, plural string, n int) {
 
 // Tools returns the total number of recorded tool calls.
 func (t *Tally) Tools() int {
+	if t == nil {
+		return 0
+	}
 	total := t.others
 	for _, nouns := range t.counts {
 		for _, n := range nouns {
@@ -111,7 +114,7 @@ func (t *Tally) Tools() int {
 
 // Record adds a completed tool call and any line diff counts, skipping failed and internal (_-prefixed) calls.
 func (t *Tally) Record(tool, result string, failed bool) {
-	if tool == "" || failed || strings.HasPrefix(tool, "_") {
+	if t == nil || tool == "" || failed || strings.HasPrefix(tool, "_") {
 		return
 	}
 	g, ok := groups[tool]
@@ -191,8 +194,8 @@ func Deltas(tool, result string) (int, int, bool) {
 // Elapsed formats a duration as seconds under a minute or minutes and seconds above.
 func Elapsed(took time.Duration) string {
 	seconds := math.Max(took.Seconds(), 0)
-	if seconds < 60 {
-		return strconv.FormatFloat(seconds, 'f', 1, 64) + "s"
+	if tenths := int64(math.RoundToEven(seconds * 10)); tenths < 600 {
+		return strconv.FormatInt(tenths/10, 10) + "." + strconv.FormatInt(tenths%10, 10) + "s"
 	}
 	total := int64(math.RoundToEven(seconds))
 	minutes, rest := total/60, total%60

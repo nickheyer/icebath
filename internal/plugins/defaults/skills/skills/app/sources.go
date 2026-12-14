@@ -28,11 +28,12 @@ func (s *screen) sources() tea.Cmd {
 		Intro:   func() []string { return []string{"Custom GitHub repositories searched by the skills hub."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
+			cur := s.kit.Env.Theme
 			rows := make([][]string, 0, len(s.taps)+1)
 			for _, tap := range s.taps {
 				rows = append(rows, []string{plain(tap.GetRepo()), "", ""})
 			}
-			return append(rows, []string{"Add a source", render.Dim(t.Glyphs.Forward, t), ""})
+			return append(rows, []string{"Add a source", render.Dim(cur.Glyphs.Forward, cur), ""})
 		},
 		Detail: func(i int) []string {
 			if i >= len(s.taps) {

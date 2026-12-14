@@ -66,6 +66,8 @@ func (f *follow) work(ctx context.Context) {
 		f.carry(ctx)
 	case d.Run != "":
 		f.recover(ctx)
+	case f.relay.paused(d.Target):
+		f.requeue(ctx, false)
 	case d.Status == mail.Queued && !d.Until.IsZero() && !time.Now().Before(d.Until):
 		f.end(ctx, f.busyEnd())
 	default:
@@ -117,9 +119,15 @@ func (f *follow) answer(ctx context.Context) {
 		f.end(ctx, refusal(mail.NoBot, fmt.Sprintf("Profile %s no longer exists, so the message was not delivered.", d.Target)))
 		return
 	}
-	if r.holding(d.Target, time.Now()) {
+	if r.paused(d.Target) {
 		f.requeue(ctx, false)
 		return
+	}
+	select {
+	case <-f.leaving:
+		f.requeue(ctx, false)
+		return
+	default:
 	}
 	session, err := f.session(ctx)
 	if err != nil {
@@ -129,6 +137,16 @@ func (f *follow) answer(ctx context.Context) {
 		}
 		f.end(ctx, refusal(mail.Unknown, "Could not deliver the message to its bot: "+strs.Full(err.Error())+" It is safe to send it again."))
 		return
+	}
+	if r.paused(d.Target) {
+		f.requeue(ctx, false)
+		return
+	}
+	select {
+	case <-f.leaving:
+		f.requeue(ctx, false)
+		return
+	default:
 	}
 	if d.Category == mail.Note {
 		f.note(ctx, session)
@@ -309,13 +327,29 @@ func (f *follow) follow(ctx context.Context) bool {
 	}
 	begun := f.begun
 	for {
+		var shifted <-chan struct{}
+		if r.host != nil {
+			shifted = r.host.Shifted()
+		}
+		if begun != nil && r.host != nil && r.host.Held(d.Target) != "" {
+			f.stop(heldWhy, false, false)
+		}
 		select {
 		case <-f.ended:
 			return true
+		case <-f.leaving:
+			f.stop(heldWhy, false, false)
+			select {
+			case <-f.ended:
+				return true
+			default:
+				return false
+			}
 		case <-ctx.Done():
 			return f.awaited(ctx)
 		case <-r.host.Context().Done():
 			return f.awaited(ctx)
+		case <-shifted:
 		case <-begun:
 			// Queue wait timeout no longer applies once the reply starts
 			begun, due = nil, nil
@@ -328,7 +362,11 @@ func (f *follow) follow(ctx context.Context) bool {
 			began := f.began
 			f.mu.Unlock()
 			if !began {
-				f.stop(f.busyWhy(), true, false)
+				if r.paused(d.Target) {
+					f.stop(heldWhy, false, false)
+				} else {
+					f.stop(f.busyWhy(), true, false)
+				}
 			}
 		case <-renew.C:
 			renew.Reset(f.renew(ctx))
@@ -377,7 +415,8 @@ func (f *follow) conclude(ctx context.Context, reply runner.Reply) {
 // still the open tail of the session (the retry would merge into it), and a silent end after the bot wrote its answer elsewhere relays
 // those last words.
 func (f *follow) reconsider(ctx context.Context, ruled verdict, reply runner.Reply) verdict {
-	if ruled.again && !ruled.cut && f.openTail(ctx, reply) {
+	if ruled.again && !ruled.cut && reply.Halt != runner.HaltPaused && !(reply.Halt == runner.HaltAsked && reply.Failure == heldWhy) &&
+		f.openTail(ctx, reply) {
 		return verdict{end: mail.End{Status: mail.Failed, Reason: reason(reply), Error: strs.Full(reply.Failure)}}
 	}
 	if !ruled.again && ruled.end.Status == mail.Settled && ruled.end.Silent {

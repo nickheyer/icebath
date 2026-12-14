@@ -83,6 +83,8 @@ type widgets struct {
 	// Ambient widget bounding boxes per zone and active scrollbar drag target.
 	boxes map[string][]boxSpot
 	held  *boxSpot
+	// evict removes this shelf from the parent connection map when its run ends.
+	evict func()
 }
 
 // boxSpot records an ambient widget box's position and size within its dock or corner zone.
@@ -91,14 +93,51 @@ type boxSpot struct {
 	x, y, w, h int
 }
 
-func newWidgets(service extensionsv1connect.ExtensionServiceClient) *widgets {
-	return &widgets{service: service, modal: map[string]*widgetCard{}, opening: map[string]bool{}, heard: map[string]string{}}
+func newWidgets(service extensionsv1connect.ExtensionServiceClient, evict func()) *widgets {
+	return &widgets{service: service, modal: map[string]*widgetCard{}, opening: map[string]bool{}, heard: map[string]string{}, evict: evict}
 }
 
-// adopt stores kit on first initialization.
+// clear stops active watchers and closes open widget cards on the UI thread.
+func (w *widgets) clear() {
+	if w.unwatch != nil {
+		w.unwatch()
+		w.unwatch = nil
+	}
+	for _, c := range slices.Clone(w.ambient) {
+		c.forget()
+	}
+	for _, c := range slices.Collect(maps.Values(w.modal)) {
+		c.forget()
+	}
+	clear(w.opening)
+	clear(w.boxes)
+	w.held = nil
+	w.busy, w.again, w.reports = false, false, nil
+	w.tracking, w.tracked = false, nil
+	clear(w.heard)
+	w.shelved, w.placed, w.listed = "", nil, false
+	w.styles, w.styled, w.spanStyles = "", false, spanStyles{}
+}
+
+// adopt binds kit for the current TUI run and schedules shelf teardown when the run context ends.
 func (w *widgets) adopt(kit *tui.Kit) {
-	if w.kit == nil {
-		w.kit = kit
+	if kit == nil || w.kit == kit {
+		return
+	}
+	w.clear()
+	w.kit = kit
+	if kit.Env != nil && kit.Env.Ctx != nil {
+		context.AfterFunc(kit.Env.Ctx, func() {
+			if w.evict != nil {
+				w.evict()
+			}
+			kit.Apply(func() tea.Cmd {
+				if w.kit == kit {
+					w.clear()
+				}
+				return nil
+			})
+		})
 	}
 }
 

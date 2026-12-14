@@ -59,12 +59,18 @@ func (w *Worktrees) SubagentFor(ctx context.Context, cfg *config.Config, cwd, id
 	}
 	result, err := run(steps, repo, env, subagentGit, "worktree", "add", path, "-b", branch, "HEAD")
 	if err != nil {
+		cleanupFailedAdd(repo, path, branch)
 		log.Warn().Err(err).Str("path", path).Msg(unmade)
 		return nil
 	}
 	if result.Code != 0 {
+		cleanupFailedAdd(repo, path, branch)
 		log.Warn().Str("path", path).Str("git", strings.TrimSpace(result.Stderr)).Msg(unmade)
 		return nil
+	}
+	reason := w.pidLock(os.Getpid(), false)
+	if _, err := run(steps, repo, nil, 10*time.Second, "worktree", "lock", "--reason", reason, path); err != nil {
+		log.Debug().Err(err).Msg("git worktree lock failed (non-fatal)")
 	}
 	log.Info().Str("path", path).Str("branch", branch).Msg("Created subagent worktree")
 	w.Remember(cfg, repo)
@@ -110,13 +116,14 @@ func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
 		return l
 	}
 	w.Hooks().Release(tree.Path)
+	quiet(repo, nil, 10*time.Second, "git worktree unlock failed (non-fatal)", "worktree", "unlock", tree.Path)
 	const kept = "Failed to remove unused subagent worktree, keeping it"
-	removed, err := run(ctx, repo, nil, subagentGit, "worktree", "remove", "--force", tree.Path)
+	removed, err := run(ctx, repo, nil, subagentGit, "worktree", "remove", "--force", "--", tree.Path)
 	switch {
 	case err != nil:
 		log.Debug().Err(err).Str("path", tree.Path).Msg(kept)
 	case removed.Code == 0:
-		if _, err := run(ctx, repo, nil, subagentGit, "branch", "-D", tree.Branch); err != nil {
+		if _, err := run(ctx, repo, nil, subagentGit, "branch", "-D", "--", tree.Branch); err != nil {
 			log.Debug().Err(err).Str("branch", tree.Branch).Msg("Failed to delete unused subagent branch")
 			return l
 		}
@@ -138,7 +145,7 @@ func (w *Worktrees) archiveSubagent(cfg *config.Config, tree Tree, l Leftover) L
 		log.Info().Str("path", tree.Path).Msg("Keeping subagent worktree because a process is still using it")
 		return l
 	}
-	removal, err := w.ArchiveThenRemove(cfg, cmp.Or(tree.Repo, tree.Path), tree.Path, "subagent finished", settings.ArchiveMaxFileMB, false, nil, true, os.Getpid())
+	removal, err := w.ArchiveThenRemove(cfg, cmp.Or(tree.Repo, tree.Path), tree.Path, "subagent finished", settings.ArchiveMaxFileMB, true, nil, true, os.Getpid())
 	if err != nil {
 		log.Warn().Err(err).Str("path", tree.Path).Msg("Failed to archive subagent worktree, keeping it")
 		return l

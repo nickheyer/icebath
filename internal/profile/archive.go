@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -157,49 +158,76 @@ func textFile(name string) bool {
 	return name == ".cursorrules" || strings.HasSuffix(lower, ".env.example") || strings.HasPrefix(lower, "config.yaml.") || textSuffixes[path.Ext(lower)]
 }
 
-// Key names treated as credentials when matching YAML fields.
-var (
-	secretNames    = []string{"api_key", "apikey", "key", "token", "access_token", "refresh_token", "id_token", "secret", "client_secret", "password", "passwd", "authorization", "private_key", "bearer", "jwt"}
-	secretEndings  = []string{"_api_key", "_token", "_secret", "_password", "_key", "_access_key"}
-	secretBlocking = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
-)
+var secretBlocking = regexp.MustCompile(`^\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$`)
 
-func secretName(key string) bool {
-	leaf := strings.ReplaceAll(strings.ToLower(key), "-", "_")
-	return slices.Contains(secretNames, leaf) || slices.ContainsFunc(secretEndings, func(ending string) bool { return strings.HasSuffix(leaf, ending) })
+// derefNode resolves YAML alias nodes to their target node.
+func derefNode(node *yaml.Node) *yaml.Node {
+	if node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
+		return node.Alias
+	}
+	return node
 }
 
-// credential reports whether value under key is a credential (a secret setting or secret-named scalar, excluding empty/null/env-var references).
-func credential(cfg *config.Config, key string, value *yaml.Node) bool {
-	// Resolve YAML aliases to their underlying node.
-	if value.Kind == yaml.AliasNode && value.Alias != nil {
-		value = value.Alias
-	}
-	if value.Kind == yaml.ScalarNode && (value.Value == "" || value.Tag == "!!null" || secretBlocking.MatchString(value.Value)) {
+// scalarCredential reports whether a YAML scalar at path holds a literal credential value rather than empty, null, or an env reference.
+func scalarCredential(secret func([]string) bool, path []string, value *yaml.Node) bool {
+	value = derefNode(value)
+	if value == nil || value.Kind != yaml.ScalarNode {
 		return false
 	}
-	if _, setting, known := cfg.Setting(key); known {
-		return setting.Secret
+	if value.Value == "" || value.Tag == "!!null" || secretBlocking.MatchString(value.Value) {
+		return false
 	}
-	leaf := key[strings.LastIndex(key, ".")+1:]
-	return value.Kind != yaml.MappingNode && secretName(leaf)
+	return secret(path) || redact.File(value.Value, true) != value.Value
 }
 
-// stripSecrets removes credential keys recursively from mapping while preserving remaining key order.
-func stripSecrets(cfg *config.Config, mapping *yaml.Node, prefix string) {
-	for i := 0; i+1 < len(mapping.Content); {
-		key, value := mapping.Content[i].Value, mapping.Content[i+1]
-		if prefix != "" {
-			key = prefix + "." + key
+// stripSecrets removes credential keys and secret sequence elements recursively while preserving remaining order and formatting.
+func stripSecrets(cfg *config.Config, node *yaml.Node, path []string) {
+	stripNode(cfg.SecretAt(), cfg.DeclaredSecretAt(), node, path)
+}
+
+func stripNode(secret, declaredSecret func([]string) bool, node *yaml.Node, path []string) {
+	node = derefNode(node)
+	if node == nil {
+		return
+	}
+	switch node.Kind {
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); {
+			keyNode, value := node.Content[i], node.Content[i+1]
+			at := append(slices.Clip(path), keyNode.Value)
+			target := derefNode(value)
+			if scalarCredential(secret, at, target) {
+				node.Content = slices.Delete(node.Content, i, i+2)
+				continue
+			}
+			if target != nil && (target.Kind == yaml.MappingNode || target.Kind == yaml.SequenceNode) {
+				had := len(target.Content) > 0
+				stripNode(secret, declaredSecret, target, at)
+				if had && len(target.Content) == 0 && declaredSecret(at) {
+					node.Content = slices.Delete(node.Content, i, i+2)
+					continue
+				}
+			}
+			i += 2
 		}
-		if credential(cfg, key, value) {
-			mapping.Content = slices.Delete(mapping.Content, i, i+2)
-			continue
+	case yaml.SequenceNode:
+		var kept []*yaml.Node
+		for idx, item := range node.Content {
+			at := append(slices.Clip(path), strconv.Itoa(idx))
+			target := derefNode(item)
+			if scalarCredential(secret, at, target) {
+				continue
+			}
+			if target != nil && (target.Kind == yaml.MappingNode || target.Kind == yaml.SequenceNode) {
+				had := len(target.Content) > 0
+				stripNode(secret, declaredSecret, target, at)
+				if had && len(target.Content) == 0 && declaredSecret(at) {
+					continue
+				}
+			}
+			kept = append(kept, item)
 		}
-		if value.Kind == yaml.MappingNode {
-			stripSecrets(cfg, value, key)
-		}
-		i += 2
+		node.Content = kept
 	}
 }
 
@@ -210,7 +238,7 @@ func scrub(cfg *config.Config, rel string, data []byte) []byte {
 	}
 	data = bytes.TrimPrefix(data, bom)
 	if rel == "config.yaml" {
-		if stripped, err := config.Without(data, func(settings *yaml.Node) { stripSecrets(cfg, settings, "") }); err == nil {
+		if stripped, err := config.Without(data, func(settings *yaml.Node) { stripSecrets(cfg, settings, nil) }); err == nil {
 			data = stripped
 		}
 	}

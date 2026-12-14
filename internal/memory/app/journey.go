@@ -215,13 +215,19 @@ func (p *journeyPage) load() tea.Cmd {
 			if err == nil {
 				p.state = response
 			}
-			p.views.Refresh()
+			p.refresh()
 			if err != nil {
 				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
+}
+
+// refresh invalidates cached chart renders and refreshes all tracked list views.
+func (p *journeyPage) refresh() {
+	cards.Stir()
+	p.views.Refresh()
 }
 
 // again triggers a user-initiated journey refresh with a busy indicator.

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -181,21 +182,7 @@ def _icebath_browser_helpers():
         call("upload_file", {"selector": selector, "path": path if isinstance(path, str) else list(path)})
 
     def http_get(url, headers=None, timeout=20.0):
-        if os.environ.get("BROWSER_USE_API_KEY"):
-            try:
-                from fetch_use import fetch_sync
-                return fetch_sync(url, headers=headers, timeout_ms=int(timeout * 1000)).text
-            except ImportError:
-                pass
-        import gzip
-        h = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "gzip"}
-        if headers:
-            h.update(headers)
-        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
-            data = r.read()
-            if r.headers.get("Content-Encoding") == "gzip":
-                data = gzip.decompress(data)
-            return data.decode()
+        return call("http_get", {"url": url, "headers": headers, "timeout": timeout})
 
     workspace = os.environ.get("BH_AGENT_WORKSPACE")
     AGENT_WORKSPACE = Path(workspace).expanduser().resolve() if workspace else None
@@ -291,6 +278,15 @@ func (e *execState) takeNote(key string) (string, bool) {
 	}
 	e.delivered[key] = true
 	return note, true
+}
+
+// forget deletes cached sidecar and fallback notice entries for key.
+func (e *execState) forget(key string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.sidecar, key)
+	delete(e.notes, key)
+	delete(e.delivered, key)
 }
 
 // execKey computes the session key for a browser_exec route.
@@ -602,7 +598,7 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 	}
 	setup, cancel := context.WithDeadline(ctx, limit)
 	defer cancel()
-	h := &helperRun{ctx: setup, s: s, workspace: dir, activate: rt.activate, ownTab: ownTab,
+	h := &helperRun{ctx: setup, reg: r, cfg: cfg, local: rt.engine != "", s: s, workspace: dir, activate: rt.activate, ownTab: ownTab,
 		shotDir: cmp.Or(strings.TrimSpace(env["BH_TMP_DIR"]), filepath.Join(profileDir(cfg), "cache", "browser-use", "tmp"))}
 	refuse := func(format string, args ...any) execProc {
 		if time.Now().After(deadline) {
@@ -658,12 +654,41 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	if strings.TrimSpace(code) == "" {
 		return errorJSON(`No code provided. Pass Python that uses the pre-imported helpers, e.g. new_tab("https://example.com") then print(page_info()).`)
 	}
+	if reason := r.hostExecBlocked(cfg); reason != "" {
+		return errorJSON(reason)
+	}
 	blocked, sidecar, err := r.codeVerdict(cfg, code)
 	if err != nil {
 		return tools.ErrorResult(err)
 	}
 	if blocked != "" {
 		return errorJSON(blocked)
+	}
+	if r.approvals != nil {
+		if refusal := r.approvals.Script(cfg, code); refusal != "" {
+			return errorJSON(refusal)
+		}
+	}
+	var isolated bool
+	if r.terminal != nil {
+		backend, err := r.terminal.Configured(cfg)
+		if err != nil {
+			return errorJSON(fmt.Sprintf("browser_exec refused: %s", err))
+		}
+		isolated = backend.Isolated
+	}
+	if !isolated && call.Env.Gate != nil {
+		const gateAbout = "The agent wants to run a Python browser script, which can start programs and change files without the checks that commands get. " +
+			"Your answer counts for this run only."
+		err := call.Env.Gate(ctx, tools.Gate{Key: Exec, Description: gateAbout, Target: "Python script:\n" + code,
+			Reviewed: "browser_exec <<'PY'\n" + code + "\nPY", Code: true,
+			Subject: "browser_exec runs arbitrary local Python (including subprocess calls that bypass shell-string approval checks)"})
+		if refusal, ok := errors.AsType[*tools.Refusal](err); ok {
+			return errorJSON(cmp.Or(refusal.Message, "browser_exec blocked by approval guard."))
+		}
+		if err != nil {
+			return errorJSON(err.Error())
+		}
 	}
 	task := call.SessionID
 	key := execKey(cfg, task, name, false)
@@ -753,6 +778,9 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 // attachShot reads the captured screenshot and attaches it as native vision media if the model supports images.
 func (r *registrant) attachShot(ctx context.Context, call *tools.Call, result map[string]any, path string) string {
 	if call.Env.Aux != nil && !call.Env.Aux.NativeImages(ctx) {
+		return ""
+	}
+	if r.registry != nil && r.registry.Unreadable(call.Env.Config, path) != "" {
 		return ""
 	}
 	data, err := os.ReadFile(path)

@@ -10,18 +10,32 @@ import (
 // doneFrame is the terminal frame a strict OpenAI-compatible client waits for at the end of a stream.
 var doneFrame = []byte("data: [DONE]\n\n")
 
+// Bounds on SSE line and event buffering while watching for a missing [DONE] frame.
+const (
+	maxTrackedSSEBytes = 4 << 20
+	maxTrackedSSELines = 4096
+)
+
 // tracker watches the bytes of a forwarded event stream, never changing them, and says whether one [DONE] frame belongs after a clean
 // end of the upstream stream. It allows one only after a choice with a finish reason or a lastOne mark, and never after an error event,
 // a malformed event, an interrupted stream, or a stream that already sent [DONE].
 type tracker struct {
 	done, finished, last, failed, malformed, interrupted bool
 	// Bytes of the current line not yet ended by a newline, and the data lines of the event not yet ended by a blank line.
-	pending []byte
-	data    [][]byte
+	pending   []byte
+	data      [][]byte
+	dataBytes int
 }
 
 // feed reads a forwarded chunk.
 func (t *tracker) feed(chunk []byte) {
+	if t.malformed {
+		return
+	}
+	if len(t.pending)+len(chunk) > maxTrackedSSEBytes {
+		t.pending, t.data, t.dataBytes, t.malformed = nil, nil, 0, true
+		return
+	}
 	t.pending = append(t.pending, chunk...)
 	for {
 		end := bytes.IndexByte(t.pending, '\n')
@@ -31,6 +45,10 @@ func (t *tracker) feed(chunk []byte) {
 		line := bytes.Clone(t.pending[:end])
 		t.pending = t.pending[end+1:]
 		t.line(line)
+		if t.malformed || len(t.data) > maxTrackedSSELines || t.dataBytes > maxTrackedSSEBytes {
+			t.pending, t.data, t.dataBytes, t.malformed = nil, nil, 0, true
+			return
+		}
 	}
 }
 
@@ -74,7 +92,9 @@ func (t *tracker) line(line []byte) {
 		return
 	}
 	// One event may span several data lines joined with newlines, so a JSON event split across lines is read whole.
-	t.data = append(t.data, bytes.TrimSpace(value))
+	trimmed := bytes.TrimSpace(value)
+	t.data = append(t.data, trimmed)
+	t.dataBytes += len(trimmed)
 }
 
 // dispatch reads the event its data lines make up.
@@ -83,7 +103,7 @@ func (t *tracker) dispatch() {
 		return
 	}
 	payload := bytes.TrimSpace(bytes.Join(t.data, []byte("\n")))
-	t.data = nil
+	t.data, t.dataBytes = nil, 0
 	if string(payload) == "[DONE]" {
 		t.done = true
 		return

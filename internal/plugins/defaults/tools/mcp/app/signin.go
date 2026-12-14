@@ -94,6 +94,7 @@ type signing struct {
 	failed      string
 	keepOnError bool
 	cancel      context.CancelFunc
+	canceled    bool
 	// Callbacks executed if the user closes the page before sign-in finishes.
 	stopped []func() tea.Cmd
 	// True if sign-in was cancelled because the page left the screen.
@@ -161,14 +162,17 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 		// Cancel sign-in immediately when the page closes.
 		Closed: func(*cards.Page) tea.Cmd { return s.halt() },
 		Hints: func(*cards.Page) []wm.Hint {
-			if s.halted || s.ended || s.link == "" {
+			if s.halted || s.ended {
 				return nil
+			}
+			if s.link == "" {
+				return []wm.Hint{{Action: "hub.back", Label: "cancel"}}
 			}
 			hints := []wm.Hint{{Action: "mcp.signin.open"}, {Action: "mcp.signin.copy"}}
 			if s.code == "" {
 				hints = append(hints, wm.Hint{Action: "mcp.signin.paste"})
 			}
-			return hints
+			return append(hints, wm.Hint{Action: "hub.back", Label: "cancel"})
 		},
 		Actions: map[string]func(*cards.Page) tea.Cmd{
 			"mcp.signin.open": func(*cards.Page) tea.Cmd { return s.live(func() tea.Cmd { return open(kit, hub, s.link) }) },
@@ -237,8 +241,33 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 		}
 		s.kit.Apply(func() tea.Cmd {
 			first := s.link == ""
-			s.id, s.link, s.code, s.redirect, s.remote = event.GetId(), event.GetLink(), event.GetCode(), event.GetRedirect(), event.GetNote()
-			if first && !s.ended {
+			if id := event.GetId(); id != "" {
+				s.id = id
+			}
+			if link := event.GetLink(); link != "" {
+				s.link = link
+			}
+			if code := event.GetCode(); code != "" {
+				s.code = code
+			}
+			if redirect := event.GetRedirect(); redirect != "" {
+				s.redirect = redirect
+			}
+			if remote := event.GetNote(); remote != "" {
+				s.remote = remote
+			}
+			if s.halted {
+				if id := s.id; id != "" && !s.canceled {
+					s.canceled = true
+					return tui.Async(func() func() tea.Cmd {
+						s.service.CancelLogin(context.WithoutCancel(s.kit.Env.Ctx), &mcpv1.CancelLoginRequest{Profile: s.profile, Id: id})
+						return func() tea.Cmd { return nil }
+					})
+				}
+				return nil
+			}
+			cards.Stir()
+			if first && s.link != "" && !s.ended {
 				return open(s.kit, s.hub, s.link)
 			}
 			return nil
@@ -279,10 +308,11 @@ func (s *signing) halt() tea.Cmd {
 	for _, stopped := range s.stopped {
 		after = append(after, stopped())
 	}
-	told := func() tea.Cmd { return s.hub.Done("Stopped signing in to " + s.name + ".") }
-	if s.id == "" {
+	told := func() tea.Cmd { return s.hub.Done("Stopped signing in to " + plain(s.name) + ".") }
+	if s.id == "" || s.canceled {
 		return tea.Batch(append(after, told())...)
 	}
+	s.canceled = true
 	id := s.id
 	return tui.Async(func() func() tea.Cmd {
 		s.service.CancelLogin(context.WithoutCancel(s.kit.Env.Ctx), &mcpv1.CancelLoginRequest{Profile: s.profile, Id: id})

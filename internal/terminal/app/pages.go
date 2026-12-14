@@ -8,7 +8,7 @@ import (
 
 // sandboxPages returns the Settings search pages for each command backend, using Remembered to return cached pages while probing the host asynchronously.
 func sandboxPages(kit *tui.Kit, service terminalv1connect.BackendServiceClient, name string) []tui.Page {
-	return tui.Remembered("sandbox:"+name, func() []tui.Page {
+	return kit.Remembered("sandbox:"+name, func() []tui.Page {
 		response, err := service.Backends(kit.Env.Ctx, &terminalv1.BackendsRequest{Profile: name})
 		if err != nil {
 			return nil

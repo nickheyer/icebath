@@ -143,8 +143,30 @@ func parseManifest(doc any) (*Manifest, error) {
 			return nil, distError("An entry in env_requires in %s is missing a name field.", ManifestFile)
 		}
 		required := true
-		if value, set := row["required"]; set {
-			required = text(value) != ""
+		if value, set := row["required"]; set && value != nil {
+			switch v := value.(type) {
+			case bool:
+				required = v
+			case int:
+				required = v != 0
+			case int64:
+				required = v != 0
+			case uint64:
+				required = v != 0
+			case float64:
+				required = v != 0
+			case string:
+				switch strings.ToLower(strings.TrimSpace(v)) {
+				case "true", "1", "yes", "on":
+					required = true
+				case "false", "0", "no", "off", "":
+					required = false
+				default:
+					return nil, distError("env_requires.required in %s must be true or false, not %q.", ManifestFile, v)
+				}
+			default:
+				return nil, distError("env_requires.required in %s must be true or false.", ManifestFile)
+			}
 		}
 		m.Env = append(m.Env, Requirement{Name: variable, Description: field(row, "description", ""), Required: required, Default: row["default"]})
 	}

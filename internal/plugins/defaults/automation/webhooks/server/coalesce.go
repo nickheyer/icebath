@@ -22,9 +22,10 @@ type pending struct {
 
 // coalescer groups bursts of related events so only the newest runs after the burst settles.
 type coalescer struct {
-	mu      sync.Mutex
-	groups  map[string]*pending
-	settled func(event *arrival, count int, superseded []string)
+	mu       sync.Mutex
+	groups   map[string]*pending
+	inflight sync.WaitGroup
+	settled  func(event *arrival, count int, superseded []string)
 }
 
 func newCoalescer(settled func(event *arrival, count int, superseded []string)) *coalescer {
@@ -85,11 +86,31 @@ func (c *coalescer) settle(key string, group *pending) {
 		return
 	}
 	delete(c.groups, key)
+	c.inflight.Add(1)
 	c.mu.Unlock()
+	defer c.inflight.Done()
 	c.settled(group.event, group.count, group.superseded)
 }
 
-// stop cancels pending groups for profile (or all profiles if empty) and passes each latest event and its superseded entries to dropped.
+// dropHook cancels pending coalesced groups for a single webhook in profile and passes them to dropped.
+func (c *coalescer) dropHook(profile, hook string, dropped func(event *arrival, superseded []string)) {
+	c.mu.Lock()
+	var groups []*pending
+	for key, group := range c.groups {
+		if group.event.profile == profile && group.event.hook != nil && group.event.hook.Name == hook {
+			groups = append(groups, group)
+			delete(c.groups, key)
+		}
+	}
+	c.mu.Unlock()
+	for _, group := range groups {
+		group.timer.Stop()
+		dropped(group.event, group.superseded)
+	}
+}
+
+// stop cancels pending groups for profile (or all profiles if empty), waits for in-flight settle callbacks, and passes each canceled
+// group's latest event and superseded entries to dropped.
 func (c *coalescer) stop(profile string, dropped func(event *arrival, superseded []string)) {
 	c.mu.Lock()
 	var groups []*pending
@@ -104,6 +125,7 @@ func (c *coalescer) stop(profile string, dropped func(event *arrival, superseded
 		group.timer.Stop()
 		dropped(group.event, group.superseded)
 	}
+	c.inflight.Wait()
 }
 
 // coalescedPrompt annotates prompt with the coalesced event count when multiple events arrived.

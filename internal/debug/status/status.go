@@ -18,10 +18,11 @@ func Register(host *status.Status, dg *debug.Debug) {
 }
 
 // Sections reports pending shared debug pastes and configured paste services in full status reports.
-func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
+func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
+	r.debug.Sweep(ctx)
 	links := r.debug.Pending()
 	shared := status.Row{Label: "Shared debug reports", Value: "None online", Mark: status.Off}
 	if len(links) > 0 {

@@ -95,10 +95,10 @@
 "Sent the message without these attachments.": "Se envió el mensaje sin estos archivos adjuntos."
 "What do you see in this image?": "¿Qué ves en esta imagen?"
 "Enter a file path.": "Introduce una ruta de archivo."
-"Choose a PNG, JPEG, GIF or WebP image.": "Elige una imagen PNG, JPEG, GIF o WebP."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "Elige una imagen PNG, JPEG, GIF, WebP, BMP o TIFF."
 "File not found: %s.": "Archivo no encontrado: %s."
 "Permission denied: %s.": "Permiso denegado: %s."
-"Could not read %s.": "No se pudo leer %s."
+"File size: %s. Maximum: %s.": "Tamaño del archivo: %s. Máximo: %s."
 "Attached %s, %s.": "Adjuntado %s, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s imagen adjunta, %[2]s"

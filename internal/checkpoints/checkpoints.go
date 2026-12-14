@@ -594,14 +594,14 @@ func removeDir(dir string) error {
 	return retry(dir, func() error { return os.Remove(dir) })
 }
 
-// retry runs op and retries once after adding owner write and search permissions on permission errors.
+// retry runs op and retries once after adding owner write and search permissions on permission errors, skipping symbolic links.
 func retry(path string, op func() error) error {
 	err := op()
 	if err == nil || !errors.Is(err, fs.ErrPermission) {
 		return err
 	}
 	for _, target := range []string{filepath.Dir(path), path} {
-		if info, err := os.Stat(target); err == nil {
+		if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink == 0 {
 			os.Chmod(target, info.Mode()&(fs.ModePerm|fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky)|0o300)
 		}
 	}

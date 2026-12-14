@@ -73,7 +73,7 @@ var (
 	weighed = regexp.MustCompile(`^\[?(TRACE|TRC|DEBUG|DBG|INFO|INF|WARNING|WARN|WRN|ERROR|ERR|CRITICAL|FATAL|FTL|PANIC|PNC)\]?(?::?\s+|:?$)`)
 )
 
-// layouts lists accepted timestamp formats; formats without a timezone default to local time.
+// layouts lists accepted timestamp formats. Formats without a timezone default to local time.
 var layouts = []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999"}
 
 // when parses a timestamp string, returning zero if unrecognized.
@@ -461,17 +461,17 @@ func (f *follower) poll() []Record {
 		case f.offset < 0:
 			f.offset = info.Size()
 		case f.offset > info.Size():
-			f.offset = 0
+			f.reset()
 		}
 	}
 	// Reset to offset 0 if the file shrank or its content prior to offset changed.
 	if info, err := f.f.Stat(); err == nil && info.Size() < f.offset || !f.holds() {
-		f.offset, f.last, f.pending = 0, nil, nil
+		f.reset()
 	}
 	out := f.read()
 	if now, err := os.Stat(f.path); err == nil && !os.SameFile(now, f.at) {
 		f.close()
-		f.offset, f.last, f.pending = 0, nil, nil
+		f.reset()
 		if opened, err := logx.Open(f.path); err == nil {
 			if info, err := opened.Stat(); err == nil {
 				f.f, f.at = opened, info
@@ -523,6 +523,11 @@ func (f *follower) read() []Record {
 		}
 	}
 	return out
+}
+
+func (f *follower) reset() {
+	f.offset, f.last, f.pending = 0, nil, nil
+	f.started, f.carry = false, false
 }
 
 func (f *follower) close() {

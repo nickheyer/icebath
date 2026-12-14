@@ -258,7 +258,7 @@ func (t *processTable) spawn(env Environment, argv []string, vars map[string]str
 	if err != nil {
 		return nil, err
 	}
-	return &longLived{stdin: s.Stdin, stdout: s.Stdout, done: s.done, code: func() int { return s.code }, pidfile: pidfile,
+	return &longLived{stdin: s.Stdin, stdout: s.Stdout, done: s.proc.done, code: func() int { return s.proc.code }, pidfile: pidfile,
 		kill: func() { s.Kill() }}, nil
 }
 

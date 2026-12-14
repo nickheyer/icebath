@@ -5,7 +5,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/pkg/calls"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -17,7 +16,10 @@ const askAgainScreen = "ask_again"
 
 // RequestWait returns the configured server RPC timeout, or 0 for unlimited.
 func (a *App) RequestWait() time.Duration {
-	return a.config.GetDuration(appconfig.RequestWait)
+	if a.host == nil {
+		return 0
+	}
+	return a.host.RequestWait()
 }
 
 // Unanswered prompts the user to retry a timed-out server RPC and waits up to calls.Offered for confirmation.
@@ -35,12 +37,15 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	a.asking.Unlock()
 	defer a.unask(answer)
 	// timed.Said() warns if a mutating request may already have taken effect on the server.
-	text := timed.Said()
-	if key := kit.Env.Keys.Reach("open." + askAgainScreen); key != "" {
-		text += " Press " + key + " to retry."
-	}
+	base := timed.Said()
 	// Dispatch the toast from a separate goroutine so Send blocks only until the UI loop accepts it.
-	go kit.Apply(func() tea.Cmd { return kit.WM.Toast(text, wm.Warn, calls.Offered) })
+	go kit.Apply(func() tea.Cmd {
+		text := base
+		if key := kit.Env.Keys.Reach("open." + askAgainScreen); key != "" {
+			text += " Press " + key + " to retry."
+		}
+		return kit.WM.Toast(text, wm.Warn, calls.Offered)
+	})
 	timer := time.NewTimer(calls.Offered)
 	defer timer.Stop()
 	select {

@@ -20,7 +20,7 @@ const FlowContext = "flow"
 
 // registerFlowKeys registers the job step keys with the app's keymap.
 func registerFlowKeys(km *keys.Map) error {
-	if keys.ContextDocs[FlowContext] == "" {
+	if keys.ContextDoc(FlowContext) == "" {
 		if err := keys.AddContext(FlowContext, "job steps"); err != nil {
 			return err
 		}

@@ -62,6 +62,9 @@ func ISO(text string, naive *time.Location) (time.Time, bool) {
 	for _, l := range layouts {
 		loc := naive
 		if l.zoned {
+			if !validZoneTail(text) {
+				continue
+			}
 			loc = time.UTC
 		}
 		if loc == nil {
@@ -72,6 +75,26 @@ func ISO(text string, naive *time.Location) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// validZoneTail rejects out-of-range numeric timezone offsets (such as +05:60) that stdlib time.Parse accepts.
+func validZoneTail(text string) bool {
+	if strings.HasSuffix(text, "Z") {
+		return true
+	}
+	i := strings.LastIndexAny(text, "+-")
+	if i < 10 {
+		return false
+	}
+	rest := text[i+1:]
+	if n := len(rest); n == 0 || n == 1 || n == 3 {
+		return false
+	}
+	o, ok := hms(rest)
+	if !ok || o[0] > 23 || o[1] > 59 || o[2] > 59 {
+		return false
+	}
+	return time.Duration(o[0])*time.Hour+time.Duration(o[1])*time.Minute+time.Duration(o[2])*time.Second+time.Duration(o[3]) < 24*time.Hour
 }
 
 // blank reports whether r is Unicode whitespace or an ASCII information separator (U+001C..U+001F).
@@ -261,8 +284,11 @@ func moment(text string) ([4]int, time.Duration, bool, bool) {
 		return none, 0, false, false
 	}
 	o, ok := hms(rest)
+	if !ok || o[0] > 23 || o[1] > 59 || o[2] > 59 {
+		return none, 0, false, false
+	}
 	offset := time.Duration(o[0])*time.Hour + time.Duration(o[1])*time.Minute + time.Duration(o[2])*time.Second + time.Duration(o[3])
-	if !ok || offset >= 24*time.Hour {
+	if offset >= 24*time.Hour {
 		return none, 0, false, false
 	}
 	if text[cut] == '-' {

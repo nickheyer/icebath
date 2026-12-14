@@ -55,7 +55,7 @@ func SharedWarning(name, other string, shared []string) string {
 
 // Info returns metadata and summary details for profile name, including directories with invalid names marked unusable.
 func (p *Profiles) Info(name string) (Info, error) {
-	aliases, _ := Aliases()
+	aliases, _ := p.Aliases()
 	return p.info(name, aliases)
 }
 
@@ -109,7 +109,7 @@ func (p *Profiles) Infos() ([]Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	aliases, _ := Aliases()
+	aliases, _ := p.Aliases()
 	out := make([]Info, len(names))
 	errs := make([]error, len(names))
 	var next atomic.Int64
@@ -137,8 +137,30 @@ func (p *Profiles) SetDescription(name, text string, generated bool) error {
 	if err != nil {
 		return err
 	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
 	if !p.Exists(canon) {
 		return missing(canon)
 	}
 	return WriteMeta(p.Dir(canon), MetaUpdate{Description: &text, Generated: &generated})
+}
+
+// SetGeneratedDescription atomically stores a helper-generated description for profile name if the profile still exists and does not
+// hold a user-written description unless overwrite is set.
+func (p *Profiles) SetGeneratedDescription(name, text string, overwrite bool) error {
+	canon, err := Canon(name)
+	if err != nil {
+		return err
+	}
+	p.acting.Lock()
+	defer p.acting.Unlock()
+	if !p.Exists(canon) {
+		return &NotFoundError{"The profile does not exist."}
+	}
+	dir := p.Dir(canon)
+	if existing := ReadMeta(dir); existing.Description != "" && !existing.Generated && !overwrite {
+		return &ValueError{"The profile already has a description written by the user. Allow overwriting to replace it."}
+	}
+	generated := true
+	return WriteMeta(dir, MetaUpdate{Description: &text, Generated: &generated})
 }

@@ -130,7 +130,7 @@ func (c *Cache) Lookup(dir, key string, ttl time.Duration, read func() (Entry, b
 	held, ok := c.memory[key]
 	c.mu.Unlock()
 	if ok && held.Fresh(ttl) {
-		return held, true, nil
+		return Entry{Secrets: maps.Clone(held.Secrets), Fetched: held.Fetched}, true, nil
 	}
 	var entry Entry
 	var found bool
@@ -144,6 +144,7 @@ func (c *Cache) Lookup(dir, key string, ttl time.Duration, read func() (Entry, b
 	}
 	if found {
 		c.Remember(key, entry)
+		entry = Entry{Secrets: maps.Clone(entry.Secrets), Fetched: entry.Fetched}
 	}
 	return entry, found, nil
 }

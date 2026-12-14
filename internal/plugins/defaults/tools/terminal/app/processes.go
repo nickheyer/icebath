@@ -212,7 +212,7 @@ func (r *roster) open(then func() tea.Cmd) tea.Cmd {
 	})
 	r.list.ToggleDetail()
 	r.hub = r.kit.Hub(r.list.Key(), r.list)
-	return tea.Batch(r.kit.WM.ShowOverlay(r.hub), r.load(then))
+	return tea.Batch(r.kit.WM.ShowOverlay(r.hub), r.load(then), r.poll())
 }
 
 // Formats the command and status cells for process p
@@ -404,17 +404,17 @@ func (r *roster) poll() tea.Cmd {
 	return r.tick()
 }
 
-// Sleeps for refreshEvery off the UI thread, then refreshes processes while visible
+// Waits for refreshEvery, then refreshes processes while visible
 func (r *roster) tick() tea.Cmd {
-	return tui.Behind(func() func() tea.Cmd {
-		time.Sleep(refreshEvery)
-		return func() tea.Cmd {
-			if r.hub == nil || !r.hub.Shown() {
-				r.polling = false
-				return nil
-			}
-			return r.load(r.tick)
+	return tui.After(r.kit.Env.Ctx, refreshEvery, func() tea.Cmd {
+		switch {
+		case r.hub == nil || !r.hub.Shown():
+			r.polling = false
+			return nil
+		case r.hub.Waiting():
+			return r.tick()
 		}
+		return tea.Batch(r.load(nil), r.tick())
 	})
 }
 

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -38,7 +40,11 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, countTimeout)
 	defer cancel()
-	call, err := c.request(bounded, p, address+"/count_tokens", payload, false)
+	countURL, err := countEndpoint(address)
+	if err != nil {
+		return 0, err
+	}
+	call, err := c.request(bounded, p, countURL, payload, false)
 	if err != nil {
 		return 0, err
 	}
@@ -64,6 +70,19 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		return 0, errors.New("Anthropic count_tokens response is missing input_tokens.")
 	}
 	return *answer.InputTokens, nil
+}
+
+// countEndpoint appends /count_tokens to address's URL path while preserving any query string.
+func countEndpoint(address string) (string, error) {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return "", err
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/count_tokens"
+	if parsed.RawPath != "" {
+		parsed.RawPath = strings.TrimRight(parsed.RawPath, "/") + "/count_tokens"
+	}
+	return parsed.String(), nil
 }
 
 // counted extracts the subset of prepared request fields accepted by count_tokens.

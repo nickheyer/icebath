@@ -95,10 +95,13 @@ func (s *screen) heldPage() tea.Cmd {
 			response, err := s.service.Waiting(s.kit.Env.Ctx, request)
 			return func() tea.Cmd {
 				loaded, failed = true, err
+				if err == nil {
+					held = response.GetWrites()
+				}
+				list.Refresh()
 				if err != nil {
 					return s.hub.Fail(lang.Reason(err))
 				}
-				held = response.GetWrites()
 				return nil
 			}
 		})

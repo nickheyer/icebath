@@ -28,7 +28,7 @@ func Register(cfg *config.Config) {
 			{Key: AutoInstall, Title: "Autoinstall", About: "Download the proxy program when it is missing.", Default: true},
 			{Key: TunnelPort, Title: "Port", About: "Local proxy port.",
 				Help: "Plain HTTP uses the next port. Changes apply after re-running proxy setup.", Default: DefaultTunnelPort, Counts: config.Plain,
-				Least: config.Num(1), Most: config.Num(65534), Advanced: true},
+				Least: config.Num(1), Most: config.Num(65533), Advanced: true},
 			{Key: ExtraHosts, Title: "Sites", About: "Additional hosts sandboxes can access through the proxy.",
 				Help: "Changes apply after re-running proxy setup.", Default: []string{}, Entry: &config.Entry{Noun: "site"}, Advanced: true},
 			{Key: DenyCIDRs, Title: "Blocked networks", About: "Network ranges blocked by the proxy.",

@@ -72,7 +72,8 @@ func CollapseArtifacts(text string) string {
 	return text[:end]
 }
 
-// Sanitize removes terminal paste debris from text a person typed or pasted, before it is kept or sent to a model.
+// Sanitize normalizes invalid UTF-8 and removes terminal paste debris from text a person typed or pasted.
 func Sanitize(text string) string {
+	text = strings.ToValidUTF8(text, "\uFFFD")
 	return CollapseArtifacts(StripWrappers(text))
 }

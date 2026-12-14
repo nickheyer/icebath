@@ -5,6 +5,7 @@ package languages
 import (
 	"cmp"
 	"embed"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -828,20 +829,28 @@ func known(id string) lang.Known {
 	return described
 }
 
-// quoted formats text as a double-quoted YAML string.
+// quoted formats text as a valid YAML 1.2 double-quoted scalar, escaping line breaks and control characters.
 func quoted(text string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range text {
-		switch r {
-		case '"':
+		switch {
+		case r == '"':
 			b.WriteString(`\"`)
-		case '\\':
+		case r == '\\':
 			b.WriteString(`\\`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\t':
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\t':
 			b.WriteString(`\t`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r == 0x2028 || r == 0x2029 || r == 0xfeff:
+			fmt.Fprintf(&b, `\u%04x`, r)
 		default:
 			b.WriteRune(r)
 		}

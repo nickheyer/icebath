@@ -119,8 +119,15 @@ func (c OpenAI) Speech(ctx context.Context, body map[string]any, headers map[str
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, response.Body)
-	return errors.Join(err, f.Close())
+	n, err := io.Copy(f, io.LimitReader(response.Body, AudioCap+1))
+	if err == nil && n > AudioCap {
+		err = fmt.Errorf("speech audio response exceeds %d bytes", AudioCap)
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 // SpeechStream posts body to audio/speech and returns the open HTTP response for streaming.
@@ -150,9 +157,12 @@ func (c OpenAI) Transcription(ctx context.Context, path string, fields [][2]stri
 		return nil, err
 	}
 	defer response.Body.Close()
-	raw, err := io.ReadAll(response.Body)
+	raw, err := io.ReadAll(io.LimitReader(response.Body, BodyCap+1))
 	if err != nil {
 		return nil, &ConnectionError{Err: err}
+	}
+	if len(raw) > BodyCap {
+		return nil, fmt.Errorf("transcription response exceeds %d bytes", BodyCap)
 	}
 	if text {
 		return string(raw), nil
@@ -212,7 +222,7 @@ func (c OpenAI) send(ctx context.Context, path, kind, accept string, payload []b
 			response.Body = released{ReadCloser: response.Body, cancel: cancel}
 			return response, nil
 		}
-		raw, _ := io.ReadAll(response.Body)
+		raw, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		response.Body.Close()
 		cancel()
 		if attempt < c.Retries && httpx.Retried(response.StatusCode, response.Header) {

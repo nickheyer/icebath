@@ -3,7 +3,6 @@ package security
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 // remind is the minimum interval between repeated notifications for the same finding.
 const remind = 24 * time.Hour
 
-// Start runs periodic background security audits for profiles with an audit interval configured.
+// Start runs periodic background security audits, dynamically arming and disarming timers as profile audit intervals change.
 func (s *Security) Start(ctx context.Context) {
 	s.mu.Lock()
 	began := s.started
@@ -27,66 +26,109 @@ func (s *Security) Start(ctx context.Context) {
 	if began {
 		return
 	}
-	names, err := profile.Names(s.config)
-	if err != nil {
-		log.Warn().Err(err).Msg("Failed to list profiles; background security audit disabled")
-		return
-	}
-	due := map[string]time.Time{}
-	for _, name := range names {
-		due[name] = time.Now()
-	}
-	for {
-		s.round(ctx, due)
-		next, ok := soonest(due)
-		if !ok {
-			return
-		}
+	changed := make(chan struct{}, 1)
+	wake := func() {
 		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Until(next)):
+		case changed <- struct{}{}:
+		default:
 		}
 	}
-}
-
-// soonest returns the earliest scheduled audit time in due.
-func soonest(due map[string]time.Time) (time.Time, bool) {
-	var next time.Time
-	for _, at := range due {
-		if next.IsZero() || at.Before(next) {
-			next = at
+	stopRoot := s.config.Follow(wake)
+	defer stopRoot()
+	watching := map[string]func(){}
+	defer func() {
+		for _, stop := range watching {
+			stop()
 		}
-	}
-	return next, !next.IsZero()
-}
-
-// round audits each due profile with an interval set, and schedules its next audit.
-func (s *Security) round(ctx context.Context, due map[string]time.Time) {
-	logged := map[string]bool{}
-	for _, name := range slices.Sorted(maps.Keys(due)) {
+	}()
+	last := map[string]time.Time{}
+	for {
+		next, ok := s.round(ctx, last, watching, wake)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Now().Before(due[name]) {
-			continue
+		var timer *time.Timer
+		var fire <-chan time.Time
+		if ok {
+			timer = time.NewTimer(max(time.Until(next), 0))
+			fire = timer.C
 		}
-		delete(due, name)
+		select {
+		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
+			return
+		case <-changed:
+			if timer != nil {
+				timer.Stop()
+			}
+		case <-fire:
+		}
+	}
+}
+
+// round audits each due profile with an interval configured, updates per-profile config watchers, and returns the earliest next deadline.
+func (s *Security) round(ctx context.Context, last map[string]time.Time, watching map[string]func(), wake func()) (time.Time, bool) {
+	names, err := profile.Names(s.config)
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to list profiles during background security audit")
+		if active := s.config.Profile(); active != "" {
+			names = []string{active}
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for name, stop := range watching {
+		if !slices.Contains(names, name) {
+			stop()
+			delete(watching, name)
+			delete(last, name)
+		}
+	}
+	logged := map[string]bool{}
+	var earliest time.Time
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return time.Time{}, false
+		}
 		cfg, err := s.config.Of(name)
 		if err != nil {
 			continue
 		}
+		if _, ok := watching[name]; !ok {
+			watching[name] = cfg.Follow(wake)
+		}
 		every := cfg.GetDuration(securityconfig.Interval)
 		if every <= 0 {
+			delete(last, name)
 			continue
 		}
-		report, err := s.Audit(ctx, cfg, Audit{})
-		if err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("Failed to save security audit report")
+		now := time.Now()
+		dueAt := now
+		if ranAt, ok := last[name]; ok {
+			dueAt = ranAt.Add(every)
 		}
-		s.said(cfg, report, logged)
-		due[name] = time.Now().Add(every)
+		if !now.Before(dueAt) {
+			report, err := s.Audit(ctx, cfg, Audit{})
+			if err != nil {
+				log.Warn().Str("profile", name).Err(err).Msg("Failed to save security audit report")
+			}
+			s.said(cfg, report, logged)
+			ranAt := time.Now()
+			last[name] = ranAt
+			every = cfg.GetDuration(securityconfig.Interval)
+			if every <= 0 {
+				delete(last, name)
+				continue
+			}
+			dueAt = ranAt.Add(every)
+		}
+		if earliest.IsZero() || dueAt.Before(earliest) {
+			earliest = dueAt
+		}
 	}
+	return earliest, !earliest.IsZero()
 }
 
 // said logs open findings and notifies the user once per remind interval for findings meeting the notify threshold.

@@ -1,10 +1,12 @@
-package term
+package emu
 
 import (
 	"encoding/base64"
 	"fmt"
 	"image/color"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -124,6 +126,10 @@ func (e *Emulator) setCwd(text string) {
 		return
 	}
 	path := u.Path
+	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' &&
+		(path[1] >= 'A' && path[1] <= 'Z' || path[1] >= 'a' && path[1] <= 'z') {
+		path = filepath.FromSlash(path[1:])
+	}
 	if path == "" {
 		return
 	}
@@ -221,9 +227,10 @@ func parseColor(s string) (color.Color, bool) {
 			if err != nil || len(p) == 0 || len(p) > 4 {
 				return nil, false
 			}
-			ch[i] = uint8(v >> (4 * (len(p) - 2)) & 0xff)
 			if len(p) == 1 {
 				ch[i] = uint8(v * 17)
+			} else {
+				ch[i] = uint8(v >> (4 * (len(p) - 2)) & 0xff)
 			}
 		}
 		return color.RGBA{R: ch[0], G: ch[1], B: ch[2], A: 0xff}, true

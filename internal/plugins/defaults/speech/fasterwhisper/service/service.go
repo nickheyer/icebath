@@ -125,12 +125,19 @@ func (h *handle) release() {
 	}
 }
 
+type loadingHandle struct {
+	done chan struct{}
+	err  error
+}
+
 // engine manages the active faster-whisper model handle and its idle-unload timer.
 type engine struct {
-	mu    sync.Mutex
-	model *handle
-	name  string
-	last  time.Time
+	mu      sync.Mutex
+	model   *handle
+	key     string
+	name    string
+	loading map[string]*loadingHandle
+	last    time.Time
 	// Fires when the owner's idle window runs out, nil until a model is first watched.
 	idle *time.Timer
 	// Latest user of the shared model, whose idle setting applies.
@@ -220,14 +227,26 @@ func create(job *speech.Job, name, device, compute string) (*handle, error) {
 	return h, err
 }
 
-// load initializes the model on the configured device, falling back to CPU (int8) on Apple Silicon or CUDA errors.
-func load(job *speech.Job, name string) (*handle, error) {
+// requestedSpec returns the effective (device, computeType) pair for job.
+func requestedSpec(job *speech.Job) (string, string) {
+	if forcedCPU() {
+		return "cpu", "int8"
+	}
+	return job.Text(config.Device, "auto"), job.Text(config.ComputeType, "auto")
+}
+
+func specKey(name, device, compute string) string {
+	return name + "\x00" + device + "\x00" + compute
+}
+
+// load initializes the model on the requested device/compute_type, falling back to CPU (int8) on Apple Silicon or CUDA errors.
+func load(job *speech.Job, name, device, compute string) (*handle, error) {
 	if forcedCPU() {
 		log.Info().
 			Msg("Apple Silicon or Rosetta detected; loading faster-whisper on CPU (int8)")
 		return create(job, name, "cpu", "int8")
 	}
-	h, err := create(job, name, job.Text(config.Device, "auto"), job.Text(config.ComputeType, "auto"))
+	h, err := create(job, name, device, compute)
 	if err == nil || !cuda(err) {
 		return h, err
 	}
@@ -236,41 +255,95 @@ func load(job *speech.Job, name string) (*handle, error) {
 	return create(job, name, "cpu", "int8")
 }
 
-// acquire returns a reference-counted handle to the requested model, loading it if needed.
+// acquire returns a reference-counted handle to the requested model/device/compute_type, loading it outside e.mu if needed.
 func (e *engine) acquire(job *speech.Job, name string) (*handle, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.model == nil || e.name != name {
+	device, compute := requestedSpec(job)
+	key := specKey(name, device, compute)
+	for {
+		e.mu.Lock()
+		if e.model != nil && e.key == key {
+			h := e.model
+			h.acquire()
+			e.mu.Unlock()
+			return h, nil
+		}
+		if wait := e.loading[key]; wait != nil {
+			e.mu.Unlock()
+			<-wait.done
+			if wait.err != nil {
+				return nil, wait.err
+			}
+			continue
+		}
+		if e.loading == nil {
+			e.loading = map[string]*loadingHandle{}
+		}
+		wait := &loadingHandle{done: make(chan struct{})}
+		e.loading[key] = wait
+		e.mu.Unlock()
+
 		log.Info().Msgf("Loading faster-whisper model %q (first load downloads the model)...", name)
-		h, err := load(job, name)
+		h, err := load(job, name, device, compute)
+
+		e.mu.Lock()
+		delete(e.loading, key)
 		if err != nil {
+			wait.err = err
+			close(wait.done)
+			e.mu.Unlock()
 			return nil, err
 		}
-		if e.model != nil {
-			e.model.release()
+		h.acquire()
+		prev := e.model
+		e.model, e.key, e.name = h, key, name
+		close(wait.done)
+		e.mu.Unlock()
+
+		if prev != nil {
+			prev.release()
 		}
-		e.model, e.name = h, name
 		if len(h.languages) > 0 {
 			job.Learn(config.Name, name, func(learned *speech.Row) { learned.Languages = h.languages })
 		}
+		return h, nil
 	}
-	e.model.acquire()
-	return e.model, nil
+}
+
+// evict drops failed from the active slot if it is still cached, releasing the cache reference outside e.mu.
+func (e *engine) evict(failed *handle) {
+	e.mu.Lock()
+	var prev *handle
+	if e.model == failed {
+		prev = e.model
+		e.model, e.key, e.name = nil, "", ""
+	}
+	e.mu.Unlock()
+	if prev != nil {
+		prev.release()
+	}
 }
 
 // onCPU replaces the active model with a CPU (int8) instance after a mid-run CUDA failure.
-func (e *engine) onCPU(job *speech.Job, name string) (*handle, error) {
+func (e *engine) onCPU(job *speech.Job, name string, failed *handle) (*handle, error) {
+	device, compute := requestedSpec(job)
+	key := specKey(name, device, compute)
 	h, err := create(job, name, "cpu", "int8")
 	if err != nil {
 		return nil, err
 	}
+	h.acquire()
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.model != nil {
-		e.model.release()
+	var prev *handle
+	if e.model == nil || e.model == failed || e.key == key {
+		prev = e.model
+		e.model, e.key, e.name = h, key, name
+	} else {
+		prev = h
 	}
-	h.refs = 2
-	e.model, e.name = h, name
+	e.mu.Unlock()
+	if prev != nil {
+		prev.release()
+	}
 	return h, nil
 }
 
@@ -302,18 +375,21 @@ func (e *engine) schedule() {
 // expire unloads the model once the owner's idle window has passed, re-reading the window so a changed setting or a newer owner applies.
 func (e *engine) expire() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	idle := idleAfter(e.owner)
 	if e.model == nil || idle <= 0 {
+		e.mu.Unlock()
 		return
 	}
 	if left := idle - time.Since(e.last); left > 0 {
 		e.idle.Reset(left)
+		e.mu.Unlock()
 		return
 	}
-	log.Info().Str("model", e.name).Msg("Unloaded idle faster-whisper model")
-	e.model.release()
-	e.model, e.name = nil, ""
+	prev, name := e.model, e.name
+	e.model, e.key, e.name = nil, "", ""
+	e.mu.Unlock()
+	log.Info().Str("model", name).Msg("Unloaded idle faster-whisper model")
+	prev.release()
 }
 
 // idleAfter returns the configured idle unload timeout, or 0 to keep the model loaded.
@@ -369,8 +445,10 @@ func (e *engine) warm(ctx context.Context, job *speech.Job, hints speech.Hints) 
 		}
 		model = chosen
 	}
+	device, compute := requestedSpec(job)
+	key := specKey(model, device, compute)
 	e.mu.Lock()
-	cached := e.model != nil && e.name == model
+	cached := e.model != nil && e.key == key
 	e.mu.Unlock()
 	h, err := e.acquire(job, model)
 	if err != nil {
@@ -430,17 +508,23 @@ func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text str
 	}
 	reply, err := ask(h, path, kwargs)
 	if err != nil {
+		if _, structured := errors.AsType[*failure](err); !structured {
+			e.evict(h)
+		}
 		if !cuda(err) {
 			return "", false, err
 		}
 		log.Warn().Msgf("faster-whisper CUDA failed during transcription (%v); retrying on CPU (int8)", err)
-		replacement, rerr := e.onCPU(job, model)
+		replacement, rerr := e.onCPU(job, model, h)
 		if rerr != nil {
 			return "", false, rerr
 		}
 		h.release()
 		h = replacement
 		if reply, err = ask(h, path, kwargs); err != nil {
+			if _, structured := errors.AsType[*failure](err); !structured {
+				e.evict(h)
+			}
 			return "", false, err
 		}
 	}

@@ -448,6 +448,7 @@ func (s *servers) optionList(title, key, about string, settings func() []*config
 		Intro:   func() []string { return []string{about} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
+			cur := s.kit.Env.Theme
 			shown = settings()
 			cells := make([][]string, 0, len(shown)+len(parts))
 			for _, setting := range shown {
@@ -455,7 +456,7 @@ func (s *servers) optionList(title, key, about string, settings func() []*config
 			}
 			for _, p := range parts {
 				everyday, advanced := s.options.Section(prefix + "." + p.Key)
-				cells = append(cells, []string{p.Title, render.Dim(t.Glyphs.Forward, t), render.Dim(strs.Count(len(everyday)+len(advanced), "setting"), t)})
+				cells = append(cells, []string{p.Title, render.Dim(cur.Glyphs.Forward, cur), render.Dim(strs.Count(len(everyday)+len(advanced), "setting"), cur)})
 			}
 			return cells
 		},

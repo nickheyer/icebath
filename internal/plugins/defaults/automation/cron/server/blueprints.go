@@ -109,9 +109,35 @@ func days(value string) string {
 	return ""
 }
 
-// Catalog returns every blueprint offered for cfg, built in and from plugins, in registration order.
+// categoryOrder ranks built-in blueprint categories before custom plugin categories and the catch-all general section.
+var categoryOrder = []string{"daily", "weekly", "email", "monitoring", "engineering", "reporting", "business", "personal"}
+
+func blueprintCategoryRank(category string) (int, string) {
+	cat := strings.ToLower(cmp.Or(strings.TrimSpace(category), "general"))
+	if cat == "general" {
+		return len(categoryOrder) + 1, cat
+	}
+	if idx := slices.Index(categoryOrder, cat); idx >= 0 {
+		return idx, cat
+	}
+	return len(categoryOrder), cat
+}
+
+// Catalog returns every blueprint offered for cfg, built in and from plugins, grouped contiguously by category.
 func (s *Scheduler) Catalog(cfg *config.Config) []runner.Blueprint {
-	return s.host.Blueprints(cfg)
+	list := slices.Clone(s.host.Blueprints(cfg))
+	for i := range list {
+		list[i].Category = cmp.Or(strings.TrimSpace(list[i].Category), "general")
+	}
+	slices.SortStableFunc(list, func(a, b runner.Blueprint) int {
+		ra, ca := blueprintCategoryRank(a.Category)
+		rb, cb := blueprintCategoryRank(b.Category)
+		if ra != rb {
+			return cmp.Compare(ra, rb)
+		}
+		return cmp.Compare(ca, cb)
+	})
+	return list
 }
 
 // Instantiate creates a job from the blueprint key filled with values. Empty deliver and name use the blueprint's own; origin lets an

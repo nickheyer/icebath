@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
@@ -347,21 +348,31 @@ func (o *ops) managedLint(spec []string, path string) (run, bool) {
 	}
 	ctx, cancel := context.WithTimeout(o.ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, append(slices.Clone(spec[1:]), file)...)
+	cmd := exec.Command(executable, append(slices.Clone(spec[1:]), file)...)
 	cmd.Dir = dir
 	cmd.Env = proc.Environ(o.r.packages.EnvFor([]string{packages.NPM}, o.r.terminal.ChildEnv(o.cfg, nil)))
-	proc.HideWindow(cmd)
-	output, err := cmd.CombinedOutput()
+	terminal.NewSession(cmd)
+	watched, err := terminal.Start(cmd, nil)
+	if err != nil {
+		return run{output: err.Error(), code: 1}, true
+	}
+	defer watched.Output().Close()
+	stopWatch := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			watched.KillTree()
+		case <-watched.Done():
+		case <-stopWatch:
+		}
+	}()
+	output, _ := io.ReadAll(io.LimitReader(watched.Output(), 1<<20))
+	code, _ := watched.Wait(0)
+	close(stopWatch)
 	if ctx.Err() == context.DeadlineExceeded {
 		return run{output: spec[0] + " timed out after 30s", code: 124}, true
 	}
-	out := run{output: strings.ToValidUTF8(string(output), "\uFFFD")}
-	if _, ok := errors.AsType[*exec.ExitError](err); ok {
-		out.code = proc.ExitCode(cmd.ProcessState)
-	} else if err != nil {
-		out.output, out.code = err.Error(), 1
-	}
-	return out, true
+	return run{output: strings.ToValidUTF8(string(output), "\uFFFD"), code: code}, true
 }
 
 func unusableLinter(program, output string) bool {

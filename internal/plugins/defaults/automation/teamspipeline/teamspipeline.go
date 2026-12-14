@@ -21,6 +21,7 @@ func Register(registries *plugins.Registries) {
 	registerMsgraph(registries.Graph, teams)
 	registerAuxiliary(registries.Auxiliary)
 	registerRunner(registries.Runner, teams)
+	registerProfile(registries.Profile, teams)
 	server.Register(registries.Server, registries.Config, teams)
 	registerSlash(registries.Slash, registries.Config, teams)
 	doctor.Register(registries.Doctor, teams)

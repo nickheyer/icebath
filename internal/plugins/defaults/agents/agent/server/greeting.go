@@ -150,7 +150,10 @@ type answering interface {
 // attached, such as a code editor, answers through its own protocol. Requires r.mu.
 func (a *Agent) answerable(r *run) bool {
 	a.mu.Lock()
-	windows := a.life.windows
+	var windows Windows
+	if a.life != nil {
+		windows = a.life.windows
+	}
 	a.mu.Unlock()
 	declared, ok := windows.(answering)
 	for client := range r.life.clients {

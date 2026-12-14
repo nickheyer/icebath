@@ -89,13 +89,13 @@ func (s *signing) lines(int) []string {
 	if s.link == "" {
 		return []string{cards.Spinning("Starting sign-in...", s.since, t)}
 	}
-	wait := "Waiting for Spotify to redirect your browser to " + s.redirect + ". If your browser is on another machine, " +
+	wait := "Waiting for Spotify to redirect your browser to " + render.CleanLine(s.redirect) + ". If your browser is on another machine, " +
 		"that page won't load, so paste the final redirect URL instead."
 	waiting := cards.Spinning(wait, s.since, t)
 	if s.ended {
 		waiting = render.Dim(wait, t)
 	}
-	return render.Blocks([]string{"Open this link, sign in to Spotify and allow icebath:", render.Warm(s.link, t)}, []string{waiting})
+	return render.Blocks([]string{"Open this link, sign in to Spotify and allow icebath:", render.Warm(render.CleanLine(s.link), t)}, []string{waiting})
 }
 
 // Runs a key action only if the sign-in flow is still active

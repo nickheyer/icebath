@@ -46,7 +46,10 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 		}
 		row := "`" + live.GetSessionId() + "` · replying"
 		a.mu.Lock()
-		started := a.life.turns[live.GetSessionId()]
+		var started time.Time
+		if a.life != nil {
+			started = a.life.turns[live.GetSessionId()]
+		}
 		a.mu.Unlock()
 		if !started.IsZero() {
 			row += " for " + strs.About(now.Sub(started))
@@ -76,7 +79,7 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 		lines = append(lines, fmt.Sprintf("%d. %s", i+1, row))
 	}
 	var processes []string
-	if a.terminal != nil {
+	if a.terminal != nil && a.terminal.Jobs != nil {
 		for _, view := range a.terminal.Jobs.Views("") {
 			// Include only running processes belonging to this session's profile.
 			if view.Status == "running" && view.Profile == self.profileName() {
@@ -87,7 +90,10 @@ func (a *Agent) Agents(ctx context.Context, id, argument string) (string, error)
 	}
 	lines = append(lines, "", "**Background processes running:** "+strs.Number(float64(len(processes))))
 	lines = append(lines, processes...)
-	units := a.async.listed(self.profileName())
+	var units []string
+	if a.async != nil {
+		units = a.async.listed(self.profileName())
+	}
 	if len(units) > 0 {
 		lines = append(lines, "", "**Subagents working in the background:** "+strs.Number(float64(len(units))))
 		lines = append(lines, units...)

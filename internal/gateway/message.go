@@ -506,6 +506,12 @@ type Holder interface {
 	Holding() bool
 }
 
+// Pending is implemented by connections that complete interactive sign-in or provisioning (such as scanning a QR code or
+// entering a device code) asynchronously before becoming Connected.
+type Pending interface {
+	Ready() <-chan struct{}
+}
+
 // Dormant is implemented by connections that can quiet themselves for a machine suspend without closing, such as a relay connector
 // that has the far side buffer inbound messages while the machine sleeps and replays them when the link redials on wake.
 type Dormant interface {

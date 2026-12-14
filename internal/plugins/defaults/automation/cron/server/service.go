@@ -433,7 +433,7 @@ func (s *service) Blueprints(ctx context.Context, request *cronv1.BlueprintsRequ
 		return nil, err
 	}
 	response := &cronv1.BlueprintsResponse{}
-	for _, b := range s.scheduler.host.Blueprints(cfg) {
+	for _, b := range s.scheduler.Catalog(cfg) {
 		out := &cronv1.Blueprint{Key: b.Key, Title: b.Title, Description: b.Description, Category: b.Category, Deliver: b.Deliver,
 			Skills: b.Skills, Plugin: b.Plugin}
 		for _, slot := range b.Slots {

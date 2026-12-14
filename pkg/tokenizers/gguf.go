@@ -39,6 +39,14 @@ const (
 	ggufFloat64
 )
 
+const (
+	ggufMaxPairs      = 1 << 20
+	ggufMaxString     = 1 << 30
+	ggufMaxArray      = 1 << 28
+	ggufMaxArrayDepth = 4
+	ggufReadChunk     = 64 << 10
+)
+
 // ReadGGUFFile opens path and parses its GGUF header metadata.
 func ReadGGUFFile(path string) (*GGUF, error) {
 	f, err := os.Open(path)
@@ -77,20 +85,40 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 		err := binary.Read(r, binary.LittleEndian, &n)
 		return n, err
 	}
+	readBytes := func(n uint64) ([]byte, error) {
+		if n <= ggufReadChunk {
+			b := make([]byte, n)
+			_, err := io.ReadFull(r, b)
+			return b, err
+		}
+		out := make([]byte, 0, ggufReadChunk)
+		buf := make([]byte, ggufReadChunk)
+		for left := n; left > 0; {
+			step := int(min(left, ggufReadChunk))
+			if _, err := io.ReadFull(r, buf[:step]); err != nil {
+				return nil, err
+			}
+			out = append(out, buf[:step]...)
+			left -= uint64(step)
+		}
+		return out, nil
+	}
 	readString := func() (string, error) {
 		n, err := count()
 		if err != nil {
 			return "", err
 		}
-		if n > 1<<30 {
+		if n > ggufMaxString {
 			return "", fmt.Errorf("tokenizers: GGUF string length %d exceeds limit", n)
 		}
-		b := make([]byte, n)
-		_, err = io.ReadFull(r, b)
-		return string(b), err
+		b, err := readBytes(n)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	}
-	var value func(kind uint32) (any, error)
-	value = func(kind uint32) (any, error) {
+	var value func(kind uint32, depth int) (any, error)
+	value = func(kind uint32, depth int) (any, error) {
 		switch kind {
 		case ggufUint8:
 			var v uint8
@@ -139,6 +167,9 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 		case ggufString:
 			return readString()
 		case ggufArray:
+			if depth >= ggufMaxArrayDepth {
+				return nil, errors.New("tokenizers: GGUF array nesting depth exceeds limit")
+			}
 			var inner uint32
 			if err := binary.Read(r, binary.LittleEndian, &inner); err != nil {
 				return nil, err
@@ -147,19 +178,19 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 			if err != nil {
 				return nil, err
 			}
-			if n > 1<<28 {
+			if n > ggufMaxArray {
 				return nil, fmt.Errorf("tokenizers: GGUF array length %d exceeds limit", n)
 			}
 			if inner == ggufUint8 || inner == ggufInt8 {
-				b := make([]byte, n)
-				_, err := io.ReadFull(r, b)
-				return b, err
+				return readBytes(n)
 			}
-			out := make([]any, n)
-			for i := range out {
-				if out[i], err = value(inner); err != nil {
+			out := make([]any, 0, min(int(n), 4096))
+			for range n {
+				elem, err := value(inner, depth+1)
+				if err != nil {
 					return nil, err
 				}
+				out = append(out, elem)
 			}
 			return out, nil
 		}
@@ -172,6 +203,9 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 	if err != nil {
 		return nil, err
 	}
+	if pairs > ggufMaxPairs {
+		return nil, fmt.Errorf("tokenizers: GGUF metadata pair count %d exceeds limit", pairs)
+	}
 	for range pairs {
 		key, err := readString()
 		if err != nil {
@@ -181,7 +215,7 @@ func ReadGGUF(r io.Reader) (*GGUF, error) {
 		if err := binary.Read(r, binary.LittleEndian, &kind); err != nil {
 			return nil, err
 		}
-		v, err := value(kind)
+		v, err := value(kind, 0)
 		if err != nil {
 			return nil, fmt.Errorf("tokenizers: GGUF key %s: %w", key, err)
 		}
@@ -253,7 +287,7 @@ func (g *GGUF) Repos() []string {
 	add(g.String("general.source.repo_url"))
 	add(g.String("general.source.url"))
 	n, _ := g.Int("general.base_model.count")
-	for i := range n {
+	for i := 0; i < min(max(n, 0), 256); i++ {
 		add(g.String("general.base_model." + strconv.Itoa(i) + ".repo_url"))
 	}
 	return out

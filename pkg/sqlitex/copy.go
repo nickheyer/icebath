@@ -557,18 +557,44 @@ func replace(ctx context.Context, src, dst string, wait time.Duration, before fu
 		if err := replaceHeld(dst, target, failed); err != nil {
 			return err
 		}
-		// Remove old journal sidecars so SQLite does not replay them onto the restored file.
-		for _, journal := range Journals(target) {
-			if err := os.Remove(journal); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		return fsx.Retry(func() error { return os.Rename(staged, target) })
+		return swapTarget(staged, target)
 	})
 	if err != nil {
 		return err
 	}
 	Settle(target)
+	return nil
+}
+
+// swapTarget moves existing journal sidecars aside before renaming staged over target, restoring the sidecars if the rename fails and
+// deleting them only after the replacement succeeds.
+func swapTarget(staged, target string) error {
+	type movedJournal struct{ original, aside string }
+	var moved []movedJournal
+	restore := func() {
+		for i := len(moved) - 1; i >= 0; i-- {
+			_ = os.Rename(moved[i].aside, moved[i].original)
+		}
+	}
+	stamp := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	for _, journal := range Journals(target) {
+		aside := fmt.Sprintf("%s.replacing-%s", journal, stamp)
+		if err := fsx.Retry(func() error { return os.Rename(journal, aside) }); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			restore()
+			return err
+		}
+		moved = append(moved, movedJournal{original: journal, aside: aside})
+	}
+	if err := fsx.Retry(func() error { return os.Rename(staged, target) }); err != nil {
+		restore()
+		return err
+	}
+	for _, m := range moved {
+		_ = os.Remove(m.aside)
+	}
 	return nil
 }
 
@@ -757,7 +783,7 @@ func copyMember(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := openNew(dst)
 	if err != nil {
 		return err
 	}

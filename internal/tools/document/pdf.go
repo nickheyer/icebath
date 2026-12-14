@@ -72,11 +72,20 @@ func ocrBinaries(env map[string]string) (map[string]string, []string) {
 	return found, missing
 }
 
-// command builds an exec.Cmd configured with u.Env and hidden console window.
+// command builds an exec.Cmd configured with u.Env, hidden console window, and process-group termination on cancellation.
 func (u Using) command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = proc.Environ(commands(u.Env))
-	proc.HideWindow(cmd)
+	terminal.NewSession(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := terminal.SignalGroup(cmd.Process.Pid, true); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
 	return cmd
 }
 

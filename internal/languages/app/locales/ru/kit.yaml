@@ -101,10 +101,10 @@
 "Sent the message without these attachments.": "Сообщение отправлено без этих вложений."
 "What do you see in this image?": "Что изображено на этой картинке?"
 "Enter a file path.": "Введите путь к файлу."
-"Choose a PNG, JPEG, GIF or WebP image.": "Выберите изображение PNG, JPEG, GIF или WebP."
+"Choose a PNG, JPEG, GIF, WebP, BMP or TIFF image.": "Выберите изображение PNG, JPEG, GIF, WebP, BMP или TIFF."
 "File not found: %s.": "Файл не найден: %s."
 "Permission denied: %s.": "Доступ запрещён: %s."
-"Could not read %s.": "Не удалось прочитать файл %s."
+"File size: %s. Maximum: %s.": "Размер файла: %s. Максимум: %s."
 "Attached %s, %s.": "Прикреплено: %s, %s."
 "%[1]s image attached, %[2]s ⟨plural⟩ %[1]s images attached, %[2]s":
   one: "%[1]s изображение прикреплено, %[2]s"

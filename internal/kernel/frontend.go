@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/client"
+	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
@@ -51,6 +54,43 @@ type Speaker interface {
 	Speak(language *lang.Language)
 }
 
+// MarkdownDrawer is an optional interface for frontends that supply themed markdown rendering for CLI output.
+type MarkdownDrawer interface {
+	Markdown() cli.Markdown
+}
+
+// SessionPicker is an optional interface for frontends that supply an interactive session picker for CLI browse.
+type SessionPicker interface {
+	Picker() sessionscli.Picker
+}
+
+// Attacher is an optional interface for in-repo frontends that register host-side facets onto the composed Program before Start runs.
+type Attacher interface {
+	Attach(prog *Program)
+}
+
+// ClientInfo describes a frontend's identity during capability declaration.
+type ClientInfo struct {
+	Name         string
+	Kind         string
+	DesktopLocal bool
+}
+
+// Identifier is an optional interface for frontends that declare a custom client identity or local desktop presence.
+type Identifier interface {
+	ClientInfo() ClientInfo
+}
+
+// ConnectionState exposes the client's active server attachment and profile server settings.
+type ConnectionState interface {
+	Profile() string
+	Running() string
+	Local() bool
+	Unreached() string
+	Backend(profile string) (string, error)
+	SetBackend(profile, address string) error
+}
+
 // Rejoin signals that the frontend must reconnect to another server for Profile.
 type Rejoin struct {
 	Profile string
@@ -84,16 +124,24 @@ type Reach struct {
 
 // Terminal exposes kernel connection and environment helpers to a frontend.
 type Terminal struct {
-	window   *client.Window
-	getenv   func(profile, name string) string
-	refuses  func(profile, backend, then string) string
-	connects func(profile string) bool
-	computer *computer
+	window         *client.Window
+	state          ConnectionState
+	local          *connect.Client
+	dir            string
+	resumeToken    string
+	profileDir     func(name string) string
+	defaultProfile func() string
+	requestWait    func() time.Duration
+	shellEnv       func(profile string) []string
+	getenv         func(profile, name string) string
+	refuses        func(profile, backend, then string) string
+	connects       func(profile string) bool
+	computer       *computer
 }
 
 // DeviceMode returns whether this computer is offered to the agent of a server on another machine: off, ask or always.
 func (t *Terminal) DeviceMode() string {
-	if t.computer == nil {
+	if t == nil || t.computer == nil {
 		return client.DeviceOff
 	}
 	return t.computer.DeviceMode()
@@ -102,7 +150,7 @@ func (t *Terminal) DeviceMode() string {
 // SetDeviceMode switches how this computer is offered to the agent of a server on another machine, keeps the choice on this computer
 // and tells the server the window is connected to.
 func (t *Terminal) SetDeviceMode(mode string) error {
-	if t.computer == nil {
+	if t == nil || t.computer == nil {
 		return errors.New("This window cannot offer its computer: it is not connected through icebath's own terminal.")
 	}
 	return t.computer.SetDeviceMode(mode)
@@ -110,24 +158,108 @@ func (t *Terminal) SetDeviceMode(mode string) error {
 
 // Window returns the client window, which tracks profile switches made by the frontend.
 func (t *Terminal) Window() *client.Window {
+	if t == nil {
+		return nil
+	}
 	return t.window
+}
+
+// State returns the client's active server attachment and profile server settings.
+func (t *Terminal) State() ConnectionState {
+	if t == nil {
+		return nil
+	}
+	return t.state
+}
+
+// Local returns an in-process ConnectRPC client connected to this process's local server.
+func (t *Terminal) Local() *connect.Client {
+	if t == nil {
+		return nil
+	}
+	return t.local
+}
+
+// Dir returns the active icebath settings directory.
+func (t *Terminal) Dir() string {
+	if t == nil {
+		return ""
+	}
+	return t.dir
+}
+
+// ResumeToken returns the OSC 7577 resume token claimed at process entry.
+func (t *Terminal) ResumeToken() string {
+	if t == nil {
+		return ""
+	}
+	return t.resumeToken
+}
+
+// ProfileDir returns the directory for the named profile (or the active profile when empty).
+func (t *Terminal) ProfileDir(name string) string {
+	if t == nil || t.profileDir == nil {
+		return ""
+	}
+	return t.profileDir(name)
+}
+
+// DefaultProfile returns the default profile name for this process.
+func (t *Terminal) DefaultProfile() string {
+	if t == nil || t.defaultProfile == nil {
+		return ""
+	}
+	return t.defaultProfile()
+}
+
+// RequestWait returns the configured ConnectRPC request timeout.
+func (t *Terminal) RequestWait() time.Duration {
+	if t == nil || t.requestWait == nil {
+		return 0
+	}
+	return t.requestWait()
+}
+
+// ShellEnv returns environment variables for child shells so nested icebath commands target the same config and active profile.
+func (t *Terminal) ShellEnv(profile string) []string {
+	if t == nil || t.shellEnv == nil {
+		return nil
+	}
+	return t.shellEnv(profile)
 }
 
 // Getenv reads an environment variable for local operations, using the profile value locally (or window profile when empty) and the host
 // value when connected remotely.
 func (t *Terminal) Getenv(profile, name string) string {
+	if t == nil || t.getenv == nil {
+		return ""
+	}
 	return t.getenv(profile, name)
 }
 
 // Refuses returns a non-empty reason if switching to the profile's server is blocked, ending with the requested action verb. An empty
 // backend checks the saved server for the profile.
 func (t *Terminal) Refuses(profile, backend, then string) string {
+	if t == nil || t.refuses == nil {
+		return ""
+	}
 	return t.refuses(profile, backend, then)
 }
 
 // Connects reports whether switching to profile requires connecting to a different server.
 func (t *Terminal) Connects(profile string) bool {
+	if t == nil || t.connects == nil {
+		return false
+	}
 	return t.connects(profile)
+}
+
+// clientInfo returns the connected frontend's declared identity, or zero values for default attribution.
+func (p *Program) clientInfo() ClientInfo {
+	if id, ok := p.front.(Identifier); ok {
+		return id.ClientInfo()
+	}
+	return ClientInfo{}
 }
 
 // shed asks the frontend to release cached rendering memory if supported.
@@ -172,6 +304,9 @@ func (p *Program) move(profile string) {
 	}
 	p.runMu.Lock()
 	end := p.ending
+	if end == nil {
+		p.pendingMove = &Rejoin{Profile: profile}
+	}
 	p.runMu.Unlock()
 	if end != nil {
 		end(&Rejoin{Profile: profile})
@@ -182,16 +317,29 @@ func (p *Program) move(profile string) {
 func (p *Program) run(ctx context.Context, conn *connect.Client) error {
 	ctx, end := context.WithCancelCause(ctx)
 	p.runMu.Lock()
+	if pending := p.pendingMove; pending != nil {
+		p.pendingMove = nil
+		p.runMu.Unlock()
+		end(nil)
+		return pending
+	}
 	p.ending = end
 	p.runMu.Unlock()
 	err := p.front.Run(ctx, conn)
 	p.runMu.Lock()
 	p.ending = nil
+	pending := p.pendingMove
+	p.pendingMove = nil
 	p.runMu.Unlock()
 	again, moved := context.Cause(ctx).(*Rejoin)
 	end(nil)
-	if _, ok := errors.AsType[*Rejoin](err); !ok && moved {
-		return again
+	if _, ok := errors.AsType[*Rejoin](err); !ok {
+		if moved {
+			return again
+		}
+		if pending != nil {
+			return pending
+		}
 	}
 	return err
 }

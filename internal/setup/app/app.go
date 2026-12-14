@@ -86,8 +86,15 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 				f.open = app.On(value)
 				return nil
 			},
-			// Open setup automatically when switching to a profile with pending required steps.
-			profileconfig.Active: func(kit *tui.Kit, _ string) tea.Cmd { return f.due(kit) },
+			// Clear cached proofs and open or refresh setup when switching profiles.
+			profileconfig.Active: func(kit *tui.Kit, _ string) tea.Cmd {
+				clear(f.proofs)
+				f.kit = kit
+				if f.hub != nil && kit.WM.ShowsOverlay(f.hub) {
+					return f.read(f.current)
+				}
+				return f.due(kit)
+			},
 		},
 	}}
 }
@@ -148,12 +155,13 @@ func (f *firstRun) due(kit *tui.Kit) tea.Cmd {
 				return nil
 			}
 			plan := firstrun.Make(steps, progress)
+			due := stateErr == nil && state.GetDue()
 			switch {
 			case plan.Finished:
 				return nil
-			case len(plan.Needs) > 0:
+			case !due && len(plan.Needs) == 1:
 				return f.alone(kit, plan.Needs[0])
-			case stateErr == nil && state.GetDue() && progress.Started.IsZero():
+			case due && progress.Finished.IsZero(), len(plan.Needs) > 0:
 				return f.show(kit, "")
 			}
 			return nil
@@ -229,7 +237,7 @@ func (f *firstRun) find(id string) (firstrun.Step, bool) {
 // build creates the setup steps hub list.
 func (f *firstRun) build(kit *tui.Kit) tea.Cmd {
 	if f.hub != nil && kit.WM.ShowsOverlay(f.hub) {
-		return nil
+		return kit.WM.ShowOverlay(f.hub)
 	}
 	t := kit.Env.Theme
 	f.list = cards.NewList(kit.Env, cards.ListSpec{
@@ -325,7 +333,11 @@ func (f *firstRun) mark(mark, about string, then func() tea.Cmd) tea.Cmd {
 	return tui.Call(f.hub, func() (*setupv1.PlanResponse, error) {
 		return f.service.Mark(ctx, &setupv1.MarkRequest{Mark: mark, About: about})
 	}, func(response *setupv1.PlanResponse) tea.Cmd {
+		if mark == setup.MarkAgain {
+			clear(f.proofs)
+		}
 		f.loaded, f.err = true, nil
+		f.here = f.host.Steps(f.kit)
 		f.steps, f.progress = append(stepsOf(response.GetSteps()), f.here...), progressOf(response.GetProgress())
 		f.made()
 		var cmds []tea.Cmd
@@ -513,6 +525,7 @@ func (f *firstRun) pickWay() tea.Cmd {
 func (f *firstRun) openStep(step firstrun.Step) tea.Cmd {
 	view := f.mark(setup.MarkView, step.ID, nil)
 	if step.ID == setup.Blanked {
+		f.away = step.ID
 		return tea.Batch(view, f.blank())
 	}
 	var page tea.Cmd
@@ -624,26 +637,30 @@ func (f *firstRun) blank() tea.Cmd {
 			return []string{"Disable optional features. You can enable them later in their settings."}
 		},
 		Rows: func() [][]string {
+			if !loaded || failed != nil || len(blanks) == 0 {
+				return nil
+			}
+			now := f.kit.Env.Theme
 			rows := [][]string{{"", "Disable", ""}}
 			for _, blank := range blanks {
-				mark := t.Glyphs.Todo
+				mark := now.Glyphs.Todo
 				if blank.GetAlready() {
-					mark = t.Glyphs.Done
+					mark = now.Glyphs.Done
 				}
-				rows = append(rows, []string{mark, blank.GetTitle(), render.Dim(blank.GetSaid(), t)})
+				rows = append(rows, []string{mark, blank.GetTitle(), render.Dim(blank.GetSaid(), now)})
 			}
 			return rows
 		},
-		Empty: func() string { return tui.Waiting(loaded, failed, "") },
+		Empty: func() string { return tui.Waiting(loaded, failed, "No optional features to disable.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
-			if i == 0 {
+			if loaded && failed == nil && len(blanks) > 0 && i == 0 {
 				return []wm.Hint{{Action: "hub.use", Label: "disable"}}
 			}
 			return []wm.Hint{}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
-				if i != 0 {
+				if !loaded || failed != nil || len(blanks) == 0 || i != 0 {
 					return nil
 				}
 				f.hub.Busy("Disabling...")
@@ -663,6 +680,7 @@ func (f *firstRun) blank() tea.Cmd {
 		response, err := f.service.Blank(ctx, &setupv1.BlankRequest{})
 		return func() tea.Cmd {
 			loaded, failed, blanks = true, err, response.GetBlanks()
+			list.Refresh()
 			if err != nil {
 				return f.hub.Fail(lang.Reason(err))
 			}

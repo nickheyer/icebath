@@ -45,9 +45,9 @@ func commandLine(call toolsapp.Call) string {
 	if !call.Args(&args) {
 		return ""
 	}
-	line := strs.Line(args.Command)
-	if args.Cwd != "" {
-		line += " · in " + fsx.Tilde(args.Cwd)
+	line := render.CleanLine(args.Command)
+	if cwd := render.CleanLine(fsx.Tilde(args.Cwd)); cwd != "" {
+		line += " · in " + cwd
 	}
 	return line
 }
@@ -96,13 +96,14 @@ func patchLine(call toolsapp.Call) string {
 	}
 	if len(args.Changes) == 1 {
 		change := args.Changes[0]
+		path := render.CleanLine(fsx.Tilde(change.Path))
 		switch change.Kind {
 		case appserver.ChangeAdd:
-			return "new " + fsx.Tilde(change.Path)
+			return "new " + path
 		case appserver.ChangeDelete:
-			return "removing " + fsx.Tilde(change.Path)
+			return "removing " + path
 		}
-		return fsx.Tilde(change.Path)
+		return path
 	}
 	return strs.Count(len(args.Changes), "file")
 }
@@ -162,7 +163,7 @@ func planResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown
 		case "inProgress":
 			mark, paint = look.Glyphs.Active, func(text string) string { return render.Warm(text, look) }
 		}
-		for _, line := range render.Item(mark, []string{step.Step}, width) {
+		for _, line := range render.Item(mark, []string{render.CleanLine(step.Step)}, width) {
 			shown.Rows = append(shown.Rows, paint(line))
 		}
 	}
@@ -178,7 +179,7 @@ func searchLine(call toolsapp.Call) string {
 		Query string `json:"query"`
 	}
 	call.Args(&args)
-	return strings.TrimSpace(args.Query)
+	return render.CleanLine(args.Query)
 }
 
 // pathLine returns a line formatter reading the named argument, contracting home-relative paths when name is "path".
@@ -188,8 +189,8 @@ func pathLine(name string) func(call toolsapp.Call) string {
 		call.Args(&args)
 		text, _ := args[name].(string)
 		if name == "path" && text != "" {
-			return fsx.Tilde(text)
+			return render.CleanLine(fsx.Tilde(text))
 		}
-		return strings.TrimSpace(text)
+		return render.CleanLine(text)
 	}
 }

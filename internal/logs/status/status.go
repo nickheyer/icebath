@@ -112,7 +112,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				row.Value += ", " + strs.Count(file.Older, "older file")
 			}
 		}
-		if file.Name == "crash" && !file.Written.IsZero() && time.Since(file.Written) < lately {
+		if file.Name == "crash" && (file.Size > 0 || file.Older > 0) && !file.Written.IsZero() && time.Since(file.Written) < lately {
 			row.Mark = status.Warn
 			row.Notes = []string{"An icebath process crashed in the last week. /logs crash shows its last output."}
 		}

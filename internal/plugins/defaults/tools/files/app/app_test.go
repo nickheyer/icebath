@@ -1,10 +1,13 @@
 package app
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
 // TestInlineDiffsReadTheValueInUse verifies that inline diffs default to enabled unless explicitly set to false.
@@ -61,5 +64,43 @@ func TestReadLineClampsEndToActualFileLines(t *testing.T) {
 				t.Errorf("readLine() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestViewsSanitizePathsAndContents(t *testing.T) {
+	hostile := "dir\x1b[31m\x1b]0;pwn\x07\u202e\U000E0041file.go"
+	unsafe := func(s string) bool {
+		return strings.Contains(s, "\x1b]0;") || strings.ContainsRune(s, 0x07) || strings.ContainsRune(s, '\u202e') || strings.ContainsRune(s, '\U000E0041')
+	}
+	encoded := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+
+	call := toolsapp.Call{
+		Arguments: encoded(map[string]any{"path": hostile, "pattern": hostile}),
+		Result:    encoded(map[string]any{"content": "line1 " + hostile, "total_lines": 1}),
+	}
+	for _, line := range []string{readLine(call), pathLine(call), patchLine(call), searchLine(call)} {
+		if unsafe(line) {
+			t.Fatalf("summary line leaked control or bidi runes: %q", line)
+		}
+	}
+	shown := readResult(call, 100, theme.Plain())
+	for _, line := range append([]string{shown.Head}, shown.Rows...) {
+		if unsafe(line) {
+			t.Fatalf("readResult leaked control or bidi runes: %q", line)
+		}
+	}
+	searchShown := searchResult(toolsapp.Call{
+		Result: encoded(map[string]any{
+			"total_count": 1,
+			"matches":     []map[string]any{{"path": hostile, "line": 7, "content": "code\t" + hostile}},
+		}),
+	}, 100, theme.Plain())
+	for _, line := range append([]string{searchShown.Head}, searchShown.Rows...) {
+		if unsafe(line) {
+			t.Fatalf("searchResult leaked control or bidi runes: %q", line)
+		}
 	}
 }

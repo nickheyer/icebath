@@ -385,7 +385,7 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, in
 		retry := instance.Spec.Retry(route, facts, failure, attempt+1, retryWait(failure, attempt), retries)
 		// Extract rate-limit or quota reset duration from the error, if provided.
 		var reset time.Duration
-		if failure.Kind == provider.ErrRateLimit || failure.Kind == provider.ErrQuota {
+		if agentfailure.HasLimitReset(failure) {
 			reset = resetOf(failure)
 		}
 		var resets time.Time

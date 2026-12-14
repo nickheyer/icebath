@@ -108,11 +108,17 @@ func (d *desk) helperPages(kit *tui.Kit, profile string) []tui.Page {
 
 // subagentPages returns the searchable subpage under Subagents.
 func (d *desk) subagentPages(kit *tui.Kit, profile string) []tui.Page {
-	response, err := d.settings.Get(kit.Env.Ctx, &configv1.GetRequest{Key: delegationconfig.Backend, Profile: profile})
-	if err != nil {
-		return nil
+	key := profile
+	if key == "" && d.here != "" {
+		key = d.here
 	}
-	method := response.GetSetting()
-	return []tui.Page{{Title: method.GetTitle(), About: method.GetDescription(), Words: "method backend", Argument: jobMethod,
-		Keys: []string{delegationconfig.Backend, delegationconfig.Backends + "."}}}
+	return kit.Remembered("subagents:"+key, func() []tui.Page {
+		response, err := d.settings.Get(kit.Env.Ctx, &configv1.GetRequest{Key: delegationconfig.Backend, Profile: profile})
+		if err != nil {
+			return nil
+		}
+		method := response.GetSetting()
+		return []tui.Page{{Title: method.GetTitle(), About: method.GetDescription(), Words: "method backend", Argument: jobMethod,
+			Keys: []string{delegationconfig.Backend, delegationconfig.Backends + "."}}}
+	})
 }

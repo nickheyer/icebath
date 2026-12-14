@@ -21,6 +21,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/pkg/lines"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -208,11 +209,23 @@ func serveOne(ctx context.Context, ln net.Listener, token string, b *budget, sto
 		conn = c
 	}
 	defer conn.Close()
+	const maxRPCLine = 16 << 20
 	reader := bufio.NewReaderSize(conn, 65536)
 	for !stopped(stop) {
 		conn.SetReadDeadline(time.Now().Add(300 * time.Second))
-		raw, err := reader.ReadBytes('\n')
-		if text := bytes.TrimSpace(raw); len(text) > 0 && (err == nil || bytes.HasSuffix(raw, []byte("\n"))) {
+		rawLine, long, err := lines.Next(reader, maxRPCLine)
+		if long {
+			resp := tools.ErrorResult(errors.New("Invalid RPC request: the request exceeds the 16 MiB size limit"))
+			if _, werr := conn.Write(line(resp)); werr != nil {
+				log.Debug().Err(werr).Msg("RPC listener socket error")
+				return true
+			}
+			if err != nil {
+				return true
+			}
+			continue
+		}
+		if text := bytes.TrimSpace([]byte(rawLine)); len(text) > 0 {
 			var resp string
 			var r request
 			switch {

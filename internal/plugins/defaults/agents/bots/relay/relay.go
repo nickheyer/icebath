@@ -190,6 +190,10 @@ func (r *Relay) loop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		var shifted <-chan struct{}
+		if r.host != nil {
+			shifted = r.host.Shifted()
+		}
 		r.pass(ctx)
 		// Relayed deliveries and fan-out groups wait on clients and members, not on a session driver.
 		r.lapseLinks(ctx, time.Now())
@@ -208,6 +212,7 @@ func (r *Relay) loop(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-r.wake:
+		case <-shifted:
 		case <-timer.C:
 		}
 		timer.Stop()
@@ -241,7 +246,7 @@ func (r *Relay) pass(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if r.followed(d.ID) || r.holding(d.Target, now) || d.Peer != "" && r.holding(d.Author.Profile, now) {
+		if r.followed(d.ID) || d.Peer == "" && r.paused(d.Target) || d.Peer != "" && r.paused(d.Author.Profile) {
 			continue
 		}
 		id := d.ID
@@ -322,6 +327,26 @@ func (r *Relay) take(ctx context.Context, d mail.Delivery) {
 		}()
 		f.work(ctx)
 	}()
+}
+
+// Holds reports whether active local or peer bot deliveries are currently in flight for name.
+func (r *Relay) Holds(name string) string {
+	if name == "" {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range r.following {
+		select {
+		case <-f.over:
+			continue
+		default:
+		}
+		if f.delivery.Target == name || f.delivery.Peer != "" && f.delivery.Author.Profile == name {
+			return "Bot messages are still running for profile " + name + ". Stop them, or wait for them to finish."
+		}
+	}
+	return ""
 }
 
 // Stop pauses new claims for the profile and waits for its active delivery followers to yield before folder relocation or removal.

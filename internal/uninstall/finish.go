@@ -2,7 +2,6 @@ package uninstall
 
 import (
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -16,9 +15,15 @@ type finish struct {
 	log string
 }
 
-// finishLog returns the temporary cleanup log path for the uninstall timestamp.
+// finishLog exclusively pre-creates a 0600 temporary cleanup log file for the uninstall timestamp, returning "" on failure.
 func finishLog(at time.Time) string {
-	return filepath.Join(os.TempDir(), "icebath-uninstall-"+at.Format("20060102-150405")+".log")
+	f, err := os.CreateTemp("", "icebath-uninstall-"+at.Format("20060102-150405")+"-*.log")
+	if err != nil {
+		return ""
+	}
+	name := f.Name()
+	_ = f.Close()
+	return name
 }
 
 // finish launches the post-exit cleanup helper. It keeps the pipe write end open until this process exits, then the helper waits for the

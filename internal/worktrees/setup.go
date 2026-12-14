@@ -31,14 +31,14 @@ type Tree struct {
 // cleanupFailedAdd removes partial directory, lock, and branch state from a failed worktree add.
 func cleanupFailedAdd(repo, path, branch string) {
 	quiet(repo, nil, 15*time.Second, "", "worktree", "unlock", path)
-	quiet(repo, nil, 15*time.Second, "", "worktree", "remove", "--force", path)
+	quiet(repo, nil, 15*time.Second, "", "worktree", "remove", "--force", "--", path)
 	if fsx.Lexists(path) {
 		if err := os.RemoveAll(path); err != nil {
 			log.Debug().Err(err).Msg("cleanup after failed worktree add")
 		}
 	}
 	quiet(repo, plain(), 15*time.Second, "", "worktree", "prune")
-	quiet(repo, plain(), 15*time.Second, "", "branch", "-D", branch)
+	quiet(repo, plain(), 15*time.Second, "", "branch", "-D", "--", branch)
 }
 
 // trackingRefspec returns a refspec that updates the remote tracking ref regardless of fetch config.
@@ -48,6 +48,10 @@ func trackingRefspec(remote, branch string) string {
 
 // base determines the freshest base ref (upstream, origin HEAD, or local HEAD), fetching if needed.
 func base(repo string, env map[string]string, fetchTimeout, fresh time.Duration) (string, string) {
+	env = git.RepoEnv(context.Background(), env, repo)
+	if env == nil {
+		return "HEAD", "Your local HEAD, because repository git config could not be verified safely"
+	}
 	try := func(timeout time.Duration, args ...string) (*git.Result, error) {
 		return run(context.Background(), repo, env, timeout, args...)
 	}

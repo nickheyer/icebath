@@ -229,6 +229,9 @@ func numeric(value any) (float64, bool) {
 
 // Length parses a duration string or unit-scaled number, clamping values beyond time.Duration limits.
 func Length(value any, unit time.Duration) (time.Duration, bool) {
+	if d, ok := value.(time.Duration); ok {
+		return d, true
+	}
 	if text, ok := value.(string); ok {
 		text = strings.TrimSpace(text)
 		if length, err := time.ParseDuration(text); err == nil {

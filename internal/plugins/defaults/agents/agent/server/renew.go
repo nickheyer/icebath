@@ -12,7 +12,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -68,6 +70,17 @@ func (a *Agent) Renew(ctx context.Context, id, title string) (string, []string, 
 	next, err := a.run(made.GetId())
 	if err != nil {
 		return "", nil, err
+	}
+	if window := server.WindowID(ctx); window != "" && moving == nil {
+		next.mu.Lock()
+		if next.holder == "" && leftBehind(next.surface) && !next.delegated {
+			next.holder = window
+		}
+		if len(next.life.clients) == 0 && !next.busy {
+			a.park(next, a.config.GetDuration(sessionsconfig.KeptAfterWindow))
+			a.armOrphan(next)
+		}
+		next.mu.Unlock()
 	}
 	if moving != nil {
 		// The editor keeps one session of its own across the renewal, with the model, mode and MCP servers it shows for it.
@@ -171,13 +184,11 @@ func (a *Agent) Recalled(ctx context.Context, cfg *config.Config, id string) []s
 }
 
 func (s *service) Renew(ctx context.Context, request *agentv1.RenewRequest) (*agentv1.RenewResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gateEnd(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
-		return nil, err
-	}
-	next, messages, err := s.agent.Renew(ctx, request.GetSessionId(), request.GetTitle())
+	next, messages, err := s.agent.Renew(ctx, r.sessionID(), request.GetTitle())
 	if err != nil {
 		if _, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, err

@@ -102,7 +102,8 @@ func TestAForwardedRequestCarriesTheSignInAndNoHopHeaders(t *testing.T) {
 	route := provider.Route{APIKey: "key-a", Auth: provider.AuthOAuth, Headers: map[string]string{"X-Client": "icebath-test"}}
 	served := proxied(t, upstream, route, "/chat/completions")
 	response, body := call(t, http.MethodPost, served.URL+"/v1/chat/completions?stream=false", `{"model":"model-a"}`, map[string]string{
-		"Authorization": "Bearer anything", "Connection": "X-Private", "X-Private": "secret", "Proxy-Authorization": "Basic x",
+		"Authorization": "Bearer anything", "X-Api-Key": "client-key-a", "Api-Key": "client-key-b", "X-Goog-Api-Key": "client-key-c",
+		"Cookie": "session=client-cookie", "Connection": "X-Private", "X-Private": "secret", "Proxy-Authorization": "Basic x",
 		"X-App": "app-a", "Content-Type": "application/json"})
 	if response.StatusCode != http.StatusOK || body != `{"id":"reply-a"}` {
 		t.Fatalf("response = %d %q", response.StatusCode, body)
@@ -118,8 +119,9 @@ func TestAForwardedRequestCarriesTheSignInAndNoHopHeaders(t *testing.T) {
 	if got.URL.Path != "/v1/chat/completions" || got.URL.RawQuery != "stream=false" || bodies[0] != `{"model":"model-a"}` {
 		t.Fatalf("upstream heard %s?%s with %q", got.URL.Path, got.URL.RawQuery, bodies[0])
 	}
-	for name, want := range map[string]string{"Authorization": "Bearer key-a", "X-Private": "", "Proxy-Authorization": "",
-		"X-App": "app-a", "X-Client": "icebath-test", "Content-Type": "application/json"} {
+	for name, want := range map[string]string{"Authorization": "Bearer key-a", "X-Api-Key": "", "Api-Key": "", "X-Goog-Api-Key": "",
+		"Cookie": "", "X-Private": "", "Proxy-Authorization": "", "X-App": "app-a", "X-Client": "icebath-test",
+		"Content-Type": "application/json"} {
 		if value := got.Header.Get(name); value != want {
 			t.Fatalf("upstream header %s = %q, want %q", name, value, want)
 		}

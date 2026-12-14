@@ -27,6 +27,9 @@ import (
 // BodyCap is the maximum allowed response body size in bytes from a speech service.
 const BodyCap = 16 << 20
 
+// AudioCap is the maximum allowed audio stream download size in bytes from a speech service.
+const AudioCap = 256 << 20
+
 // Agent is the User-Agent header sent to speech services.
 const Agent = "icebath/speech"
 
@@ -258,6 +261,9 @@ func MediaType(path string) string {
 	return "application/octet-stream"
 }
 
+// mimeQuoteEscaper escapes characters that cannot appear raw inside quoted MIME Content-Disposition parameters.
+var mimeQuoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"", "\r", "%0D", "\n", "%0A")
+
 // Form encodes parts as a multipart/form-data body and returns the payload and Content-Type header.
 func Form(parts []Part) ([]byte, string, error) {
 	var buf bytes.Buffer
@@ -277,8 +283,10 @@ func Form(parts []Part) ([]byte, string, error) {
 		if kind == "" {
 			kind = MediaType(p.File)
 		}
+		kind = strings.NewReplacer("\r", "", "\n", "").Replace(kind)
 		header := textproto.MIMEHeader{}
-		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, p.Name, filepath.Base(p.File)))
+		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
+			mimeQuoteEscaper.Replace(p.Name), mimeQuoteEscaper.Replace(filepath.Base(p.File))))
 		header.Set("Content-Type", kind)
 		part, err := w.CreatePart(header)
 		if err != nil {

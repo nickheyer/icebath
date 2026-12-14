@@ -59,6 +59,8 @@ type store struct {
 	retrying recoveryRetry
 	// True when a session-owned write failed due to ownership transfer; writeWithin notifies the registry after transaction rollback.
 	lost atomic.Bool
+	// True while follow is draining usage deltas and switching database paths so nested writes do not re-enter follow.
+	following atomic.Bool
 	// Queued usage deltas and background writer state.
 	usage usageQueue
 	// Server context controlling store background tasks (nil before server start and after Close).
@@ -122,6 +124,18 @@ func (s *store) Close() error {
 	s.reopenNotice = s.reopenNotice || open && s.db == nil
 	s.mu.Unlock()
 	return err
+}
+
+// currentPath returns the open database path under mu, falling back to the configured database file path when closed.
+func (s *store) currentPath() string {
+	s.mu.Lock()
+	path := s.path
+	s.mu.Unlock()
+	if path != "" {
+		return path
+	}
+	configured, _ := s.file()
+	return configured
 }
 
 // Database returns an identifier for the currently open database instance combining path, device, inode, and open generation so

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -88,8 +89,7 @@ type Stream struct {
 	Cmd    *exec.Cmd
 	Stdin  *os.File
 	Stdout *os.File
-	done   chan struct{}
-	code   int
+	proc   *HostProc
 }
 
 // OpenStream starts argv inside env with stdin/stdout pipes, discarding stderr when nil.
@@ -114,8 +114,9 @@ func OpenStream(env Environment, argv []string, vars map[string]string, user str
 	if stderr != nil {
 		cmd.Stderr = stderr
 	}
+	NewSession(cmd)
 	proc.HideWindow(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := launch(cmd); err != nil {
 		for _, f := range []*os.File{stdinR, stdinW, stdoutR, stdoutW} {
 			f.Close()
 		}
@@ -123,15 +124,14 @@ func OpenStream(env Environment, argv []string, vars map[string]string, user str
 	}
 	stdinR.Close()
 	stdoutW.Close()
-	s := &Stream{Cmd: cmd, Stdin: stdinW, Stdout: stdoutR, done: make(chan struct{})}
-	go func() {
-		defer close(s.done)
-		s.code = exitCode(cmd, cmd.Wait())
-	}()
-	return s, nil
+	return &Stream{Cmd: cmd, Stdin: stdinW, Stdout: stdoutR, proc: Watch(cmd)}, nil
 }
 
 func (s *Stream) Kill() error {
+	if s.proc != nil {
+		s.proc.KillTree()
+		return nil
+	}
 	if s.Cmd.Process == nil {
 		return nil
 	}
@@ -140,16 +140,7 @@ func (s *Stream) Kill() error {
 
 // Wait blocks until the stream exits or timeout elapses, waiting indefinitely if timeout <= 0.
 func (s *Stream) Wait(timeout time.Duration) (int, error) {
-	if timeout <= 0 {
-		<-s.done
-		return s.code, nil
-	}
-	select {
-	case <-s.done:
-		return s.code, nil
-	case <-time.After(timeout):
-		return 0, context.DeadlineExceeded
-	}
+	return s.proc.Wait(timeout)
 }
 
 // RunResult stores the output and exit status of a short command run inside an environment.
@@ -223,6 +214,9 @@ type Forward struct {
 	Local    int
 	listener net.Listener
 	failures atomic.Int64
+	mu       sync.Mutex
+	closed   bool
+	active   map[net.Conn]*Stream
 }
 
 type forwardKey struct {
@@ -245,7 +239,8 @@ func newForward(env Environment, host string, port int, user string) (*Forward, 
 	if err != nil {
 		return nil, err
 	}
-	f := &Forward{Env: env, Host: host, Port: port, User: user, Local: listener.Addr().(*net.TCPAddr).Port, listener: listener}
+	f := &Forward{Env: env, Host: host, Port: port, User: user, Local: listener.Addr().(*net.TCPAddr).Port, listener: listener,
+		active: map[net.Conn]*Stream{}}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -266,6 +261,23 @@ func (f *Forward) serve(conn net.Conn) {
 		f.failures.Add(1)
 		return
 	}
+	defer func() {
+		f.mu.Lock()
+		delete(f.active, conn)
+		f.mu.Unlock()
+		conn.Close()
+		s.Stdin.Close()
+		s.Kill()
+		s.Wait(2 * time.Second)
+		s.Stdout.Close()
+	}()
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return
+	}
+	f.active[conn] = s
+	f.mu.Unlock()
 	var mu sync.Mutex
 	var request []byte
 	go func() {
@@ -305,13 +317,28 @@ func (f *Forward) serve(conn net.Conn) {
 		}
 	}
 	conn.Close()
+	s.Stdin.Close()
 	mu.Lock()
 	sent := request
 	mu.Unlock()
 	if reply == nil && exitedBadly(s) || staleBrowser(sent, reply) {
 		f.failures.Add(1)
 	}
-	s.Kill()
+}
+
+func (f *Forward) close() {
+	f.listener.Close()
+	f.mu.Lock()
+	f.closed = true
+	active := maps.Clone(f.active)
+	clear(f.active)
+	f.mu.Unlock()
+	for conn, s := range active {
+		conn.Close()
+		s.Stdin.Close()
+		s.Kill()
+		s.Stdout.Close()
+	}
 }
 
 // staleBrowser reports whether a relaunched Chromium returned 404 for a cached /devtools/browser/ path.
@@ -354,14 +381,18 @@ func (t *Terminal) ForwardFailures(env Environment, port int, host string) int {
 	return 0
 }
 
-// closeForwards closes all port forwards associated with env.
+// closeForwards closes all port forwards and active relay streams associated with env.
 func (t *Terminal) closeForwards(env Environment) {
 	t.ports.mu.Lock()
-	defer t.ports.mu.Unlock()
+	var closing []*Forward
 	for key, f := range t.ports.m {
 		if key.env == env {
-			f.listener.Close()
+			closing = append(closing, f)
 			delete(t.ports.m, key)
 		}
+	}
+	t.ports.mu.Unlock()
+	for _, f := range closing {
+		f.close()
 	}
 }

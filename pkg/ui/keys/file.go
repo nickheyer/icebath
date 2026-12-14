@@ -18,20 +18,22 @@ const fileHead = "# icebath key bindings, grouped by context. Edit the keys in b
 
 // File serializes the keymap as a user-editable YAML file; if changed is true, only non-default bindings are included.
 func (m *Map) File(changed bool) []byte {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	var b strings.Builder
 	b.WriteString(fileHead)
-	for _, context := range m.Contexts() {
+	for _, context := range m.contexts {
 		heading := false
 		for _, a := range m.actions {
-			if a.Context != context || changed && m.AtDefault(a.ID) {
+			if a.Context != context || changed && m.atDefaultLocked(a.ID) {
 				continue
 			}
 			if !heading {
-				fmt.Fprintf(&b, "\n# %s\n", cmp.Or(ContextDocs[context], context))
+				fmt.Fprintf(&b, "\n# %s\n", cmp.Or(ContextDoc(context), context))
 				heading = true
 			}
 			id, _ := json.Marshal(a.ID)
-			chords, _ := json.Marshal(append([]string{}, m.Keys(a.ID)...))
+			chords, _ := json.Marshal(append([]string{}, m.keysLocked(a.ID)...))
 			fmt.Fprintf(&b, "%s: %s  # %s\n", id, chords, said(a))
 		}
 	}
@@ -62,37 +64,45 @@ func (m *Map) Read(file []byte) (int, error) {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var errs []error
 	for _, id := range ids {
-		if _, ok := m.Action(id); !ok {
+		if _, ok := m.actionLocked(id); !ok {
 			errs = append(errs, fmt.Errorf("keys: unknown action %s", id))
 		}
 	}
 	if len(errs) > 0 {
 		return 0, errors.Join(errs...)
 	}
+	if m.binds == nil {
+		m.binds = map[string][]string{}
+	}
 	// Unbind listed actions first so swapped keys do not conflict.
 	before := make(map[string][]string, len(ids))
 	for _, id := range ids {
-		before[id] = m.Keys(id)
-		m.bind(id, nil)
+		before[id] = m.keysLocked(id)
+		m.binds[id] = nil
 	}
+	m.rebuildLocked()
 	changed := 0
 	for _, id := range ids {
-		if err := m.Set(id, listed[id]); err != nil {
+		if err := m.setLocked(id, listed[id]); err != nil {
 			errs = append(errs, fmt.Errorf("keys: %s: %s", id, strings.TrimPrefix(err.Error(), "keys: ")))
 			continue
 		}
-		if !slices.Equal(before[id], m.Keys(id)) {
+		m.rebuildLocked()
+		if !slices.Equal(before[id], m.keysLocked(id)) {
 			changed++
 		}
 	}
 	if len(errs) > 0 {
 		for _, id := range ids {
-			m.bind(id, before[id])
+			m.binds[id] = before[id]
 		}
-		m.changed()
+		m.changedLocked()
 		return 0, errors.Join(errs...)
 	}
+	m.changedLocked()
 	return changed, nil
 }

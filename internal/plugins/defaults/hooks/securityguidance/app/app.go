@@ -69,19 +69,20 @@ type row struct {
 
 // page manages the Security guidance screen state for a profile.
 type page struct {
-	kit      *tui.Kit
-	service  securityguidancev1connect.SecurityGuidanceServiceClient
-	settings configv1connect.ConfigServiceClient
-	profile  string
-	hub      *cards.Hub
-	list     *cards.List
-	options  *configapp.Rows
-	status   *securityguidancev1.StatusResponse
-	loaded   bool
-	err      error
-	rows     []row
-	advanced []string
-	opening  func() tea.Cmd
+	kit          *tui.Kit
+	service      securityguidancev1connect.SecurityGuidanceServiceClient
+	settings     configv1connect.ConfigServiceClient
+	profile      string
+	hub          *cards.Hub
+	list         *cards.List
+	options      *configapp.Rows
+	status       *securityguidancev1.StatusResponse
+	loaded       bool
+	err          error
+	rows         []row
+	advanced     []string
+	opening      func() tea.Cmd
+	asked, heard uint64
 }
 
 func (p *page) open(words string) tea.Cmd {
@@ -248,11 +249,17 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, scan}
 }
 
-// load fetches security guidance status and shows any error as a toast.
+// load fetches security guidance status and shows any error as a toast, discarding stale responses.
 func (p *page) load() tea.Cmd {
+	p.asked++
+	at := p.asked
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &securityguidancev1.StatusRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			if at <= p.heard {
+				return nil
+			}
+			p.heard = at
 			p.hub.Quiet()
 			p.loaded, p.err = true, err
 			if err == nil {
@@ -295,15 +302,15 @@ func (p *page) scan() tea.Cmd {
 			if len(response.GetFindings()) == 0 {
 				return p.hub.Done("No dangerous code patterns matched " + path + ".")
 			}
-			return p.show("Patterns in "+path, strings.TrimSpace(response.GetGuidance()))
+			return p.show("Patterns in "+render.CleanLine(path), strings.TrimSpace(response.GetGuidance()))
 		})
 	})
 }
 
 // show opens a subpage with wrapped text output.
 func (p *page) show(title, text string) tea.Cmd {
-	lines := strings.Split(render.Untab(text), "\n")
-	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
+	lines := strings.Split(render.Clean(text), "\n")
+	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: render.CleanLine(title), Key: Screen + ":said", Lines: func(int) []string { return lines }})
 	return p.hub.Push(page)
 }
 
@@ -312,7 +319,7 @@ func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*securityguidancev1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &securityguidancev1.CommandRequest{Profile: p.profile, Line: words})
 	}, func(response *securityguidancev1.CommandResponse) tea.Cmd {
-		said := strings.TrimSpace(response.GetSaid())
+		said := strings.TrimSpace(render.Clean(response.GetSaid()))
 		if !strings.Contains(said, "\n") {
 			return tea.Batch(p.hub.Done(said), p.options.Load(nil), p.load())
 		}

@@ -94,7 +94,7 @@ func (l *launcher) Around(ctx context.Context, conn *connect.Client, given launc
 	if start == "" {
 		return errors.New("Could not determine the launch working folder.")
 	}
-	if id := sessions.Resumed(ctx); id != "" && !want {
+	if id := sessions.Resumed(ctx); id != "" && !want && !sessions.KeepCwd(ctx) {
 		if recreated, err := service.Recreate(ctx, &worktreesv1.RecreateRequest{SessionId: id}); err == nil && recreated.GetPath() != "" {
 			fmt.Println("Recreated this session's worktree at " + recreated.GetPath() + ".")
 			ctx = launch.WithFolder(ctx, recreated.GetPath())

@@ -166,6 +166,16 @@ func (r *registry) again() {
 	}
 }
 
+// close cancels any active Ongoing stream goroutine when the desk closes.
+func (r *registry) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+}
+
 func newRegistry(d *desk) *registry {
 	return &registry{desk: d, live: map[string]*agentv1.LiveSession{}, watchers: map[int]func() tea.Cmd{}, previews: map[string]string{},
 		reading: map[string]bool{}}
@@ -471,6 +481,7 @@ func barChanged(before, now map[string]*agentv1.LiveSession) bool {
 		was := before[id]
 		if was == nil || was.GetTitle() != s.GetTitle() || was.GetGoal() != s.GetGoal() || was.GetBusy() != s.GetBusy() ||
 			was.GetWaiting() != s.GetWaiting() || was.GetFailed() != s.GetFailed() || was.GetMine() != s.GetMine() ||
+			was.GetShared() != s.GetShared() ||
 			was.GetHolder() != s.GetHolder() || was.GetParentId() != s.GetParentId() || was.GetRelation() != s.GetRelation() ||
 			was.GetConversationId() != s.GetConversationId() || was.GetSubagentId() != s.GetSubagentId() ||
 			was.GetDirectory() != s.GetDirectory() || was.GetProject() != s.GetProject() || was.GetGitBranch() != s.GetGitBranch() {
@@ -486,6 +497,18 @@ func (r *registry) watch(tell func() tea.Cmd) func() {
 	at := r.watched
 	r.watchers[at] = tell
 	return func() { delete(r.watchers, at) }
+}
+
+// notify invokes all registered session-watcher callbacks on the UI loop.
+func (r *registry) notify() tea.Cmd {
+	if r == nil || len(r.watchers) == 0 {
+		return nil
+	}
+	cmds := make([]tea.Cmd, 0, len(r.watchers))
+	for _, tell := range r.watchers {
+		cmds = append(cmds, tell())
+	}
+	return tea.Batch(cmds...)
 }
 
 // of returns the live session for id, or nil if absent.
@@ -569,7 +592,7 @@ func (d *desk) ours(s *agentv1.LiveSession) bool {
 			return true
 		}
 	}
-	if !s.GetMine() && !d.owned[id] {
+	if !s.GetMine() && !s.GetShared() && !d.owned[id] {
 		return false
 	}
 	return s.GetHolder() != "" || d.kit.OwnServer() || d.owned[id]
@@ -661,15 +684,15 @@ func (d *desk) sessionsVersion() uint64 { return d.registry.version + uint64(d.w
 // nameWidth is the column limit for titles derived from a session's first message.
 const nameWidth = 40
 
-// sessionTitle resolves the display title for a session from its explicit title, sanitized first message words, or "Session N".
-func sessionTitle(title, first string, number int) string {
+// sessionTitle resolves the display title for a session from its explicit title, sanitized first message words, or fallback().
+func sessionTitle(title, first string, fallback func() string) string {
 	if title = safeLine(title); title != "" {
 		return title
 	}
 	if words := firstWords(safe(first), nameWidth); words != "" {
 		return words
 	}
-	return "Session " + strconv.Itoa(number)
+	return fallback()
 }
 
 // firstWords returns as many whole words as fit within width columns, always keeping the first word intact.
@@ -715,7 +738,7 @@ func (d *desk) nameOf(s *agentv1.LiveSession) string {
 	if s.GetRelation() == relationSubagent {
 		first = cmp.Or(safeLine(s.GetGoal()), first)
 	}
-	return sessionTitle(s.GetTitle(), first, d.numberOf(id))
+	return sessionTitle(s.GetTitle(), first, func() string { return "Session " + strconv.Itoa(d.numberOf(id)) })
 }
 
 // heard marks unseen completed replies and emits toasts for unshown local sessions.
@@ -754,6 +777,34 @@ func (d *desk) heard(before map[string]*agentv1.LiveSession) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// shownInBar reports whether s should appear on the top bar rather than collapsing into the hidden counter.
+// Any session currently focused or visible in an open pane stays visible on the bar even if marked hidden.
+func (d *desk) shownInBar(s *agentv1.LiveSession) bool {
+	if s == nil {
+		return false
+	}
+	if !d.isHidden(s) || d.fronts(s) {
+		return true
+	}
+	id, conv := s.GetSessionId(), s.GetConversationId()
+	if d.kit != nil && d.kit.WM != nil {
+		for _, shown := range d.kit.Shown() {
+			if shown.ID != "" && (shown.ID == id || shown.ID == conv) {
+				return true
+			}
+		}
+		if c := d.showing(id); c != nil && d.kit.WM.Has(c.Key()) {
+			return true
+		}
+		if conv != "" {
+			if c := d.showing(conv); c != nil && d.kit.WM.Has(c.Key()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // entries populates status-bar session entries grouped by family, unhiding blocked sessions automatically.
 func (d *desk) entries(status *wm.Status) {
 	roots, under := d.families()
@@ -770,13 +821,26 @@ func (d *desk) entries(status *wm.Status) {
 				d.unhide(s.GetSessionId(), s.GetConversationId())
 			}
 		}
-		if d.isHidden(s) {
-			hidden += 1 + len(kids)
+		if !d.shownInBar(s) {
+			hidden++
+			for _, child := range kids {
+				if !d.shownInBar(child) {
+					hidden++
+					continue
+				}
+				status.Sessions = append(status.Sessions, wm.Entry{
+					Key:    child.GetSessionId(),
+					Title:  d.nameOf(child),
+					Signal: d.signalOf(child),
+					Front:  d.fronts(child),
+					Family: d.familyOf(child),
+				})
+			}
 			continue
 		}
 		e := wm.Entry{Key: s.GetSessionId(), Title: d.nameOf(s), Signal: rootSig, Front: d.fronts(s), Family: d.familyOf(s)}
 		for _, child := range kids {
-			if d.isHidden(child) {
+			if !d.shownInBar(child) {
 				hidden++
 				continue
 			}

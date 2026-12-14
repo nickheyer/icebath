@@ -317,7 +317,10 @@ func (p *plan) optionTitle(id string) string {
 
 // introFacts returns the source and destination header fields, populated before loading finishes.
 func (p *plan) introFacts() []render.Fact {
-	where := cmp.Or(filepath.Clean(p.ask.GetPlace()), p.source.GetTitle())
+	where := p.source.GetTitle()
+	if raw := strings.TrimSpace(p.ask.GetPlace()); raw != "" {
+		where = filepath.Clean(raw)
+	}
 	into := cmp.Or(p.ask.GetInto(), p.profile, "This profile")
 	if p.planned != nil {
 		into = p.planned.GetProfile()
@@ -325,7 +328,7 @@ func (p *plan) introFacts() []render.Fact {
 			into += ", a new profile"
 		}
 		where = p.planned.GetPlace().GetLabel()
-		if path := p.planned.GetPlace().GetPath(); path != "" {
+		if path := strings.TrimSpace(p.planned.GetPlace().GetPath()); path != "" {
 			where = filepath.Clean(path)
 		}
 	}

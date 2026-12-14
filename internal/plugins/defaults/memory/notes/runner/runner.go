@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
@@ -40,8 +41,12 @@ const steps = 16
 // Maximum times a preempted review is requeued before being dropped.
 const requeues = 3
 
-// Maximum time a user turn waits for preempted reviews to stop.
-const preemptWait = 2 * time.Second
+// Maximum time a user turn waits for preempted reviews to stop, and profile stop wait bound.
+const (
+	preemptWait   = 2 * time.Second
+	stopWait      = 10 * time.Second
+	preemptReason = "Preempted by a new turn on the same model server, waiting to retry."
+)
 
 // Built-in memory tool name; writes reset the memory review turn counter.
 const memoryTool = "memory"
@@ -79,13 +84,15 @@ type Review struct {
 // review tracks an active or queued review job.
 type review struct {
 	Review
-	profile string
-	scope   Scope
-	focus   string
-	run     *runner.Run
-	cancel  context.CancelFunc
-	done    chan struct{}
-	// Request endpoint and local-server flag once the run has started.
+	profile     string
+	origin      string
+	scope       Scope
+	focus       string
+	run         *runner.Run
+	dispatching bool
+	cancel      context.CancelFunc
+	done        chan struct{}
+	// Request endpoint and local-server flag once the route is resolved.
 	endpoint provider.Identity
 	local    bool
 	// Session ID of the turn that preempted this run, if any.
@@ -114,10 +121,10 @@ func (h *review) over() bool {
 	}
 }
 
-// preemptible reports whether a turn of profile on the review's endpoint preempts it: an unattended review of profile running on a
-// local server that no other turn preempted yet. Caller must hold r.mu.
+// preemptible reports whether a turn of profile on the review's endpoint preempts it: an unattended review of profile running or
+// dispatching on a local server that no other turn preempted yet. Caller must hold r.mu.
 func (h *review) preemptible(profile string) bool {
-	return h.run != nil && h.local && !h.Attended && h.preempted == "" && h.profile == profile && !h.over()
+	return (h.run != nil || h.dispatching) && h.local && !h.Attended && h.preempted == "" && h.profile == profile && !h.over()
 }
 
 // waits returns the sessions that must go idle before this review starts.
@@ -220,7 +227,7 @@ func (r *Reviews) key(session string) string {
 	return session
 }
 
-// Continued transfers review counters from a compacted session to its replacement.
+// Continued transfers review counters and active review tracking from a compacted session to its replacement.
 func (r *Reviews) Continued(from, to string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -232,20 +239,28 @@ func (r *Reviews) Continued(from, to string) {
 	delete(r.counts, from)
 	delete(r.decided, from)
 	r.continued[from] = to
+	tip := r.key(to)
 	if counted {
-		c := r.count(to)
+		c := r.count(tip)
 		c.turns, c.iterations, c.steps, c.wrote = c.turns+old.turns, c.iterations+old.iterations, c.steps+old.steps, c.wrote || old.wrote
 	}
-	if _, has := r.decided[r.key(to)]; decided && !has {
-		r.decided[r.key(to)] = due
+	if _, has := r.decided[tip]; decided && !has {
+		r.decided[tip] = due
+	}
+	if held, running := r.running[from]; running {
+		delete(r.running, from)
+		held.Session = tip
+		if _, busy := r.running[tip]; !busy {
+			r.running[tip] = held
+		}
 	}
 }
 
-// release discards counters for closed or deleted sessions unless superseded by compaction.
+// release discards counters and stops any queued or running review for closed or deleted sessions unless superseded by compaction.
 func (r *Reviews) release(_ context.Context, session string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if _, continued := r.continued[session]; continued {
+		r.mu.Unlock()
 		return
 	}
 	delete(r.counts, session)
@@ -258,6 +273,23 @@ func (r *Reviews) release(_ context.Context, session string) {
 	}
 	for _, from := range gone {
 		delete(r.continued, from)
+	}
+	held := r.running[session]
+	var (
+		cancel  context.CancelFunc
+		profile string
+		origin  string
+		hasRun  bool
+	)
+	if held != nil {
+		cancel, profile, origin, hasRun = held.cancel, held.profile, cmp.Or(held.origin, held.Session), held.run != nil
+	}
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if hasRun {
+		r.registry.Host().CancelOf(profile, Source, origin, "The reviewed session was deleted, so the review was stopped.")
 	}
 }
 
@@ -377,26 +409,24 @@ func (r *Reviews) Start(cfg *config.Config, session string, scope Scope, focus s
 		return false, runner.ErrNoDriver
 	}
 	r.mu.Lock()
+	session = r.key(session)
 	if _, busy := r.running[session]; busy {
 		r.mu.Unlock()
 		return false, nil
 	}
+	ctx, cancel := context.WithCancel(host.Context())
 	held := &review{Review: Review{Session: session, Attended: attended}, profile: cfg.Profile(), scope: scope, focus: focus,
-		done: make(chan struct{})}
+		cancel: cancel, done: make(chan struct{})}
 	r.running[session] = held
 	r.mu.Unlock()
-	r.launch(cfg, held)
+	r.launch(ctx, cfg, held)
 	return true, nil
 }
 
 // launch waits for idle sessions (for unattended reviews) and dispatches the review run.
-func (r *Reviews) launch(cfg *config.Config, held *review) {
-	r.registry.Host().Go(held.profile, func(ctx context.Context) {
-		ctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		r.mu.Lock()
-		held.cancel = cancel
-		r.mu.Unlock()
+func (r *Reviews) launch(ctx context.Context, cfg *config.Config, held *review) {
+	r.registry.Host().Go(held.profile, func(context.Context) {
+		defer held.cancel()
 		if !held.Attended {
 			if !r.quiet(ctx, cfg, held) {
 				r.forget(held)
@@ -410,6 +440,9 @@ func (r *Reviews) launch(cfg *config.Config, held *review) {
 		}
 		if err := r.dispatch(ctx, cfg, held); err != nil {
 			r.forget(held)
+			if errors.Is(err, context.Canceled) {
+				return
+			}
 			log.Warn().Str("session", held.Session).Err(err).Msg("failed to start session review")
 			if held.Attended {
 				r.note(cfg, held.Session, "Failed to start the session review: "+strs.Sentence(err.Error()))
@@ -502,11 +535,20 @@ func (r *Reviews) preempting(profile, session string, turn provider.Identity, sp
 	return stopped, spared
 }
 
-// halt cancels the runs of the preempted reviews; each one's end requeues it (ended).
+// halt cancels the runs of the preempted reviews; each one's end requeues it (ended or dispatch).
 func (r *Reviews) halt(stopped []*review) {
 	host := r.registry.Host()
 	for _, held := range stopped {
-		host.CancelOf(held.profile, Source, held.Session, "Preempted by a new turn on the same model server, waiting to retry.")
+		r.mu.Lock()
+		hasRun := held.run != nil
+		origin := cmp.Or(held.origin, held.Session)
+		cancel := held.cancel
+		r.mu.Unlock()
+		if hasRun {
+			host.CancelOf(held.profile, Source, origin, preemptReason)
+		} else if cancel != nil {
+			cancel()
+		}
 	}
 }
 
@@ -548,17 +590,20 @@ func (r *Reviews) requeue(cfg *config.Config, held *review, after string) {
 		log.Info().Str("session", held.Session).Msgf("Preempted background review dropped after %d requeues", requeues)
 		return
 	}
-	again := &review{Review: held.Review, profile: held.profile, scope: held.scope, focus: held.focus, attempts: held.attempts + 1,
-		after: after, done: make(chan struct{})}
+	host := r.registry.Host()
 	r.mu.Lock()
-	if current, ok := r.running[held.Session]; ok && current != held {
+	session := r.key(held.Session)
+	if current, ok := r.running[session]; ok && current != held {
 		r.mu.Unlock()
 		return
 	}
-	r.running[held.Session] = again
+	ctx, cancel := context.WithCancel(host.Context())
+	again := &review{Review: Review{Session: session, Attended: held.Attended}, profile: held.profile, scope: held.scope,
+		focus: held.focus, attempts: held.attempts + 1, after: after, cancel: cancel, done: make(chan struct{})}
+	r.running[session] = again
 	r.mu.Unlock()
-	log.Info().Str("session", held.Session).Int("attempt", again.attempts).Msg("Requeueing preempted background review")
-	r.launch(cfg, again)
+	log.Info().Str("session", again.Session).Int("attempt", again.attempts).Msg("Requeueing preempted background review")
+	r.launch(ctx, cfg, again)
 }
 
 // endpoint returns the resolved base URL and whether it is a local or LAN server.
@@ -575,13 +620,40 @@ func identity(name, address string) provider.Identity {
 	return provider.Identity{Provider: strings.ToLower(strings.TrimSpace(name)), Address: provider.RouteAddress(address)}
 }
 
-// Stop cancels queued reviews for profile that have not dispatched yet.
+// Stop cancels queued and running reviews for profile and waits for them to finish.
 func (r *Reviews) Stop(profile string) error {
+	type active struct {
+		held   *review
+		origin string
+		hasRun bool
+	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var list []active
 	for _, held := range r.running {
-		if held.profile == profile && held.run == nil && held.cancel != nil {
-			held.cancel()
+		if held.profile == profile {
+			if held.cancel != nil {
+				held.cancel()
+			}
+			list = append(list, active{held: held, origin: cmp.Or(held.origin, held.Session), hasRun: held.run != nil})
+		}
+	}
+	r.mu.Unlock()
+	if len(list) == 0 {
+		return nil
+	}
+	host := r.registry.Host()
+	for _, item := range list {
+		if item.hasRun {
+			host.CancelOf(profile, Source, item.origin, "The profile stopped, so the review was stopped.")
+		}
+	}
+	timer := time.NewTimer(stopWait)
+	defer timer.Stop()
+	for _, item := range list {
+		select {
+		case <-item.held.done:
+		case <-timer.C:
+			return nil
 		}
 	}
 	return nil
@@ -613,17 +685,39 @@ func (r *Reviews) store(cfg *config.Config) (sessions.Store, error) {
 
 // dispatch starts the forked review run with restricted tools and budget tracking.
 func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review) error {
-	record, err := r.record(ctx, cfg, held.Session)
+	r.mu.Lock()
+	target := r.key(held.Session)
+	r.mu.Unlock()
+	record, err := r.record(ctx, cfg, target)
 	if err != nil {
 		return err
 	}
 	route, effort, speed := r.route(cfg, record)
-	budget := r.budget(ctx, cfg, route)
 	address, local := r.endpoint(cfg, route.Provider, route.BaseURL)
+	r.mu.Lock()
+	held.endpoint, held.local, held.dispatching = identity(route.Provider, address), local, true
+	r.mu.Unlock()
+	budget := r.budget(ctx, cfg, route)
 	text, allowed := held.scope.prompt(cfg, held.focus)
 	// Notify watch whenever the review session stores an assistant reply.
 	replied := make(chan struct{}, 1)
-	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: held.Session, Title: "Memory review", From: held.Session,
+	host := r.registry.Host()
+	// Hold r.mu until held.run is assigned so concurrent Of, Preempt, and Stop lookups serialize cleanly.
+	r.mu.Lock()
+	held.dispatching = false
+	if preempted := held.preempted; preempted != "" {
+		held.end()
+		r.mu.Unlock()
+		r.requeue(cfg, held, preempted)
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	origin := r.key(held.Session)
+	held.Session, held.origin = origin, origin
+	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: origin, Title: "Memory review", From: origin,
 		// Match character limit roughly to the token budget, leaving headroom for tool calls.
 		FromLimit: budget, Text: text, Display: "Reviewing session for lessons to save", Provider: route.Provider, Model: route.Model,
 		Effort: effort, Speed: speed, Settings: map[string]any{toolsconfig.Disabled: r.disabled(cfg, allowed)}, Unattended: true, Hidden: true,
@@ -635,15 +729,13 @@ func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review
 				}
 			}
 		}}
-	host := r.registry.Host()
-	// Hold r.mu until held.run is assigned so concurrent Of lookups wait cleanly.
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	run, err := host.Dispatch(ctx, request, func(run *runner.Run) { r.ended(cfg, held, run) })
 	if err != nil {
+		r.mu.Unlock()
 		return err
 	}
-	held.run, held.endpoint, held.local = run, identity(route.Provider, address), local
+	held.run = run
+	r.mu.Unlock()
 	host.Go(cfg.Profile(), func(ctx context.Context) { r.watch(ctx, cfg, held, budget, replied) })
 	return nil
 }
@@ -714,7 +806,10 @@ func (r *Reviews) watch(ctx context.Context, cfg *config.Config, held *review, b
 		}
 		usage := session.GetUsage()
 		if sent := usage.GetInput() + usage.GetCacheRead() + usage.GetCacheWrite(); sent > int64(budget) {
-			host.CancelOf(cfg.Profile(), Source, held.Session, "Review stopped after exceeding its token budget.")
+			r.mu.Lock()
+			origin := cmp.Or(held.origin, held.Session)
+			r.mu.Unlock()
+			host.CancelOf(cfg.Profile(), Source, origin, "Review stopped after exceeding its token budget.")
 			return
 		}
 	}
@@ -726,28 +821,35 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 	r.mu.Lock()
 	held.end()
 	preempted := held.preempted
+	target := r.key(held.Session)
 	r.mu.Unlock()
 	ctx := context.WithoutCancel(r.registry.Host().Context())
 	session := cmp.Or(run.Reply.Session, run.Current())
 	var messages []*sessionsv1.Message
 	if store, err := r.store(cfg); err == nil && session != "" {
+		if tip, err := store.Tip(ctx, target); err == nil && tip != "" {
+			target = tip
+		}
 		if all, err := store.Messages(ctx, session, sessions.Model); err == nil {
 			messages = own(all)
 		}
-		spent(ctx, store, held.profile, session, held.Session)
-		if _, err := store.Delete(ctx, session); err != nil {
-			log.Debug().Str("session", session).Err(err).Msg("failed to delete review session")
+		if spent(ctx, store, held.profile, session, target) {
+			if _, err := store.Delete(ctx, session); err != nil {
+				log.Debug().Str("session", session).Err(err).Msg("failed to delete review session")
+			}
 		}
 	}
-	if preempted != "" && run.Reply.Halt == runner.HaltAsked {
-		r.requeue(cfg, held, preempted)
-		return
+	if preempted != "" && (run.Reply.Halt == "" || run.Reply.Halt == runner.HaltAsked && strings.HasPrefix(run.Why(), preemptReason)) {
+		if run.Reply.Halt != "" {
+			r.requeue(cfg, held, preempted)
+			return
+		}
 	}
 	mode := cfg.GetString(memoryconfig.Notices)
 	note := ""
 	switch failure := run.Reply.Failure; {
 	case failure != "":
-		log.Warn().Str("session", held.Session).Str("error", failure).Msg("session review did not finish")
+		log.Warn().Str("session", target).Str("error", failure).Msg("session review did not finish")
 		if held.Attended {
 			note = "The session review did not finish: " + strs.Sentence(failure)
 		}
@@ -759,7 +861,7 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 		}
 	}
 	if note != "" {
-		r.note(cfg, held.Session, note)
+		r.note(cfg, target, note)
 	}
 }
 
@@ -793,24 +895,57 @@ func own(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return nil
 }
 
-// spent attributes the review session's usage rows and remaining totals to the reviewed session before deletion.
-func spent(ctx context.Context, store sessions.Store, profile, fork, reviewed string) {
-	// Get blocks until queued usage writes are flushed, ensuring complete counters and rows.
-	session, err := store.Get(ctx, fork)
-	if err != nil {
-		return
+// spent attributes the review session lineage's usage rows and remaining totals to the reviewed session before deletion. It returns
+// true when all usage was safely recorded (or none existed) so the fork lineage may be deleted.
+func spent(ctx context.Context, store sessions.Store, profile, fork, reviewed string) bool {
+	chain, err := store.Lineage(ctx, fork)
+	if err != nil || len(chain) == 0 {
+		chain = []string{fork}
 	}
-	rows, err := store.Usages(ctx, []string{fork})
-	if err != nil {
-		log.Debug().Str("session", reviewed).Err(err).Msg("failed to attribute review usage to session")
-		return
-	}
-	for _, call := range carried(session, rows, profile) {
-		if err := store.AuxiliaryUsage(ctx, reviewed, memoryconfig.ReviewTask, call); err != nil {
+	var calls []sessions.AuxiliaryCall
+	for _, seg := range chain {
+		// Get blocks until queued usage writes are flushed, ensuring complete counters and rows.
+		session, err := store.Get(ctx, seg)
+		if err != nil {
+			if errors.Is(err, sessions.ErrNotFound) {
+				continue
+			}
+			return false
+		}
+		rows, err := store.Usages(ctx, []string{seg})
+		if err != nil {
 			log.Debug().Str("session", reviewed).Err(err).Msg("failed to attribute review usage to session")
-			return
+			return false
+		}
+		calls = append(calls, carried(session, rows, profile)...)
+	}
+	if len(calls) == 0 {
+		return true
+	}
+	target := reviewed
+	if tip, err := store.Tip(ctx, target); err == nil && tip != "" {
+		target = tip
+	}
+	fallback := false
+	for _, call := range calls {
+		err := store.AuxiliaryUsage(ctx, target, memoryconfig.ReviewTask, call)
+		if _, retired := errors.AsType[*fault.Retired](err); (retired || target == "") && !fallback {
+			holder, createErr := store.Create(ctx, &sessionsv1.Session{Profile: profile, Source: Source, Title: "Memory review",
+				Hidden: true})
+			if createErr != nil {
+				log.Debug().Str("session", reviewed).Err(createErr).Msg("failed to create fallback review usage ledger session")
+				return false
+			}
+			_ = store.End(ctx, holder.GetId(), "review_origin_deleted")
+			target, fallback = holder.GetId(), true
+			err = store.AuxiliaryUsage(ctx, target, memoryconfig.ReviewTask, call)
+		}
+		if err != nil {
+			log.Debug().Str("session", reviewed).Err(err).Msg("failed to attribute review usage to session")
+			return false
 		}
 	}
+	return true
 }
 
 // carried converts a review session's usage rows and counter remainders into AuxiliaryCall entries.
@@ -862,8 +997,10 @@ func carry(row insights.Row, profile string) []sessions.AuxiliaryCall {
 	whole := route
 	whole.Tokens = sessions.TokenCounts{Input: row.Input, Output: row.Output, CacheRead: row.CacheRead, CacheWrite: row.CacheWrite,
 		Reasoning: row.Reasoning}
-	whole.Calls, whole.Estimated, whole.Actual = row.Calls-unpriced-included, row.Cost, row.Actual
+	whole.Calls, whole.Estimated, whole.Actual, whole.CostSource = row.Calls-unpriced-included, row.Cost, row.Actual, row.CostSource
 	switch {
+	case whole.Calls > 0 && row.CostStatus != "" && row.CostStatus != insights.Unpriced && row.CostStatus != insights.Included:
+		whole.CostStatus = row.CostStatus
 	case whole.Calls > 0:
 		whole.CostStatus = insights.Estimated
 	case row.Calls > 0:
@@ -872,6 +1009,8 @@ func carry(row insights.Row, profile string) []sessions.AuxiliaryCall {
 		whole.CostStatus = insights.Unpriced
 	case row.Included > 0:
 		whole.CostStatus = insights.Included
+	case row.CostStatus != "":
+		whole.CostStatus = row.CostStatus
 	}
 	if whole.Calls > 0 || whole.Tokens.Any() || whole.Estimated != 0 || whole.Actual != 0 {
 		out = append(out, whole)

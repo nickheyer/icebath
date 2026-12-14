@@ -184,6 +184,11 @@ type Asked struct {
 	processes []Process
 }
 
+// sparedRestart reports whether an update spared a supervised server only because it restarts it through its service manager.
+func sparedRestart(reason Reason, want Want, p Process) bool {
+	return want == Spare && reason == Updating && p.Purpose == Server && p.Supervisor.Kind != ""
+}
+
 // Asking broadcasts a coordination request to matching live processes, excluding this process and spared PIDs.
 func (p *Presence) Asking(ask Ask) (*Asked, error) {
 	p.mu.Lock()
@@ -201,7 +206,8 @@ func (p *Presence) Asking(ask Ask) (*Asked, error) {
 	}
 	a := &Asked{p: p, record: r}
 	for _, process := range Processes() {
-		if process.key != p.self.key && r.names(process) && r.wantOf(process.PID) != Spare {
+		want := r.wantOf(process.PID)
+		if process.key != p.self.key && r.names(process) && (want != Spare || sparedRestart(r.Reason, want, process)) {
 			a.processes = append(a.processes, process)
 		}
 	}
@@ -295,6 +301,35 @@ func (a *Asked) settle(state, words string) error {
 	return writeAsk(a.record)
 }
 
+// WaitNoticed waits up to grace for live target processes to acknowledge a Go or Off transition before the request record is removed.
+func (a *Asked) WaitNoticed(ctx context.Context, grace time.Duration) {
+	if len(a.processes) == 0 || grace <= 0 {
+		return
+	}
+	deadline := time.Now().Add(grace)
+	for {
+		settled := true
+		for _, p := range a.processes {
+			if a.Want(p) == Report || !p.Live() {
+				continue
+			}
+			ack, ok := a.Ack(p)
+			if !ok || ack.State != Ending && ack.State != Noticed && ack.State != Draining && ack.State != Restarts {
+				settled = false
+				break
+			}
+		}
+		if settled || time.Now().After(deadline) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 // Gone returns the targeted processes that have exited.
 func (a *Asked) Gone() []Process {
 	var out []Process
@@ -342,12 +377,8 @@ func (p *Presence) answer() {
 			continue
 		}
 		want := r.wantOf(self.PID)
-		// A supervised server is spared from an update request because its service manager restarts it once the update is in place.
-		// The request going ahead is the last word this process hears before that stop, so the stop is marked as a planned restart.
-		if want == Spare && r.names(self) && r.Reason == Updating && r.State == going && self.Purpose == Server && self.Supervisor.Kind != "" {
-			p.restart(id)
-		}
-		if !r.names(self) || want == Spare {
+		spared := r.names(self) && sparedRestart(r.Reason, want, self)
+		if !r.names(self) || want == Spare && !spared {
 			continue
 		}
 		seen[id] = true
@@ -360,7 +391,7 @@ func (p *Presence) answer() {
 					ack.State = Busy
 				}
 			}
-			if !had && want != Report {
+			if !had && want != Report && !spared {
 				p.tell(Told{Reason: r.Reason, Want: want, Words: r.Coming, Until: r.Until})
 			}
 			if had && prev.State == ack.State && prev.Doing == ack.Doing {
@@ -371,24 +402,30 @@ func (p *Presence) answer() {
 				continue
 			}
 			ack.State = Noticed
-			switch {
-			case want == End, want == Idle && !p.working():
-				ack.State = Ending
-			case want == Idle:
-				// The end waits for the first idle moment and outlives the request, which the requester closes once its grace runs out.
-				ack.State = Draining
-				p.pend(r.Words)
-			case want == Restart && p.restartsItself(r.Words):
-				// The restart waits for the first idle moment in this process and goes through its own service manager.
-				ack.State = Restarts
+			if spared {
+				// A supervised server spared from an update request is restarted by its service manager once the binary is in place, so the
+				// upcoming stop is marked as a planned restart.
+				p.restart(id)
+			} else {
+				switch {
+				case want == End, want == Idle && !p.working():
+					ack.State = Ending
+				case want == Idle:
+					// The end waits for the first idle moment and outlives the request, which the requester closes once its grace runs out.
+					ack.State = Draining
+					p.pend(r.Words)
+				case want == Restart && p.restartsItself(r.Words):
+					// The restart waits for the first idle moment in this process and goes through its own service manager.
+					ack.State = Restarts
+				}
+				p.tell(Told{Reason: r.Reason, Want: want, Words: r.Words, Done: true})
 			}
-			p.tell(Told{Reason: r.Reason, Want: want, Words: r.Words, Done: true})
 		case off:
 			if want == Report || had && prev.State == Noticed {
 				continue
 			}
 			ack.State = Noticed
-			if had {
+			if had && !spared {
 				p.tell(Told{Reason: r.Reason, Want: want, Words: r.Words, Done: true, Off: true})
 			}
 		default:

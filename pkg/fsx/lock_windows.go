@@ -6,9 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"io/fs"
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -57,35 +55,17 @@ func namespace() (string, bool) {
 	return id, true
 }
 
-// openRecord opens path with FILE_SHARE_DELETE so dead-holder lock files can be renamed away while held by inherited descriptors.
-func openRecord(path string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return nil, err
-	}
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
-	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
-	}
-	f := os.NewFile(uintptr(h), path)
-	if err := tighten(f, path); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
-}
+// openRecord opens the lock file at path for recorded locking.
+func openRecord(path string) (*os.File, error) { return openLock(path) }
 
-// discard renames path to a temporary name before deleting it so path is freed immediately while open handles remain.
+// discard renames path to a temporary name before attempting deletion so path is freed immediately even while open handles remain.
 func discard(path string) error {
 	var tag [8]byte
-	rand.Read(tag[:])
+	_, _ = rand.Read(tag[:])
 	aside := path + "." + hex.EncodeToString(tag[:]) + ".broken"
 	if err := os.Rename(path, aside); err != nil {
 		return err
 	}
-	return os.Remove(aside)
+	_ = os.Remove(aside)
+	return nil
 }

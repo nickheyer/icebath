@@ -110,6 +110,22 @@ func (o *ops) patch(c patchCall) string {
 
 // patchLocked applies a patch while target files are locked, returning early on validation failure or direct notes/skill replies.
 func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[string]string, values []string) (*patchResult, string, bool) {
+	if c.mode == "patch" && o.host && !o.unguarded() {
+		for _, p := range paths {
+			e := entry[p]
+			if e == "" {
+				continue
+			}
+			for _, candidate := range []string{e, resolved[p]} {
+				if candidate == "" {
+					continue
+				}
+				if reason := o.r.memory.staleEntry(o.track, candidate); reason != "" {
+					return &patchResult{Error: "Refusing to modify " + p + ": " + reason}, "", true
+				}
+			}
+		}
+	}
 	warnings := o.editWarnings(paths, resolved)
 	known := map[string]string{}
 	if o.host {
@@ -162,6 +178,7 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 	if out.Error != "" {
 		return out, "", false
 	}
+	effective := make(map[string]string, len(paths))
 	modified := make([]string, len(paths))
 	for i, p := range paths {
 		switch {
@@ -172,12 +189,13 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 		default:
 			modified[i] = p
 		}
+		effective[p] = modified[i]
 	}
 	out.FilesModified = modified
 	if len(modified) == 1 {
 		out.ResolvedPath = modified[0]
 	}
-	o.edited(paths, resolved)
+	o.edited(paths, effective)
 	if o.host {
 		o.r.memory.carry(o.track, known, out.writes, resolved)
 		o.r.memory.succeeded(o.track, values)

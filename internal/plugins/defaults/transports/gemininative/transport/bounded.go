@@ -129,6 +129,13 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body, request 
 
 // answered converts a non-streaming generateContent response into a provider.Response.
 func (c *client) answered(p *prepared, refused transport.Refused, event map[string]any, response *http.Response) (*provider.Response, error) {
+	if errObj, ok := event["error"].(map[string]any); ok && len(errObj) > 0 {
+		status := transport.PayloadStatus(event)
+		if status >= 400 || c.assist != nil {
+			raw, _ := json.Marshal(event)
+			return nil, c.refusalOf(refused, p.service(), status, response.Header, raw)
+		}
+	}
 	pieces, err := translate(event, p.model, newSlots())
 	if err != nil {
 		if stream, ok := errors.AsType[*transport.StreamError](err); ok {

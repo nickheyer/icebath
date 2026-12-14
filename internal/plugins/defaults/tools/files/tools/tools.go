@@ -104,7 +104,7 @@ func (r *registrant) KnownReads(cfg *config.Config, session string) []string {
 
 // WritesSince returns paths from the given list modified after since by sessions other than exclude.
 func (r *registrant) WritesSince(cfg *config.Config, exclude string, since time.Time, paths []string) map[string][]string {
-	return r.memory.writesSince(exclude, since, paths)
+	return r.memory.writesSince(cfg, exclude, since, paths)
 }
 
 // Dispatched resets consecutive read/search counters when a non-read/search tool runs.

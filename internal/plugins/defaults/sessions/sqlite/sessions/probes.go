@@ -230,22 +230,31 @@ func latestResult(ctx context.Context, q querier, id, tool string, longest int, 
 
 // removedResults returns the maximum rewound row ID per message_uid for tool in the lineage.
 func removedResults(ctx context.Context, q querier, lineage []string, tool string) (map[string]int64, error) {
-	rows, err := q.QueryContext(ctx, `SELECT message_uid, MAX(id) FROM messages WHERE session_id IN (`+marks(len(lineage))+`) AND active = 0
-		AND compacted = 0 AND role = 'tool' AND tool_name = ? GROUP BY message_uid`, append(strings2any(lineage), tool)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	removed := map[string]int64{}
-	for rows.Next() {
-		var uid string
-		var row int64
-		if err := rows.Scan(&uid, &row); err != nil {
+	for _, batch := range chunks(lineage) {
+		if err := func() error {
+			rows, err := q.QueryContext(ctx, `SELECT message_uid, MAX(id) FROM messages WHERE session_id IN (`+marks(len(batch))+`) AND active = 0
+				AND compacted = 0 AND role = 'tool' AND tool_name = ? GROUP BY message_uid`, append(strings2any(batch), tool)...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var uid string
+				var row int64
+				if err := rows.Scan(&uid, &row); err != nil {
+					return err
+				}
+				if row > removed[uid] {
+					removed[uid] = row
+				}
+			}
+			return rows.Err()
+		}(); err != nil {
 			return nil, err
 		}
-		removed[uid] = row
 	}
-	return removed, rows.Err()
+	return removed, nil
 }
 
 // resultsBefore reads a page of displayable tool results in segment preceding the given slot and row ID.

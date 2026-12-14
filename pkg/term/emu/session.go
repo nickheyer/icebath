@@ -1,18 +1,11 @@
-package term
+package emu
 
 import (
 	"errors"
 	"os"
 	"sync"
-	"time"
-)
 
-// Close escalation: a closing child gets closeGrace to exit after the hangup, then termGrace after SIGTERM before it is killed, and
-// helpers that outlive it get helperGrace before the group is killed.
-const (
-	closeGrace  = 2 * time.Second
-	termGrace   = 500 * time.Millisecond
-	helperGrace = 1500 * time.Millisecond
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // readSize is the PTY read buffer size.
@@ -21,26 +14,11 @@ const readSize = 32 << 10
 // maxWaiting caps queued emulator replies so an unresponsive reader (such as a binary dump) cannot grow the queue unboundedly.
 const maxWaiting = 64 << 10
 
-// Command describes a program to execute in a terminal session.
-type Command struct {
-	Path string
-	Args []string
-	Dir  string
-	Env  []string
-}
-
-// Exit records the exit code, signal, or error from an ended process.
-type Exit struct {
-	Code   int
-	Signal string
-	Err    error
-}
-
 // Session runs a process on a PTY connected to an Emulator and notifies callers on output via Wake.
 type Session struct {
 	Emu  *Emulator
-	proc *Process
-	cmd  Command
+	proc *term.Process
+	cmd  term.Command
 	wake chan struct{}
 	done chan struct{}
 	// Pending input queue, byte count, and writer notification channel.
@@ -49,21 +27,21 @@ type Session struct {
 	kick    chan struct{}
 	once    sync.Once
 	mu      sync.Mutex
-	exit    Exit
+	exit    term.Exit
 	// Total output bytes read from the process.
 	bytes int64
 }
 
 // Open starts command c in a cols-by-rows terminal session with options o.
-func Open(c Command, cols, rows int, o Options) (*Session, error) {
+func Open(c term.Command, cols, rows int, o Options) (*Session, error) {
 	if c.Path == "" {
 		return nil, errors.New("term: command path is required")
 	}
 	s := &Session{cmd: c, wake: make(chan struct{}, 1), done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	o.Reply = s
-	cols, rows = clampSize(cols, rows)
+	cols, rows = term.ClampSize(cols, rows)
 	s.Emu = New(cols, rows, o)
-	p, err := startProcess(c, cols, rows)
+	p, err := term.StartProcess(c, cols, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +52,7 @@ func Open(c Command, cols, rows int, o Options) (*Session, error) {
 }
 
 // Command returns the session's launch Command.
-func (s *Session) Command() Command { return s.cmd }
+func (s *Session) Command() term.Command { return s.cmd }
 
 // Pid returns the child process ID.
 func (s *Session) Pid() int { return s.proc.Pid() }
@@ -82,7 +60,7 @@ func (s *Session) Pid() int { return s.proc.Pid() }
 // Busy reports whether the shell is executing a command or child process.
 // Because it inspects the process table, callers should invoke it outside the UI loop.
 func (s *Session) Busy() bool {
-	return s.Emu.AltScreen() || s.Emu.Running() || len(Descendants(s.Pid())) > 0
+	return s.Emu.AltScreen() || s.Emu.Running() || len(term.Descendants(s.Pid())) > 0
 }
 
 // Cwd returns the working directory from OSC 7, or falls back to the OS process directory.
@@ -107,7 +85,7 @@ func (s *Session) Wake() <-chan struct{} { return s.wake }
 func (s *Session) Done() <-chan struct{} { return s.done }
 
 // Exit returns the process exit status once Done is closed.
-func (s *Session) Exit() Exit {
+func (s *Session) Exit() term.Exit {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.exit
@@ -153,7 +131,7 @@ func (s *Session) enqueue(b []byte, answer bool) {
 
 // Resize updates the terminal and PTY dimensions to cols by rows.
 func (s *Session) Resize(cols, rows int) {
-	cols, rows = clampSize(cols, rows)
+	cols, rows = term.ClampSize(cols, rows)
 	s.Emu.Resize(cols, rows)
 	if !s.Exited() {
 		s.proc.Resize(cols, rows)
@@ -184,9 +162,9 @@ func (s *Session) read() {
 			break
 		}
 	}
-	<-s.proc.done
+	<-s.proc.Done()
 	s.mu.Lock()
-	s.exit = s.proc.exit
+	s.exit = s.proc.Exit()
 	s.mu.Unlock()
 	close(s.done)
 	s.signal()

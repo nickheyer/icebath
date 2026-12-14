@@ -530,25 +530,32 @@ func (r *runner) get(ctx context.Context, remote, local string, most int64) erro
 	if err != nil {
 		return err
 	}
+	abort := func(err error) error {
+		file.Close()
+		os.Remove(local)
+		return err
+	}
 	var offset int64
 	for {
 		var got protocolv1.TerminalBytes
 		asked := &protocolv1.TerminalGet{Environment: made.GetEnvironment(), Path: remote, Offset: offset, Limit: piece}
 		if err := r.places.call(ctx, r.cfg, r.site, asked, &got, pieceLimit); err != nil {
-			file.Close()
-			return &terminal.FetchError{Reason: fmt.Sprintf("could not read %q in the sandbox: %s", remote, strs.Full(err.Error()))}
+			return abort(&terminal.FetchError{Reason: fmt.Sprintf("could not read %q in the sandbox: %s", remote, strs.Full(err.Error()))})
 		}
-		if got.GetSize() > most {
-			file.Close()
-			return &terminal.FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, most>>20), TooLarge: true}
+		data := got.GetData()
+		if most > 0 && (got.GetSize() > most || int64(len(data)) > most-offset) {
+			return abort(&terminal.FetchError{Reason: fmt.Sprintf("%q exceeds the %d MB delivery limit", remote, most>>20), TooLarge: true})
 		}
-		if _, err := file.Write(got.GetData()); err != nil {
-			file.Close()
-			return err
+		if _, err := file.Write(data); err != nil {
+			return abort(err)
 		}
-		offset += int64(len(got.GetData()))
-		if got.GetEnd() || len(got.GetData()) == 0 {
-			return file.Close()
+		offset += int64(len(data))
+		if got.GetEnd() || len(data) == 0 {
+			if err := file.Close(); err != nil {
+				os.Remove(local)
+				return err
+			}
+			return nil
 		}
 	}
 }

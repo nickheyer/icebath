@@ -4,16 +4,40 @@ package doctor
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // platformTitle is the section heading for Windows-specific checks.
 const platformTitle = "Windows"
+
+// volumeID returns a stable identifier for the volume hosting path.
+func volumeID(path string) string {
+	resolved := fsx.Resolved(path)
+	name, err := windows.UTF16PtrFromString(resolved)
+	if err != nil {
+		return ""
+	}
+	root := make([]uint16, windows.MAX_PATH+1)
+	if windows.GetVolumePathName(name, &root[0], uint32(len(root))) != nil {
+		return ""
+	}
+	var serial uint32
+	if windows.GetVolumeInformation(&root[0], nil, 0, &serial, nil, nil, nil, 0) == nil && serial != 0 {
+		return "vol:" + strconv.FormatUint(uint64(serial), 10)
+	}
+	mount := strings.ToLower(strings.TrimRight(windows.UTF16ToString(root), `\/`))
+	if mount == "" {
+		return ""
+	}
+	return "root:" + mount
+}
 
 // Shared returns a description if path is a UNC share or mapped network drive, or "" otherwise.
 func Shared(path string) string {

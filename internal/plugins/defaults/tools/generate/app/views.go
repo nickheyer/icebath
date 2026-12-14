@@ -44,7 +44,7 @@ type result struct {
 // head formats the card header line with provider, model, modality, and duration.
 func head(kind string, r result, look theme.Theme) string {
 	var about []string
-	for _, part := range []string{r.Provider, r.Model} {
+	for _, part := range []string{render.CleanLine(r.Provider), render.CleanLine(r.Model)} {
 		if part != "" {
 			about = append(about, part)
 		}
@@ -75,16 +75,17 @@ func (v *views) picture(call toolsapp.Call, width int, look theme.Theme) *toolsa
 		}
 		shown.Pictures = toolsapp.Pictures(toolsapp.PictureOf(data, kept, 0))
 	}
-	shown.Rows = savedRows(r, r.Image, width, look, render.Fact{Label: "In the sandbox", Value: r.Visible},
-		render.Fact{Label: "Revised prompt", Value: strings.TrimSpace(r.Revised)})
+	shown.Rows = savedRows(r, r.Image, width, look, render.Fact{Label: "In the sandbox", Value: render.CleanLine(r.Visible)},
+		render.Fact{Label: "Revised prompt", Value: render.CleanLine(r.Revised)})
 	return shown
 }
 
 // savedRows formats saved paths, public URLs, extra metadata facts, and storage notices.
 func savedRows(r result, file string, width int, look theme.Theme, more ...render.Fact) []string {
+	file = render.CleanLine(file)
 	public := ""
-	if r.Public != file {
-		public = r.Public
+	if cleanPublic := render.CleanLine(r.Public); cleanPublic != file {
+		public = cleanPublic
 	}
 	facts := append([]render.Fact{{Label: "Saved", Value: file}, {Label: "Public", Value: public}}, more...)
 	var notice []string

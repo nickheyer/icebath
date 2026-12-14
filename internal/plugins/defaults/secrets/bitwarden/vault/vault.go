@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,18 +40,25 @@ func Register(registry *vault.Registry) {
 		Open: func(cfg *config.Config) vault.Manager { return manager{cfg: cfg} }}})
 }
 
-// binary returns the configured bw path or searches PATH in the profile environment.
+// binary returns the resolved configured bw executable path or searches PATH in the profile environment.
 func binary(cfg *config.Config) string {
-	if pinned := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary)); pinned != "" {
-		return filepath.Clean(pinned)
+	raw := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary))
+	if raw == "" {
+		return secrets.Which("bw", cfg.Getenv("PATH"))
 	}
-	return secrets.Which("bw", cfg.Getenv("PATH"))
+	pinned := cmp.Or(strings.TrimSpace(cfg.GetPath(bitwardenconfig.VaultBinary)), fsx.ExpandHome(raw))
+	if !strings.ContainsAny(pinned, `/\`) {
+		return secrets.Which(pinned, cfg.Getenv("PATH"))
+	}
+	if !filepath.IsAbs(pinned) || !fsx.Executable(pinned) {
+		return ""
+	}
+	return filepath.Clean(pinned)
 }
 
-// installed reports whether the configured or PATH-discovered bw executable exists on disk.
+// installed reports whether the configured or PATH-discovered bw executable exists and is executable.
 func installed(cfg *config.Config) bool {
-	path := binary(cfg)
-	return path != "" && fsx.IsFile(path)
+	return binary(cfg) != ""
 }
 
 type manager struct {

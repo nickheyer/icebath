@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -95,10 +96,10 @@ func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *prov
 	return strings.Join(append(sections, proceed), "\n\n"), nil
 }
 
-// Patterns matching tagged <tool_call> blocks and fallback bare OpenAI-shaped JSON calls.
+// Patterns matching tagged <tool_call> blocks and fallback bare OpenAI-shaped JSON call starts.
 var (
-	tagged = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
-	bare   = regexp.MustCompile(`(?s)\{\s*"id"\s*:\s*"[^"]+"\s*,\s*"type"\s*:\s*"function"\s*,\s*"function"\s*:\s*\{.*?\}\s*\}`)
+	tagged    = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
+	bareStart = regexp.MustCompile(`\{\s*"id"\s*:\s*"[^"]+"`)
 )
 
 // opening marks the start of a tagged tool call so streaming can buffer it.
@@ -125,9 +126,14 @@ func called(written string, ordinal int) (*sessionsv1.ToolCall, bool) {
 	var text string
 	switch {
 	case json.Unmarshal(held.Function.Arguments, &text) == nil:
-		arguments = text
+		if strings.TrimSpace(text) != "" {
+			arguments = text
+		}
 	case len(held.Function.Arguments) > 0 && string(held.Function.Arguments) != "null":
 		arguments = string(held.Function.Arguments)
+	}
+	if !json.Valid([]byte(arguments)) {
+		arguments = transport.RepairArguments(arguments, name)
 	}
 	id, _ := held.ID.(string)
 	if strings.TrimSpace(id) == "" {
@@ -143,18 +149,36 @@ func extract(reply string) ([]*sessionsv1.ToolCall, string) {
 	}
 	var calls []*sessionsv1.ToolCall
 	var cut [][2]int
-	for _, pattern := range []struct {
-		found *regexp.Regexp
-		group int
-	}{{tagged, 1}, {bare, 0}} {
-		for _, match := range pattern.found.FindAllStringSubmatchIndex(reply, -1) {
-			if call, ok := called(reply[match[2*pattern.group]:match[2*pattern.group+1]], len(calls)+1); ok {
-				calls = append(calls, call)
-			}
-			cut = append(cut, [2]int{match[0], match[1]})
+	for _, match := range tagged.FindAllStringSubmatchIndex(reply, -1) {
+		if call, ok := called(reply[match[2]:match[3]], len(calls)+1); ok {
+			calls = append(calls, call)
 		}
-		if len(calls) > 0 {
-			break
+		cut = append(cut, [2]int{match[0], match[1]})
+	}
+	if len(calls) == 0 {
+		lastEnd := 0
+		for _, loc := range bareStart.FindAllStringIndex(reply, -1) {
+			start := loc[0]
+			if start < lastEnd {
+				continue
+			}
+			decoder := json.NewDecoder(strings.NewReader(reply[start:]))
+			var raw json.RawMessage
+			if decoder.Decode(&raw) != nil {
+				continue
+			}
+			var probe struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(raw, &probe) != nil || probe.Type != "function" {
+				continue
+			}
+			end := start + int(decoder.InputOffset())
+			if call, ok := called(string(raw), len(calls)+1); ok {
+				calls = append(calls, call)
+				cut = append(cut, [2]int{start, end})
+				lastEnd = end
+			}
 		}
 	}
 	if len(cut) == 0 {

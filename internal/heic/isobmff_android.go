@@ -3,7 +3,11 @@ package heic
 import (
 	"encoding/binary"
 	"io"
+	"math"
 )
+
+// maxMetaBoxSize caps buffered ISO-BMFF meta and Exif payload reads to prevent untrusted box sizes from exhausting memory.
+const maxMetaBoxSize = 64 << 20
 
 // exifPayload streams the top-level boxes, keeping only meta, then reaches the Exif item via its iloc extent.
 func exifPayload(r io.Reader) []byte {
@@ -26,9 +30,15 @@ func exifPayload(r io.Reader) []byte {
 				return nil
 			}
 			pos += 8
-			body = int64(binary.BigEndian.Uint64(big[:])) - 16
+			rawBig := binary.BigEndian.Uint64(big[:])
+			if rawBig < 16 || rawBig > math.MaxInt64 {
+				return nil
+			}
+			body = int64(rawBig) - 16
 		} else if size == 0 {
 			body = -1
+		} else if size < 8 {
+			return nil
 		}
 
 		if typ == "meta" {
@@ -66,8 +76,8 @@ func exifFromMeta(r io.Reader, meta []byte, pos int64) []byte {
 	var raw []byte
 	switch method {
 	case 0:
-		if int64(off) < pos {
-			return nil // Exif precedes the meta box and is not reachable by forward streaming.
+		if off > math.MaxInt64 || length > maxMetaBoxSize || int64(off) < pos {
+			return nil // Exif precedes the meta box or exceeds safe bounds.
 		}
 		if _, err := io.CopyN(io.Discard, r, int64(off)-pos); err != nil {
 			return nil
@@ -75,10 +85,10 @@ func exifFromMeta(r io.Reader, meta []byte, pos int64) []byte {
 		raw = readBody(r, int64(length))
 	case 1:
 		idat := idatPayload(meta)
-		if idat == nil || off+length > uint64(len(idat)) {
+		if idat == nil || off > uint64(len(idat)) || length > uint64(len(idat))-off {
 			return nil
 		}
-		raw = idat[off : off+length]
+		raw = idat[int(off):int(off+length)]
 	default:
 		return nil
 	}
@@ -87,50 +97,55 @@ func exifFromMeta(r io.Reader, meta []byte, pos int64) []byte {
 		return nil
 	}
 
-	start := 4 + int(binary.BigEndian.Uint32(raw[0:4]))
-	if start >= len(raw) {
+	skip := uint64(binary.BigEndian.Uint32(raw[0:4]))
+	if 4+skip >= uint64(len(raw)) {
 		return nil
 	}
 
-	return raw[start:]
+	return raw[4+int(skip):]
 }
 
-// readBody reads n bytes, or all remaining bytes when n is negative.
+// readBody reads n bytes incrementally up to maxMetaBoxSize, or all remaining bytes up to maxMetaBoxSize when n is negative.
 func readBody(r io.Reader, n int64) []byte {
-	if n < 0 {
-		b, _ := io.ReadAll(r)
-		return b
-	}
-
-	b := make([]byte, n)
-	if _, err := io.ReadFull(r, b); err != nil {
+	if n > maxMetaBoxSize {
 		return nil
 	}
-
+	if n < 0 {
+		b, err := io.ReadAll(io.LimitReader(r, maxMetaBoxSize+1))
+		if err != nil || len(b) > maxMetaBoxSize {
+			return nil
+		}
+		return b
+	}
+	b, err := io.ReadAll(io.LimitReader(r, n))
+	if err != nil || int64(len(b)) != n {
+		return nil
+	}
 	return b
 }
 
 // eachBox iterates the child boxes within b, invoking fn(type, payload) until fn returns false.
 func eachBox(b []byte, fn func(typ string, payload []byte) bool) {
 	off := 0
-	for off+8 <= len(b) {
-		size := int(binary.BigEndian.Uint32(b[off : off+4]))
+	for off <= len(b)-8 {
+		rawSize := uint64(binary.BigEndian.Uint32(b[off : off+4]))
 		typ := string(b[off+4 : off+8])
 		hdr := 8
 
-		if size == 1 {
-			if off+16 > len(b) {
+		if rawSize == 1 {
+			if off > len(b)-16 {
 				return
 			}
-			size = int(binary.BigEndian.Uint64(b[off+8 : off+16]))
+			rawSize = binary.BigEndian.Uint64(b[off+8 : off+16])
 			hdr = 16
-		} else if size == 0 {
-			size = len(b) - off
+		} else if rawSize == 0 {
+			rawSize = uint64(len(b) - off)
 		}
 
-		if size < hdr || off+size > len(b) {
+		if rawSize < uint64(hdr) || rawSize > uint64(len(b)-off) {
 			return
 		}
+		size := int(rawSize)
 
 		if !fn(typ, b[off+hdr:off+size]) {
 			return
@@ -149,6 +164,9 @@ func exifItemID(meta []byte) int {
 			return true
 		}
 
+		if len(payload) < 6 {
+			return false
+		}
 		start := 6
 		if payload[0] != 0 {
 			start = 8
@@ -162,20 +180,20 @@ func exifItemID(meta []byte) int {
 				return true
 			}
 
-			var itemID int
+			var itemID uint64
 			var itemType string
 			if p[0] == 2 && len(p) >= 12 {
-				itemID = int(binary.BigEndian.Uint16(p[4:6]))
+				itemID = uint64(binary.BigEndian.Uint16(p[4:6]))
 				itemType = string(p[8:12])
 			} else if p[0] >= 3 && len(p) >= 14 {
-				itemID = int(binary.BigEndian.Uint32(p[4:8]))
+				itemID = uint64(binary.BigEndian.Uint32(p[4:8]))
 				itemType = string(p[10:14])
 			} else {
 				return true
 			}
 
-			if itemType == "Exif" {
-				id = itemID
+			if itemType == "Exif" && itemID <= math.MaxInt32 {
+				id = int(itemID)
 				return false
 			}
 
@@ -202,42 +220,50 @@ func ilocExtent(meta []byte, item int) (offset, length uint64, method int, ok bo
 		indexSize := int(p[5] & 0xf)
 
 		off := 8
-		var itemCount int
+		var itemCount uint64
+		minItemBytes := uint64(6)
 		if version < 2 {
-			itemCount = int(binary.BigEndian.Uint16(p[6:8]))
+			itemCount = uint64(binary.BigEndian.Uint16(p[6:8]))
 		} else {
 			if len(p) < 10 {
 				return false
 			}
-			itemCount = int(binary.BigEndian.Uint32(p[6:10]))
+			itemCount = uint64(binary.BigEndian.Uint32(p[6:10]))
 			off = 10
+			minItemBytes = 10
+		}
+		if itemCount > uint64(len(p)-off)/minItemBytes {
+			return false
 		}
 
-		for i := 0; i < itemCount; i++ {
-			var id int
+		for i := uint64(0); i < itemCount; i++ {
+			var id uint64
 			if version < 2 {
-				if off+2 > len(p) {
+				if off > len(p)-2 {
 					return false
 				}
-				id = int(binary.BigEndian.Uint16(p[off : off+2]))
+				id = uint64(binary.BigEndian.Uint16(p[off : off+2]))
 				off += 2
 			} else {
-				if off+4 > len(p) {
+				if off > len(p)-4 {
 					return false
 				}
-				id = int(binary.BigEndian.Uint32(p[off : off+4]))
+				id = uint64(binary.BigEndian.Uint32(p[off : off+4]))
 				off += 4
 			}
 
 			m := 0
 			if version == 1 || version == 2 {
-				if off+2 > len(p) {
+				if off > len(p)-2 {
 					return false
 				}
 				m = int(binary.BigEndian.Uint16(p[off:off+2]) & 0xf)
 				off += 2
 			}
 
+			if off > len(p)-2 {
+				return false
+			}
 			off += 2 // data_reference_index
 
 			base, good := readUint(p, &off, baseOffsetSize)
@@ -245,7 +271,7 @@ func ilocExtent(meta []byte, item int) (offset, length uint64, method int, ok bo
 				return false
 			}
 
-			if off+2 > len(p) {
+			if off > len(p)-2 {
 				return false
 			}
 			extents := int(binary.BigEndian.Uint16(p[off : off+2]))
@@ -269,7 +295,10 @@ func ilocExtent(meta []byte, item int) (offset, length uint64, method int, ok bo
 				}
 			}
 
-			if id == item {
+			if item >= 0 && id == uint64(item) {
+				if base > math.MaxUint64-eo {
+					return false
+				}
 				offset, length, method, ok = base+eo, el, m, true
 				return false
 			}
@@ -301,7 +330,7 @@ func readUint(b []byte, off *int, size int) (uint64, bool) {
 	if size == 0 {
 		return 0, true
 	}
-	if *off+size > len(b) {
+	if size < 0 || size > 8 || *off < 0 || *off > len(b)-size {
 		return 0, false
 	}
 

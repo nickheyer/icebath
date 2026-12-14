@@ -2,6 +2,7 @@ package wm
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -137,67 +138,111 @@ func (m *Model) layoutOf(ws *Workspace) WorkspaceLayout {
 // Rekeyed returns a copy of WorkspaceLayout with ID id and card keys transformed by rename, dropping keys mapped to "".
 func (l WorkspaceLayout) Rekeyed(id string, rename func(key string) string) WorkspaceLayout {
 	out := WorkspaceLayout{ID: id, Mode: l.Mode, Ratio: l.Ratio, Main: l.Main}
-	for key, tabs := range l.Groups {
+	claimed := map[string]bool{}
+	inGroup := map[string]bool{}
+	groupOfMember := map[string]string{}
+	dissolved := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(l.Groups)) {
 		var kept []string
-		for _, tab := range tabs {
-			if renamed := rename(tab); renamed != "" && !slices.Contains(kept, renamed) {
+		for _, tab := range l.Groups[key] {
+			if renamed := rename(tab); renamed != "" && !claimed[renamed] {
+				claimed[renamed] = true
 				kept = append(kept, renamed)
 			}
 		}
-		if len(kept) == 0 {
+		switch len(kept) {
+		case 0:
 			continue
+		case 1:
+			dissolved[key] = kept[0]
+		default:
+			if out.Groups == nil {
+				out.Groups = map[string][]string{}
+			}
+			out.Groups[key] = kept
+			for _, member := range kept {
+				inGroup[member] = true
+				groupOfMember[member] = key
+			}
 		}
-		if out.Groups == nil {
-			out.Groups = map[string][]string{}
-		}
-		out.Groups[key] = kept
 	}
-	name := func(key string) string {
-		if _, grouped := l.Groups[key]; !grouped {
-			return rename(key)
+	entryName := func(key string) string {
+		if _, grouped := l.Groups[key]; grouped {
+			if single, ok := dissolved[key]; ok {
+				return single
+			}
+			if _, kept := out.Groups[key]; kept {
+				return key
+			}
+			return ""
 		}
-		if _, kept := out.Groups[key]; kept {
-			return key
+		renamed := rename(key)
+		if renamed == "" || inGroup[renamed] {
+			return ""
 		}
-		return ""
+		return renamed
+	}
+	targetName := func(key string) string {
+		if _, grouped := l.Groups[key]; grouped {
+			return entryName(key)
+		}
+		renamed := rename(key)
+		if group, ok := groupOfMember[renamed]; ok {
+			return group
+		}
+		return renamed
 	}
 	seen := map[string]bool{}
 	for _, t := range l.Tiles {
-		if key := name(t.Key); key != "" && !seen[key] {
+		if key := entryName(t.Key); key != "" && !seen[key] {
 			seen[key] = true
 			out.Tiles = append(out.Tiles, TileLayout{Key: key, Weight: t.Weight})
 		}
 	}
 	for _, f := range l.Floats {
-		if key := name(f.Key); key != "" && !seen[key] {
+		if key := entryName(f.Key); key != "" && !seen[key] {
 			seen[key] = true
 			out.Floats = append(out.Floats, FloatLayout{Key: key, Box: f.Box})
 		}
 	}
-	out.Tree = l.Tree.rekeyed(name)
+	out.Tree = l.Tree.rekeyed(entryName)
 	if l.Focus != "" {
-		out.Focus = name(l.Focus)
+		out.Focus = targetName(l.Focus)
 	}
 	if l.Zoom != "" {
-		out.Zoom = name(l.Zoom)
+		out.Zoom = targetName(l.Zoom)
 	}
-	for key, raw := range l.Cards {
-		renamed := name(key)
-		if renamed == "" {
-			continue
-		}
-		// Update the active tab key inside persisted Tabs state.
-		if _, grouped := out.Groups[renamed]; grouped {
+	for _, key := range slices.Sorted(maps.Keys(l.Cards)) {
+		raw := l.Cards[key]
+		if members, grouped := out.Groups[key]; grouped {
 			var st tabsState
 			if json.Unmarshal(raw, &st) == nil {
 				st.Tab = rename(st.Tab)
+				if st.Tab != "" && !slices.Contains(members, st.Tab) {
+					st.Tab = members[0]
+				}
 				if again, err := json.Marshal(st); err == nil {
 					raw = again
 				}
 			}
+			if out.Cards == nil {
+				out.Cards = map[string]json.RawMessage{}
+			}
+			out.Cards[key] = raw
+			continue
+		}
+		if _, wasGroup := l.Groups[key]; wasGroup {
+			continue
+		}
+		renamed := rename(key)
+		if renamed == "" {
+			continue
 		}
 		if out.Cards == nil {
 			out.Cards = map[string]json.RawMessage{}
+		}
+		if _, exists := out.Cards[renamed]; exists && key != renamed {
+			continue
 		}
 		out.Cards[renamed] = raw
 	}
@@ -271,7 +316,11 @@ func treeOf(l *SplitLayout, tiles map[string]*entry, seen map[*entry]bool) *node
 func (m *Model) Restore(l Layout) {
 	if m.silenced != l.Silenced {
 		m.silenced = l.Silenced
+		m.barGen++
 		m.owed = true
+	}
+	if m.silenced {
+		m.silenceLiveToasts()
 	}
 	if l.Ratio > 0 {
 		m.ratio = clampRatio(l.Ratio)
@@ -323,15 +372,17 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 	for _, e := range ws.entries() {
 		have[e.key()] = e
 	}
+	used := map[string]bool{}
 	// made instantiates, restores state on, and initializes a card for key if not already open.
 	made := func(key string) Card {
-		if key == "" || m.Has(key) {
+		if key == "" || used[key] || m.Has(key) {
 			return nil
 		}
 		c := resolve(key)
 		if c == nil || keyOf(c) != key {
 			return nil
 		}
+		used[key] = true
 		if s, ok := c.(Stateful); ok {
 			if raw, kept := l.Cards[key]; kept {
 				if err := s.SetState(raw); err != nil {
@@ -378,6 +429,9 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		}
 		e := m.newEntry(c, ws)
 		have[key] = e
+		if ck := keyOf(c); ck != "" {
+			have[ck] = e
+		}
 		return e
 	}
 	var tiles, floats []*entry
@@ -445,7 +499,7 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 			cmds = append(cmds, m.send(ws.focus, FocusMsg{}))
 		}
 		ws.focus = next
-		if ws == m.Active() && next != nil {
+		if ws == m.Active() && next != nil && m.overlay == nil {
 			cmds = append(cmds, m.send(next, FocusMsg{Focused: true}))
 		}
 	}

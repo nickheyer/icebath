@@ -2,6 +2,7 @@ package msgraph
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -15,20 +16,50 @@ const keepEvery = 5 * time.Minute
 
 // Watch reconciles all profiles' subscriptions on schedule or on config/wake changes until ctx is canceled.
 func (g *Graph) Watch(ctx context.Context) error {
-	// Watch each profile's settings so feature subscription changes trigger immediate reconciliation.
-	follows := map[string]func(){}
 	defer func() {
+		g.mu.Lock()
+		follows := g.follows
+		g.follows = map[string]func(){}
+		lifecycles := g.lifecycles
+		g.lifecycles = map[string]*profileLifecycle{}
+		g.mu.Unlock()
 		for _, stop := range follows {
 			stop()
 		}
+		for _, pl := range lifecycles {
+			pl.cancel()
+		}
+		for _, pl := range lifecycles {
+			pl.wg.Wait()
+		}
 	}()
 	for {
+		// Watch each existing profile's settings so feature subscription changes trigger immediate reconciliation, and evict deleted profiles.
 		if names, err := profile.Names(g.config); err == nil {
-			for _, name := range names {
-				if follows[name] == nil {
-					follows[name] = g.config.In(name).Follow(g.Wake)
+			var evicted []func()
+			g.mu.Lock()
+			for name, stop := range g.follows {
+				if !slices.Contains(names, name) {
+					evicted = append(evicted, stop)
+					delete(g.follows, name)
 				}
 			}
+			for _, name := range names {
+				if g.follows[name] == nil {
+					g.follows[name] = g.config.In(name).Follow(g.Wake)
+				}
+			}
+			g.mu.Unlock()
+			for _, stop := range evicted {
+				stop()
+			}
+		}
+		g.mu.Lock()
+		shiftedFn := g.shifted
+		g.mu.Unlock()
+		var shifted <-chan struct{}
+		if shiftedFn != nil {
+			shifted = shiftedFn()
 		}
 		var timer *time.Timer
 		var due <-chan time.Time
@@ -40,6 +71,7 @@ func (g *Graph) Watch(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-due:
 		case <-g.wake:
+		case <-shifted:
 		}
 		if timer != nil {
 			timer.Stop()
@@ -48,6 +80,25 @@ func (g *Graph) Watch(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// Stop cancels and awaits in-flight lifecycle notifications and detaches config watchers for profile before its folder moves or is deleted.
+func (g *Graph) Stop(profileName string) error {
+	g.mu.Lock()
+	stopFollow := g.follows[profileName]
+	delete(g.follows, profileName)
+	pl := g.lifecycles[profileName]
+	delete(g.lifecycles, profileName)
+	delete(g.counts, profileName)
+	g.mu.Unlock()
+	if stopFollow != nil {
+		stopFollow()
+	}
+	if pl != nil {
+		pl.cancel()
+		pl.wg.Wait()
+	}
+	return nil
 }
 
 // pass reconciles each active profile once and returns the earliest upcoming renewal timestamp.
@@ -62,9 +113,15 @@ func (g *Graph) pass(ctx context.Context) time.Time {
 	if err != nil {
 		return time.Now().Add(keepEvery)
 	}
+	g.mu.Lock()
+	starts := g.starts
+	g.mu.Unlock()
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return next
+		}
+		if starts != nil && !starts(name) {
+			continue
 		}
 		cfg := g.config.In(name)
 		if !g.Used(cfg) {

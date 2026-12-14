@@ -13,6 +13,7 @@ type keeper struct {
 
 // Register adds the Microsoft Graph subscription maintenance service to the runner.
 func Register(host *runner.Runner, graph *msgraph.Graph) {
+	graph.Scheduling(host.Starts, host.Shifted)
 	host.Register(keeper{graph: graph})
 }
 
@@ -23,9 +24,13 @@ func (keeper) Sources() []runner.Source {
 
 func (keeper) Service() runner.Service {
 	return runner.Service{Name: "msgraph", Title: "Microsoft Graph",
-		About: "Creates and renews the Microsoft Graph subscriptions that features request"}
+		About: "Creates and renews the Microsoft Graph subscriptions that features request", Claims: true}
 }
 
 func (k keeper) Start(ctx context.Context, _ *runner.Runner) error {
 	return k.graph.Watch(ctx)
+}
+
+func (k keeper) Stop(profile string) error {
+	return k.graph.Stop(profile)
 }

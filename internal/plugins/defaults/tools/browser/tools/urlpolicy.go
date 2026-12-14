@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -122,8 +123,37 @@ func secretURL(cfg *config.Config, raw string) map[string]any {
 	return nil
 }
 
-// policyError checks cloud metadata, private address restrictions, and configured website policies for raw.
+func allowedBrowserScheme(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "about:blank" || strings.HasPrefix(trimmed, "about:blank#") {
+		return "about", true
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return scheme, false
+	}
+	if u.Host == "" {
+		return "", false
+	}
+	return scheme, true
+}
+
+// policyError checks URL scheme, cloud metadata, private address restrictions, and configured website policies for raw.
 func (r *registrant) policyError(cfg *config.Config, raw string, local bool) map[string]any {
+	scheme, ok := allowedBrowserScheme(raw)
+	if !ok {
+		if scheme == "" {
+			return policyError("Blocked: URL must use http:// or https://", nil)
+		}
+		return policyError(fmt.Sprintf("Blocked: unsupported URL scheme %q (only http:// and https:// are allowed)", scheme), nil)
+	}
+	if scheme == "about" {
+		return nil
+	}
 	if web.AlwaysBlocked(raw) {
 		return policyError("Blocked: URL targets a cloud metadata endpoint", nil)
 	}

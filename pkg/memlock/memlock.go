@@ -118,9 +118,22 @@ func Reentrant(name string) *Lock {
 	return &Lock{state: state{name: name, reentrant: true}}
 }
 
-// Named sets the name of a zero-value struct Lock before first use.
-func (l *Lock) Named(name string) {
-	l.name = name
+// Named sets the name of a zero-value lock safely under tracks.
+func (s *state) Named(name string) {
+	tracks.Lock()
+	s.name = name
+	tracks.Unlock()
+}
+
+// checkSelfLock panics when a non-reentrant lock is re-acquired by its owning goroutine without cancellation.
+func checkSelfLock(s *state, g int64) {
+	tracks.Lock()
+	selfHeld := !s.reentrant && s.depth > 0 && s.holder == g
+	name := s.name
+	tracks.Unlock()
+	if selfHeld {
+		panic(fmt.Sprintf("memlock: non-reentrant self-deadlock on %q", name))
+	}
 }
 
 // Lock acquires the lock and records the caller goroutine and site.
@@ -129,6 +142,7 @@ func (l *Lock) Lock() {
 	if l.reentrant && again(&l.state, g, pc) {
 		return
 	}
+	checkSelfLock(&l.state, g)
 	l.token() <- struct{}{}
 	took(&l.state, g, pc, false)
 }
@@ -141,6 +155,9 @@ func (l *Lock) LockContext(ctx context.Context) error {
 	}
 	if l.reentrant && again(&l.state, g, pc) {
 		return nil
+	}
+	if ctx.Done() == nil {
+		checkSelfLock(&l.state, g)
 	}
 	select {
 	case l.token() <- struct{}{}:
@@ -196,10 +213,13 @@ func (l *Lock) Locked() bool {
 
 // String returns a human-readable lock status.
 func (l *Lock) String() string {
-	if l.Locked() {
-		return fmt.Sprintf("memlock %q locked", l.name)
+	tracks.Lock()
+	locked, name := l.depth > 0, l.name
+	tracks.Unlock()
+	if locked {
+		return fmt.Sprintf("memlock %q locked", name)
 	}
-	return fmt.Sprintf("memlock %q unlocked", l.name)
+	return fmt.Sprintf("memlock %q unlocked", name)
 }
 
 // entry represents an active lock acquisition.
@@ -358,9 +378,21 @@ func file(name, pkg string) string {
 	return pkg + "/" + path.Base(name)
 }
 
-// split separates a runtime function name into package path and function name.
+// split separates a runtime function name into package path and function name, ignoring slashes inside generic type parameters.
 func split(full string) (pkg, fn string) {
-	slash := strings.LastIndexByte(full, '/')
+	depth, slash := 0, -1
+	for i := 0; i < len(full); i++ {
+		switch full[i] {
+		case '[':
+			depth++
+		case ']':
+			depth = max(depth-1, 0)
+		case '/':
+			if depth == 0 {
+				slash = i
+			}
+		}
+	}
 	dot := strings.IndexByte(full[slash+1:], '.')
 	if dot < 0 {
 		return "", full
@@ -370,15 +402,24 @@ func split(full string) (pkg, fn string) {
 
 // sections returns active section strings for goroutine g, oldest first.
 func sections(g int64) []string {
+	type snapshot struct {
+		name string
+		pc   uintptr
+	}
 	tracks.Lock()
-	list := slices.Clone(tracks.by[g])
-	tracks.Unlock()
-	if len(list) == 0 {
+	raw := tracks.by[g]
+	if len(raw) == 0 {
+		tracks.Unlock()
 		return nil
 	}
+	list := make([]snapshot, len(raw))
+	for i, e := range raw {
+		list[i] = snapshot{name: e.lock.name, pc: e.pc}
+	}
+	tracks.Unlock()
 	out := make([]string, len(list))
 	for i, e := range list {
-		out[i] = section(e.lock.name, e.pc)
+		out[i] = section(e.name, e.pc)
 	}
 	return out
 }

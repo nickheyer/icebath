@@ -138,10 +138,19 @@ func (r *run) opens(pending []*agentv1.WatchResponse, messages []*sessionsv1.Mes
 			switch e := event.GetEvent().(type) {
 			case *agentv1.WatchResponse_Message:
 				if spoken := spokenMessage(e.Message); spoken != e.Message {
-					pending[i] = messageEvent(spoken)
+					replaced := messageEvent(spoken)
+					replaced.Sequence = event.GetSequence()
+					pending[i] = replaced
 				}
 			case *agentv1.WatchResponse_Delta:
-				pending[i] = deltaEvent(silence.Speakable(e.Delta.GetText()), e.Delta.GetReasoning())
+				replaced := deltaEvent(silence.Speakable(e.Delta.GetText()), e.Delta.GetReasoning())
+				replaced.Sequence = event.GetSequence()
+				pending[i] = replaced
+			case *agentv1.WatchResponse_Changed:
+				if spoken := spokenMessage(e.Changed); spoken != e.Changed {
+					pending[i] = &agentv1.WatchResponse{Sequence: event.GetSequence(),
+						Event: &agentv1.WatchResponse_Changed{Changed: spoken}}
+				}
 			}
 		}
 	}
@@ -216,7 +225,8 @@ func (a *Agent) todosStored(ctx context.Context, store sessions.Store, id string
 // Todos returns the task list of session id as the agent last wrote it, or nil when it wrote none. A session running here answers
 // from what its watchers were last told. Any other session is read from its stored transcript.
 func (a *Agent) Todos(ctx context.Context, id string) (*agentv1.Todos, error) {
-	if r := a.here(id); r != nil {
+	if r := a.serving(ctx, id); r != nil {
+		id = r.sessionID()
 		r.mu.Lock()
 		listed := r.showing.todos
 		r.mu.Unlock()

@@ -59,21 +59,21 @@ func (r *retried) Wired(ctx context.Context, request *provider.Request) (int, bo
 
 // Count skips lazy route preparation and queries the current client directly.
 func (p *prepared) Count(ctx context.Context, request *provider.Request) (int, error) {
-	return counted(ctx, p.client, request)
+	return counted(ctx, p.current(), request)
 }
 
 // Wired skips lazy route preparation and estimates tokens locally.
 func (p *prepared) Wired(ctx context.Context, request *provider.Request) (int, bool) {
-	return WiredTokens(ctx, p.client, request)
+	return WiredTokens(ctx, p.current(), request)
 }
 
 // Count sends the request with the current credential without refreshing it.
 func (k *kept) Count(ctx context.Context, request *provider.Request) (int, error) {
-	return counted(ctx, k.client, request)
+	return counted(ctx, k.current(), request)
 }
 
 func (k *kept) Wired(ctx context.Context, request *provider.Request) (int, bool) {
-	return WiredTokens(ctx, k.client, request)
+	return WiredTokens(ctx, k.current(), request)
 }
 
 // Wired runs locally without calling the provider or refreshing credentials.

@@ -49,14 +49,25 @@ func (e *Events) Send(name string, data any) bool {
 		body = string(encoded)
 	}
 	var out strings.Builder
-	if name != "" {
-		out.WriteString("event: " + name + "\n")
+	if clean := cleanSSEField(name); clean != "" {
+		out.WriteString("event: " + clean + "\n")
 	}
-	for line := range strings.SplitSeq(body, "\n") {
+	normalized := strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
+	for line := range strings.SplitSeq(normalized, "\n") {
 		out.WriteString("data: " + line + "\n")
 	}
 	out.WriteString("\n")
 	return e.write(out.String())
+}
+
+// cleanSSEField strips CR and LF characters so field values cannot inject extra SSE frames or headers.
+func cleanSSEField(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // Beat writes an SSE keepalive comment and returns false once the client disconnects.

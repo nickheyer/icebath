@@ -232,25 +232,36 @@ func (f *Field) Action(id string) (tea.Cmd, bool) {
 	}
 	f.cursor = min(max(f.cursor, 0), len(f.value))
 	whole := f.Whole()
-	f.whole = false
 	start, end := f.line()
 	switch id {
 	case "text.left":
-		f.cursor = max(f.cursor-1, 0)
+		f.whole = false
 		if whole {
 			f.cursor = 0
+		} else {
+			f.cursor = max(f.cursor-1, 0)
 		}
 	case "text.right":
-		f.cursor = min(f.cursor+1, len(f.value))
+		f.whole = false
+		if whole {
+			f.cursor = len(f.value)
+		} else {
+			f.cursor = min(f.cursor+1, len(f.value))
+		}
 	case "text.word.left":
+		f.whole = false
 		f.cursor = f.wordLeft()
 	case "text.word.right":
+		f.whole = false
 		f.cursor = f.wordRight()
 	case "text.line.start":
+		f.whole = false
 		f.cursor = start
 	case "text.line.end":
+		f.whole = false
 		f.cursor = end
 	case "text.delete.back":
+		f.whole = false
 		switch {
 		case whole:
 			f.cut(0, len(f.value))
@@ -258,6 +269,7 @@ func (f *Field) Action(id string) (tea.Cmd, bool) {
 			f.cut(f.cursor-1, f.cursor)
 		}
 	case "text.delete.forward":
+		f.whole = false
 		switch {
 		case whole:
 			f.cut(0, len(f.value))
@@ -265,24 +277,35 @@ func (f *Field) Action(id string) (tea.Cmd, bool) {
 			f.cut(f.cursor, f.cursor+1)
 		}
 	case "text.delete.word.back":
+		f.whole = false
 		f.cut(f.wordLeft(), f.cursor)
 	case "text.delete.word.forward":
+		f.whole = false
 		f.cut(f.cursor, f.wordRight())
 	case "text.delete.line.before":
+		f.whole = false
 		f.cut(start, f.cursor)
 	case "text.delete.line.after":
+		f.whole = false
 		f.cut(f.cursor, end)
 	case "text.undo":
+		f.whole = false
 		f.swap(&f.undo, &f.redo)
 	case "text.redo":
+		f.whole = false
 		f.swap(&f.redo, &f.undo)
 	case "text.newline":
 		if !f.Multiline {
 			return nil, false
 		}
+		f.whole = false
 		f.record()
-		f.value = slices.Insert(f.value, f.cursor, '\n')
-		f.cursor++
+		if whole {
+			f.value, f.cursor = []rune{'\n'}, 1
+		} else {
+			f.value = slices.Insert(f.value, f.cursor, '\n')
+			f.cursor++
+		}
 		f.rev++
 	case "text.select.all":
 		f.whole = true
@@ -290,7 +313,6 @@ func (f *Field) Action(id string) (tea.Cmd, bool) {
 		if !whole || f.Masked {
 			return nil, false
 		}
-		f.whole = true
 		return clip.Copy(f.Value()), true
 	case "text.paste":
 		f.pasting = true

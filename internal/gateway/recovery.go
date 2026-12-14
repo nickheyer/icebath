@@ -32,6 +32,23 @@ func Contend(err error) error {
 	return &Contended{Err: err}
 }
 
+// Stopped wraps a configuration or prerequisite error that will not clear until settings change or a reconnect is requested.
+type Stopped struct {
+	Err error
+}
+
+func (s *Stopped) Error() string { return s.Err.Error() }
+
+func (s *Stopped) Unwrap() error { return s.Err }
+
+// Stop marks err as a non-retryable configuration error so the link stops reconnecting until settings change or someone asks.
+func Stop(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Stopped{Err: err}
+}
+
 // contendedWaits are the waits before reconnecting an account another program holds: usually icebath's own earlier connection is
 // still open on the chat app's side, which the chat app ends by itself.
 var contendedWaits = [...]time.Duration{2 * time.Minute, 5 * time.Minute, 10 * time.Minute}

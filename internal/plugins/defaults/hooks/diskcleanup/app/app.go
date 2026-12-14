@@ -85,16 +85,17 @@ type page struct {
 	service  diskcleanupv1connect.DiskCleanupServiceClient
 	settings configv1connect.ConfigServiceClient
 	// Target profile name, or empty to use the active profile.
-	profile  string
-	hub      *cards.Hub
-	list     *cards.List
-	options  *configapp.Rows
-	status   *diskcleanupv1.StatusResponse
-	loaded   bool
-	err      error
-	rows     []row
-	advanced []string
-	opening  func() tea.Cmd
+	profile      string
+	hub          *cards.Hub
+	list         *cards.List
+	options      *configapp.Rows
+	status       *diskcleanupv1.StatusResponse
+	loaded       bool
+	err          error
+	rows         []row
+	advanced     []string
+	opening      func() tea.Cmd
+	asked, heard uint64
 }
 
 func (p *page) open(words string) tea.Cmd {
@@ -259,7 +260,7 @@ func (p *page) cells(r row) []string {
 	case r.item != nil:
 		item := r.item
 		age := strs.Count(int(item.GetDays()), "day") + " old"
-		return []string{fsx.Tilde(item.GetPath()), render.Dim(item.GetCategory(), t), render.Dim(cleanup.Size(item.GetSize())+", "+age, t)}
+		return []string{render.CleanLine(fsx.Tilde(item.GetPath())), render.Dim(render.CleanLine(item.GetCategory()), t), render.Dim(cleanup.Size(item.GetSize())+", "+age, t)}
 	case r.setting != nil:
 		return p.options.Cells(r.setting)
 	}
@@ -275,8 +276,8 @@ func (p *page) detail(r row) []string {
 		return []string{fmt.Sprintf("Tracking %s (%s total). Next run will delete %s and free %s.",
 			strs.Count(len(p.status.GetItems()), "path"), cleanup.Size(total), strs.Count(due, "path"), cleanup.Size(freed))}
 	case r.item != nil:
-		lines := []string{r.item.GetPath()}
-		if why := r.item.GetWhy(); why != "" {
+		lines := []string{render.CleanLine(r.item.GetPath())}
+		if why := render.CleanLine(r.item.GetWhy()); why != "" {
 			lines = append(lines, render.Warm("Never deleted: "+why+".", t))
 		}
 		return lines
@@ -304,11 +305,17 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, run}
 }
 
-// load fetches current disk cleanup status from the backend service.
+// load fetches current disk cleanup status from the backend service, discarding stale responses.
 func (p *page) load() tea.Cmd {
+	p.asked++
+	at := p.asked
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &diskcleanupv1.StatusRequest{Profile: p.profile})
 		return func() tea.Cmd {
+			if at <= p.heard {
+				return nil
+			}
+			p.heard = at
 			p.hub.Quiet()
 			p.loaded, p.err = true, err
 			if err == nil {
@@ -390,12 +397,12 @@ func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*diskcleanupv1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &diskcleanupv1.CommandRequest{Profile: p.profile, Line: words})
 	}, func(response *diskcleanupv1.CommandResponse) tea.Cmd {
-		said := strings.TrimSpace(response.GetSaid())
+		said := strings.TrimSpace(render.Clean(response.GetSaid()))
 		if !strings.Contains(said, "\n") {
 			return tea.Batch(p.hub.Done(said), p.load())
 		}
 		lines := strings.Split(said, "\n")
-		answer := cards.NewPage(p.kit.Env, cards.PageSpec{Title: "/disk-cleanup " + words, Key: Screen + ":said", Lines: func(int) []string {
+		answer := cards.NewPage(p.kit.Env, cards.PageSpec{Title: "/disk-cleanup " + render.CleanLine(words), Key: Screen + ":said", Lines: func(int) []string {
 			return lines
 		}})
 		return tea.Batch(p.hub.Push(answer), p.load())

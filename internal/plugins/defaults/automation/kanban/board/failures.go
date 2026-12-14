@@ -219,8 +219,9 @@ func (s *Store) Guard(ctx context.Context, id, lane string, cooldown time.Durati
 		}
 		if success.Valid {
 			var requeued int
-			if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_events WHERE task_id = ? AND kind IN (?, ?, ?, ?) AND created_at >= ?`,
-				id, EventStatus, EventPromoted, EventUnblocked, EventReclaimed, success.Int64).Scan(&requeued); err != nil {
+			if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_events WHERE task_id = ? AND kind IN (?, ?, ?, ?, ?, ?, ?, ?) AND created_at >= ?`,
+				id, EventStatus, EventPromoted, EventPromotedManual, EventUnblocked, EventReclaimed, EventWoke, EventSpecified, EventDecomposed,
+				success.Int64).Scan(&requeued); err != nil {
 				return err
 			}
 			if requeued == 0 {

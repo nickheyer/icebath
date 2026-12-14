@@ -144,7 +144,7 @@ func (s *service) Create(ctx context.Context, request *sessionsv1.CreateRequest)
 // client_env), and filtered client environment plus rules. The resulting session applies the requested title and window yolo setting.
 func (s *service) reserve(ctx context.Context, store sessions.Store, profile string, request *sessionsv1.CreateRequest) (*sessionsv1.CreateResponse,
 	error) {
-	cfg, err := server.Profile(ctx, s.config, profile)
+	cfg, err := s.profileConfig(ctx, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func (s *service) Rename(ctx context.Context, request *sessionsv1.RenameRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.sessions.Guard(ctx, request.GetId()); err != nil {
+	if err := s.guardConversation(ctx, store, session.GetId()); err != nil {
 		return nil, err
 	}
 	return s.writer().Rename(ctx, store, session, request)
@@ -360,7 +360,7 @@ func (s *service) Delete(ctx context.Context, request *sessionsv1.DeleteRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.sessions.Guard(sessions.WithEnd(ctx), request.GetId()); err != nil {
+	if err := s.guardDelete(ctx, store, session.GetId()); err != nil {
 		return nil, err
 	}
 	return s.writer().Delete(ctx, store, session, request)
@@ -405,7 +405,7 @@ func (s *service) Mark(ctx context.Context, request *sessionsv1.MarkRequest) (*s
 	if err != nil {
 		return nil, err
 	}
-	if err := s.sessions.Guard(ctx, request.GetId()); err != nil {
+	if err := s.guardConversation(ctx, store, session.GetId()); err != nil {
 		return nil, err
 	}
 	marked, err := s.writer().Mark(ctx, store, session, request, request.Title)
@@ -531,7 +531,7 @@ func (s *service) placeable(ctx context.Context, request *sessionsv1.CreateReque
 		return nil
 	}
 	if s.terminal != nil {
-		cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+		cfg, err := s.profileConfig(ctx, request.GetProfile())
 		if err != nil {
 			return err
 		}

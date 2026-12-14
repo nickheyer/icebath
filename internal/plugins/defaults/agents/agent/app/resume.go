@@ -1,9 +1,12 @@
 package app
 
 import (
+	"slices"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickheyer/icebath/v2/internal/app"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
@@ -17,30 +20,38 @@ func (d *desk) followResume(_ *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// openNewest asynchronously opens the most recently updated idle session owned by this terminal, or opens a new session if none qualifies.
+// openNewest asynchronously opens the most recently updated interactive session available to this terminal, or opens a new session if none qualifies.
 func (d *desk) openNewest() tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
 		listed, err := d.sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: newestOf}})
-		var newest *sessionsv1.Session
+		var candidates []*sessionsv1.Session
 		if err == nil {
 			for _, session := range listed.GetSessions() {
+				if session.GetSource() == sessions.SourceKanban {
+					continue
+				}
 				if o := session.GetOwner(); o != nil && o.GetProcess() != "" && !o.GetHere() {
 					continue
 				}
 				if o := session.GetOwner(); o != nil && o.GetHere() && o.GetPurpose() == "server" {
 					continue
 				}
-				if newest == nil || session.GetUpdated().AsTime().After(newest.GetUpdated().AsTime()) {
-					newest = session
-				}
+				candidates = append(candidates, session)
 			}
+			slices.SortStableFunc(candidates, func(a, b *sessionsv1.Session) int {
+				return -compareTime(activity(a), activity(b))
+			})
 		}
 		return func() tea.Cmd {
-			if newest == nil || d.runByOf(newest.GetId(), newest.GetOwner()) != "" {
-				return d.kit.WM.OpenHere(d.start(nil, ""))
+			for _, session := range candidates {
+				id := session.GetId()
+				if d.heldElsewhere(id) || d.sessionRunBy(id, session.GetSource(), session.GetOwner()) != "" {
+					continue
+				}
+				return d.show(session)
 			}
-			return d.show(newest)
+			return d.kit.WM.OpenHere(d.start(nil, ""))
 		}
 	})
 }

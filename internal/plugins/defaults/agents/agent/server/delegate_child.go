@@ -1275,12 +1275,11 @@ func childTimeout(settings *config.Config) time.Duration {
 func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Media, givenUp <-chan struct{}) (turned, *entry) {
 	limit := childTimeout(c.cfg)
 	done := make(chan error, 1)
-	stack := make(chan string, 1)
+	workerID := make(chan uint64, 1)
 	runCtx, stopRun := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer stopRun(nil)
 	go func() {
-		buf := make([]byte, 64<<10)
-		stack <- string(buf[:runtime.Stack(buf, false)])
+		workerID <- goroutineID()
 		var err error
 		profile, session := c.r.profileName(), c.r.sessionID()
 		func() {
@@ -1345,6 +1344,15 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 	if !timedOut && staleAfter == 0 {
 		return c.collect(ctx, err, ctx.Err() != nil || errors.Is(err, context.Canceled)), nil
 	}
+	var gid uint64
+	select {
+	case gid = <-workerID:
+	default:
+	}
+	var workerStack string
+	if !finished && c.fingerprint().calls == 0 && gid != 0 {
+		workerStack = goroutineStack(gid)
+	}
 	late, closed := "", false
 	if staleAfter == 0 {
 		// Close steering before interrupting so concurrent steering messages are preserved or rejected cleanly.
@@ -1387,12 +1395,10 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 	log.Warn().Msgf("Subagent %d timed out after %.1fs", c.index, duration)
 	diagnostic := ""
 	if calls == 0 {
-		trace := ""
-		select {
-		case trace = <-stack:
-		default:
+		if workerStack == "" && gid != 0 {
+			workerStack = goroutineStack(gid)
 		}
-		if diagnostic = c.diagnose(cause, duration, trace); diagnostic != "" {
+		if diagnostic = c.diagnose(cause, duration, workerStack); diagnostic != "" {
 			log.Warn().Msgf("Subagent %d 0-API-call timeout, diagnostic written to %s", c.index, diagnostic)
 		}
 	}
@@ -1421,6 +1427,32 @@ func (c *child) await(ctx context.Context, text string, media []*sessionsv1.Medi
 		e.LastEventAge = new(math.Round(time.Since(last).Seconds()*100) / 100)
 	}
 	return turned{}, c.finishFailed(e, late, "Timed out after "+strs.About(time.Duration(duration*float64(time.Second)))+".")
+}
+
+// allRuntimeStacks snapshots all goroutine stacks, growing the buffer up to 4 MiB when needed.
+func allRuntimeStacks() string {
+	const maxStackBytes = 4 << 20
+	buf := make([]byte, 256<<10)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) || len(buf) >= maxStackBytes {
+			return strings.TrimSpace(string(buf[:n]))
+		}
+		buf = make([]byte, min(2*len(buf), maxStackBytes))
+	}
+}
+
+// goroutineStack returns goroutine gid's live stack trace at timeout, or "" if it already exited.
+func goroutineStack(gid uint64) string {
+	if gid == 0 {
+		return ""
+	}
+	for _, block := range strings.Split(allRuntimeStacks(), "\n\n") {
+		if stackID([]byte(block)) == gid {
+			return block
+		}
+	}
+	return ""
 }
 
 // formatG formats v compactly, trimming a trailing ".0".
@@ -1476,8 +1508,7 @@ func (c *child) diagnose(timeout time.Duration, duration float64, worker string)
 		}
 	}
 	lines = append(lines, "", "## All thread stacks at timeout")
-	buf := make([]byte, 1<<20)
-	blocks := strings.Split(strings.TrimSpace(string(buf[:runtime.Stack(buf, true)])), "\n\n")
+	blocks := strings.Split(allRuntimeStacks(), "\n\n")
 	for i, block := range blocks {
 		if i >= 40 {
 			lines = append(lines, fmt.Sprintf("  <%d more threads omitted>", len(blocks)-i))
@@ -1597,8 +1628,8 @@ func (c *child) entry(result turned, schema schemaOutcome, late string) *entry {
 		e.FailureReason = failureReason(result.err)
 		// Store-level refusals do not expose a reset delay.
 		if _, refused := fault.Refused(result.err); e.FailureReason != "" && !refused {
-			if delay, ok := resetDelay(result.err); ok {
-				e.FailureResetsAt = new(unixSeconds(time.Now().Add(delay)))
+			if resets := limitResetAt(result.err); !resets.IsZero() {
+				e.FailureResetsAt = new(unixSeconds(resets))
 			}
 		}
 	} else if interruptNote != "" {
@@ -1702,6 +1733,7 @@ func (c *child) finishFailed(e *entry, late, preview string) *entry {
 		e.MissedSteer = late
 		e.Error += " [steer did not land before the subagent stopped: " + late + "]"
 	}
+	c.siblingWrites(e)
 	return c.finishTree(e)
 }
 

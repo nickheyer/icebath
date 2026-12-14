@@ -64,23 +64,23 @@ func (c checks) databases(ctx context.Context, _ *config.Config) ([]doctor.Findi
 	return out, nil
 }
 
-// mend returns a repair handler that restores the damaged database at path from the newest valid snapshot.
+// mend returns a repair handler that restores only the damaged database at path from the newest valid snapshot.
 func (c checks) mend(path string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		found, err := c.backup.Mend(ctx, nil)
+		d, damaged, err := c.backup.MendPath(ctx, path)
 		if err != nil {
 			return "", err
 		}
-		for _, d := range found {
-			switch {
-			case d.Path != path:
-			case d.Restored != "":
-				return "Restored " + filepath.Clean(path) + " from snapshot " + d.Restored + ".", nil
-			case d.Failure != "":
-				return "", fmt.Errorf("Failed to restore %s: %s", filepath.Clean(path), d.Failure)
-			}
+		switch {
+		case !damaged:
+			return filepath.Clean(path) + " is now intact.", nil
+		case d.Restored != "":
+			return "Restored " + filepath.Clean(path) + " from snapshot " + d.Restored + ".", nil
+		case d.Failure != "":
+			return "", fmt.Errorf("Failed to restore %s: %s", filepath.Clean(path), d.Failure)
+		default:
+			return filepath.Clean(path) + " is now intact.", nil
 		}
-		return filepath.Clean(path) + " is now intact.", nil
 	}
 }
 

@@ -335,6 +335,14 @@ func (r *Registry) Guarding(guard func(ctx context.Context, session string) erro
 	r.guards = append(r.guards, guard)
 }
 
+// Guarded reports whether any session write guards are registered on r or its host.
+func (r *Registry) Guarded() bool {
+	if r.host != nil && &r.host.Registry != r {
+		return r.host.Registry.Guarded()
+	}
+	return len(r.guards) > 0
+}
+
 // Guard runs registered write guards for session, returning the first error encountered.
 func (r *Registry) Guard(ctx context.Context, session string) error {
 	if r.host != nil && &r.host.Registry != r {
@@ -640,6 +648,7 @@ func (s *Sessions) Freeze(profiles []string) (release func()) {
 type (
 	resumeKey   struct{}
 	endGuardKey struct{}
+	keepCwdKey  struct{}
 )
 
 // WithEnd returns ctx marked as ending or deleting a session, so write guards can refuse shared beside windows.
@@ -662,4 +671,15 @@ func WithResume(ctx context.Context, id string) context.Context {
 func Resumed(ctx context.Context) string {
 	id, _ := ctx.Value(resumeKey{}).(string)
 	return id
+}
+
+// WithKeepCwd marks ctx so resuming a session keeps the caller's launch working folder instead of restoring the session's saved folder.
+func WithKeepCwd(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepCwdKey{}, true)
+}
+
+// KeepCwd reports whether ctx requests keeping the caller's launch working folder on session resume.
+func KeepCwd(ctx context.Context) bool {
+	keep, _ := ctx.Value(keepCwdKey{}).(bool)
+	return keep
 }

@@ -61,22 +61,23 @@ func answers(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		shown.Head = "Response timed out"
 	case tools.Undelivered:
 		shown.Head = "User input unavailable"
-		if notice := strings.TrimSpace(settled.Notice); notice != "" {
+		if notice := render.CleanLine(settled.Notice); notice != "" {
 			shown.Head = strs.Full(notice)
 		}
 	default:
-		shown.Head = strs.Full(strings.ReplaceAll(settled.Outcome, "_", " "))
+		shown.Head = strs.Full(render.CleanLine(strings.ReplaceAll(settled.Outcome, "_", " ")))
 	}
 	for _, response := range settled.Responses {
+		question := render.CleanLine(response.Question)
 		var answer string
 		switch value := response.UserResponse.(type) {
 		case string:
-			answer = value
+			answer = render.CleanLine(value)
 		case []any:
 			var picked []string
 			for _, item := range value {
 				if text, ok := item.(string); ok {
-					picked = append(picked, text)
+					picked = append(picked, render.CleanLine(text))
 				}
 			}
 			answer = strings.Join(picked, ", ")
@@ -84,11 +85,11 @@ func answers(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		// Wrap long question text cleanly under the status icon.
 		switch {
 		case answer != "":
-			shown.Rows = append(shown.Rows, render.Item(render.Good(look.Glyphs.Check, look), []string{response.Question + " → " + render.Good(answer, look)}, width)...)
+			shown.Rows = append(shown.Rows, render.Item(render.Good(look.Glyphs.Check, look), []string{question + " → " + render.Good(answer, look)}, width)...)
 		case response.Status == "skipped":
-			shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Skip, look), []string{render.Dim(response.Question+" → skipped", look)}, width)...)
+			shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Skip, look), []string{render.Dim(question+" → skipped", look)}, width)...)
 		default:
-			shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Bullet, look), []string{render.Dim(response.Question+" → no answer", look)},
+			shown.Rows = append(shown.Rows, render.Item(render.Dim(look.Glyphs.Bullet, look), []string{render.Dim(question+" → no answer", look)},
 				width)...)
 		}
 	}

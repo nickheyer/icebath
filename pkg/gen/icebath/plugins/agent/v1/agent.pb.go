@@ -10714,7 +10714,9 @@ type LiveSession struct {
 	// Time of the newest message, filled when LiveRequest.picker is set.
 	LastActive *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=last_active,json=lastActive,proto3" json:"last_active,omitempty"`
 	// Workspace the session's folder belongs to (its repository root, or the folder itself), filled when LiveRequest.picker is set.
-	Workspace     string `protobuf:"bytes,28,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	Workspace string `protobuf:"bytes,28,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	// True if the querying window shares the sessions of this window host and can join the session directly.
+	Shared        bool `protobuf:"varint,29,opt,name=shared,proto3" json:"shared,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10943,6 +10945,13 @@ func (x *LiveSession) GetWorkspace() string {
 		return x.Workspace
 	}
 	return ""
+}
+
+func (x *LiveSession) GetShared() bool {
+	if x != nil {
+		return x.Shared
+	}
+	return false
 }
 
 type LiveResponse struct {
@@ -17711,7 +17720,7 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06picker\x18\x04 \x01(\bR\x06picker\"\xcc\x06\n" +
+	"\x06picker\x18\x04 \x01(\bR\x06picker\"\xe4\x06\n" +
 	"\vLiveSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -17747,7 +17756,8 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x06pinned\x18\x1a \x01(\bR\x06pinned\x12;\n" +
 	"\vlast_active\x18\x1b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"lastActive\x12\x1c\n" +
-	"\tworkspace\x18\x1c \x01(\tR\tworkspace\"Q\n" +
+	"\tworkspace\x18\x1c \x01(\tR\tworkspace\x12\x16\n" +
+	"\x06shared\x18\x1d \x01(\bR\x06shared\"Q\n" +
 	"\fLiveResponse\x12A\n" +
 	"\bsessions\x18\x01 \x03(\v2%.icebath.plugins.agent.v1.LiveSessionR\bsessions\"Z\n" +
 	"\vShutRequest\x12\x1d\n" +

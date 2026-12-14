@@ -245,18 +245,30 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p.hops = transport.OutputHops(extra)
 	maps.Copy(body, provided)
 	headers := map[string]string{}
+	addHeaders := func(raw any) {
+		switch table := raw.(type) {
+		case map[string]string:
+			for name, value := range table {
+				headers[name] = value
+			}
+		case map[string]any:
+			for name, value := range table {
+				if value != nil {
+					headers[name] = fmt.Sprint(value)
+				}
+			}
+		}
+	}
+	addHeaders(body["extra_headers"])
 	for k, v := range request.Extra {
 		switch k {
 		case "extra_body":
 			if nested, ok := v.(map[string]any); ok {
+				addHeaders(nested["extra_headers"])
 				maps.Copy(body, nested)
 			}
 		case "extra_headers":
-			if table, ok := v.(map[string]any); ok {
-				for name, value := range table {
-					headers[name] = fmt.Sprint(value)
-				}
-			}
+			addHeaders(v)
 		case "context_management":
 			if compaction {
 				body[k] = v
@@ -265,6 +277,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			body[k] = v
 		}
 	}
+	delete(body, "extra_headers")
 	body["model"] = p.model
 	if given, ok := body["instructions"].(string); ok {
 		body["instructions"] = sanitize(given)

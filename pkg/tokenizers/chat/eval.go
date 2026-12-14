@@ -720,17 +720,29 @@ func arithmetic(op string, l, r any) (any, error) {
 	}
 	if op == "*" {
 		if s, ok := l.(string); ok && isInt(r) {
-			return strings.Repeat(s, int(max(intOf(r), 0))), nil
+			return repeatString(s, intOf(r))
 		}
 		if s, ok := r.(string); ok && isInt(l) {
-			return strings.Repeat(s, int(max(intOf(l), 0))), nil
+			return repeatString(s, intOf(l))
 		}
-		if a, ok := l.(*List); ok && isInt(r) {
-			out := &List{}
-			for range max(intOf(r), 0) {
+		repeatList := func(a *List, count int64) (*List, error) {
+			if count <= 0 || len(a.Items) == 0 {
+				return &List{Tuple: a.Tuple}, nil
+			}
+			if count > maxListItems || int64(len(a.Items))*count > maxListItems {
+				return nil, fmt.Errorf("chat: repeated list exceeds %d-item limit", maxListItems)
+			}
+			out := &List{Items: make([]any, 0, len(a.Items)*int(count)), Tuple: a.Tuple}
+			for range count {
 				out.Items = append(out.Items, a.Items...)
 			}
 			return out, nil
+		}
+		if a, ok := l.(*List); ok && isInt(r) {
+			return repeatList(a, intOf(r))
+		}
+		if a, ok := r.(*List); ok && isInt(l) {
+			return repeatList(a, intOf(l))
 		}
 	}
 	if op == "%" {
@@ -766,27 +778,41 @@ func arithmetic(op string, l, r any) (any, error) {
 		}
 		return a / b, nil
 	case "//":
-		if b == 0 {
-			return nil, errors.New("chat: division by zero")
-		}
 		if ints {
-			q := intOf(l) / intOf(r)
-			if (intOf(l)%intOf(r) != 0) && ((intOf(l) < 0) != (intOf(r) < 0)) {
+			li, ri := intOf(l), intOf(r)
+			if ri == 0 {
+				return nil, errors.New("chat: division by zero")
+			}
+			if li == math.MinInt64 && ri == -1 {
+				return nil, errors.New("chat: integer division overflow")
+			}
+			q := li / ri
+			if (li%ri != 0) && ((li < 0) != (ri < 0)) {
 				q--
 			}
 			return q, nil
 		}
+		if b == 0 {
+			return nil, errors.New("chat: division by zero")
+		}
 		return math.Floor(a / b), nil
 	case "%":
-		if b == 0 {
-			return nil, errors.New("chat: modulo by zero")
-		}
 		if ints {
-			m := intOf(l) % intOf(r)
-			if m != 0 && (m < 0) != (intOf(r) < 0) {
-				m += intOf(r)
+			li, ri := intOf(l), intOf(r)
+			if ri == 0 {
+				return nil, errors.New("chat: modulo by zero")
+			}
+			if li == math.MinInt64 && ri == -1 {
+				return int64(0), nil
+			}
+			m := li % ri
+			if m != 0 && (m < 0) != (ri < 0) {
+				m += ri
 			}
 			return m, nil
+		}
+		if b == 0 {
+			return nil, errors.New("chat: modulo by zero")
 		}
 		m := math.Mod(a, b)
 		if m != 0 && (m < 0) != (b < 0) {
@@ -795,9 +821,16 @@ func arithmetic(op string, l, r any) (any, error) {
 		return m, nil
 	case "**":
 		if ints && intOf(r) >= 0 {
+			base, exp := intOf(l), uint64(intOf(r))
 			out := int64(1)
-			for range intOf(r) {
-				out *= intOf(l)
+			for exp > 0 {
+				if exp&1 != 0 {
+					out *= base
+				}
+				exp >>= 1
+				if exp > 0 {
+					base *= base
+				}
 			}
 			return out, nil
 		}
@@ -836,6 +869,20 @@ func printf(format string, arg any) (any, error) {
 			i = j
 			continue
 		}
+		for k := 0; k < len(flags); {
+			if flags[k] < '0' || flags[k] > '9' {
+				k++
+				continue
+			}
+			start := k
+			for k < len(flags) && flags[k] >= '0' && flags[k] <= '9' {
+				k++
+			}
+			n, err := strconv.ParseInt(flags[start:k], 10, 64)
+			if err != nil || n > maxTemplateAlloc {
+				return nil, fmt.Errorf("chat: format width exceeds %d-byte limit", maxTemplateAlloc)
+			}
+		}
 		if next >= len(args) {
 			return nil, errors.New("chat: not enough arguments for the format string")
 		}
@@ -855,6 +902,9 @@ func printf(format string, arg any) (any, error) {
 			b.WriteString(fmt.Sprintf("%"+flags+string(verb), intOf(v)))
 		default:
 			b.WriteString(format[i : j+1])
+		}
+		if b.Len() > maxTemplateAlloc {
+			return nil, fmt.Errorf("chat: formatted string exceeds %d-byte limit", maxTemplateAlloc)
 		}
 		i = j
 	}
@@ -1180,9 +1230,40 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 			return out, nil
 		},
 		"splitlines": func(s string, c *call) (any, error) {
+			keep := truthy(c.arg(0, "keepends", false))
 			out := &List{}
-			for _, line := range strings.FieldsFunc(strings.ReplaceAll(s, "\r\n", "\n"), func(r rune) bool { return r == '\n' || r == '\r' }) {
-				out.Items = append(out.Items, line)
+			lineBreak := func(at int) int {
+				switch s[at] {
+				case '\r':
+					if at+1 < len(s) && s[at+1] == '\n' {
+						return 2
+					}
+					return 1
+				case '\n', '\v', '\f', 0x1c, 0x1d, 0x1e:
+					return 1
+				}
+				r, w := utf8.DecodeRuneInString(s[at:])
+				if r == 0x85 || r == 0x2028 || r == 0x2029 {
+					return w
+				}
+				return 0
+			}
+			for i := 0; i < len(s); {
+				j, br := i, 0
+				for j < len(s) {
+					if br = lineBreak(j); br > 0 {
+						break
+					}
+					_, w := utf8.DecodeRuneInString(s[j:])
+					j += max(w, 1)
+				}
+				end := j + br
+				if keep {
+					out.Items = append(out.Items, s[i:end])
+				} else {
+					out.Items = append(out.Items, s[i:j])
+				}
+				i = end
 			}
 			return out, nil
 		},
@@ -1227,7 +1308,18 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 			return runeIndex(s, strings.LastIndex(s, text(c.arg(0, "sub", "")))), nil
 		},
 		"index": func(s string, c *call) (any, error) {
-			return runeIndex(s, strings.Index(s, text(c.arg(0, "sub", "")))), nil
+			idx := strings.Index(s, text(c.arg(0, "sub", "")))
+			if idx < 0 {
+				return nil, errors.New("chat: substring not found")
+			}
+			return runeIndex(s, idx), nil
+		},
+		"rindex": func(s string, c *call) (any, error) {
+			idx := strings.LastIndex(s, text(c.arg(0, "sub", "")))
+			if idx < 0 {
+				return nil, errors.New("chat: substring not found")
+			}
+			return runeIndex(s, idx), nil
 		},
 		"isdigit": func(s string, c *call) (any, error) {
 			return s != "" && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsDigit(r) }) < 0, nil
@@ -1251,20 +1343,25 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 			return strings.TrimSuffix(s, text(c.arg(0, "suffix", ""))), nil
 		},
 		"center": func(s string, c *call) (any, error) {
-			return pad(s, int(intOf(c.arg(0, "width", int64(0)))), "center"), nil
+			return pad(s, intOf(c.arg(0, "width", int64(0))), "center")
 		},
 		"ljust": func(s string, c *call) (any, error) {
-			return pad(s, int(intOf(c.arg(0, "width", int64(0)))), "left"), nil
+			return pad(s, intOf(c.arg(0, "width", int64(0))), "left")
 		},
 		"rjust": func(s string, c *call) (any, error) {
-			return pad(s, int(intOf(c.arg(0, "width", int64(0)))), "right"), nil
+			return pad(s, intOf(c.arg(0, "width", int64(0))), "right")
 		},
 		"zfill": func(s string, c *call) (any, error) {
-			width := int(intOf(c.arg(0, "width", int64(0))))
-			if n := utf8.RuneCountInString(s); n < width {
-				return strings.Repeat("0", width-n) + s, nil
+			width := intOf(c.arg(0, "width", int64(0)))
+			n := int64(utf8.RuneCountInString(s))
+			if n >= width {
+				return s, nil
 			}
-			return s, nil
+			gap := width - n
+			if gap > maxTemplateAlloc || int64(len(s))+gap > maxTemplateAlloc {
+				return nil, fmt.Errorf("chat: padded string exceeds %d-byte limit", maxTemplateAlloc)
+			}
+			return strings.Repeat("0", int(gap)) + s, nil
 		},
 	}
 }
@@ -1410,23 +1507,27 @@ func prefixes(v any) []string {
 	return []string{text(v)}
 }
 
-func pad(s string, width int, how string) string {
-	n := utf8.RuneCountInString(s)
-	if n >= width {
-		return s
+func pad(s string, width int64, how string) (string, error) {
+	n := int64(utf8.RuneCountInString(s))
+	if width <= n {
+		return s, nil
 	}
 	gap := width - n
+	if gap > maxTemplateAlloc || int64(len(s))+gap > maxTemplateAlloc {
+		return "", fmt.Errorf("chat: padded string exceeds %d-byte limit", maxTemplateAlloc)
+	}
+	g := int(gap)
 	switch how {
 	case "left":
-		return s + strings.Repeat(" ", gap)
+		return s + strings.Repeat(" ", g), nil
 	case "right":
-		return strings.Repeat(" ", gap) + s
+		return strings.Repeat(" ", g) + s, nil
 	}
-	left := gap / 2
-	if gap%2 == 1 && width%2 == 1 {
+	left := g / 2
+	if g%2 == 1 && width%2 == 1 {
 		left++
 	}
-	return strings.Repeat(" ", left) + s + strings.Repeat(" ", gap-left)
+	return strings.Repeat(" ", left) + s + strings.Repeat(" ", g-left), nil
 }
 
 // items returns a List of (key, value) 2-tuples for d.

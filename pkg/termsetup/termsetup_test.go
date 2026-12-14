@@ -235,8 +235,15 @@ func TestOtherTerminals(t *testing.T) {
 		backup := plist + ".backup.2026-12-01T10-04-05-006Z"
 		plan := Setup(find("iterm2"), system("darwin", map[string]string{"TMPDIR": "/tmp/x"}, nil,
 			map[string]string{plistBuddy + " -c Print :GlobalKeyMap " + plist: "Dict {}"}))
-		copied := "/tmp/x/icebath-com.googlecode.iterm2.plist"
-		if len(plan.Changes) != 5 || !slices.Equal(plan.Changes[0].Run, []string{"defaults", "export", itermApp, backup}) ||
+		if len(plan.Changes) != 5 || len(plan.Changes[1].Run) != 4 {
+			t.Fatalf("plan %+v", plan)
+		}
+		copied := plan.Changes[1].Run[3]
+		if !strings.HasPrefix(copied, "/tmp/x/icebath-"+itermApp+"-") || !strings.HasSuffix(copied, ".plist") ||
+			len(copied) <= len("/tmp/x/icebath-"+itermApp+"-.plist") {
+			t.Fatalf("unexpected temp plist path %q", copied)
+		}
+		if !slices.Equal(plan.Changes[0].Run, []string{"defaults", "export", itermApp, backup}) ||
 			!slices.Equal(plan.Changes[1].Run, []string{"defaults", "export", itermApp, copied}) ||
 			!slices.Equal(plan.Changes[2].Run, []string{plistBuddy, "-c", "Add :GlobalKeyMap:0xd-0x20000-0x24 dict", "-c",
 				"Add :GlobalKeyMap:0xd-0x20000-0x24:Action integer 10", "-c", "Add :GlobalKeyMap:0xd-0x20000-0x24:Text string [13;2u", "-c",

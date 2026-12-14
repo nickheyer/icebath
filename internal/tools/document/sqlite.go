@@ -86,20 +86,36 @@ func sqliteOverview(ctx context.Context, db *sql.DB) (string, error) {
 	out := []string{"# SQLite database", "", fmt.Sprintf("%s and %s (indexes, views and triggers)", strs.Count(len(tables), "table"),
 		strs.Count(len(others), "other object"))}
 	for _, t := range tables[:min(len(tables), sqliteMaxTables)] {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		quoted := quoteIdent(t.name)
 		var count int64
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {
-			return "", err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			out = append(out, "", fmt.Sprintf("## %s", sqliteHeader(t.name)), strings.TrimSpace(t.sql),
+				fmt.Sprintf("- *Unreadable: %s*", sqliteHeader(err.Error())))
+			continue
 		}
-		out = append(out, "", fmt.Sprintf("## %s  (%s rows)", t.name, strs.Thousands(int(count))), strings.TrimSpace(t.sql))
+		out = append(out, "", fmt.Sprintf("## %s  (%s rows)", sqliteHeader(t.name), formatCount64(count)), strings.TrimSpace(t.sql))
 		cols, preview, err := sqlitePreview(ctx, db, quoted)
 		if err != nil {
-			return "", err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			out = append(out, fmt.Sprintf("- *Unreadable: %s*", sqliteHeader(err.Error())))
+			continue
 		}
 		if len(preview) == 0 {
 			continue
 		}
-		out = append(out, "| "+strings.Join(cols, " | ")+" |", "|"+strings.Repeat("---|", len(cols)))
+		headers := make([]string, len(cols))
+		for i, col := range cols {
+			headers[i] = sqliteHeader(col)
+		}
+		out = append(out, "| "+strings.Join(headers, " | ")+" |", "|"+strings.Repeat("---|", len(headers)))
 		for _, row := range preview {
 			cells := make([]string, len(row))
 			for i, v := range row {
@@ -173,8 +189,44 @@ func sqliteCell(v any) string {
 	default:
 		text = fmt.Sprint(x)
 	}
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "|", `\|`), "\n", " ")
+	text = sqliteHeader(text)
 	return strs.Fit(text, sqliteCellChars, "...")
+}
+
+// sqliteHeader escapes Markdown table pipes and newlines in SQLite identifiers and inline messages.
+func sqliteHeader(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", " ")
+	text = strings.ReplaceAll(text, "\r", " ")
+	text = strings.ReplaceAll(text, "\n", " ")
+	return strings.ReplaceAll(text, "|", `\|`)
+}
+
+// formatCount64 formats an int64 row count with thousands separators.
+func formatCount64(n int64) string {
+	sign := ""
+	if n < 0 {
+		sign = "-"
+		if n == math.MinInt64 {
+			return "-9,223,372,036,854,775,808"
+		}
+		n = -n
+	}
+	raw := strconv.FormatInt(n, 10)
+	if len(raw) <= 3 {
+		return sign + raw
+	}
+	var b strings.Builder
+	b.WriteString(sign)
+	head := len(raw) % 3
+	if head == 0 {
+		head = 3
+	}
+	b.WriteString(raw[:head])
+	for i := head; i < len(raw); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(raw[i : i+3])
+	}
+	return b.String()
 }
 
 // formatReal formats a float64 using SQLite's shortest round-trip representation.

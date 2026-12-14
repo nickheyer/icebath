@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -180,11 +181,16 @@ func checkHash(sha string) error {
 	return nil
 }
 
-// checkFile validates that file is a relative path within wd.
+// checkFile validates that file is a literal relative path within wd.
 func checkFile(file, wd string) error {
+	trimmed := strings.TrimSpace(file)
 	switch {
-	case strings.TrimSpace(file) == "":
+	case trimmed == "":
 		return errors.New("No file was specified.")
+	case strings.HasPrefix(file, "-") || strings.HasPrefix(trimmed, "-"):
+		return fmt.Errorf("%q is not a valid file path (cannot start with -).", file)
+	case strings.HasPrefix(file, ":") || strings.HasPrefix(trimmed, ":"):
+		return fmt.Errorf("%q is not a valid file path (cannot start with :).", file)
 	case filepath.IsAbs(file):
 		return fmt.Errorf("%q is an absolute path. Use a path relative to the project directory.", file)
 	}
@@ -315,9 +321,11 @@ func (s *Store) Restore(dir, sha, file string, safe bool) (*Restored, error) {
 	if !ok {
 		return nil, errors.New("Could not read checkpoint: " + errs)
 	}
+	targetTree := treeFiles(tree)
+	nested := gitlinks(tree)
 	var selected []string
 	narrowed := false
-	if nested := gitlinks(tree); len(nested) > 0 {
+	if len(nested) > 0 {
 		blocked, picked, err := s.selection(wd, sha, file, nested)
 		if err != nil {
 			return nil, err
@@ -346,20 +354,21 @@ func (s *Store) Restore(dir, sha, file string, safe bool) (*Restored, error) {
 	if _, err := s.take(wd, "before restoring "+short(sha), false); err != nil {
 		return nil, err
 	}
-	index := s.index(hash(wd))
-	slow := step{timeout: s.timeout * 2, index: index}
+	project := hash(wd)
+	index := s.index(project)
+	slow := step{timeout: s.timeout * 2, index: index, env: map[string]string{"GIT_LITERAL_PATHSPECS": "1"}}
 	switch {
 	case restored.Safe:
 		var checkout []string
 		for _, rel := range plan {
-			inSnapshot, _, _ := s.git(wd, step{allowed: []int{1, 128}}, "cat-file", "-e", sha+":"+rel)
+			slashed := filepath.ToSlash(rel)
 			switch {
-			case inSnapshot:
+			case targetTree[slashed] || targetTree[rel]:
 				checkout = append(checkout, rel)
-			case s.oversize(filepath.Join(wd, rel)):
+			case s.oversize(filepath.Join(wd, filepath.FromSlash(rel))):
 				restored.Oversize = append(restored.Oversize, rel)
 			default:
-				target := filepath.Join(wd, rel)
+				target := filepath.Join(wd, filepath.FromSlash(rel))
 				info, err := os.Lstat(target)
 				if err != nil || !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
 					continue
@@ -367,20 +376,67 @@ func (s *Store) Restore(dir, sha, file string, safe bool) (*Restored, error) {
 				if err := os.Remove(target); err != nil {
 					log.Warn().Err(err).Msg("Safe restore: could not remove " + rel)
 					restored.FailedDeletes = append(restored.FailedDeletes, rel)
+				} else {
+					pruneEmptyParents(wd, filepath.Dir(target))
 				}
 			}
 		}
 		ok, errs = true, ""
 		if len(checkout) > 0 {
-			ok, _, errs = s.git(wd, slow, append([]string{"checkout", sha, "--"}, checkout...)...)
+			if ok, errs, err = s.checkoutSelected(wd, sha, index, checkout); err != nil {
+				return nil, err
+			}
 		}
 	case narrowed:
 		if ok, errs, err = s.checkoutSelected(wd, sha, index, selected); err != nil {
 			return nil, err
 		}
+	case file != "":
+		ok, _, errs = s.git(wd, slow, "checkout", sha, "--", file)
+		if !ok {
+			// If file was created after sha, remove it when restoring a single file.
+			slashed := filepath.ToSlash(filepath.Clean(file))
+			if !targetTree[slashed] {
+				target := filepath.Join(wd, filepath.FromSlash(slashed))
+				if info, lerr := os.Lstat(target); lerr == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+					if rerr := os.Remove(target); rerr != nil {
+						restored.FailedDeletes = append(restored.FailedDeletes, slashed)
+					} else {
+						pruneEmptyParents(wd, filepath.Dir(target))
+					}
+					ok, errs = true, ""
+				}
+			}
+		}
 	default:
-		ok, _, errs = s.git(wd, slow, "checkout", sha, "--", cmp.Or(file, "."))
+		_, currentListing, _ := s.git(wd, step{index: index}, "ls-files", "-z")
+		ok, errs = true, ""
+		if len(targetTree) > 0 {
+			if ok, errs, err = s.checkoutSelected(wd, sha, index, slices.Sorted(maps.Keys(targetTree))); err != nil {
+				return nil, err
+			}
+		}
+		if ok {
+			for _, rel := range strings.Split(currentListing, "\x00") {
+				if rel == "" || targetTree[rel] || targetTree[filepath.ToSlash(rel)] || insideGitlinks(rel, nested) {
+					continue
+				}
+				target := filepath.Join(wd, filepath.FromSlash(rel))
+				info, lerr := os.Lstat(target)
+				if lerr != nil || !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+					continue
+				}
+				if rerr := os.Remove(target); rerr != nil {
+					log.Warn().Err(rerr).Msg("Restore: could not remove " + rel)
+					restored.FailedDeletes = append(restored.FailedDeletes, rel)
+				} else {
+					pruneEmptyParents(wd, filepath.Dir(target))
+				}
+			}
+		}
 	}
+	// Reset the project index to the latest ref tip (or target tree) so checkout leaves no stale staged entries.
+	s.git(wd, step{index: index, allowed: []int{128}}, "read-tree", cmp.Or(s.tip(wd, ref(project)), sha))
 	if !ok {
 		return nil, errors.New("Could not restore files: " + errs)
 	}
@@ -431,6 +487,44 @@ func (s *Store) plan(wd, sha string) (restore, kept []string, known bool, err er
 		}
 	}
 	return restore, kept, true, nil
+}
+
+// treeFiles extracts non-gitlink file paths from ls-tree -r -z output.
+func treeFiles(listing string) map[string]bool {
+	files := map[string]bool{}
+	for _, record := range strings.Split(listing, "\x00") {
+		if record == "" || strings.HasPrefix(record, "160000 commit ") {
+			continue
+		}
+		if _, path, ok := strings.Cut(record, "\t"); ok && path != "" {
+			files[path] = true
+		}
+	}
+	return files
+}
+
+// insideGitlinks reports whether rel overlaps any nested gitlink repository path.
+func insideGitlinks(rel string, nested []string) bool {
+	if len(nested) == 0 {
+		return false
+	}
+	relParts := parts(filepath.ToSlash(rel))
+	for _, repo := range nested {
+		if overlap(relParts, parts(filepath.ToSlash(repo))) {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneEmptyParents removes empty directories between dir and root after restore deletions.
+func pruneEmptyParents(root, dir string) {
+	root = filepath.Clean(root)
+	for cur := filepath.Clean(dir); cur != root && fsx.Below(cur, root); cur = filepath.Dir(cur) {
+		if os.Remove(cur) != nil {
+			return
+		}
+	}
 }
 
 // gitlinks extracts nested git repository paths (mode 160000) from ls-tree -r -z output.
@@ -495,7 +589,7 @@ func (s *Store) selection(wd, sha, file string, nested []string) (blocked, selec
 		return nil, nil, err
 	}
 	defer removeTree(scratch)
-	inspect := step{index: filepath.Join(scratch, "index")}
+	inspect := step{index: filepath.Join(scratch, "index"), env: map[string]string{"GIT_LITERAL_PATHSPECS": "1"}}
 	ok, _, errs := s.git(wd, inspect, "read-tree", sha)
 	listed := ""
 	if ok {
@@ -576,6 +670,11 @@ func (s *Store) Changed(dir string, since time.Time) []string {
 	if !s.made() {
 		return nil
 	}
+	release, err := lock(s.base)
+	if err != nil {
+		return nil
+	}
+	defer release()
 	tree := s.spanBase(wd, since)
 	if tree == "" {
 		return nil

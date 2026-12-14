@@ -282,20 +282,37 @@ func Detect(input, base string) *Drop {
 				path = token
 			}
 			drop.Refused = append(drop.Refused, Refusal{Path: path, Err: err})
-		case first && rest[0] != '\'' && rest[0] != '"':
-			// Try longest unescaped space-delimited prefix on the first line.
-			line, more, _ := strings.Cut(rest, "\n")
+		case rest[0] != '\'' && rest[0] != '"' && !strings.HasPrefix(rest, "& "):
+			// Try the whole first line (when multi-line or trailing horizontal whitespace exists) and then longest space-delimited prefixes.
+			line, more, cut := strings.Cut(rest, "\n")
 			found := false
-			for at := strings.LastIndexByte(line, ' '); at > 0; at = strings.LastIndexByte(line[:at], ' ') {
-				if path, err := Resolve(strings.TrimRight(line[:at], " "), base); err == nil {
+			if trimmed := strings.TrimRight(line, " \t\r"); trimmed != "" && (cut || trimmed != token) {
+				if path, err := Resolve(trimmed, base); err == nil {
 					take(path)
-					after, found = strings.TrimLeft(line[at:]+"\n"+more, " \t\r\n"), true
-					after = strings.TrimRight(after, "\n")
+					after, found = strings.TrimLeft(more, " \t\r\n"), true
+				}
+			}
+			for at := strings.LastIndexAny(line, " \t"); !found && at > 0; at = strings.LastIndexAny(line[:at], " \t") {
+				candidate := strings.TrimRight(line[:at], " \t\r")
+				if candidate == "" {
+					continue
+				}
+				if path, err := Resolve(candidate, base); err == nil {
+					take(path)
+					tail := line[at:]
+					if cut {
+						tail += "\n" + more
+					}
+					after, found = strings.TrimLeft(tail, " \t\r\n"), true
 					break
 				}
 			}
 			if !found {
-				return nil
+				if first {
+					return nil
+				}
+				drop.Rest = rest
+				return finished(drop)
 			}
 		default:
 			drop.Rest = rest

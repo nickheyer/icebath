@@ -116,7 +116,7 @@ func ResetIn(value string, now time.Time) (time.Duration, bool) {
 }
 
 // Wait returns the explicit retry delay requested by response headers (retry-after-ms, Retry-After, or x-ratelimit-reset), ignoring
-// informational window headers.
+// informational window headers and unexhausted x-ratelimit-reset buckets.
 func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get(retryAfterMS)), 64); err == nil && ms >= 0 && ms*float64(time.Millisecond) < math.MaxInt64 {
 		return time.Duration(ms * float64(time.Millisecond)), true
@@ -124,11 +124,20 @@ func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	if wait, ok := httpx.RetryAfter(header.Get(retryAfter)); ok {
 		return wait, true
 	}
+	if positiveRemaining(header.Get("x-ratelimit-remaining")) {
+		return 0, false
+	}
 	return ResetIn(header.Get("x-ratelimit-reset"), now)
 }
 
+// positiveRemaining reports whether value parses as a finite positive remaining count.
+func positiveRemaining(value string) bool {
+	n, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	return err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0
+}
+
 // Refill returns the duration until rate-limit windows reopen: the latest reset among exhausted windows, or the earliest positive reset across
-// all reported windows.
+// windows that omit an explicit positive remaining count.
 func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	var spent, earliest time.Duration
 	anySpent, anyReset := false, false
@@ -138,8 +147,11 @@ func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 			continue
 		}
 		if remaining := strings.TrimSpace(header.Get(window.remaining)); remaining != "" {
-			if n, err := strconv.ParseFloat(remaining, 64); err == nil && n <= 0 {
-				spent, anySpent = max(spent, wait), true
+			if n, err := strconv.ParseFloat(remaining, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+				if n <= 0 {
+					spent, anySpent = max(spent, wait), true
+				}
+				continue
 			}
 		}
 		if !anyReset || wait < earliest {
@@ -245,6 +257,11 @@ func MetadataReset(body map[string]any, now time.Time) (time.Duration, bool) {
 	}
 	metadata, _ := payload["metadata"].(map[string]any)
 	headers, _ := metadata["headers"].(map[string]any)
+	for name, raw := range headers {
+		if strings.EqualFold(name, "x-ratelimit-remaining") && positiveRemaining(fmt.Sprint(raw)) {
+			return 0, false
+		}
+	}
 	// Iterate in sorted order for determinism if keys differ only by case.
 	for _, name := range slices.Sorted(maps.Keys(headers)) {
 		if strings.ToLower(name) != "x-ratelimit-reset" {

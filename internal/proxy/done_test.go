@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,27 @@ func TestOnlyAnEventStreamIsWatched(t *testing.T) {
 		if got := streamed(header); got != want {
 			t.Fatalf("streamed(%q) = %v, want %v", value, got, want)
 		}
+	}
+}
+
+// Oversized un-terminated lines or multi-megabyte SSE events mark the stream malformed without unbounded growth.
+func TestOversizedStreamEventsStayBounded(t *testing.T) {
+	var unlined tracker
+	chunk := []byte(strings.Repeat("x", 1<<20))
+	for range 5 {
+		unlined.feed(chunk)
+	}
+	if !unlined.malformed || unlined.owed() || len(unlined.pending) > maxTrackedSSEBytes {
+		t.Fatalf("unterminated line: malformed=%v owed=%v pending=%d", unlined.malformed, unlined.owed(), len(unlined.pending))
+	}
+
+	var manyLines tracker
+	line := []byte("data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n")
+	for range maxTrackedSSELines + 10 {
+		manyLines.feed(line)
+	}
+	manyLines.feed([]byte("\n"))
+	if !manyLines.malformed || manyLines.owed() || len(manyLines.data) > maxTrackedSSELines {
+		t.Fatalf("excess data lines: malformed=%v owed=%v lines=%d", manyLines.malformed, manyLines.owed(), len(manyLines.data))
 	}
 }

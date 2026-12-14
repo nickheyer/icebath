@@ -186,10 +186,12 @@ func (r *run) ask(ctx context.Context, h *handover, version string) error {
 		return err
 	}
 	h.asked = asked
-	for _, p := range h.processes {
-		r.receipt.Processes = append(r.receipt.Processes, Handed{PID: p.PID, Purpose: string(p.Purpose), Profile: p.Profile,
-			Supervisor: p.Supervisor.Said(), Want: string(h.wants[p.PID])})
-	}
+	r.edit(func(rec *Receipt) {
+		for _, p := range h.processes {
+			rec.Processes = append(rec.Processes, Handed{PID: p.PID, Purpose: string(p.Purpose), Profile: p.Profile,
+				Supervisor: p.Supervisor.Said(), Want: string(h.wants[p.PID])})
+		}
+	})
 	ending := h.ending()
 	if len(ending) == 0 {
 		return ctx.Err()
@@ -233,11 +235,30 @@ func (r *run) ask(ctx context.Context, h *handover, version string) error {
 
 // answered records an acknowledgment from another process.
 func (r *run) answered(ack install.Ack) {
-	for i := range r.receipt.Processes {
-		if r.receipt.Processes[i].PID == ack.PID {
-			r.receipt.Processes[i].Answer = ack.State
+	r.edit(func(rec *Receipt) {
+		for i := range rec.Processes {
+			if rec.Processes[i].PID == ack.PID {
+				rec.Processes[i].Answer = ack.State
+			}
 		}
-	}
+	})
+}
+
+// setProcessOutcome sets Outcome on the receipt entry matching pid and optionally records an action or owed followup.
+func (r *run) setProcessOutcome(pid int, ifEmpty bool, outcome string, fn func(*Receipt)) {
+	r.edit(func(rec *Receipt) {
+		for i := range rec.Processes {
+			if rec.Processes[i].PID == pid {
+				if !ifEmpty || rec.Processes[i].Outcome == "" {
+					rec.Processes[i].Outcome = outcome
+				}
+				break
+			}
+		}
+		if fn != nil {
+			fn(rec)
+		}
+	})
 }
 
 // handOver notifies processes that the new binary is in place, waits for exiting processes (killing them after a short bound when the
@@ -266,7 +287,9 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 			continue
 		}
 		if line, err := r.u.refresh(ctx, p.Supervisor, r.plan.Install.Program); err != nil {
-			r.receipt.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+			r.edit(func(rec *Receipt) {
+				rec.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+			})
 			r.say(err.Error())
 		} else if line != "" {
 			r.step("launch_files", true, line)
@@ -276,6 +299,7 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 		r.say("Failed to notify other processes of update completion: " + err.Error())
 	}
 	defer h.asked.Close()
+	h.asked.WaitNoticed(ctx, 3*time.Second)
 	ending := h.ending()
 	grace := endGrace
 	if h.force {
@@ -286,7 +310,8 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 		r.kill(ctx, h, ending)
 	}
 	ended := h.asked.Gone()
-	for i, handed := range r.receipt.Processes {
+	processes := r.snapshot().Processes
+	for _, handed := range processes {
 		p := install.Process{PID: handed.PID}
 		for _, known := range h.processes {
 			if known.PID == handed.PID {
@@ -302,34 +327,34 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 		case install.End, install.Idle:
 			switch {
 			case exited && h.stopping[p.PID]:
-				if r.receipt.Processes[i].Outcome == "" {
-					r.receipt.Processes[i].Outcome = "stopped"
-				}
-				r.receipt.ask(stepStart, fmt.Sprintf("%s was started by hand and stopped so it does not keep running %s. Start it again "+
-					"with icebath server to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
+				r.setProcessOutcome(p.PID, true, "stopped", func(rec *Receipt) {
+					rec.ask(stepStart, fmt.Sprintf("%s was started by hand and stopped so it does not keep running %s. Start it again "+
+						"with icebath server to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
+				})
 			case draining:
 				// The server holds the stop itself and takes it at its first idle moment, after the update has finished.
-				r.receipt.Processes[i].Outcome = "stops once its work finishes"
-				r.receipt.ask(stepStart, fmt.Sprintf("%s was started by hand and stops once its active work finishes, so it does not keep "+
-					"running %s. Start it again with icebath server to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
+				r.setProcessOutcome(p.PID, false, "stops once its work finishes", func(rec *Receipt) {
+					rec.ask(stepStart, fmt.Sprintf("%s was started by hand and stops once its active work finishes, so it does not keep "+
+						"running %s. Start it again with icebath server to run %s.", strs.Capital(processSaid(p)), p.Build.Shown(), built.Shown()))
+				})
 			case exited:
-				if r.receipt.Processes[i].Outcome == "" {
-					r.receipt.Processes[i].Outcome = "closed"
-				}
+				r.setProcessOutcome(p.PID, true, "closed", nil)
 			default:
-				r.receipt.Processes[i].Outcome = "still running old version"
-				r.receipt.ask(StepRestart, fmt.Sprintf("%s did not exit and is still running the old version until restarted.",
-					strs.Capital(processSaid(p))))
+				r.setProcessOutcome(p.PID, false, "still running old version", func(rec *Receipt) {
+					rec.ask(StepRestart, fmt.Sprintf("%s did not exit and is still running the old version until restarted.",
+						strs.Capital(processSaid(p))))
+				})
 			}
 		case install.Notice:
-			r.receipt.Processes[i].Outcome = "notified"
-			if p.Purpose == install.Server {
-				r.receipt.ask(StepRestart, fmt.Sprintf("icebath server %d is running the old version until restarted.", p.PID))
-			}
+			r.setProcessOutcome(p.PID, false, "notified", func(rec *Receipt) {
+				if p.Purpose == install.Server {
+					rec.ask(StepRestart, fmt.Sprintf("icebath server %d is running the old version until restarted.", p.PID))
+				}
+			})
 		case install.Spare:
-			r.restartServer(ctx, p, built, since, i)
+			r.restartServer(ctx, p, built, since)
 		case install.Restart:
-			r.restartIdle(ctx, h, p, built, since, i)
+			r.restartIdle(ctx, h, p, built, since)
 		}
 	}
 }
@@ -373,7 +398,6 @@ func (r *run) kill(ctx context.Context, h *handover, ending []install.Process) {
 		if slices.ContainsFunc(ended, func(e install.Process) bool { return e.PID == p.PID }) {
 			continue
 		}
-		i := slices.IndexFunc(r.receipt.Processes, func(handed Handed) bool { return handed.PID == p.PID })
 		started, known := proc.StartTime(p.PID)
 		if p.Start == 0 || !known || started != p.Start {
 			r.say(fmt.Sprintf("%s is still stopping and could not be identified safely, so it was not killed.", strs.Capital(processSaid(p))))
@@ -390,9 +414,7 @@ func (r *run) kill(ctx context.Context, h *handover, ending []install.Process) {
 			r.say(fmt.Sprintf("Failed to kill %s: %v", processSaid(p), err))
 			continue
 		}
-		if i >= 0 {
-			r.receipt.Processes[i].Outcome = "killed"
-		}
+		r.setProcessOutcome(p.PID, false, "killed", nil)
 		killed = append(killed, p)
 		if stopped, left := r.sweep(children); stopped > 0 || left > 0 {
 			said := fmt.Sprintf("Also stopped %s that %s left behind.", strs.Count(stopped, "background process"), processSaid(p))
@@ -459,7 +481,7 @@ func gone(ended, of []install.Process) []install.Process {
 // restartIdle follows a supervised server that was asked to restart itself through its own service manager once its active work
 // finishes: it waits for the server to come back on built. A server still finishing its work holds the restart and takes it at its first
 // idle moment, which the receipt records as pending, and one that could not take the restart itself is restarted from outside.
-func (r *run) restartIdle(ctx context.Context, h *handover, p install.Process, built install.Build, since time.Time, i int) {
+func (r *run) restartIdle(ctx context.Context, h *handover, p install.Process, built install.Build, since time.Time) {
 	ack, ok := h.asked.Ack(p)
 	for wait := time.Now().Add(restartAnswer); (!ok || ack.State == install.Busy || ack.State == install.Ready) && time.Now().Before(wait); {
 		if pause(ctx, restartAnswer/10) != nil {
@@ -468,25 +490,27 @@ func (r *run) restartIdle(ctx context.Context, h *handover, p install.Process, b
 		ack, ok = h.asked.Ack(p)
 	}
 	if !ok || ack.State != install.Restarts {
-		r.restartServer(ctx, p, built, since, i)
+		r.restartServer(ctx, p, built, since)
 		return
 	}
 	in := r.plan.Install
 	r.say("icebath server " + fmt.Sprint(p.PID) + " restarts itself via " + p.Supervisor.Said() + " once its active work finishes...")
 	if cameBack(ctx, r.id, p.Supervisor, built, since, in.Checkout) {
-		r.receipt.Processes[i].Outcome = "restarted on " + built.Shown()
+		r.setProcessOutcome(p.PID, false, "restarted on "+built.Shown(), nil)
 		r.step(StepRestart, true, "icebath server is running "+built.Shown()+" under "+p.Supervisor.Said()+".")
 		return
 	}
 	if p.Live() {
-		r.receipt.Processes[i].Outcome = "restarts once its work finishes"
-		r.receipt.owe(StepRestart, fmt.Sprintf("icebath server %d is still finishing its work and restarts on %s under %s once it is done.",
-			p.PID, built.Shown(), p.Supervisor.Said()), "Run /update restart to restart it now, which interrupts that work.")
+		r.setProcessOutcome(p.PID, false, "restarts once its work finishes", func(rec *Receipt) {
+			rec.owe(StepRestart, fmt.Sprintf("icebath server %d is still finishing its work and restarts on %s under %s once it is done.",
+				p.PID, built.Shown(), p.Supervisor.Said()), "Run /update restart to restart it now, which interrupts that work.")
+		})
 		return
 	}
-	r.receipt.Processes[i].Outcome = "restart unconfirmed"
-	r.receipt.owe(StepRestart, fmt.Sprintf("icebath server %d stopped for its restart, but %s was not detected running under %s.", p.PID,
-		built.Shown(), p.Supervisor.Said()), "Run /update restart to try again, or run: "+restartCommand(p.Supervisor))
+	r.setProcessOutcome(p.PID, false, "restart unconfirmed", func(rec *Receipt) {
+		rec.owe(StepRestart, fmt.Sprintf("icebath server %d stopped for its restart, but %s was not detected running under %s.", p.PID,
+			built.Shown(), p.Supervisor.Said()), "Run /update restart to try again, or run: "+restartCommand(p.Supervisor))
+	})
 }
 
 // restartAnswer bounds the wait for a supervised server to take the restart it was asked for.
@@ -494,30 +518,34 @@ const restartAnswer = 5 * time.Second
 
 // restartServer restarts a supervised server and waits for it to return on the new build. A server whose service definition launches
 // another program is left running and reported, and a server that still runs the old build after the restart gets one more restart.
-func (r *run) restartServer(ctx context.Context, p install.Process, built install.Build, since time.Time, i int) {
+func (r *run) restartServer(ctx context.Context, p install.Process, built install.Build, since time.Time) {
 	in := r.plan.Install
 	if line, err := r.u.refresh(ctx, p.Supervisor, in.Program); err != nil {
-		r.receipt.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		r.edit(func(rec *Receipt) {
+			rec.owe("launch_files", err.Error(), "The next update or /update restart rewrites it.")
+		})
 		r.say(err.Error())
 	} else if line != "" {
 		r.step("launch_files", true, line)
 	}
 	if drift := r.u.drifted(ctx, p.Supervisor, in); drift != "" {
-		r.receipt.Processes[i].Outcome = "left running"
-		r.receipt.ask(StepRestart, drift)
+		r.setProcessOutcome(p.PID, false, "left running", func(rec *Receipt) {
+			rec.ask(StepRestart, drift)
+		})
 		r.say(drift)
 		return
 	}
 	r.say("Restarting icebath server " + fmt.Sprint(p.PID) + " via " + p.Supervisor.Said() + "...")
 	if err := r.u.restartOther(ctx, p, built, in.Checkout); err != nil {
-		r.receipt.Processes[i].Outcome = "restart failed"
-		r.receipt.ask(StepRestart, fmt.Sprintf("Failed to restart icebath server %d (%v). Run: %s", p.PID, err,
-			restartCommand(p.Supervisor)))
+		r.setProcessOutcome(p.PID, false, "restart failed", func(rec *Receipt) {
+			rec.ask(StepRestart, fmt.Sprintf("Failed to restart icebath server %d (%v). Run: %s", p.PID, err,
+				restartCommand(p.Supervisor)))
+		})
 		r.say(err.Error())
 		return
 	}
 	if cameBack(ctx, r.id, p.Supervisor, built, since, in.Checkout) {
-		r.receipt.Processes[i].Outcome = "restarted on " + built.Shown()
+		r.setProcessOutcome(p.PID, false, "restarted on "+built.Shown(), nil)
 		r.step(StepRestart, true, "icebath server is running "+built.Shown()+" under "+p.Supervisor.Said()+".")
 		return
 	}
@@ -526,12 +554,13 @@ func (r *run) restartServer(ctx context.Context, p install.Process, built instal
 		r.say("icebath server " + fmt.Sprint(p.PID) + " still runs the old version, so it is being restarted again...")
 		again := time.Now()
 		if err := r.u.restartOther(ctx, p, built, in.Checkout); err == nil && cameBack(ctx, r.id, p.Supervisor, built, again, in.Checkout) {
-			r.receipt.Processes[i].Outcome = "restarted on " + built.Shown()
+			r.setProcessOutcome(p.PID, false, "restarted on "+built.Shown(), nil)
 			r.step(StepRestart, true, "icebath server is running "+built.Shown()+" under "+p.Supervisor.Said()+" after a second restart.")
 			return
 		}
 	}
-	r.receipt.Processes[i].Outcome = "restart unconfirmed"
-	r.receipt.owe(StepRestart, fmt.Sprintf("Requested restart of icebath server under %s, but %s was not detected running.",
-		p.Supervisor.Said(), built.Shown()), "Run /update restart to try again, or run: "+restartCommand(p.Supervisor))
+	r.setProcessOutcome(p.PID, false, "restart unconfirmed", func(rec *Receipt) {
+		rec.owe(StepRestart, fmt.Sprintf("Requested restart of icebath server under %s, but %s was not detected running.",
+			p.Supervisor.Said(), built.Shown()), "Run /update restart to try again, or run: "+restartCommand(p.Supervisor))
+	})
 }

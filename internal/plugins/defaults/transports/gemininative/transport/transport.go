@@ -647,6 +647,12 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 		transport.ExactFields(event, []byte(f.Data), "args")
 		id = cmp.Or(id, strings.TrimSpace(transport.Text(event["responseId"])))
 		upstream = cmp.Or(transport.Upstream(event), upstream)
+		if errObj, ok := event["error"].(map[string]any); ok && len(errObj) > 0 {
+			status := cmp.Or(transport.PayloadStatus(event), f.Status)
+			if status >= 400 || c.assist != nil {
+				return true, true, c.refusal(p, status, first.Header, []byte(f.Data))
+			}
+		}
 		pieces, err := translate(event, p.model, src.slots)
 		if err != nil {
 			if refused, ok := errors.AsType[*transport.StreamError](err); ok {

@@ -690,6 +690,9 @@ func (r *run) signin(name, flow string, settings map[string]any) bool {
 				return r.signedIn(name, event)
 			}
 			id = event.GetId()
+			if event.GetLink() == "" {
+				continue
+			}
 			if event.GetCode() != "" {
 				r.Info("Open this link on any device and enter the code " + r.Paint(event.GetCode(), cli.Bold) + ":")
 				r.Say("    "+event.GetLink(), cli.Cyan)

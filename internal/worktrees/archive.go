@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -236,6 +237,7 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 	if err != nil {
 		return err
 	}
+	destReal := fsx.Resolved(dest)
 	out := []byte(text)
 	pos := 0
 	for _, entry := range entries {
@@ -251,23 +253,55 @@ func writeRaw(ctx context.Context, dest string, env map[string]string) error {
 		if err != nil {
 			return err
 		}
+		if size < 0 {
+			return errors.New("Git archive header has a negative size.")
+		}
 		start := pos + end + 1
-		body := out[start:min(len(out), start+size)]
-		pos = start + size + 1
-		target := filepath.Join(dest, entry.path)
-		if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink != 0 {
-			if err := os.Remove(target); err != nil {
-				return err
+		if start > len(out) || size > len(out)-start {
+			return io.ErrUnexpectedEOF
+		}
+		body := out[start : start+size]
+		pos = min(start+size+1, len(out))
+		rel := filepath.FromSlash(entry.path)
+		if filepath.IsAbs(rel) || !filepath.IsLocal(rel) {
+			return fmt.Errorf("archive entry %q escapes destination", entry.path)
+		}
+		target := filepath.Join(dest, rel)
+		if !fsx.Within(target, dest) {
+			return fmt.Errorf("archive entry %q escapes destination", entry.path)
+		}
+		// Reject any intermediate directory component that is a symbolic link before creating subdirectories.
+		cur := dest
+		for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+			if seg == "" || seg == "." {
+				continue
 			}
+			next := filepath.Join(cur, seg)
+			if next == target {
+				break
+			}
+			if st, lerr := os.Lstat(next); lerr == nil && st.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("archive entry %q traverses symbolic link %q", entry.path, seg)
+			}
+			cur = next
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
 			return err
 		}
-		info, statErr := os.Stat(target)
+		if !fsx.Within(fsx.Resolved(filepath.Dir(target)), destReal) {
+			return fmt.Errorf("archive entry %q escapes destination", entry.path)
+		}
+		info, statErr := os.Lstat(target)
+		if statErr == nil && info.Mode()&fs.ModeSymlink != 0 {
+			if err := os.Remove(target); err != nil {
+				return err
+			}
+			statErr = fs.ErrNotExist
+		}
 		if err := os.WriteFile(target, body, 0o666); err != nil {
 			return err
 		}
-		if statErr == nil {
+		if statErr == nil && info.Mode().IsRegular() {
 			if err := os.Chmod(target, info.Mode()); err != nil {
 				return err
 			}

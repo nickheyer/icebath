@@ -521,8 +521,14 @@ func (c *Config) Unusable(setting Setting) string {
 
 // Negative reports whether the setting accepts negative numbers or durations based on its minimum bound or negative default.
 func (s Setting) Negative() bool {
-	if s.Least != nil || s.Min != nil {
-		return true
+	if s.Least != nil {
+		return *s.Least < 0
+	}
+	if s.Min != nil {
+		return *s.Min < 0
+	}
+	if d, ok := s.Default.(time.Duration); ok {
+		return d < 0
 	}
 	n, ok := numeric(s.Default)
 	return ok && n < 0

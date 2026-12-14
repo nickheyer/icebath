@@ -328,6 +328,7 @@ func send(ctx context.Context, env httpx.Env, method, target string, headers map
 		zipped, err := gzip.NewReader(read)
 		switch {
 		case err == nil:
+			defer zipped.Close()
 			stream = zipped
 		case answered.ok():
 			return nil, err

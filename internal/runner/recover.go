@@ -275,10 +275,7 @@ func (r *Runner) takeUpOne(ctx context.Context, cfg *config.Config, id string, h
 			log.Info().Str("run", id).Str("profile", profile).Str("way", taking.Way).Int("attempt", next.Attempt).
 				Msg("Resumed interrupted run")
 			r.background(func() {
-				r.drive(run)
-				if taking.Ended != nil && !run.leftCut() {
-					taking.Ended(run)
-				}
+				r.complete(run, taking.Ended)
 			})
 			return
 		}
@@ -358,8 +355,10 @@ func (r *Runner) receipted(cfg *config.Config, id string, request Request) {
 	send := func() {}
 	if !queued {
 		run := &Run{Request: request, ID: record.ID, Started: record.Started, Ended: record.Ended, State: record.State, Reply: record.Reply,
-			ctx: context.Background(), cancel: func() {}, host: r, over: make(chan struct{}), asked: request, kept: true}
+			ctx: context.Background(), cancel: func() {}, host: r, driven: make(chan struct{}), over: make(chan struct{}), asked: request,
+			kept: true}
 		run.Attempt = max(record.Attempt, 1)
+		close(run.driven)
 		close(run.over)
 		send = r.handOut(run, cfg)
 	}
@@ -456,9 +455,10 @@ func (r *Runner) cutOff(cfg *config.Config, record Record, request Request, why,
 		told = " will not resume because a stop was requested. "
 	}
 	run := &Run{Request: request, ID: record.ID, Started: record.Started, Ended: now, State: Interrupted, ctx: context.Background(),
-		cancel: func() {}, host: r, over: make(chan struct{}), asked: request,
+		cancel: func() {}, host: r, driven: make(chan struct{}), over: make(chan struct{}), asked: request,
 		Reply: Reply{Session: record.Session, Text: record.Reply.Text, Stopped: true, Failure: why, Halt: halt}}
 	run.Attempt = max(record.Attempt, 1)
+	close(run.driven)
 	close(run.over)
 	r.save(run)
 	// The failure notice is queued while the live record still stands, so a process that exits before it is sent leaves a receipt

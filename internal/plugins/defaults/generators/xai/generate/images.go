@@ -33,7 +33,7 @@ func rawBody(_ int, body []byte) string { return string(body) }
 
 // post sends a JSON request to xAI, refreshing Grok OAuth tokens once on 401.
 func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.Bearer, endpoint string, payload map[string]any, limit time.Duration) (any, *generation.Failure) {
-	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, headers(bearer.Key), payload, limit, limit, "xAI", rawBody)
+	reply, failure := generation.Post(ctx, cfg.Getenv, endpoint, s.routeHeaders(cfg, bearer), payload, limit, limit, "xAI", rawBody)
 	if failure == nil || failure.Status != 401 || !bearer.OAuth {
 		return reply, failure
 	}
@@ -44,7 +44,7 @@ func (s *Services) post(ctx context.Context, cfg *config.Config, bearer web.Bear
 	if !ok {
 		return reply, failure
 	}
-	return generation.Post(ctx, cfg.Getenv, strings.Replace(endpoint, bearer.BaseURL, renewed.BaseURL, 1), headers(renewed.Key), payload, limit,
+	return generation.Post(ctx, cfg.Getenv, strings.Replace(endpoint, bearer.BaseURL, renewed.BaseURL, 1), s.routeHeaders(cfg, renewed), payload, limit,
 		limit, "xAI", rawBody)
 }
 
@@ -81,6 +81,9 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		source = xaiconfig.Name
 	}
 	aspect := generation.Aspect(request.Aspect)
+	if strings.TrimSpace(request.Prompt) == "" {
+		return generation.Call{Provider: source, Aspect: aspect}.Fail("Prompt is required and must be a non-empty string", "invalid_argument")
+	}
 	if !ok {
 		return generation.Call{Provider: source, Aspect: strings.TrimSpace(request.Aspect)}.Fail(noKey, "missing_api_key")
 	}
@@ -97,7 +100,13 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	call := generation.Call{Provider: source, Model: model, Prompt: request.Prompt, Aspect: aspect}
 	for i, ref := range sources {
-		if generation.Remote(ref) || fileExists(ref) {
+		if generation.Remote(ref) {
+			continue
+		}
+		if refusal := job.Unreadable(fsx.ExpandHome(strings.TrimSpace(ref))); refusal != "" {
+			return call.Fail("Could not load source image for editing: "+refusal, "io_error")
+		}
+		if fileExists(ref) {
 			continue
 		}
 		field := "reference_image_urls"

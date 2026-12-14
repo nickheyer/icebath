@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -134,12 +135,18 @@ type said struct {
 func (s *said) Error() string { return s.text }
 func (s *said) Unwrap() error { return s.err }
 
-// Loopback reports whether host is localhost, a .localhost subdomain, or a loopback IP address.
+// Loopback reports whether host (with optional port, FQDN trailing dot, brackets, or IPv6 zone) is localhost, a .localhost subdomain, or a
+// loopback IP address.
 func Loopback(host string) bool {
-	host = strings.Trim(strings.ToLower(host), "[]")
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	trimmed := strings.TrimSuffix(strings.ToLower(host), ".")
+	if trimmed == "localhost" || (len(trimmed) > len(".localhost") && strings.HasSuffix(trimmed, ".localhost")) {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Unmap().IsLoopback()
 }

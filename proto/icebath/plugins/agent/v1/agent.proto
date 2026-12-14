@@ -1714,6 +1714,8 @@ message LiveSession {
   google.protobuf.Timestamp last_active = 27;
   // Workspace the session's folder belongs to (its repository root, or the folder itself), filled when LiveRequest.picker is set.
   string workspace = 28;
+  // True if the querying window shares the sessions of this window host and can join the session directly.
+  bool shared = 29;
 }
 
 message LiveResponse {

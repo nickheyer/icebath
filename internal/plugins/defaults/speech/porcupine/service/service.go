@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -34,7 +35,11 @@ func Register(registry *speech.Registry) {
 		Rank: 3, KeyEnv: config.KeyEnv, KeyLink: config.KeyLink, Extra: config.Extra,
 		Supported: func(sp *speech.Speech) bool {
 			reason, known := sp.Packages().ExtraUnsupported(config.Extra)
-			return known && reason == ""
+			if !known || reason != "" {
+				return false
+			}
+			_, _, err := host()
+			return err == nil
 		},
 		Installed: func(sp *speech.Speech, _ map[string]string) bool {
 			_, ok := sp.Packages().ExtraModule(config.Extra, "pvporcupine")
@@ -266,7 +271,7 @@ func need(path, shown, what string) error {
 	return nil
 }
 
-// open initializes the Porcupine engine with the access key, keyword file, and inverted sensitivity.
+// open initializes the Porcupine engine with the access key, keyword file, and configured sensitivity.
 func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 	if _, ok := wake.Speech.Packages().ExtraPython(config.Extra); !ok {
 		return nil, errors.New("Porcupine is not installed. Install it in " + place + ".")
@@ -319,9 +324,10 @@ func open(ctx context.Context, wake *speech.Wake) (speech.Hotword, error) {
 		return nil, err
 	}
 	// Retry remaining acoustic models when Porcupine rejects a language mismatch with invalidArgument.
+	sens := float32(min(1.0, max(0.0, wake.Sensitivity)))
 	var refused error
 	for _, model := range candidates {
-		e, err := create(access, lib, model, path, float32(1-wake.Sensitivity))
+		e, err := create(access, lib, model, path, sens)
 		if err == nil {
 			return e, nil
 		}
@@ -339,6 +345,7 @@ const invalidArgument = 3
 
 // engine wraps a native Porcupine instance.
 type engine struct {
+	mu      sync.Mutex
 	handle  uintptr
 	process func(handle uintptr, pcm *int16, result *int32) int32
 	remove  func(handle uintptr)
@@ -399,6 +406,11 @@ func (e *engine) Process(frame []int16) (bool, error) {
 	if len(frame) != e.length {
 		return false, fmt.Errorf("Invalid frame length: expected %d, got %d", e.length, len(frame))
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle == 0 {
+		return false, errors.New("Porcupine engine is closed")
+	}
 	var result int32
 	if status := e.process(e.handle, unsafe.SliceData(frame), &result); status != 0 {
 		return false, e.failed(status, "Processing failed")
@@ -408,4 +420,11 @@ func (e *engine) Process(frame []int16) (bool, error) {
 
 func (e *engine) Reset() error { return nil }
 
-func (e *engine) Close() { e.remove(e.handle) }
+func (e *engine) Close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handle != 0 {
+		e.remove(e.handle)
+		e.handle = 0
+	}
+}

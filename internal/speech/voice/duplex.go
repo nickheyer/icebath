@@ -2,6 +2,7 @@ package voice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -174,24 +175,37 @@ func (b *barge) feed(level float64, playing bool) string {
 // listen monitors microphone input during response generation or playback to handle barge-in speech as the next user message.
 func (m *Mode) listen(ctx context.Context) {
 	m.mu.Lock()
-	if m.duplex {
+	if m.duplex || m.closed {
 		m.mu.Unlock()
 		return
 	}
+	duplexCtx, duplexCancel := context.WithCancel(context.WithoutCancel(ctx))
 	m.duplex = true
+	m.duplexOff = false
+	m.duplexCancel = duplexCancel
+	m.duplexWG.Add(1)
 	m.mu.Unlock()
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Debug().Msgf("full-duplex listener failed: %v", r)
 			}
+			duplexCancel()
 			m.mu.Lock()
 			m.duplex = false
+			m.duplexCancel = nil
 			m.mu.Unlock()
+			m.duplexWG.Done()
 		}()
-		// Stop listening once voice input is turned off or the response finishes
+		enabled := func() bool {
+			m.mu.Lock()
+			stopped := m.closed || m.duplexOff
+			m.mu.Unlock()
+			return !stopped && m.mode().GetInput()
+		}
+		// Stop pre-barge-in monitoring once voice input is turned off or the response finishes.
 		live := func() bool {
-			if !m.mode().GetInput() {
+			if !enabled() {
 				return false
 			}
 			if m.speaking() {
@@ -203,17 +217,20 @@ func (m *Mode) listen(ctx context.Context) {
 			return reply != nil && reply.live()
 		}
 		mode := m.mode()
-		phase, path := m.overheard(live, mode.GetBargeInMultiplier(), max(0, int(mode.GetBargeInGrace()*1000)))
+		phase, path := m.overheard(live, enabled, mode.GetBargeInMultiplier(), max(0, int(mode.GetBargeInGrace()*1000)))
 		if path == "" {
 			return
 		}
 		defer os.Remove(path)
-		t, err := m.backend.transcribe(context.WithoutCancel(ctx), path)
+		if !enabled() {
+			return
+		}
+		t, err := m.backend.transcribe(duplexCtx, path)
 		if err != nil {
 			log.Debug().Msgf("full-duplex listener failed: %s", err)
 			return
 		}
-		if !t.Success {
+		if !t.Success || !enabled() {
 			return
 		}
 		text := strings.TrimSpace(t.Text)
@@ -228,8 +245,11 @@ func (m *Mode) listen(ctx context.Context) {
 			return
 		}
 		if m.StopPhrase(text) {
-			m.Off(ctx)
+			m.Off(duplexCtx)
 			m.halt(true, text)
+			return
+		}
+		if !enabled() {
 			return
 		}
 		if m.events.Transcript != nil {
@@ -238,8 +258,8 @@ func (m *Mode) listen(ctx context.Context) {
 	}()
 }
 
-// overheard reads 30 ms blocks while live returns true, interrupting playback on speech and recording until silence.
-func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, string) {
+// overheard reads 30 ms blocks while live returns true, interrupting playback on speech and recording until silence while captureLive stays true.
+func (m *Mode) overheard(live, captureLive func() bool, mult float64, graceMS int) (string, string) {
 	pa, err := audio()
 	if err != nil {
 		return "", ""
@@ -255,8 +275,29 @@ func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, s
 		log.Debug().Msgf("Full-duplex listener failed: %s", err)
 		return "", ""
 	}
+	m.mu.Lock()
+	abortNow := m.closed || m.duplexOff
+	if !abortNow {
+		m.duplexStream = stream
+	}
+	m.mu.Unlock()
+	if abortNow {
+		stream.Abort()
+		stream.Close()
+		return "", ""
+	}
 	defer func() {
-		stream.Stop()
+		m.mu.Lock()
+		if m.duplexStream == stream {
+			m.duplexStream = nil
+		}
+		aborted := m.closed || m.duplexOff
+		m.mu.Unlock()
+		if aborted {
+			stream.Abort()
+		} else {
+			stream.Stop()
+		}
 		stream.Close()
 	}()
 	detector := newBarge(m, mult, max(1, blocks(450)), max(1, blocks(300)), max(0, blocks(graceMS)))
@@ -273,9 +314,14 @@ func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, s
 			continue
 		}
 		m.tripped(phase)
-		path, err := m.untilQuiet(stream, block, preRoll.items, max(1, blocks(1250)), max(1, blocks(30_000)))
-		if err != nil {
-			log.Debug().Msgf("Full-duplex listener failed: %s", err)
+		path, err := m.untilQuiet(captureLive, stream, block, preRoll.items, max(1, blocks(1250)), max(1, blocks(30_000)))
+		if err != nil || !captureLive() {
+			if path != "" {
+				_ = os.Remove(path)
+			}
+			if err != nil {
+				log.Debug().Msgf("Full-duplex listener failed: %s", err)
+			}
 			return "", ""
 		}
 		return phase, path
@@ -300,10 +346,14 @@ func (m *Mode) tripped(phase string) {
 }
 
 // untilQuiet records audio after the pre-roll until trailing silence or limit, then writes a WAV file.
-func (m *Mode) untilQuiet(stream *portaudio.Stream, block int, preRoll [][]int16, closing, limit int) (string, error) {
+func (m *Mode) untilQuiet(live func() bool, stream *portaudio.Stream, block int, preRoll [][]int16, closing, limit int) (string, error) {
 	frames := slices.Clone(preRoll)
 	quiet := 0
 	for range limit {
+		if !live() {
+			stream.Abort()
+			return "", errors.New("duplex stopped")
+		}
 		data, _, err := stream.Read(block)
 		if err != nil {
 			return "", err

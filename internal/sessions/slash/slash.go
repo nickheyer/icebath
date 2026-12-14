@@ -41,13 +41,24 @@ func (c commands) Commands(*config.Config) []slash.Command {
 
 // autoprune handles /autoprune: toggling automatic cleanup, snoozing low-disk prompts, or reporting status.
 func (c commands) autoprune(ctx context.Context, call *slash.Call) (string, error) {
-	_, setting, _ := c.config.Setting(sessionsconfig.AutoPrune)
-	_, every, _ := c.config.Setting(sessionsconfig.MinIntervalHours)
-	from, variable := c.config.Source(setting)
-	on := c.config.GetBool(sessionsconfig.AutoPrune)
-	retention := c.config.GetDuration(sessionsconfig.RetentionDays)
-	when := fmt.Sprintf("deletes sessions unused for %s at startup and every %s while running", strs.Span(retention), every.Title)
-	switch answer := sessions.PruneWord(call.Argument); answer {
+	cfg := c.config
+	var arg string
+	if call != nil {
+		if call.Config != nil {
+			cfg = call.Config
+		}
+		arg = call.Argument
+	}
+	_, setting, _ := cfg.Setting(sessionsconfig.AutoPrune)
+	from, variable := cfg.Source(setting)
+	on := cfg.GetBool(sessionsconfig.AutoPrune)
+	retention := cfg.GetDuration(sessionsconfig.RetentionDays)
+	interval := cfg.GetDuration(sessionsconfig.MinIntervalHours)
+	when := fmt.Sprintf("deletes sessions unused for %s at startup", strs.Span(retention))
+	if interval > 0 {
+		when = fmt.Sprintf("deletes sessions unused for %s at startup and every %s while running", strs.Span(retention), strs.Span(interval))
+	}
+	switch answer := sessions.PruneWord(arg); answer {
 	case sessions.PruneStatus:
 	case sessions.PruneOn, sessions.PruneOff, sessions.PruneLater:
 		// Managed or environment overrides cannot be changed from chat.
@@ -56,13 +67,13 @@ func (c commands) autoprune(ctx context.Context, call *slash.Call) (string, erro
 			return fmt.Sprintf("%s is %s (%s), so it cannot be changed here.", setting.Title, strs.OnOff(on), chosen(from, variable)), nil
 		}
 		if answer == sessions.PruneLater {
-			if err := sessions.Snooze(c.config); err != nil {
+			if err := sessions.Snooze(cfg); err != nil {
 				return "", err
 			}
 			return "Low-disk reminders snoozed for one week.", nil
 		}
 		enable := answer == sessions.PruneOn
-		if err := c.config.Change(sessionsconfig.AutoPrune, enable); err != nil {
+		if err := cfg.Change(sessionsconfig.AutoPrune, enable); err != nil {
 			return "", fmt.Errorf("Failed to update %s: %s", setting.Title, strings.TrimSuffix(err.Error(), ".")+".")
 		}
 		if !enable {
@@ -72,7 +83,7 @@ func (c commands) autoprune(ctx context.Context, call *slash.Call) (string, erro
 	default:
 		return "", errors.New("Usage: /autoprune [on|off|later|status]")
 	}
-	store, err := c.sessions.Current()
+	store, err := c.sessions.Of(cfg)
 	if err != nil {
 		return "", err
 	}

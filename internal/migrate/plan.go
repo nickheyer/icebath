@@ -194,6 +194,26 @@ func taking(source Source, ask Ask, id string) bool {
 	return !ok || !option.Off
 }
 
+// effectiveAsk expands ask.Preset into With/Without for source.Read callers that inspect option choices directly.
+func effectiveAsk(source Source, ask Ask) Ask {
+	if ask.Preset == "" {
+		return ask
+	}
+	resolved := ask
+	resolved.With = slices.Clone(ask.With)
+	resolved.Without = slices.Clone(ask.Without)
+	for _, option := range source.Options {
+		if taking(source, ask, option.ID) {
+			if !slices.Contains(resolved.With, option.ID) {
+				resolved.With = append(resolved.With, option.ID)
+			}
+		} else if !slices.Contains(resolved.Without, option.ID) {
+			resolved.Without = append(resolved.Without, option.ID)
+		}
+	}
+	return resolved
+}
+
 // Plan builds an import preview for ask against cfg without modifying any state.
 func (m *Migrate) Plan(ctx context.Context, cfg *config.Config, ask Ask) (Plan, error) {
 	source, err := m.source(ask.Source)
@@ -223,7 +243,7 @@ func (m *Migrate) Plan(ctx context.Context, cfg *config.Config, ask Ask) (Plan, 
 	if err != nil {
 		return Plan{}, err
 	}
-	setup, err := source.Read(ctx, cfg, at, ask)
+	setup, err := source.Read(ctx, cfg, at, effectiveAsk(source, ask))
 	if err != nil {
 		return Plan{}, err
 	}

@@ -35,6 +35,11 @@ var defaultBounds = []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 6
 // Tell records an event against declared happenings, derived metrics, and the export queue.
 // It never blocks or panics, drops undeclared events, and buffers early events until startup.
 func (m *Monitoring) Tell(event Event) {
+	m.record(event, true)
+}
+
+// record stores an event against declared happenings and derived metrics, optionally queuing it for background export.
+func (m *Monitoring) record(event Event, enqueue bool) (told Told) {
 	defer func() { recover() }()
 	if event.At.IsZero() {
 		event.At = time.Now()
@@ -43,19 +48,19 @@ func (m *Monitoring) Tell(event Event) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if read == nil {
-		if len(m.early) < earlyKept {
+		if enqueue && len(m.early) < earlyKept {
 			m.early = append(m.early, event)
 		}
-		return
+		return Told{Name: event.Name, Severity: Info, Cause: caused(event.Cause), At: event.At}
 	}
-	m.keep(read, event)
+	return m.keep(read, event, enqueue)
 }
 
 // keep stores one validated event while m.mu is held.
-func (m *Monitoring) keep(read *tables, event Event) {
+func (m *Monitoring) keep(read *tables, event Event, enqueue bool) Told {
 	happening, ok := read.known[event.Name]
 	if !ok {
-		return
+		return Told{Name: event.Name, Severity: Info, Cause: caused(event.Cause), At: event.At}
 	}
 	told := Told{Name: happening.Name, Severity: happening.Severity, Cause: caused(event.Cause), Labels: m.bounded(happening.Labels,
 		event.Labels), At: event.At}
@@ -69,7 +74,7 @@ func (m *Monitoring) keep(read *tables, event Event) {
 		m.recent = slices.Clone(m.recent[over:])
 	}
 	m.count(read, told)
-	if diagnostic(told.Name) && m.diagnosing.Load() || !diagnostic(told.Name) && m.taking.Load() {
+	if enqueue && (diagnostic(told.Name) && m.diagnosing.Load() || !diagnostic(told.Name) && m.taking.Load()) {
 		m.queue = append(m.queue, told)
 		if over := len(m.queue) - int(m.most.Load()); over > 0 {
 			m.queue = slices.Clone(m.queue[over:])
@@ -77,6 +82,7 @@ func (m *Monitoring) keep(read *tables, event Event) {
 		}
 		m.nudge()
 	}
+	return told
 }
 
 // opening loads declared event tables and flushes events buffered before startup.
@@ -85,7 +91,7 @@ func (m *Monitoring) opening() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, event := range m.early {
-		m.keep(read, event)
+		m.keep(read, event, true)
 	}
 	m.early = nil
 }

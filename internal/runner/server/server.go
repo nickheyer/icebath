@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -14,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 	runnerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1/runnerv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type service struct {
@@ -251,15 +255,19 @@ func (s *service) Check(ctx context.Context, request *runnerv1.CheckRequest) (*r
 	return response, nil
 }
 
-func (s *service) Services(context.Context, *runnerv1.ServicesRequest) (*runnerv1.ServicesResponse, error) {
+func (s *service) Services(ctx context.Context, _ *runnerv1.ServicesRequest) (*runnerv1.ServicesResponse, error) {
 	response := &runnerv1.ServicesResponse{}
-	for _, standing := range s.runner.Services() {
+	for _, standing := range visibleStandings(ctx, s.runner.Services()) {
 		response.Services = append(response.Services, serviceOf(standing))
 	}
 	return response, nil
 }
 
-func (s *service) Control(_ context.Context, request *runnerv1.ControlRequest) (*runnerv1.ControlResponse, error) {
+func (s *service) Control(ctx context.Context, request *runnerv1.ControlRequest) (*runnerv1.ControlResponse, error) {
+	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
+		return nil, connect.NewError(connect.CodePermissionDenied,
+			"This connection's ticket reaches one profile only and cannot control host runner services.")
+	}
 	done, err := s.runner.Control(request.GetName(), request.GetVerb(), int(request.GetPid()))
 	if err != nil {
 		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
@@ -274,6 +282,15 @@ const (
 )
 
 func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*runnerv1.WaitResponse, error) {
+	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
+		visible := visibleStandings(ctx, s.runner.Services())
+		for _, name := range request.GetNames() {
+			target := strings.ToLower(strings.TrimSpace(name))
+			if !slices.ContainsFunc(visible, func(st runner.Standing) bool { return st.Name == target }) {
+				return nil, server.Refuse(connect.CodeInvalidArgument, unknownVisibleService(name, visible))
+			}
+		}
+	}
 	limit := waitFor
 	if given := request.GetLimit(); given != nil && given.AsDuration() > 0 {
 		limit = min(given.AsDuration(), waitMost)
@@ -284,11 +301,74 @@ func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*run
 	if err != nil {
 		return nil, server.Refuse(connect.CodeInvalidArgument, err)
 	}
+	if grant, ok := server.Granted(ctx); ok && grant.Scope != server.ScopeHost {
+		standings = visibleStandings(ctx, standings)
+		met = standingsReached(standings, request.GetUntil(), request.GetAny())
+	}
 	response := &runnerv1.WaitResponse{Met: met}
 	for _, standing := range standings {
 		response.Services = append(response.Services, serviceOf(standing))
 	}
 	return response, nil
+}
+
+// visibleStandings filters service standings and their claimed profile lists to profiles reachable by ctx.
+func visibleStandings(ctx context.Context, standings []runner.Standing) []runner.Standing {
+	grant, ok := server.Granted(ctx)
+	if !ok || grant.Scope == server.ScopeHost {
+		return standings
+	}
+	out := make([]runner.Standing, 0, len(standings))
+	for _, standing := range standings {
+		var profiles []string
+		for _, p := range standing.Profiles {
+			if p != "" && grant.Reaches(p) {
+				profiles = append(profiles, p)
+			}
+		}
+		if len(profiles) == 0 {
+			continue
+		}
+		standing.Profiles = profiles
+		out = append(out, standing)
+	}
+	return out
+}
+
+func unknownVisibleService(name string, standings []runner.Standing) error {
+	var names []string
+	for _, standing := range standings {
+		if !slices.Contains(names, standing.Name) {
+			names = append(names, standing.Name)
+		}
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("Unknown service %q: no services are running there.", name)
+	}
+	return fmt.Errorf("Unknown service %q. Available services: %s.", name, strs.And(names))
+}
+
+func standingsReached(standings []runner.Standing, until string, any bool) bool {
+	if len(standings) == 0 {
+		return true
+	}
+	until = strings.ToLower(strings.TrimSpace(until))
+	matched := 0
+	for _, standing := range standings {
+		var ok bool
+		switch until {
+		case runner.UntilUp:
+			ok = standing.Up && !standing.Stopping
+		case runner.UntilReady:
+			ok = standing.Up && standing.Ready
+		default:
+			ok = !standing.Up
+		}
+		if ok {
+			matched++
+		}
+	}
+	return matched > 0 && (any || matched == len(standings))
 }
 
 // Unwell reports local services that are unhealthy (desired but not ready, or permanently stopped) for server health checks.

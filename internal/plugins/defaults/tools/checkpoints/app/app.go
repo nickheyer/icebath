@@ -233,16 +233,17 @@ func (r *rollback) open(then func() tea.Cmd) tea.Cmd {
 		Free:    map[string]bool{"checkpoints.session": true, "hub.refresh": true},
 		// Show the checkpointed project directory in the status line.
 		Status: func() string {
-			if dir := r.state.GetDirectory(); dir != "" {
+			if dir := render.CleanLine(r.state.GetDirectory()); dir != "" {
 				return "For " + dir
 			}
 			return ""
 		},
 		Columns: []render.Column{{Right: true}, {}, {Flex: 1}, {}},
 		Rows: func() [][]string {
+			cur := r.kit.Env.Theme
 			rows := make([][]string, len(r.state.GetCheckpoints()))
 			for i, entry := range r.state.GetCheckpoints() {
-				rows[i] = []string{strconv.Itoa(i + 1), strs.When(entry.GetWhen().AsTime()), r.reason(entry.GetReason()), render.Dim(changed(entry), t)}
+				rows[i] = []string{strconv.Itoa(i + 1), strs.When(entry.GetWhen().AsTime()), r.reason(entry.GetReason()), render.Dim(changed(entry), cur)}
 			}
 			return rows
 		},
@@ -350,7 +351,7 @@ func changed(entry *checkpointsv1.Checkpoint) string {
 
 // reason formats a human-readable label explaining why a checkpoint was created.
 func (r *rollback) reason(text string) string {
-	text = strings.TrimSpace(text)
+	text = render.CleanLine(text)
 	switch {
 	case text == "":
 		return "No reason saved"
@@ -380,7 +381,7 @@ func (r *rollback) facts(i int) []render.Fact {
 			strs.Count(int(entry.GetDeletions()), "line"))
 	}
 	return []render.Fact{{Label: "Saved", Value: entry.GetWhen().AsTime().Local().Format("Jan 2 2006 at 15:04")}, {Label: "Changed", Value: changes},
-		{Label: "Command", Value: "/rollback " + strconv.Itoa(i+1)}, {Label: "Folder", Value: r.state.GetDirectory()}, {Label: "Hash", Value: entry.GetHash()}}
+		{Label: "Command", Value: "/rollback " + strconv.Itoa(i+1)}, {Label: "Folder", Value: render.CleanLine(r.state.GetDirectory())}, {Label: "Hash", Value: render.CleanLine(entry.GetHash())}}
 }
 
 // load fetches checkpoints and tool titles, opening settings if checkpoints are disabled.
@@ -516,16 +517,13 @@ type paintAt struct {
 // split parses a DiffResponse into summary lines, patch lines, and diff kinds.
 func split(response *checkpointsv1.DiffResponse) *changes {
 	c := &changes{}
-	for _, line := range strings.Split(response.GetStat(), "\n") {
+	for _, line := range strings.Split(render.Clean(response.GetStat()), "\n") {
 		if line != "" {
 			c.stat = append(c.stat, line)
 		}
 	}
-	c.patch = strings.Split(response.GetDiff(), "\n")
+	c.patch = strings.Split(render.Clean(response.GetDiff()), "\n")
 	c.kinds = diff.Kinds(c.patch)
-	for i, line := range c.patch {
-		c.patch[i] = render.Untab(line)
-	}
 	return c
 }
 
@@ -642,14 +640,13 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 				said = "Nothing was restored from checkpoint " + checkpoint + " because you edited every file changed after it was saved."
 			}
 			done := wm.Notify(strings.TrimSpace(said+" "+took), wm.Info)
-			lines := r.report(response)
 			kept := file == "" && response.GetSafe() && len(response.GetKeptEdits()) > 0
 			owner := hub
 			page := cards.NewPage(r.kit.Env, cards.PageSpec{
 				Title:   "Restored checkpoint " + checkpoint,
 				Key:     "checkpoints:restored:" + r.session,
 				Context: rollbackContext,
-				Lines:   func(int) []string { return lines },
+				Lines:   func(int) []string { return r.report(response) },
 				Hints: func(*cards.Page) []wm.Hint {
 					if kept {
 						return []wm.Hint{{Action: "checkpoints.restore.all"}}
@@ -686,12 +683,18 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 // report formats the detail lines for the restore result page.
 func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
 	t := r.kit.Env.Theme
-	files := func(heading string, paths []string) []string { return render.Section(heading, paths, t) }
+	files := func(heading string, paths []string) []string {
+		cleaned := make([]string, len(paths))
+		for i, p := range paths {
+			cleaned[i] = render.CleanLine(p)
+		}
+		return render.Section(heading, cleaned, t)
+	}
 	if restored.GetSafe() && len(restored.GetRestored()) == 0 && len(restored.GetKeptEdits()) > 0 {
 		return render.Blocks(files("Your edits, kept", restored.GetKeptEdits()), []string{render.Dim("Use Restore all to revert these edits too.", t)})
 	}
 	var lines []string
-	if file := restored.GetFile(); file != "" {
+	if file := render.CleanLine(restored.GetFile()); file != "" {
 		lines = append(lines, "Only "+file+" was restored.")
 	}
 	if reason := strings.TrimSpace(restored.GetReason()); reason != "" {
@@ -795,14 +798,15 @@ func (s *storage) open() tea.Cmd {
 		Status:  s.status,
 		Columns: []render.Column{{Flex: 1}, {}, {Rank: -1}, {}},
 		Rows: func() [][]string {
+			cur := s.kit.Env.Theme
 			shown = s.projects
 			rows := make([][]string, len(shown))
 			for i, project := range shown {
 				state := ""
 				if !project.GetExists() {
-					state = render.Warm("Missing folder", t)
+					state = render.Warm("Missing folder", cur)
 				}
-				rows[i] = []string{folder(project), strs.Count(int(project.GetCommits()), "checkpoint"), render.Dim(s.last(project), t), state}
+				rows[i] = []string{render.CleanLine(folder(project)), strs.Count(int(project.GetCommits()), "checkpoint"), render.Dim(s.last(project), cur), state}
 			}
 			return rows
 		},
@@ -904,7 +908,7 @@ func (s *storage) status() string {
 	if !s.loaded || s.err != nil || (len(s.state.GetProjects()) == 0 && len(s.state.GetArchives()) == 0) {
 		return ""
 	}
-	status := strs.Bytes(s.state.GetTotalBytes()) + " in " + s.state.GetBase()
+	status := strs.Bytes(s.state.GetTotalBytes()) + " in " + render.CleanLine(s.state.GetBase())
 	if archives := len(s.state.GetArchives()); archives > 0 {
 		status += " · " + strs.Bytes(s.state.GetLegacyBytes()) + " in " + strs.Count(archives, "old archive")
 	}

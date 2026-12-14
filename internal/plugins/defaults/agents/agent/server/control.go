@@ -218,7 +218,7 @@ func (a *Agent) Control(ctx context.Context, id string, request controlRequest) 
 	if err != nil {
 		return nil, "", err
 	}
-	if r := a.here(id); r != nil {
+	if r := a.serving(ctx, id); r != nil {
 		a.controlled(r)
 	}
 	return control, said, nil
@@ -243,10 +243,11 @@ func (a *Agent) automate(ctx context.Context, id, action string) (string, error)
 }
 
 func (s *service) Controls(ctx context.Context, request *agentv1.ControlsRequest) (*agentv1.ControlsResponse, error) {
-	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	id, err := s.agent.scopedTip(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	control, err := s.agent.Controls(ctx, request.GetSessionId())
+	control, err := s.agent.Controls(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -260,10 +261,11 @@ func (s *service) Control(ctx context.Context, request *agentv1.ControlRequest) 
 	if _, err := asked.checked(); err != nil {
 		return nil, err
 	}
-	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
+	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
+	if err != nil {
 		return nil, err
 	}
-	control, said, err := s.agent.Control(ctx, request.GetSessionId(), asked)
+	control, said, err := s.agent.Control(ctx, r.sessionID(), asked)
 	if err != nil {
 		return nil, refusal(err)
 	}

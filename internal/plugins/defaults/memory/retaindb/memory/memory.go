@@ -640,6 +640,7 @@ func (s *service) Close() error {
 	case <-ended:
 	case <-time.After(closeWait):
 	}
+	s.client.CloseIdleConnections()
 	return nil
 }
 

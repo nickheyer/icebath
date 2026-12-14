@@ -41,6 +41,7 @@ func (a Action) DocText() string { return lang.Copy("key", a.ID, "doc", a.Doc) }
 
 // Map stores active keybindings and the action registry.
 type Map struct {
+	mu       sync.RWMutex
 	actions  []Action
 	index    map[string]int
 	binds    map[string][]string
@@ -63,16 +64,48 @@ type Map struct {
 	}
 }
 
-// Version returns the monotonic binding revision counter.
-func (m *Map) Version() uint64 { return m.version }
+// contextMu guards concurrent reads and writes to ContextDocs.
+var contextMu sync.RWMutex
 
-// changed increments version and clears derived chord and display caches.
-func (m *Map) changed() {
-	m.byChord = nil
+// ContextDoc returns the registered description for context name, or empty string if unregistered.
+func ContextDoc(name string) string {
+	contextMu.RLock()
+	defer contextMu.RUnlock()
+	return ContextDocs[name]
+}
+
+// Version returns the monotonic binding revision counter.
+func (m *Map) Version() uint64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.version
+}
+
+// changedLocked rebuilds chord lookups, increments version, and clears the display cache. Callers must hold m.mu.Lock().
+func (m *Map) changedLocked() {
+	m.rebuildLocked()
 	m.version++
 	m.shown.Lock()
 	clear(m.shown.display)
 	m.shown.Unlock()
+}
+
+// snapshotLocked returns a lightweight read-only view with an unlocked mutex for Refuse predicates while m.mu is held.
+func (m *Map) snapshotLocked() *Map {
+	byChord := m.byChord
+	if byChord == nil {
+		byChord = m.buildChordMapLocked()
+	}
+	return &Map{
+		actions:    m.actions,
+		index:      m.index,
+		binds:      m.binds,
+		byChord:    byChord,
+		contexts:   m.contexts,
+		shiftApart: m.shiftApart,
+		vi:         m.vi,
+		version:    m.version,
+	}
 }
 
 // ChangedMsg notifies cards to refresh keybindings after a map update.
@@ -87,15 +120,14 @@ func Default() *Map {
 	return m
 }
 
-// AddContext registers a context name and description for keymap files and editors.
+// AddContext registers or updates a context name and description for keymap files and editors.
 func AddContext(name, doc string) error {
 	if name == "" || doc == "" {
 		return errors.New("keys: context name and description are required")
 	}
-	if ContextDocs[name] != "" {
-		return fmt.Errorf("keys: context %s is already registered", name)
-	}
+	contextMu.Lock()
 	ContextDocs[name] = doc
+	contextMu.Unlock()
 	return nil
 }
 
@@ -105,7 +137,11 @@ type Refusal struct {
 }
 
 // Refused returns default chords skipped during registration.
-func (m *Map) Refused() []Refusal { return slices.Clone(m.refused) }
+func (m *Map) Refused() []Refusal {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.refused)
+}
 
 // Button reports whether chord is a plain digit (0-9) reserved for dialog button selection.
 func Button(chord string) bool {
@@ -135,7 +171,9 @@ func barred(context, chord string) string {
 
 // Refuses returns a reason why id cannot bind chord (for display after "because"), or empty string if allowed.
 func (m *Map) Refuses(id, chord string) string {
-	a, ok := m.Action(id)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	a, ok := m.actionLocked(id)
 	if !ok {
 		return ""
 	}
@@ -147,13 +185,13 @@ func (m *Map) Refuses(id, chord string) string {
 		return why
 	}
 	if a.Refuse != nil {
-		return a.Refuse(m, c)
+		return a.Refuse(m.snapshotLocked(), c)
 	}
 	return ""
 }
 
-// defaulted returns another action ID in context that uses chord as a default, or empty string.
-func (m *Map) defaulted(id, context, chord string) string {
+// defaultedLocked returns another action ID in context that uses chord as a default, or empty string.
+func (m *Map) defaultedLocked(id, context, chord string) string {
 	for _, other := range m.actions {
 		if other.ID != id && other.Context == context && slices.Contains(other.Default, chord) {
 			return other.ID
@@ -164,11 +202,23 @@ func (m *Map) defaulted(id, context, chord string) string {
 
 // Register adds or replaces an action, binding its valid defaults or parked custom bindings and returning skipped chords.
 func (m *Map) Register(a Action) []Refusal {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.index == nil {
+		m.index = map[string]int{}
+	}
+	if m.binds == nil {
+		m.binds = map[string][]string{}
+	}
 	if a.Context == "" {
 		a.Context = Global
 	}
 	if !slices.Contains(m.contexts, a.Context) {
 		m.contexts = append(m.contexts, a.Context)
+	}
+	var snap *Map
+	if a.Refuse != nil {
+		snap = m.snapshotLocked()
 	}
 	var left []Refusal
 	chords := make([]string, 0, len(a.Default))
@@ -177,16 +227,24 @@ func (m *Map) Register(a Action) []Refusal {
 		if err != nil {
 			panic("keys: invalid default for " + a.ID + ": " + err.Error())
 		}
-		switch why := barred(a.Context, c); {
-		case slices.Contains(chords, c):
-		case why != "":
-			left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
-		case m.defaulted(a.ID, a.Context, c) != "":
-			holder := m.defaulted(a.ID, a.Context, c)
-			left = append(left, Refusal{Action: a.ID, Chord: c, Holder: holder, Why: Format(c) + " is bound to " + holder})
-		default:
-			chords = append(chords, c)
+		if slices.Contains(chords, c) {
+			continue
 		}
+		if why := barred(a.Context, c); why != "" {
+			left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
+			continue
+		}
+		if holder := m.defaultedLocked(a.ID, a.Context, c); holder != "" {
+			left = append(left, Refusal{Action: a.ID, Chord: c, Holder: holder, Why: Format(c) + " is bound to " + holder})
+			continue
+		}
+		if a.Refuse != nil {
+			if why := a.Refuse(snap, c); why != "" {
+				left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
+				continue
+			}
+		}
+		chords = append(chords, c)
 	}
 	a.Default = chords
 	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == a.ID })
@@ -201,38 +259,42 @@ func (m *Map) Register(a Action) []Refusal {
 		bound = held
 		delete(m.parked, a.ID)
 	}
+	if a.Refuse != nil {
+		snap = m.snapshotLocked()
+	}
 	free := make([]string, 0, len(bound))
 	for _, c := range bound {
 		if why := barred(a.Context, c); why != "" {
 			left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
 			continue
 		}
-		if holder := m.Holder(a.ID, c); holder != "" {
+		if holder := m.holderLocked(a.ID, c); holder != "" {
 			left = append(left, Refusal{Action: a.ID, Chord: c, Holder: holder, Why: Format(c) + " is bound to " + holder})
 			continue
 		}
+		if a.Refuse != nil {
+			if why := a.Refuse(snap, c); why != "" {
+				left = append(left, Refusal{Action: a.ID, Chord: c, Why: why})
+				continue
+			}
+		}
 		free = append(free, c)
 	}
-	m.bind(a.ID, free)
+	m.binds[a.ID] = free
 	m.refused = append(m.refused, left...)
-	m.changed()
+	m.changedLocked()
 	return left
-}
-
-// bind updates chords under shown.Mutex because lang reads Display concurrently.
-func (m *Map) bind(id string, chords []string) {
-	m.shown.Lock()
-	m.binds[id] = chords
-	m.shown.Unlock()
 }
 
 // Remove unregisters an action, parking any custom bindings for future restoration.
 func (m *Map) Remove(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	i, ok := m.index[id]
 	if !ok {
 		return
 	}
-	if !m.AtDefault(id) {
+	if !m.atDefaultLocked(id) {
 		if m.parked == nil {
 			m.parked = map[string][]string{}
 		}
@@ -240,18 +302,18 @@ func (m *Map) Remove(id string) {
 	}
 	m.actions = slices.Delete(m.actions, i, i+1)
 	m.refused = slices.DeleteFunc(m.refused, func(r Refusal) bool { return r.Action == id })
-	m.shown.Lock()
 	delete(m.binds, id)
-	m.shown.Unlock()
 	delete(m.index, id)
 	for at := i; at < len(m.actions); at++ {
 		m.index[m.actions[at].ID] = at
 	}
-	m.changed()
+	m.changedLocked()
 }
 
 // Parked returns custom bindings saved from removed actions by action ID.
 func (m *Map) Parked() map[string][]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	out := map[string][]string{}
 	for id, chords := range m.parked {
 		out[id] = slices.Clone(chords)
@@ -260,10 +322,13 @@ func (m *Map) Parked() map[string][]string {
 }
 
 // Actions returns all registered actions in registration order.
-func (m *Map) Actions() []Action { return slices.Clone(m.actions) }
+func (m *Map) Actions() []Action {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.actions)
+}
 
-// Action looks up an action by ID.
-func (m *Map) Action(id string) (Action, bool) {
+func (m *Map) actionLocked(id string) (Action, bool) {
 	i, ok := m.index[id]
 	if !ok {
 		return Action{}, false
@@ -271,14 +336,33 @@ func (m *Map) Action(id string) (Action, bool) {
 	return m.actions[i], true
 }
 
+// Action looks up an action by ID.
+func (m *Map) Action(id string) (Action, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.actionLocked(id)
+}
+
 // Contexts returns registered context names in order.
-func (m *Map) Contexts() []string { return slices.Clone(m.contexts) }
+func (m *Map) Contexts() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return slices.Clone(m.contexts)
+}
+
+func (m *Map) keysLocked(id string) []string { return slices.Clone(m.binds[id]) }
 
 // Keys returns bound chords for id, or nil if unbound.
-func (m *Map) Keys(id string) []string { return slices.Clone(m.binds[id]) }
+func (m *Map) Keys(id string) []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.keysLocked(id)
+}
 
 // First returns the primary bound chord for id, or empty string if unbound.
 func (m *Map) First(id string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if b := m.binds[id]; len(b) > 0 {
 		return b[0]
 	}
@@ -287,26 +371,41 @@ func (m *Map) First(id string) string {
 
 // Display returns the first sendable chord for id formatted for legends, cached until bindings change.
 func (m *Map) Display(id string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.displayLocked(id)
+}
+
+func (m *Map) displayLocked(id string) string {
 	m.shown.Lock()
-	defer m.shown.Unlock()
 	if text, known := m.shown.display[id]; known {
+		m.shown.Unlock()
 		return text
 	}
+	m.shown.Unlock()
 	text := ""
-	if c := m.Sendable(id); len(c) > 0 {
+	if c := m.sendableLocked(id); len(c) > 0 {
 		text = Format(c[0])
 	}
+	m.shown.Lock()
 	if m.shown.display == nil {
 		m.shown.display = map[string]string{}
 	}
 	m.shown.display[id] = text
+	m.shown.Unlock()
 	return text
 }
 
 // DisplayAll returns all sendable chords for id formatted and space-separated.
 func (m *Map) DisplayAll(id string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.displayAllLocked(id)
+}
+
+func (m *Map) displayAllLocked(id string) string {
 	out := []string{}
-	for _, c := range m.Sendable(id) {
+	for _, c := range m.sendableLocked(id) {
 		out = append(out, Format(c))
 	}
 	return strings.Join(out, " ")
@@ -314,30 +413,46 @@ func (m *Map) DisplayAll(id string) string {
 
 // SetShiftApart sets whether the terminal distinguishes ctrl+shift+letter from ctrl+letter.
 func (m *Map) SetShiftApart(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if on != m.shiftApart {
-		m.shown.Lock()
 		m.shiftApart = on
-		m.shown.Unlock()
-		m.changed()
+		m.changedLocked()
 	}
 }
 
 // ShiftApart reports whether ctrl+shift+letter is distinguished from ctrl+letter.
-func (m *Map) ShiftApart() bool { return m.shiftApart }
+func (m *Map) ShiftApart() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.shiftApart
+}
 
 // Vi reports whether vi mode is enabled.
-func (m *Map) Vi() bool { return m.vi }
+func (m *Map) Vi() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.vi
+}
 
 // SetVi enables or disables vi mode and increments the binding version.
 func (m *Map) SetVi(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if on != m.vi {
 		m.vi = on
-		m.changed()
+		m.changedLocked()
 	}
 }
 
 // Unsendable returns "cmd" or "kitty" if the terminal cannot send chord, or empty string if sendable.
 func (m *Map) Unsendable(chord string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.unsendableLocked(chord)
+}
+
+func (m *Map) unsendableLocked(chord string) string {
 	p, err := parse(chord)
 	if err != nil {
 		return ""
@@ -357,9 +472,15 @@ func (m *Map) Unsendable(chord string) string {
 
 // Sendable returns bound chords for id that the terminal can transmit.
 func (m *Map) Sendable(id string) []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sendableLocked(id)
+}
+
+func (m *Map) sendableLocked(id string) []string {
 	var out []string
 	for _, c := range m.binds[id] {
-		if m.Unsendable(c) == "" {
+		if m.unsendableLocked(c) == "" {
 			out = append(out, c)
 		}
 	}
@@ -368,7 +489,9 @@ func (m *Map) Sendable(id string) []string {
 
 // SetDefault updates default chords for id, applying them if id currently uses its old defaults.
 func (m *Map) SetDefault(id string, chords []string) error {
-	a, ok := m.Action(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.actionLocked(id)
 	if !ok {
 		return fmt.Errorf("keys: unknown action %q", id)
 	}
@@ -377,46 +500,65 @@ func (m *Map) SetDefault(id string, chords []string) error {
 		return err
 	}
 	var taken error
-	refuse := func(c, why string) {
+	refuse := func(why string) {
 		if taken == nil {
 			taken = fmt.Errorf("keys: %s", why)
 		}
 	}
+	var snap *Map
+	if a.Refuse != nil {
+		snap = m.snapshotLocked()
+	}
 	next := make([]string, 0, len(parsed))
 	for _, c := range parsed {
-		switch why := barred(a.Context, c); {
-		case slices.Contains(next, c):
-		case why != "":
-			refuse(c, why)
-		case m.defaulted(id, a.Context, c) != "":
-			refuse(c, Format(c)+" is bound to "+m.defaulted(id, a.Context, c))
-		default:
-			next = append(next, c)
+		if slices.Contains(next, c) {
+			continue
 		}
+		if why := barred(a.Context, c); why != "" {
+			refuse(why)
+			continue
+		}
+		if holder := m.defaultedLocked(id, a.Context, c); holder != "" {
+			refuse(Format(c) + " is bound to " + holder)
+			continue
+		}
+		if a.Refuse != nil {
+			if why := a.Refuse(snap, c); why != "" {
+				refuse(why)
+				continue
+			}
+		}
+		next = append(next, c)
 	}
 	following := slices.Equal(m.binds[id], a.Default)
 	a.Default = next
 	m.actions[m.index[id]] = a
 	if !following {
-		m.changed()
+		m.changedLocked()
 		return taken
 	}
 	var free []string
 	for _, c := range next {
-		if h := m.Holder(id, c); h != "" {
-			refuse(c, Format(c)+" is bound to "+h)
+		if h := m.holderLocked(id, c); h != "" {
+			refuse(Format(c) + " is bound to " + h)
 			continue
 		}
 		free = append(free, c)
 	}
-	m.bind(id, free)
-	m.changed()
+	m.binds[id] = free
+	m.changedLocked()
 	return taken
 }
 
 // Holder returns another action ID in the same context bound to chord, or empty string.
 func (m *Map) Holder(id, chord string) string {
-	a, ok := m.Action(id)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.holderLocked(id, chord)
+}
+
+func (m *Map) holderLocked(id, chord string) string {
+	a, ok := m.actionLocked(id)
 	if !ok {
 		return ""
 	}
@@ -430,9 +572,23 @@ func (m *Map) Holder(id, chord string) string {
 
 // Set binds chords to id after validating parsing, reservations, conflicts, and Refuse hooks.
 func (m *Map) Set(id string, chords []string) error {
-	a, ok := m.Action(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.setLocked(id, chords); err != nil {
+		return err
+	}
+	m.changedLocked()
+	return nil
+}
+
+func (m *Map) setLocked(id string, chords []string) error {
+	a, ok := m.actionLocked(id)
 	if !ok {
 		return fmt.Errorf("keys: unknown action %q", id)
+	}
+	var snap *Map
+	if a.Refuse != nil {
+		snap = m.snapshotLocked()
 	}
 	out := make([]string, 0, len(chords))
 	for _, raw := range chords {
@@ -443,11 +599,11 @@ func (m *Map) Set(id string, chords []string) error {
 		if why := barred(a.Context, c); why != "" {
 			return errors.New(why)
 		}
-		if h := m.Holder(id, c); h != "" {
+		if h := m.holderLocked(id, c); h != "" {
 			return fmt.Errorf("keys: %s is bound to %s", Format(c), h)
 		}
 		if a.Refuse != nil {
-			if why := a.Refuse(m, c); why != "" {
+			if why := a.Refuse(snap, c); why != "" {
 				return errors.New(why)
 			}
 		}
@@ -455,8 +611,10 @@ func (m *Map) Set(id string, chords []string) error {
 			out = append(out, c)
 		}
 	}
-	m.bind(id, out)
-	m.changed()
+	if m.binds == nil {
+		m.binds = map[string][]string{}
+	}
+	m.binds[id] = out
 	return nil
 }
 
@@ -465,7 +623,13 @@ func (m *Map) Rebind(id, chord string) error { return m.Set(id, []string{chord})
 
 // Add appends chord to id's bindings.
 func (m *Map) Add(id, chord string) error {
-	return m.Set(id, append(m.Keys(id), chord))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.setLocked(id, append(m.keysLocked(id), chord)); err != nil {
+		return err
+	}
+	m.changedLocked()
+	return nil
 }
 
 // Unbind removes all bindings from id.
@@ -473,34 +637,51 @@ func (m *Map) Unbind(id string) error { return m.Set(id, nil) }
 
 // Reset restores id's default chords.
 func (m *Map) Reset(id string) error {
-	a, ok := m.Action(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.actionLocked(id)
 	if !ok {
 		return fmt.Errorf("keys: unknown action %q", id)
 	}
-	return m.Set(id, a.Default)
+	if err := m.setLocked(id, a.Default); err != nil {
+		return err
+	}
+	m.changedLocked()
+	return nil
 }
 
 // defaults restores all actions to their default chords.
 func (m *Map) defaults() {
-	for _, a := range m.actions {
-		m.bind(a.ID, slices.Clone(a.Default))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.binds == nil {
+		m.binds = map[string][]string{}
 	}
-	m.changed()
+	for _, a := range m.actions {
+		m.binds[a.ID] = slices.Clone(a.Default)
+	}
+	m.changedLocked()
 }
 
 // AtDefault reports whether id is bound to its default chords.
 func (m *Map) AtDefault(id string) bool {
-	a, ok := m.Action(id)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.atDefaultLocked(id)
+}
+
+func (m *Map) atDefaultLocked(id string) bool {
+	a, ok := m.actionLocked(id)
 	return ok && slices.Equal(m.binds[id], a.Default)
 }
 
-func (m *Map) rebuild() {
-	m.byChord = map[string]map[string]string{}
+func (m *Map) buildChordMapLocked() map[string]map[string]string {
+	byChord := map[string]map[string]string{}
 	for _, a := range m.actions {
-		ctx := m.byChord[a.Context]
+		ctx := byChord[a.Context]
 		if ctx == nil {
 			ctx = map[string]string{}
-			m.byChord[a.Context] = ctx
+			byChord[a.Context] = ctx
 		}
 		for _, c := range m.binds[a.ID] {
 			// Each chord binds at most one action per context; keep the first match.
@@ -509,23 +690,40 @@ func (m *Map) rebuild() {
 			}
 		}
 	}
+	return byChord
+}
+
+func (m *Map) rebuildLocked() {
+	m.byChord = m.buildChordMapLocked()
 }
 
 // Lookup returns action IDs matching msg in contexts (or Global), falling back to unshifted named keys.
 func (m *Map) Lookup(contexts []string, msg tea.KeyPressMsg) []string {
-	out := m.lookup(contexts, Chords(msg))
+	m.mu.RLock()
+	if m.byChord == nil {
+		m.mu.RUnlock()
+		m.mu.Lock()
+		if m.byChord == nil {
+			m.rebuildLocked()
+		}
+		m.mu.Unlock()
+		m.mu.RLock()
+	}
+	defer m.mu.RUnlock()
+	return m.lookupLocked(contexts, msg)
+}
+
+func (m *Map) lookupLocked(contexts []string, msg tea.KeyPressMsg) []string {
+	out := m.lookupChordsLocked(contexts, Chords(msg))
 	if len(out) == 0 {
 		if plain, ok := Unshifted(msg); ok {
-			out = m.lookup(contexts, Chords(plain))
+			out = m.lookupChordsLocked(contexts, Chords(plain))
 		}
 	}
 	return out
 }
 
-func (m *Map) lookup(contexts []string, chords []string) []string {
-	if m.byChord == nil {
-		m.rebuild()
-	}
+func (m *Map) lookupChordsLocked(contexts []string, chords []string) []string {
 	if len(chords) == 0 {
 		return nil
 	}
@@ -550,6 +748,8 @@ func (m *Map) lookup(contexts []string, chords []string) []string {
 
 // InContexts returns actions in contexts in order followed by Global actions.
 func (m *Map) InContexts(contexts []string) []Action {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	var out []Action
 	for _, ctx := range append(slices.Clone(contexts), Global) {
 		for _, a := range m.actions {

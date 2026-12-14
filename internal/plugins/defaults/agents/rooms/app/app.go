@@ -133,9 +133,9 @@ type desk struct {
 	md   *render.Markdown
 }
 
-// Binds the desk to kit and registers its status bar reporter on first use.
+// Binds the desk to kit and registers its status bar reporter for the active run.
 func (d *desk) at(kit *tui.Kit) *desk {
-	if d.kit == nil {
+	if kit != nil && d.kit != kit {
 		d.kit = kit
 		kit.Report(d.report)
 	}

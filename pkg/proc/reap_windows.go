@@ -82,6 +82,7 @@ func (s *service) Execute(_ []string, requests <-chan svc.ChangeRequest, status 
 	gate := make(chan struct{}, 1)
 	bye := func() { farewell(status, gate, farewellBound) }
 	leaving.Store(&bye)
+	defer leaving.Store(nil)
 	attend(s.program, requests, asked, func(p phase) {
 		gate <- struct{}{}
 		status <- told(p)

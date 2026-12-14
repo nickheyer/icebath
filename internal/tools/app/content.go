@@ -113,12 +113,13 @@ func (c *contents) block(block *mcp.ContentBlock) {
 		c.tallied("recording", 1)
 		c.others = append(c.others, row)
 	case "resource_link":
-		row := "Link · " + strs.Filled(block.Name, block.URI)
-		if block.Name != "" && block.URI != "" {
-			row += " · " + block.URI
+		name, uri := render.CleanLine(block.Name), render.CleanLine(block.URI)
+		row := "Link · " + strs.Filled(name, uri)
+		if name != "" && uri != "" {
+			row += " · " + uri
 		}
 		c.add(render.Dim(row, look))
-		if about := strs.Line(block.Description); about != "" {
+		if about := render.CleanLine(block.Description); about != "" {
 			c.add(render.Nested(1, about))
 		}
 		c.tallied("link", 1)
@@ -171,13 +172,15 @@ func (c *contents) text(text string, counted bool) {
 // media formats a summary row for an image, audio, or resource block.
 func media(kind, mime string, size *int64, where string) string {
 	parts := []string{kind}
-	if _, format, ok := strings.Cut(mcp.BaseMime(mime), "/"); ok && format != "" {
-		parts = append(parts, strings.ToUpper(format))
+	if _, format, ok := strings.Cut(mcp.BaseMime(mime), "/"); ok {
+		if format = render.CleanLine(format); format != "" {
+			parts = append(parts, strings.ToUpper(format))
+		}
 	}
 	if size != nil && *size > 0 {
 		parts = append(parts, strs.Bytes(*size))
 	}
-	if where != "" {
+	if where = render.CleanLine(where); where != "" {
 		parts = append(parts, where)
 	}
 	return strings.Join(parts, " · ")

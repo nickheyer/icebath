@@ -86,6 +86,41 @@ func TestAModelLimitSetsOnlyThatModelAsideOnTheAccount(t *testing.T) {
 	}
 }
 
+func TestAModelBillingQuotaSetsOnlyThatModelAsideUnlessAccountWide(t *testing.T) {
+	creds, instance := limitedProvider(t)
+	ctx := context.Background()
+	route, err := creds.Route(ctx, instance, "model-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := route.Account
+	modelQuota := &provider.APIError{StatusCode: 429, Kind: provider.ErrQuota, Reason: provider.ReasonBilling,
+		RetryAfter: time.Hour, Message: "This account's quota for this model is exhausted."}
+	next, ok := route.Keeper.Recover(ctx, modelQuota)
+	if !ok || next.Account == first {
+		t.Fatalf("expected rotation after model quota exhaustion, got %+v, %v", next, ok)
+	}
+	account := Account{Name: first, Provider: instance, Fields: instance.AccountFields(first)}
+	status := creds.Status(account)
+	if status.State == Exhausted || status.Cooled("model-a").IsZero() || !status.Cooled("model-b").IsZero() {
+		t.Fatalf("expected only model-a cooled on account %q, got %+v", first, status)
+	}
+	other, err := creds.Route(ctx, instance, "model-b", nil)
+	if err != nil || other.Account != first {
+		t.Errorf("model-b routed to %q instead of %q, err=%v", other.Account, first, err)
+	}
+	// Account-wide billing errors still exhaust the entire account across models.
+	accountSpent := &provider.APIError{StatusCode: 402, Kind: provider.ErrQuota, Reason: provider.ReasonBilling,
+		Code: "insufficient_credits", Message: "Insufficient credits."}
+	rotated, ok := other.Keeper.Recover(ctx, accountSpent)
+	if !ok || rotated.Account == first {
+		t.Fatalf("expected rotation on 402 account-wide billing exhaustion, got %+v, %v", rotated, ok)
+	}
+	if creds.Status(account).State != Exhausted {
+		t.Fatalf("expected account %q exhausted on 402, got %+v", first, creds.Status(account))
+	}
+}
+
 func TestARateLimitOfAModelIsTriedOnceMoreBeforeItIsSetAside(t *testing.T) {
 	creds, instance := limitedProvider(t)
 	ctx := context.Background()

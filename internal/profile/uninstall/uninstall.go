@@ -23,9 +23,17 @@ func Register(host *uninstall.Uninstall) {
 }
 
 // Leftovers returns profile shell aliases (removed with program or profile data) and export directories (removed with all data).
-func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
+func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
-	aliases, err := profile.Aliases()
+	var (
+		aliases map[string][]string
+		err     error
+	)
+	if cfg != nil {
+		aliases, err = profile.AllAliasesIn(cfg.Dir())
+	} else {
+		aliases, err = profile.AllAliases()
+	}
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to list profile shell commands for uninstall")
 		dir, _ := profile.AliasDir()
@@ -33,12 +41,14 @@ func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 			Kept: "Could not read the shell command directory."})
 	}
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
-		path, err := profile.OurAlias(aliases[name])
-		if err != nil || path == "" {
-			continue
+		for _, alias := range aliases[name] {
+			path, err := profile.OurAlias(alias)
+			if err != nil || path == "" {
+				continue
+			}
+			out = append(out, uninstall.Leftover{Title: "Profile shell command", Where: path, Part: uninstall.Program | uninstall.Data,
+				Profile: name, Paths: []string{path}})
 		}
-		out = append(out, uninstall.Leftover{Title: "Profile shell command", Where: path, Part: uninstall.Program | uninstall.Data,
-			Profile: name, Paths: []string{path}})
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

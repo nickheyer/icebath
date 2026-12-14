@@ -239,6 +239,7 @@ func (chat) fail(w http.ResponseWriter, f *failure) {
 }
 
 type chatStream struct {
+	w         http.ResponseWriter
 	out       *httpx.Events
 	id, model string
 	created   int64
@@ -246,12 +247,23 @@ type chatStream struct {
 }
 
 func (chat) stream(w http.ResponseWriter, model string) streaming {
-	s := &chatStream{out: httpx.NewEvents(w), id: "chatcmpl-" + strs.Random(24), model: model, created: time.Now().Unix()}
+	return &chatStream{w: w, id: "chatcmpl-" + strs.Random(24), model: model, created: time.Now().Unix()}
+}
+
+func (s *chatStream) started() bool {
+	return s.out != nil
+}
+
+func (s *chatStream) start() {
+	if s.out != nil {
+		return
+	}
+	s.out = httpx.NewEvents(s.w)
 	s.chunk(map[string]any{"role": "assistant", "content": ""}, nil)
-	return s
 }
 
 func (s *chatStream) chunk(delta map[string]any, finish any) map[string]any {
+	s.start()
 	chunk := map[string]any{"id": s.id, "object": "chat.completion.chunk", "created": s.created, "model": s.model,
 		"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}}
 	s.out.Send("", chunk)
@@ -261,15 +273,22 @@ func (s *chatStream) chunk(delta map[string]any, finish any) map[string]any {
 func (s *chatStream) event(event provider.StreamEvent) error {
 	switch event.Kind {
 	case provider.EventTextDelta:
+		if event.Text == "" {
+			return nil
+		}
 		s.wrote = true
 		s.chunk(map[string]any{"content": event.Text}, nil)
 	case provider.EventReasoningDelta:
+		if event.Text == "" {
+			return nil
+		}
 		s.chunk(map[string]any{"reasoning_content": event.Text}, nil)
 	}
 	return nil
 }
 
 func (s *chatStream) end(response *provider.Response) {
+	s.start()
 	if text := response.Message.GetText(); !s.wrote && text != "" {
 		s.chunk(map[string]any{"content": text}, nil)
 	}
@@ -286,5 +305,7 @@ func (s *chatStream) end(response *provider.Response) {
 }
 
 func (s *chatStream) fail(f *failure) {
+	s.start()
 	s.out.Send("", openAIError(f))
+	s.out.Send("", "[DONE]")
 }

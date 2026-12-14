@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -100,11 +101,14 @@ func (c checks) collector(ctx context.Context, _ *config.Config) ([]doctor.Findi
 // scrape verifies that /metrics has a valid bearer token when token access is required.
 func (c checks) scrape(context.Context, *config.Config) ([]doctor.Finding, error) {
 	root := c.monitoring.Config()
-	if !root.GetBool(monitoringconfig.Scrape) || root.GetString(monitoringconfig.Access) == monitoringconfig.Open {
+	access := root.GetString(monitoringconfig.Access)
+	if !root.GetBool(monitoringconfig.Scrape) || access == monitoringconfig.Open {
 		return nil, nil
 	}
-	token := root.Getenv(monitoringconfig.TokenVariable)
+	token := strings.TrimSpace(root.Getenv(monitoringconfig.TokenVariable))
 	switch {
+	case token == "" && access == monitoringconfig.Local:
+		return []doctor.Finding{{Status: doctor.Good, Text: "Prometheus metrics are served locally without requiring a bearer token"}}, nil
 	case token == "":
 		return []doctor.Finding{{Status: doctor.Warn, Text: "Prometheus metrics are enabled without a bearer token",
 			Fix: "Copy the token in /monitoring (which generates one automatically) and pass it as a Bearer token in your scrape config.", Key: "token",
@@ -115,7 +119,7 @@ func (c checks) scrape(context.Context, *config.Config) ([]doctor.Finding, error
 				return "Generated token and saved it as " + monitoringconfig.TokenVariable + ". Copy it in /monitoring.", nil
 			}}}, nil
 	case len(token) < 16:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The /metrics token is too short, so all requests are rejected",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "The /metrics token is too short, so authenticated requests are rejected",
 			Fix: "Set " + monitoringconfig.TokenVariable + " to 16 characters or more in the server profile's .env.",
 			Key: "short"}}, nil
 	}

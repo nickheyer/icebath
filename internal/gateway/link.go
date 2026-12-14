@@ -340,7 +340,8 @@ func (l *Link) Lost(err error) {
 		return
 	}
 	l.mu.Lock()
-	if l.state != Connected {
+	wasConnected := l.state == Connected
+	if !wasConnected && (l.state != Connecting || l.conn == nil) {
 		l.mu.Unlock()
 		return
 	}
@@ -349,9 +350,11 @@ func (l *Link) Lost(err error) {
 	l.fail(err)
 	problem, next := l.problem, l.next
 	l.mu.Unlock()
-	l.host.counted(linkKey{l.Profile(), l.Platform.Name}, false)
-	// Notify platform event hooks about the disconnect and retry schedule.
-	l.host.event(l.ctx, l, "disconnected", map[string]any{"profile": l.Profile(), "error": problem, "retry_at": next.UTC().Format(time.RFC3339)})
+	if wasConnected {
+		l.host.counted(linkKey{l.Profile(), l.Platform.Name}, false)
+		// Notify platform event hooks about the disconnect and retry schedule.
+		l.host.event(l.ctx, l, "disconnected", map[string]any{"profile": l.Profile(), "error": problem, "retry_at": next.UTC().Format(time.RFC3339)})
+	}
 	if conn != nil {
 		conn.Close()
 	}
@@ -376,6 +379,9 @@ func (l *Link) fail(err error) {
 		wait = max(wait, time.Until(later.Until))
 	}
 	now := time.Now()
+	if _, stopped := errors.AsType[*Stopped](err); stopped {
+		l.outage.parked = true
+	}
 	// An account another program holds is retried at longer waits and then given up, so the two never trade the connection for good.
 	if _, contended := errors.AsType[*Contended](err); contended {
 		longer, parked := l.contend(now)
@@ -1047,9 +1053,46 @@ func (g *Gateway) connect(link *Link) {
 		go g.closeLate(link, done)
 		return
 	}
+	if result.err == nil {
+		if pending, ok := result.conn.(Pending); ok {
+			if ready := pending.Ready(); ready != nil {
+				select {
+				case <-ready:
+				default:
+					link.mu.Lock()
+					if link.ctx.Err() != nil {
+						link.mu.Unlock()
+						result.conn.Close()
+						link.letGo()
+						return
+					}
+					link.conn = result.conn
+					served := link.served()
+					link.mu.Unlock()
+					g.platformsMoved(served...)
+					select {
+					case <-ready:
+					case <-link.ctx.Done():
+						return
+					}
+					link.mu.Lock()
+					stillPending := link.ctx.Err() == nil && link.state == Connecting && link.conn == result.conn
+					link.mu.Unlock()
+					if !stillPending {
+						return
+					}
+				}
+			}
+		}
+	}
 	// Reject connections if another profile or process already locks the account.
 	if result.err == nil {
 		if refusal := g.claim(link, result.conn); refusal != nil {
+			link.mu.Lock()
+			if link.conn == result.conn {
+				link.conn = nil
+			}
+			link.mu.Unlock()
 			result.conn.Close()
 			result.conn, result.err = nil, refusal
 		}

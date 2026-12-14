@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -158,11 +157,9 @@ func (e *Exclusion) Checkpoint(ctx context.Context) error {
 
 // Snapshot backs up the exclusively locked database to a new 0600 file at dst, removing dst on failure.
 func (e *Exclusion) Snapshot(ctx context.Context, dst string, wait time.Duration) error {
-	made, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := create(dst); err != nil {
 		return err
 	}
-	made.Close()
 	to, err := URI(dst, "_pragma=busy_timeout(5000)")
 	if err == nil {
 		err = e.conn.Raw(func(driverConn any) error {

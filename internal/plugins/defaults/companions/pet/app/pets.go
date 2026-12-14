@@ -25,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -42,6 +43,7 @@ type pets struct {
 	err          error
 	rows         []petRow
 	cells        [][]string
+	look         theme.ID
 	asked, heard int
 }
 
@@ -65,7 +67,12 @@ func (p *pets) open(then func() tea.Cmd) tea.Cmd {
 		Primary: "hub.use",
 		Status:  p.status,
 		Columns: []render.Column{{}, {}, {}},
-		Rows:    func() [][]string { return p.cells },
+		Rows: func() [][]string {
+			if p.loaded && p.look != p.kit.Env.Theme.ID() {
+				p.order()
+			}
+			return p.cells
+		},
 		Group: func(i int) string {
 			if p.rows[i].pet != nil {
 				return "Installed"
@@ -170,7 +177,7 @@ func (p *pets) load(then func() tea.Cmd) tea.Cmd {
 // order rebuilds the table rows and display cells from the loaded pet list.
 func (p *pets) order() {
 	t := p.kit.Env.Theme
-	p.rows, p.cells = nil, nil
+	p.look, p.rows, p.cells = t.ID(), nil, nil
 	if p.listed == nil {
 		return
 	}
@@ -270,13 +277,13 @@ func (p *pets) choose(name string) tea.Cmd {
 
 // install installs and activates a pet from a URL, local file, or index entry.
 func (p *pets) install(from string) tea.Cmd {
-	request, err := installRequest(from)
-	if err != nil {
-		return p.hub.Fail(err.Error())
-	}
-	request.Choose = true
 	p.hub.Busy("Installing...")
 	return tui.Call(p.hub, func() (*petv1.PetResponse, error) {
+		request, err := installRequest(from)
+		if err != nil {
+			return nil, err
+		}
+		request.Choose = true
 		return p.c.service.Install(p.kit.Env.Ctx, request)
 	}, func(installed *petv1.PetResponse) tea.Cmd {
 		return tea.Batch(p.hub.Done("Installed and activated "+installed.GetPet().GetTitle()+"."), p.c.chose(p.kit, installed.GetPet().GetName()),

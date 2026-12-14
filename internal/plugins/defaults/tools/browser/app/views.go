@@ -44,7 +44,7 @@ func execLine(call toolsapp.Call) string {
 			if !comment || strings.HasPrefix(label, "!") {
 				return ""
 			}
-			return strings.TrimSpace(label)
+			return render.CleanLine(label)
 		}
 	}
 	return ""
@@ -135,10 +135,10 @@ func dialogLine(call toolsapp.Call) string {
 	if !call.Args(&args) || args.Action == "" {
 		return ""
 	}
-	if text := strs.Line(args.Prompt); text != "" && args.Action == "accept" {
+	if text := render.CleanLine(args.Prompt); text != "" && args.Action == "accept" {
 		return "accept with “" + text + "”"
 	}
-	return args.Action
+	return render.CleanLine(args.Action)
 }
 
 // Display labels for browser dialog types.
@@ -195,6 +195,7 @@ type vaulted struct {
 
 // site extracts the host portion from an origin URL.
 func site(origin string) string {
+	origin = render.CleanLine(origin)
 	if _, host, ok := strings.Cut(origin, "://"); ok {
 		return host
 	}
@@ -229,7 +230,7 @@ func vaultLine(call toolsapp.Call) string {
 	case "enter_code":
 		return detailed("enter code", site(r.Origin))
 	case "unlock":
-		return detailed("unlock", r.Display)
+		return detailed("unlock", render.CleanLine(r.Display))
 	}
 	return ""
 }
@@ -253,14 +254,15 @@ func vaultResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case "list":
 		return vaultList(r, look)
 	case "unlock":
+		display := render.CleanLine(r.Display)
 		if r.Already {
-			return &toolsapp.Shown{Head: render.Dim(r.Display+" was already unlocked", look)}
+			return &toolsapp.Shown{Head: render.Dim(display+" was already unlocked", look)}
 		}
-		return &toolsapp.Shown{Head: render.Good(r.Display+" unlocked", look)}
+		return &toolsapp.Shown{Head: render.Good(display+" unlocked", look)}
 	case "save_login":
 		shown := &toolsapp.Shown{Head: render.Good("Saved the account for "+site(r.Origin), look), Open: true}
-		if r.Identity != "" {
-			shown.Rows = append(shown.Rows, render.Dim("Signs in as "+r.Identity, look))
+		if id := render.CleanLine(r.Identity); id != "" {
+			shown.Rows = append(shown.Rows, render.Dim("Signs in as "+id, look))
 		}
 		switch {
 		case r.Fill != nil && r.Fill.Filled > 0:
@@ -298,16 +300,17 @@ func vaultList(r vaulted, look theme.Theme) *toolsapp.Shown {
 		if where == "" && item.Available {
 			where = "Any site"
 		}
-		parts := []string{strs.Filled(kindWords[item.Kind], strs.Capital(item.Kind))}
-		for _, part := range []string{where, item.Identity} {
+		kind := render.CleanLine(item.Kind)
+		parts := []string{strs.Filled(kindWords[kind], strs.Capital(kind))}
+		for _, part := range []string{where, render.CleanLine(item.Identity)} {
 			if part != "" {
 				parts = append(parts, part)
 			}
 		}
-		shown.Rows = append(shown.Rows, item.Label+render.Dim(" · "+strings.Join(parts, " · "), look))
+		shown.Rows = append(shown.Rows, render.CleanLine(item.Label)+render.Dim(" · "+strings.Join(parts, " · "), look))
 	}
 	for _, locked := range r.Locked {
-		shown.Rows = append(shown.Rows, render.Dim(locked.Display+" is locked", look))
+		shown.Rows = append(shown.Rows, render.Dim(render.CleanLine(locked.Display)+" is locked", look))
 	}
 	for _, failed := range r.Errors {
 		shown.Rows = append(shown.Rows, toolsapp.Notes(look, strs.Full(failed.Display+" could not be read: "+failed.Error))...)

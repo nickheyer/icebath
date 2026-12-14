@@ -19,6 +19,7 @@ func Register(registries *plugins.Registries) {
 		registries.Trajectories)
 	verbs := server.NewVerbs(batches)
 	registerRunner(registries.Runner, batches)
+	registerProfile(registries.Profile, batches)
 	registerSlash(registries.Slash, verbs)
 	api.Register(registries.API, batches, verbs)
 	doctor.Register(registries.Doctor, batches, registries.Provider, registries.Models)

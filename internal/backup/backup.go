@@ -315,9 +315,34 @@ func (b *Backup) lockPath() string {
 	return filepath.Join(b.own(), ".backup.lock")
 }
 
+// profileNames lists all profile names known to the profile store or config.
+func (b *Backup) profileNames() ([]string, error) {
+	if b.profiles != nil {
+		return b.profiles.Names()
+	}
+	if b.config != nil {
+		return b.config.Profiles(), nil
+	}
+	return nil, nil
+}
+
+// profileExists reports whether name exists in the profile store or config.
+func (b *Backup) profileExists(name string) bool {
+	if b.profiles != nil {
+		return b.profiles.Exists(name)
+	}
+	if b.config != nil {
+		return b.config.Exists(name)
+	}
+	return false
+}
+
 // hold runs work under the profile hold for names. The hold's own checks run marked as this process's own, so the backup lock this
 // process holds does not refuse them; work itself runs unmarked, so anything else asking meanwhile hears that a restore runs.
 func (b *Backup) hold(names []string, window string, others bool, work func() error) (int, error) {
+	if b.profiles == nil {
+		return 0, work()
+	}
 	b.within.Add(1)
 	marked := true
 	defer func() {
