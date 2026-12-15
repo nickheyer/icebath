@@ -11,7 +11,7 @@ ARG BINARY_SOURCE=source
 # The program built from the checkout, on the platform of the build for the platform of the image: the flags and tags of the Makefile, cgo
 # off as the releases are. The checkout's repository is mounted for the build alone, so Go stamps the version and the commit into the
 # program's build info as go build does in a checkout; a context with no repository gives them through VERSION, REVISION and COMMITTED
-FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build-source
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS build-source
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=
